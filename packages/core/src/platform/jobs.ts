@@ -1,0 +1,99 @@
+// Background jobs on pg-boss (architecture §1, decided 17 Nov 2026). Jobs live in PostgreSQL schema
+// `pgboss`, so a job can be created in the same transaction as the data it belongs to.
+//
+// Three ways to use pg-boss here:
+//   - setupJobs(ownerUrl): deploy time, as the owner. Creates or upgrades the pgboss schema (DDL the
+//     app role may not run), creates every queue in QUEUES and grants the app role access.
+//   - senderBoss(): web process. Only sends; no maintenance, no cron, no migration.
+//   - workerBoss(): worker process. Maintenance and cron on; handlers registered in apps/worker.
+import { fromPrisma, PgBoss } from 'pg-boss';
+import type { Tx } from '../db/scope';
+
+export const JOB_SCHEMA = 'pgboss';
+
+/** Every queue the portal uses. A queue that isn't listed here doesn't exist in the database. */
+export const QUEUES = {
+  /** Proves the worker and its schedule run; SA-16 will read its last run. */
+  systemHeartbeat: 'system.heartbeat',
+} as const;
+
+export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
+
+/** Cron schedules, always in Europe/Berlin so daylight-saving changes don't shift them. */
+export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
+  { queue: QUEUES.systemHeartbeat, cron: '*/5 * * * *' },
+];
+
+export const JOB_TIMEZONE = 'Europe/Berlin';
+
+function connectionString(): string {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error('DATABASE_URL is not set');
+  return url;
+}
+
+/** Deploy step, run as the owner after `prisma migrate deploy` (scripts/migrate.ts). Idempotent. */
+export async function setupJobs(ownerUrl: string, appRole = 'elisapart_app'): Promise<void> {
+  const boss = new PgBoss({ connectionString: ownerUrl, schema: JOB_SCHEMA, supervise: false, schedule: false, migrate: true, max: 2 });
+  boss.on('error', (error) => {
+    throw error;
+  });
+  await boss.start();
+  try {
+    for (const name of Object.values(QUEUES)) {
+      if (!(await boss.getQueue(name))) await boss.createQueue(name);
+    }
+    const db = boss.getDb();
+    for (const sql of [
+      `GRANT USAGE ON SCHEMA ${JOB_SCHEMA} TO ${appRole}`,
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${JOB_SCHEMA} TO ${appRole}`,
+      `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${JOB_SCHEMA} TO ${appRole}`,
+      `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ${JOB_SCHEMA} TO ${appRole}`,
+    ]) {
+      await db.executeSql(sql);
+    }
+  } finally {
+    await boss.stop();
+  }
+}
+
+const globalForBoss = globalThis as unknown as { elisapartSender?: Promise<PgBoss> };
+
+/** The web process's pg-boss: sends jobs only. Started once per process. */
+export function senderBoss(): Promise<PgBoss> {
+  globalForBoss.elisapartSender ??= (async () => {
+    const boss = new PgBoss({ connectionString: connectionString(), schema: JOB_SCHEMA, supervise: false, schedule: false, migrate: false, max: 2 });
+    boss.on('error', () => undefined); // surfaced through the failing send() call instead
+    await boss.start();
+    return boss;
+  })();
+  return globalForBoss.elisapartSender;
+}
+
+/** The worker's pg-boss: maintenance, cron and handlers. The worker owns its lifecycle. */
+export function workerBoss(): PgBoss {
+  return new PgBoss({ connectionString: connectionString(), schema: JOB_SCHEMA, migrate: false, max: 5 });
+}
+
+export async function stopSenderBoss(): Promise<void> {
+  const sender = globalForBoss.elisapartSender;
+  globalForBoss.elisapartSender = undefined;
+  if (sender) await (await sender).stop();
+}
+
+export interface EnqueueOptions {
+  /** One job per key while one is waiting or running (e.g. one PDF per month close). */
+  singletonKey?: string;
+  /** Run no earlier than this. */
+  startAfter?: Date;
+  retryLimit?: number;
+}
+
+/**
+ * Creates a job inside the caller's transaction (withScope). If the transaction rolls back, the job
+ * was never there; if it commits, the job exists even if the process dies the next moment.
+ */
+export async function enqueue(tx: Tx, queue: QueueName, data: object, options: EnqueueOptions = {}): Promise<string | null> {
+  const boss = await senderBoss();
+  return boss.send(queue, data, { ...options, db: fromPrisma(tx) });
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@elisapart/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "dotenv -e ../../.env.development -- tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "dotenv -e ../../.env.test -- vitest run"
+  },
+  "dependencies": {
+    "@elisapart/core": "workspace:*",
+    "pg-boss": "^12.38.2",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "dotenv-cli": "^11.0.0",
+    "vitest": "^3.2.7"
+  }
+}

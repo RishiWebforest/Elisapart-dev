@@ -1,0 +1,58 @@
+// Elisapart data model. Plan: ../../../../docs/plans/architecture-data-model/ (approved 17 Nov 2026).
+// Migrations are hand-written SQL in prisma/migrations; never run `prisma migrate dev`.
+// Row-level security, triggers and helper functions live in prisma/sql and are applied by migrations.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UnitType {
+  HOTEL
+  CENTRAL
+
+  @@map("unit_type")
+}
+
+enum UnitStatus {
+  SETUP
+  ACTIVE
+  ARCHIVED
+
+  @@map("unit_status")
+}
+
+/// A hotel or the Central/Group entity: the tenant. PLAT-01, PLAT-09, PLAT-12, PLAT-51 · SA-01, SA-03.
+/// RLS: visible when its id is in app.unit_ids or the scope is system.
+model Unit {
+  id              String     @id @db.Uuid
+  type            UnitType
+  /// 2–5 upper-case letters, used in every process number. Fixed for ever once codeFixedAt is set (trigger).
+  code            String     @unique(map: "units_code_key")
+  codeFixedAt     DateTime?  @map("code_fixed_at") @db.Timestamptz(6)
+  name            String
+  shortName       String     @map("short_name")
+  legalEntityName String?    @map("legal_entity_name")
+  street          String?
+  postalCode      String?    @map("postal_code")
+  city            String?
+  country         String     @default("DE")
+  /// ISO 3166-2 subdivision, e.g. DE-BB; drives the public-holiday list.
+  federalState    String?    @map("federal_state")
+  timezone        String     @default("Europe/Berlin")
+  status          UnitStatus @default(SETUP)
+  sortOrder       Int        @default(0) @map("sort_order")
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById     String?    @map("created_by_id") @db.Uuid
+  updatedAt       DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById     String?    @map("updated_by_id") @db.Uuid
+  version         Int        @default(1)
+  archivedAt      DateTime?  @map("archived_at") @db.Timestamptz(6)
+
+  @@map("units")
+}

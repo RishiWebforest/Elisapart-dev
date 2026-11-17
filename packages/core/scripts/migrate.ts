@@ -1,0 +1,12 @@
+// Deploy step for every environment: hand-written Prisma migrations, then the job-queue schema.
+// Runs as the owner (DATABASE_OWNER_URL). Usage: pnpm db:migrate (dev), or with the environment's
+// variables set: pnpm --filter @elisapart/core db:migrate:env
+import { execFileSync } from 'node:child_process';
+import { setupJobs } from '../src/platform/jobs';
+
+const ownerUrl = process.env.DATABASE_OWNER_URL;
+if (!ownerUrl) throw new Error('DATABASE_OWNER_URL is not set');
+
+execFileSync('prisma', ['migrate', 'deploy'], { stdio: 'inherit', env: process.env });
+await setupJobs(ownerUrl);
+process.stdout.write('job queues ready\n');

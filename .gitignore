@@ -1,0 +1,13 @@
+node_modules/
+.next/
+dist/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+packages/core/src/generated/
+
+.env
+.env.*
+!.env.example
+
+.DS_Store

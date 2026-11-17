@@ -1,0 +1,110 @@
+# Elisapart portal — code rules
+
+One repository for the whole portal: the mobile-first web app (PWA) for every role, its API under `/api/v1`, and a background worker. Architecture: `../docs/ARCHITECTURE.md` (approved plan: `../docs/plans/architecture.md`). Built today: the scaffold (17 Nov 2026): tenancy helpers, the `units` table with row-level security, the job queue, a health route. Next: step 0+1 (`../docs/plans/foundation.md`).
+
+The kit's default is two repositories (Express API + Next.js panel). This project departs from it (`../docs/DECISIONS.md`, 17 Nov 2026): Next.js only, with all domain code in `packages/core` so a separate API stays possible.
+
+## 1. Architecture
+
+- **Modular monolith:** `apps/web` (Next.js 16: pages and route handlers), `apps/worker` (Node process running pg-boss jobs), `packages/core` (`@elisapart/core`: all domain code and the only code that touches the database).
+- **core is the only database layer.** Route handlers, server components and job handlers call `core` with an actor context. They never import Prisma, `src/generated` or `pg`. Every rights check and every audit write happens in `core`, so a page, an API call and a job pass the same rules.
+- **Functions, not classes:** services are exported functions. Classes only for errors (`AppError`) and infrastructure adapters (storage, e-mail, push, OCR, PMS).
+- **Zod at the boundary:** every route validates body, query and params with a schema from `core`; the same schemas build the OpenAPI document.
+- **Prisma 7 + PostgreSQL 16** through `@prisma/adapter-pg`. Rules that must hold whoever writes the row (numbers, ledgers, frozen months, uniqueness across rows, row-level security) live in SQL in `packages/core/prisma/sql/*.sql`, applied by a migration.
+- **Tenancy (architecture §3):** every hotel- or Central-owned row has `unit_id`. Two locks:
+  1. `core` resolves the actor's units once per request and filters every query by them.
+  2. Every database access runs in `withScope(scope, fn)`, which sets `app.scope` and `app.unit_ids` for the transaction; PostgreSQL row-level security (enabled **and forced**) does the rest. With no scope, a query returns nothing.
+- **`systemScope(reason)`** sees every unit. Only jobs, migrations, health checks and seeds use it. Never from a request handler on behalf of a user.
+- **Jobs (pg-boss):** queues are listed in `QUEUES` (`packages/core/src/platform/jobs.ts`); a queue not listed doesn't exist. Create a job with `enqueue(tx, queue, data)` inside the same `withScope` transaction as the data it belongs to. Handlers in `apps/worker/src/handlers.ts` call `core`; no business logic in the worker. Cron schedules in `SCHEDULES`, always in Europe/Berlin.
+
+## 2. Folders
+
+- `apps/web/app/`: pages per role and module; `app/api/v1/<area>/…/route.ts`: route handlers (thin: parse, call core, format).
+- `apps/web/components/`: shadcn/ui and domain components (step 1). `apps/web/messages/`: `de.json`, `en.json` (step 1).
+- `apps/worker/src/`: `main.ts` (start, register, schedule, graceful stop), `handlers.ts`.
+- `packages/core/src/db/`: Prisma client (`client.ts`, internal) and `withScope` (`scope.ts`).
+- `packages/core/src/platform/`: shared services: errors, ids, logger, jobs, health; later rights, audit, workflow, numbering, files, notifications, settings.
+- `packages/core/src/modules/<domain>/`: `<domain>.service.ts`, `<domain>.schemas.ts`, `<domain>.types.ts`, a `CLAUDE.md` (from `../kit/templates/backend/module-CLAUDE.md`).
+- `packages/core/prisma/`: `schema.prisma`, `migrations/` (hand-written SQL), `sql/` (functions, triggers, policies).
+- `packages/core/tests/`, `apps/*/tests/`: Vitest.
+
+## 3. API rules
+
+- **Success:** `{ "data": … }`; lists add `meta.pagination` (`page`, `limit`, `total`); long growing lists (audit, notifications, clock events) use `meta.nextCursor`.
+- **Errors:** `{ "error": { "code", "message", "details": [] } }`, `details` always present. Throw `AppError(code, status, message, details?)`; anything else is a 500.
+- **Status codes:** 400 `VALIDATION_ERROR` (one `details` entry per field: `field`, `code`, `message`) · 401 signed out · 403 a right is missing (the code names it) · 404 not found **or not in the actor's scope** (never confirm another hotel's record exists) · 409 state conflict, duplicate, `VERSION_CONFLICT` · 422 a business rule · 423 `SESSION_LOCKED` (show the lock screen, not sign-in) · 429 rate limits.
+- **Hidden fields:** a field the actor may not see is left out of `data` and listed in `meta.hiddenFields` with its replacement text.
+- **Safe retries:** creates are `PUT /api/v1/<things>/:id` with a client-made UUID v7 (`isUuidV7`); a retry returns the existing record.
+- **Concurrent edits:** updates send `version`; stale → `409 VERSION_CONFLICT`.
+- **Long work** (reports, exports, imports): `202` with a job ID; the user is notified when it's ready.
+- **Writes go through `/api/v1`.** No Server Actions for writes, so every write has one rule set and one error format. Server components may read through `core` with the same actor context.
+- **Prisma errors are not mapped:** check first (unique, foreign key, missing row) and throw an `AppError`. A database rule that fires anyway (trigger, check) raises an UPPER_SNAKE message (e.g. `UNIT_CODE_FIXED`) that `core` maps to its `AppError`.
+
+## 4. Data integrity
+
+- History is never rewritten (spec §2): ledgers and evidence are append-only (the migration revokes `UPDATE` and `DELETE` from `elisapart_app`); corrections are new rows.
+- Money and stock change only through one effect helper per ledger, which writes the movement and the balance together, under a lock, inside the caller's transaction.
+- A write that touches several tables runs in one `withScope` transaction; jobs and notifications it causes are enqueued in the same transaction.
+- Status changes write a state-transition row in the same transaction; rights and user changes write an audit row.
+- Money in integer cents (`BigInt`); other quantities `Decimal(12,3)`; dates without time as `date`; moments as `timestamptz`; the unit's time zone (Europe/Berlin) for day boundaries.
+- No business value in code: limits, windows, prices and reminder offsets are `Setting` rows with the spec's defaults.
+
+## 5. Prisma and migrations
+
+- Primary keys `String @id @db.Uuid`, set by `newId()` (UUID v7) or by the client; join tables use composite keys.
+- Fields camelCase in Prisma, `@map`ped to snake_case; tables `@@map`ped to snake_case plurals; enums `@@map`ped to snake_case.
+- Standard columns: `createdAt`, `createdById`, `updatedAt`, `updatedById`, `version`, `archivedAt`; append-only rows have `createdAt` (and `createdById`) only.
+- Index foreign keys and the columns lists filter by.
+- **Migrations are hand-written SQL** in `packages/core/prisma/migrations/<YYYYMMDDHHMMSS>_<name>/migration.sql`. Never `prisma migrate dev`. Each migration that adds a tenant table also enables **and forces** row-level security and adds its policy (`app.unit_in_scope(unit_id)`); the tenancy test fails otherwise. If a migration changes a function, trigger or policy, change the matching `prisma/sql` file in the same commit.
+- After writing a migration, check it matches the schema: `pnpm --filter @elisapart/core exec dotenv -e ../../.env.development -- prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script` must print an empty migration.
+- Two database roles: `elisapart_owner` runs migrations and `setupJobs`; `elisapart_app` is what web and worker connect as (not owner, no `BYPASSRLS`).
+
+## 6. Testing
+
+- Vitest. Integration tests run against a real local database whose name contains `test` (the global setup refuses anything else); the setup drops and rebuilds it from the migrations before the suite.
+- Test `core` directly (most tests); route handlers by calling the exported function with a `Request`; flows end to end with Playwright on a phone viewport (from step 1).
+- Every new route and rule gets tests: happy path, validation, permission, **another unit's data**, wrong state, duplicate or retry.
+- The tenancy tests (`packages/core/tests/tenancy.test.ts`) must stay green: they prove the app role can't see another hotel's rows.
+
+## 7. Logging
+
+- pino JSON logs (`logger` from core). Redact authorization headers, cookies, passwords, PINs, tokens, one-time codes. Never log secrets or personal data beyond IDs.
+- 4xx `AppError` at `warn`, 5xx at `error`.
+
+## 8. Definition of done
+
+- [ ] `pnpm typecheck` and `pnpm lint` pass; no `any`.
+- [ ] Zod schemas on every new route, registered in the OpenAPI document.
+- [ ] Every query runs in `withScope`; no `systemScope` on a user's behalf.
+- [ ] Tests for new routes and rules, including another unit's data; `pnpm test` passes.
+- [ ] Migration hand-written, RLS forced on new tenant tables, `migrate diff` empty, applied to dev.
+- [ ] Module `CLAUDE.md`, the flow in `../docs/flows/` and `../docs/STATUS.md` updated.
+
+## 9. Stop and ask before
+
+- Changing `schema.prisma` beyond an approved plan, or any trigger, function or policy.
+- Changing roles, permissions, sessions or the rights engine.
+- Using `systemScope` anywhere new.
+- Adding infrastructure (queues, caches, providers, services in Compose).
+- Changing anything the payroll or tax office, owners or the reception phone see without updating their documents.
+
+## 10. Working in this repo
+
+| Task | Command |
+|---|---|
+| First time | `corepack enable`, `pnpm install`, copy `.env.example` to `.env.development` and `.env.test`, `pnpm db:setup-local`, `pnpm db:migrate` |
+| Typecheck · lint · test · all three | `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm check` |
+| One package's tests | `pnpm --filter @elisapart/core test` |
+| Apply migrations and job queues to dev | `pnpm db:migrate` |
+| Build | `pnpm build` |
+
+- **Dev servers:** the project lead runs `pnpm dev` (web) and `pnpm dev:worker`. Never start a watcher in the background or kill anything by port. For a live check: `cd apps/web && npx dotenv -e ../../.env.development -- npx next start -p <spare>` (after a build), keep its PID, kill only that.
+- **Commits:** conventional commits (`feat(units): add …`), subject in lower case. Never push or deploy.
+
+## 11. Module index
+
+| Module | Owns | Routes | Context |
+|---|---|---|---|
+| `platform/jobs` | Queues, schedules, `enqueue`, deploy-time setup | – | this file §1 |
+| `platform/health` | Database reachability | `GET /api/v1/health` | – |
+| `units` | Hotels and Central (stub until step 1) | – | – |
