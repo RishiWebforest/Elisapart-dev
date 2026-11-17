@@ -2,9 +2,8 @@ packages:
   - apps/*
   - packages/*
 
-onlyBuiltDependencies:
-  - "@prisma/engines"
-  - esbuild
-  - prisma
-  - sharp
-  - unrs-resolver
+# Install scripts allowed only for these (pnpm 12 blocks all others).
+allowBuilds:
+  "@prisma/engines": true
+  esbuild: true
+  prisma: true

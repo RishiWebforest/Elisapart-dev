@@ -3,12 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "dotenv -e ../../.env.development -- tsx watch src/main.ts",
+    "dev": "dotenv run -q -f ../../.env.development -- tsx watch src/main.ts",
     "start": "tsx src/main.ts",
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "dotenv -e ../../.env.test -- vitest run"
+    "test": "dotenv run -q -f ../../.env.test -- vitest run"
   },
   "dependencies": {
     "@elisapart/core": "workspace:*",
@@ -16,8 +16,8 @@
     "tsx": "^4.23.15"
   },
   "devDependencies": {
-    "@types/node": "^22.19.0",
-    "dotenv-cli": "^11.0.0",
-    "vitest": "^3.2.7"
+    "@types/node": "^24.19.2",
+    "dotenv": "^18.0.10",
+    "vitest": "^5.1.0"
   }
 }

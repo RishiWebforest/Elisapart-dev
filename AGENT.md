@@ -79,6 +79,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - [ ] Tests for new routes and rules, including another unit's data; `pnpm test` passes.
 - [ ] Migration hand-written, RLS forced on new tenant tables, `migrate diff` empty, applied to dev.
 - [ ] Module `CLAUDE.md`, the flow in `../docs/flows/` and `../docs/STATUS.md` updated.
+- [ ] `pnpm deps:check` run at the start and end of the step: no deprecated package, no known vulnerability, every package on its latest stable major unless it is in the table in §12.
 
 ## 9. Stop and ask before
 
@@ -92,11 +93,12 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 
 | Task | Command |
 |---|---|
-| First time | `corepack enable`, `pnpm install`, copy `.env.example` to `.env.development` and `.env.test`, `pnpm db:setup-local`, `pnpm db:migrate` |
+| First time | Node 24 (`.nvmrc`), `npm install -g --allow-scripts=pnpm pnpm@12`, `pnpm install`, copy `.env.example` to `.env.development` and `.env.test`, `pnpm db:setup-local`, `pnpm db:migrate` |
 | Typecheck · lint · test · all three | `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm check` |
 | One package's tests | `pnpm --filter @elisapart/core test` |
 | Apply migrations and job queues to dev | `pnpm db:migrate` |
 | Build | `pnpm build` |
+| Outdated, deprecated or vulnerable packages | `pnpm deps:check` |
 
 - **Dev servers:** the project lead runs `pnpm dev` (web) and `pnpm dev:worker`. Never start a watcher in the background or kill anything by port. For a live check: `cd apps/web && npx dotenv -e ../../.env.development -- npx next start -p <spare>` (after a build), keep its PID, kill only that.
 - **Commits:** conventional commits (`feat(units): add …`), subject in lower case. Never push or deploy.
@@ -108,3 +110,18 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/jobs` | Queues, schedules, `enqueue`, deploy-time setup | – | this file §1 |
 | `platform/health` | Database reachability | `GET /api/v1/health` | – |
 | `units` | Hotels and Central (stub until step 1) | – | – |
+
+## 12. Packages
+
+No deprecated, end-of-life or outdated packages (Rishi, 17 Nov 2026). Every package is on its latest stable major. The only exceptions are versions held back because something else doesn't support the newer one yet; each is listed here with what unblocks it, and rechecked at every step.
+
+| Package | On | Latest | Held back because | Recheck when |
+|---|---|---|---|---|
+| typescript | 6.0 | 7.0 | typescript-eslint supports TypeScript below 6.1 only | typescript-eslint supports 7 |
+| eslint, @eslint/js | 9.39 (maintained) | 10 | eslint-config-next pulls in eslint-plugin-react, -import and -jsx-a11y, which support ESLint 9 at most | those plugins support 10 |
+| prisma, @prisma/* | 7.10 | 8.0 release candidate | 8 is not released yet | Prisma 8 is stable |
+| @types/node | 24 | 26 | Matches the Node version we run (24 LTS) | We move to the next Node LTS |
+
+- **Runtime:** Node 24 LTS (`.nvmrc`, `engines`). pnpm 12, installed with npm: corepack can't run pnpm 12 and leaves Node from version 25.
+- **New releases wait a day:** pnpm 12 refuses versions published less than a day ago (`minimumReleaseAge`), a guard against hijacked releases. If an install stops on it, wait or pick the previous version; don't switch the guard off.
+- **Install scripts** run only for the packages under `allowBuilds` in `pnpm-workspace.yaml`.

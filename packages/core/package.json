@@ -12,9 +12,9 @@
     "build": "prisma generate && tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "dotenv -e ../../.env.test -- vitest run",
+    "test": "dotenv run -q -f ../../.env.test -- vitest run",
     "db:setup-local": "tsx scripts/db-setup-local.ts",
-    "db:migrate": "dotenv -e ../../.env.development -- tsx scripts/migrate.ts",
+    "db:migrate": "dotenv run -q -f ../../.env.development -- tsx scripts/migrate.ts",
     "db:migrate:env": "tsx scripts/migrate.ts"
   },
   "dependencies": {
@@ -27,12 +27,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.19.0",
+    "@types/node": "^24.19.2",
     "@types/pg": "^8.20.0",
-    "dotenv": "^17.2.0",
-    "dotenv-cli": "^11.0.0",
+    "dotenv": "^18.0.10",
     "prisma": "^7.10.1",
     "tsx": "^4.23.15",
-    "vitest": "^3.2.7"
+    "vitest": "^5.1.0"
   }
 }

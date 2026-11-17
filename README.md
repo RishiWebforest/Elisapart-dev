@@ -4,10 +4,10 @@ Hotel operations portal (PWA) for Elisapart. Next.js web app and API, a backgrou
 
 ## Setup
 
-Needs Node 22.12+ and PostgreSQL 16 running locally.
+Needs Node 24 (see `.nvmrc`) and PostgreSQL 16 running locally.
 
 ```sh
-corepack enable          # provides the pnpm version pinned in package.json
+npm install -g --allow-scripts=pnpm pnpm@12   # corepack can't run pnpm 12
 pnpm install
 cp .env.example .env.development   # fill in passwords; database elisapart_dev
 cp .env.example .env.test          # same, database elisapart_test
