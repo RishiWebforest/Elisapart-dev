@@ -54,5 +54,36 @@ model Unit {
   version         Int        @default(1)
   archivedAt      DateTime?  @map("archived_at") @db.Timestamptz(6)
 
+  jobRunLogs JobRunLog[]
+
   @@map("units")
+}
+
+enum JobRunStatus {
+  SUCCEEDED
+  FAILED
+  SKIPPED
+
+  @@map("job_run_status")
+}
+
+/// JobRunLog (area 02): one row per background job run. PLAT-57, PLAT-58 · SA-16.
+/// Insert-only for the app role. unitId null = a central or group-wide job.
+/// scheduledJobId and errorEventId are added with those tables in step 2.
+model JobRunLog {
+  id         String       @id @db.Uuid
+  unitId     String?      @map("unit_id") @db.Uuid
+  unit       Unit?        @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "job_run_logs_unit_id_fkey")
+  jobType    String       @map("job_type")
+  /// The pg-boss job id (not in area 02; lets SA-16 link a run to its queue entry).
+  jobId      String?      @map("job_id") @db.Uuid
+  startedAt  DateTime     @map("started_at") @db.Timestamptz(6)
+  finishedAt DateTime     @map("finished_at") @db.Timestamptz(6)
+  status     JobRunStatus
+  summary    Json         @default("{}")
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([jobType, startedAt(sort: Desc)], map: "job_run_logs_type_started_idx")
+  @@index([unitId], map: "job_run_logs_unit_idx")
+  @@map("job_run_logs")
 }

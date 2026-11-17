@@ -10,16 +10,21 @@
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --workspace-concurrency=1 test",
-    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm lint:css && pnpm test",
     "dev": "pnpm --filter @elisapart/web dev",
     "dev:worker": "pnpm --filter @elisapart/worker dev",
     "db:setup-local": "pnpm --filter @elisapart/core db:setup-local",
     "db:migrate": "pnpm --filter @elisapart/core db:migrate",
-    "deps:check": "pnpm outdated -r; pnpm audit"
+    "deps:check": "pnpm outdated -r; pnpm audit",
+    "db:reset": "pnpm --filter @elisapart/core db:reset",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint:css": "node scripts/check-logical-css.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "eslint": "^9.39.5",
+    "prettier": "^3.10.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.72.0"
   }

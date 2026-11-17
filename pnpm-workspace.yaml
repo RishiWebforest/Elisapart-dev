@@ -4,6 +4,12 @@ packages:
 
 # Install scripts allowed only for these (pnpm 12 blocks all others).
 allowBuilds:
-  "@prisma/engines": true
+  '@prisma/engines': true
   esbuild: true
   prisma: true
+
+# Security overrides: a patched version forced under a dependency that still asks for the old range.
+# Remove each one once the dependency's own range includes the fix. Listed in AGENT.md §12.
+overrides:
+  # GHSA-g3hv-75wg-m249 (moderate, dev only): typescript-eslint asks for ^10, the fix is in 11.0.1.
+  minimatch@>=7.0.0 <11.0.1: ^11.0.1

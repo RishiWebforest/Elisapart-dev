@@ -103,9 +103,9 @@ describe('row-level security on units', () => {
 describe('unit rules in the database', () => {
   it('the code is fixed once code_fixed_at is set', async () => {
     await withScope(systemScope('test'), (tx) => tx.unit.update({ where: { id: potsdam }, data: { codeFixedAt: new Date() } }));
-    await expect(
-      withScope(systemScope('test'), (tx) => tx.unit.update({ where: { id: potsdam }, data: { code: 'TPX' } })),
-    ).rejects.toThrow(/UNIT_CODE_FIXED/);
+    await expect(withScope(systemScope('test'), (tx) => tx.unit.update({ where: { id: potsdam }, data: { code: 'TPX' } }))).rejects.toThrow(
+      /UNIT_CODE_FIXED/,
+    );
   });
 
   it('there is only one Central unit', async () => {
@@ -117,7 +117,9 @@ describe('unit rules in the database', () => {
 
   it('the code must be 2–5 upper-case letters', async () => {
     await expect(
-      withScope(systemScope('test'), (tx) => tx.unit.create({ data: { id: newId(), type: 'HOTEL', code: 'pot1', name: 'x', shortName: 'x' } })),
+      withScope(systemScope('test'), (tx) =>
+        tx.unit.create({ data: { id: newId(), type: 'HOTEL', code: 'pot1', name: 'x', shortName: 'x' } }),
+      ),
     ).rejects.toThrow();
   });
 });

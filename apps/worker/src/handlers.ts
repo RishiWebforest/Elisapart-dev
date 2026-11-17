@@ -1,13 +1,16 @@
-// One handler per queue in QUEUES (@elisapart/core/jobs). A handler that throws is retried by
-// pg-boss with the queue's retry settings. Business logic belongs in core; handlers only call it.
+// One handler per queue in QUEUES (@elisapart/core/jobs). A handler returns a summary (counts) that
+// goes into the job run log; one that throws is logged as FAILED and retried by pg-boss with the
+// queue's retry settings. Business logic belongs in core; handlers only call it.
 import { logger } from '@elisapart/core';
 import { QUEUES, type QueueName } from '@elisapart/core/jobs';
 import type { Job } from 'pg-boss';
 
-type Handler = (jobs: Job<object>[]) => Promise<void>;
+export type Summary = Record<string, unknown>;
+export type Handler = (job: Job<object>) => Promise<Summary>;
 
 export const handlers: Record<QueueName, Handler> = {
-  [QUEUES.systemHeartbeat]: async (jobs) => {
-    logger.info({ queue: QUEUES.systemHeartbeat, jobs: jobs.length }, 'heartbeat');
+  [QUEUES.systemHeartbeat]: async () => {
+    logger.info('heartbeat');
+    return {};
   },
 };

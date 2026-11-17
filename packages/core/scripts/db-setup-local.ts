@@ -27,7 +27,10 @@ try {
     const database = owner.pathname.slice(1);
     if (app.pathname !== owner.pathname) throw new Error(`${file}: both URLs must name the same database`);
 
-    for (const [user, password] of [[owner.username, owner.password], [app.username, app.password]] as const) {
+    for (const [user, password] of [
+      [owner.username, owner.password],
+      [app.username, app.password],
+    ] as const) {
       const exists = await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [user]);
       const verb = exists.rowCount ? 'ALTER' : 'CREATE';
       await admin.query(`${verb} ROLE ${ident(user)} LOGIN PASSWORD ${literal(decodeURIComponent(password))} NOSUPERUSER NOBYPASSRLS`);

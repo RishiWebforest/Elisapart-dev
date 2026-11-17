@@ -1,9 +1,34 @@
+import { disconnectDb, systemScope, withScope } from '@elisapart/core';
 import { QUEUES } from '@elisapart/core/jobs';
-import { describe, expect, it } from 'vitest';
+import type { Job } from 'pg-boss';
+import { afterAll, describe, expect, it } from 'vitest';
 import { handlers } from '../src/handlers';
+import { withRunLog } from '../src/run';
+
+afterAll(disconnectDb);
+
+const fakeJob = (id: string) => ({ id, name: 'test', data: {} }) as unknown as Job<object>;
 
 describe('worker handlers', () => {
   it('every queue in core has exactly one handler', () => {
     expect(Object.keys(handlers).sort()).toEqual(Object.values(QUEUES).sort());
+  });
+
+  it('a successful run is logged as SUCCEEDED with its summary', async () => {
+    const id = '0195f0c0-0000-7000-8000-000000000001';
+    await withRunLog('test.ok', async () => ({ sent: 2 }))([fakeJob(id)]);
+    const rows = await withScope(systemScope('test'), (tx) => tx.jobRunLog.findMany({ where: { jobId: id } }));
+    expect(rows.map((r) => [r.status, r.summary])).toEqual([['SUCCEEDED', { sent: 2 }]]);
+  });
+
+  it('a failed run is logged as FAILED and the error reaches pg-boss for a retry', async () => {
+    const id = '0195f0c0-0000-7000-8000-000000000002';
+    await expect(
+      withRunLog('test.fail', async () => {
+        throw new Error('provider down');
+      })([fakeJob(id)]),
+    ).rejects.toThrow('provider down');
+    const rows = await withScope(systemScope('test'), (tx) => tx.jobRunLog.findMany({ where: { jobId: id } }));
+    expect(rows.map((r) => [r.status, r.summary])).toEqual([['FAILED', { error: 'provider down' }]]);
   });
 });

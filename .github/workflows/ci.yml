@@ -1,0 +1,53 @@
+# Checks every pull request and every push to main: format, types, lint, logical CSS, tests against
+# PostgreSQL 16 (as the app role, so row-level security is really tested), build.
+# Image builds, pushes to ECR and Playwright on a phone viewport are added when AWS and the first
+# screens exist (docs/plans/foundation.md A2). CI never deploys.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PG_SUPERUSER_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Local env files for CI (throw-away passwords)
+        run: |
+          for env in development:dev test:test; do
+            file=".env.${env%%:*}"; db="elisapart_${env##*:}"
+            printf 'DATABASE_URL=postgresql://elisapart_app:ci-app@localhost:5432/%s\nDATABASE_OWNER_URL=postgresql://elisapart_owner:ci-owner@localhost:5432/%s\nLOG_LEVEL=warn\n' "$db" "$db" > "$file"
+          done
+      - run: pnpm db:setup-local
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm lint:css
+      - run: pnpm test
+      - run: pnpm build
+      - name: No deprecated packages, no known vulnerabilities
+        run: pnpm audit

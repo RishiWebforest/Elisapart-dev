@@ -1,6 +1,6 @@
 # Elisapart portal — code rules
 
-One repository for the whole portal: the mobile-first web app (PWA) for every role, its API under `/api/v1`, and a background worker. Architecture: `../docs/ARCHITECTURE.md` (approved plan: `../docs/plans/architecture.md`). Built today: the scaffold (17 Nov 2026): tenancy helpers, the `units` table with row-level security, the job queue, a health route. Next: step 0+1 (`../docs/plans/foundation.md`).
+One repository for the whole portal: the mobile-first web app (PWA) for every role, its API under `/api/v1`, and a background worker. Architecture: `../docs/ARCHITECTURE.md` (approved plan: `../docs/plans/architecture.md`). Built today (17 Nov 2026): the scaffold and the local part of step 0: tenancy helpers, `units` and `job_run_logs` with row-level security, the job queue with a run log, the route wrapper, security headers, health and readiness routes, CI checks. Next: step 1a (`../docs/plans/foundation.md`). Hosting (Docker, AWS, backups, Sentry) waits for the client's AWS account.
 
 The kit's default is two repositories (Express API + Next.js panel). This project departs from it (`../docs/DECISIONS.md`, 17 Nov 2026): Next.js only, with all domain code in `packages/core` so a separate API stays possible.
 
@@ -19,9 +19,10 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 
 ## 2. Folders
 
-- `apps/web/app/`: pages per role and module; `app/api/v1/<area>/…/route.ts`: route handlers (thin: parse, call core, format).
+- `apps/web/app/`: pages per role and module; `app/api/v1/<area>/…/route.ts`: route handlers (thin: parse, call core, format), each built with `route()` from `apps/web/server/route.ts`.
+- `apps/web/proxy.ts`: the Content-Security-Policy with a nonce per request, nothing else. Static security headers are in `next.config.ts`.
 - `apps/web/components/`: shadcn/ui and domain components (step 1). `apps/web/messages/`: `de.json`, `en.json` (step 1).
-- `apps/worker/src/`: `main.ts` (start, register, schedule, graceful stop), `handlers.ts`.
+- `apps/worker/src/`: `main.ts` (start, register, schedule, graceful stop), `handlers.ts` (one per queue, returns a summary), `run.ts` (log context and the job run log around every handler).
 - `packages/core/src/db/`: Prisma client (`client.ts`, internal) and `withScope` (`scope.ts`).
 - `packages/core/src/platform/`: shared services: errors, ids, logger, jobs, health; later rights, audit, workflow, numbering, files, notifications, settings.
 - `packages/core/src/modules/<domain>/`: `<domain>.service.ts`, `<domain>.schemas.ts`, `<domain>.types.ts`, a `CLAUDE.md` (from `../kit/templates/backend/module-CLAUDE.md`).
@@ -29,6 +30,9 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - `packages/core/tests/`, `apps/*/tests/`: Vitest.
 
 ## 3. API rules
+
+- **Every handler uses `route({ auth, body?, query?, params? }, handler)`.** It sets the request id (`X-Request-Id`) and log context, refuses writes whose `Origin` isn't the portal (`403 ORIGIN_MISMATCH`), parses with zod (`400 VALIDATION_ERROR`, fields prefixed `body.`, `query.`, `params.`), maps `AppError`, and hides anything else behind `500 INTERNAL_ERROR` with the request id as reference. `auth: 'public'` today; step 1a adds `'session'`.
+- Unknown `/api/v1` paths answer `404 NOT_FOUND` in the same format.
 
 - **Success:** `{ "data": … }`; lists add `meta.pagination` (`page`, `limit`, `total`); long growing lists (audit, notifications, clock events) use `meta.nextCursor`.
 - **Errors:** `{ "error": { "code", "message", "details": [] } }`, `details` always present. Throw `AppError(code, status, message, details?)`; anything else is a 500.
@@ -73,7 +77,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 
 ## 8. Definition of done
 
-- [ ] `pnpm typecheck` and `pnpm lint` pass; no `any`.
+- [ ] `pnpm check` passes (format, types, lint with typescript-eslint strict, logical CSS, tests); no `any`.
 - [ ] Zod schemas on every new route, registered in the OpenAPI document.
 - [ ] Every query runs in `withScope`; no `systemScope` on a user's behalf.
 - [ ] Tests for new routes and rules, including another unit's data; `pnpm test` passes.
@@ -97,6 +101,9 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | Typecheck · lint · test · all three | `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm check` |
 | One package's tests | `pnpm --filter @elisapart/core test` |
 | Apply migrations and job queues to dev | `pnpm db:migrate` |
+| Rebuild the dev database from scratch | `pnpm db:reset` (dev and test databases only) |
+| Format | `pnpm format` (Prettier; `check` runs `format:check`) |
+| Right-to-left safe classes | `pnpm lint:css` (no `ml-`, `pr-`, `left-`, `text-right`…; use `ms-`, `pe-`, `start-`, `text-end`) |
 | Build | `pnpm build` |
 | Outdated, deprecated or vulnerable packages | `pnpm deps:check` |
 
@@ -108,7 +115,9 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | Module | Owns | Routes | Context |
 |---|---|---|---|
 | `platform/jobs` | Queues, schedules, `enqueue`, deploy-time setup | – | this file §1 |
-| `platform/health` | Database reachability | `GET /api/v1/health` | – |
+| `platform/health` | Liveness and readiness (database, job schema) | `GET /api/v1/health`, `GET /api/v1/health/ready` | – |
+| `platform/job-runs` | Job run log (`job_run_logs`, insert-only), written by the worker | – (SA-16 in step 2) | – |
+| `platform/context` | Request and job context for logs (AsyncLocalStorage) | – | – |
 | `units` | Hotels and Central (stub until step 1) | – | – |
 
 ## 12. Packages
@@ -121,6 +130,7 @@ No deprecated, end-of-life or outdated packages (Rishi, 17 Nov 2026). Every pack
 | eslint, @eslint/js | 9.39 (maintained) | 10 | eslint-config-next pulls in eslint-plugin-react, -import and -jsx-a11y, which support ESLint 9 at most | those plugins support 10 |
 | prisma, @prisma/* | 7.10 | 8.0 release candidate | 8 is not released yet | Prisma 8 is stable |
 | @types/node | 24 | 26 | Matches the Node version we run (24 LTS) | We move to the next Node LTS |
+| minimatch (override) | 11.0 | 11.0 | Forced up for GHSA-g3hv-75wg-m249 under typescript-eslint, which still asks for ^10 (`overrides` in `pnpm-workspace.yaml`) | typescript-eslint's range includes 11; then remove the override |
 
 - **Runtime:** Node 24 LTS (`.nvmrc`, `engines`). pnpm 12, installed with npm: corepack can't run pnpm 12 and leaves Node from version 25.
 - **New releases wait a day:** pnpm 12 refuses versions published less than a day ago (`minimumReleaseAge`), a guard against hijacked releases. If an install stops on it, wait or pick the previous version; don't switch the guard off.

@@ -20,9 +20,7 @@ export const QUEUES = {
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
 /** Cron schedules, always in Europe/Berlin so daylight-saving changes don't shift them. */
-export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
-  { queue: QUEUES.systemHeartbeat, cron: '*/5 * * * *' },
-];
+export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [{ queue: QUEUES.systemHeartbeat, cron: '*/5 * * * *' }];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';
 
@@ -62,7 +60,14 @@ const globalForBoss = globalThis as unknown as { elisapartSender?: Promise<PgBos
 /** The web process's pg-boss: sends jobs only. Started once per process. */
 export function senderBoss(): Promise<PgBoss> {
   globalForBoss.elisapartSender ??= (async () => {
-    const boss = new PgBoss({ connectionString: connectionString(), schema: JOB_SCHEMA, supervise: false, schedule: false, migrate: false, max: 2 });
+    const boss = new PgBoss({
+      connectionString: connectionString(),
+      schema: JOB_SCHEMA,
+      supervise: false,
+      schedule: false,
+      migrate: false,
+      max: 2,
+    });
     boss.on('error', () => undefined); // surfaced through the failing send() call instead
     await boss.start();
     return boss;

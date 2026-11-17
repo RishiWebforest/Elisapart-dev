@@ -1,5 +1,11 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  test: { include: ['tests/**/*.test.ts'], testTimeout: 20_000 },
+  resolve: { alias: { '@': fileURLToPath(new URL('./', import.meta.url)) } },
+  test: {
+    env: { LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent' },
+    include: ['tests/**/*.test.ts'],
+    testTimeout: 20_000,
+  },
 });

@@ -1,12 +1,10 @@
-// GET /api/v1/health: for the uptime check and the load balancer. No sign-in, no data.
+// GET /api/v1/health: liveness for the uptime check. No sign-in, no details.
 import { checkDatabase } from '@elisapart/core';
+import { route } from '@/server/route';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(): Promise<Response> {
+export const GET = route({ auth: 'public' }, async () => {
   const database = await checkDatabase();
-  return Response.json(
-    { data: { status: database ? 'ok' : 'degraded', database: database ? 'ok' : 'unreachable' } },
-    { status: database ? 200 : 503, headers: { 'cache-control': 'no-store' } },
-  );
-}
+  return { data: { status: database ? 'ok' : 'degraded', database: database ? 'ok' : 'unreachable' }, status: database ? 200 : 503 };
+});

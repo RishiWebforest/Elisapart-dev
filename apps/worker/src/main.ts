@@ -3,6 +3,7 @@
 import { logger } from '@elisapart/core';
 import { JOB_TIMEZONE, SCHEDULES, workerBoss } from '@elisapart/core/jobs';
 import { handlers } from './handlers';
+import { withRunLog } from './run';
 
 const log = logger.child({ component: 'worker' });
 const boss = workerBoss();
@@ -10,7 +11,7 @@ boss.on('error', (error) => log.error({ err: error }, 'pg-boss error'));
 
 await boss.start();
 for (const [queue, handler] of Object.entries(handlers)) {
-  await boss.work(queue, handler);
+  await boss.work(queue, withRunLog(queue, handler));
 }
 for (const { queue, cron } of SCHEDULES) {
   await boss.schedule(queue, cron, {}, { tz: JOB_TIMEZONE });

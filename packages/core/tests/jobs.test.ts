@@ -14,7 +14,10 @@ afterAll(async () => {
 });
 
 async function jobsWithMarker(marker: string): Promise<number> {
-  const result = await owner.query(`SELECT count(*)::int AS n FROM pgboss.job WHERE name = $1 AND data->>'marker' = $2`, [QUEUES.systemHeartbeat, marker]);
+  const result = await owner.query(`SELECT count(*)::int AS n FROM pgboss.job WHERE name = $1 AND data->>'marker' = $2`, [
+    QUEUES.systemHeartbeat,
+    marker,
+  ]);
   return result.rows[0].n;
 }
 
