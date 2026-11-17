@@ -118,7 +118,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/health` | Liveness and readiness (database, job schema) | `GET /api/v1/health`, `GET /api/v1/health/ready` | – |
 | `platform/job-runs` | Job run log (`job_run_logs`, insert-only), written by the worker | – (SA-16 in step 2) | – |
 | `platform/context` | Request and job context for logs (AsyncLocalStorage) | – | – |
-| `units` | Hotels and Central (stub until step 1) | – | – |
+| `units` | Hotels and Central (stub until step 1) | – | `src/modules/units/CLAUDE.md` |
 
 ## 12. Packages
 
