@@ -3,12 +3,11 @@
 // role may only read these tables. Idempotent: a second run changes nothing, so rights_version is
 // bumped only when a profile really changed.
 import pg from 'pg';
+import { SYSTEM_USER_ID } from '../actor';
 import { newId } from '../ids';
 import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
 import { SEEDED_CUSTOM_ROLES, STANDARD_ROLES, type RoleDef } from './catalogue/roles';
 import type { Profile, RecordScope } from './catalogue/types';
-
-export const SYSTEM_USER_ID = '00000000-0000-7000-8000-000000000001';
 
 /** Spec §3.2, p. 5: the client's own replacement text for a hidden salary. Configuration, not code:
  * the Super Admin changes it on SA-05; the seed only creates it when it is missing. */

@@ -15,6 +15,8 @@ export const JOB_SCHEMA = 'pgboss';
 export const QUEUES = {
   /** Proves the worker and its schedule run; SA-16 will read its last run. */
   systemHeartbeat: 'system.heartbeat',
+  /** Creates the next months' partitions of the audit logs. */
+  auditPartitionMaintenance: 'audit.partition-maintenance',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];

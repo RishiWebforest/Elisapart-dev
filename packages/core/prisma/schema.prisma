@@ -76,6 +76,11 @@ model Unit {
   fieldMaskRules           FieldMaskRule[]
   supportGrantScopes       SupportAccessGrant[]
   viewAsSessions           ViewAsSession[]
+  auditEntries             AuditEntry[]
+  sensitiveAccesses        SensitiveAccess[]
+  settings                 Setting[]
+  numberSequences          NumberSequence[]
+  processNumbers           ProcessNumber[]
 
   @@map("units")
   @@schema("public")
@@ -223,6 +228,10 @@ model User {
   supportGrantsEnded         SupportAccessGrant[]    @relation("SupportGrantEndedBy")
   viewAsAsAdmin              ViewAsSession[]         @relation("ViewAsAdmin")
   viewAsAsTarget             ViewAsSession[]         @relation("ViewAsTarget")
+  auditEntriesAsActor        AuditEntry[]            @relation("AuditActor")
+  auditEntriesActedFor       AuditEntry[]            @relation("AuditActingFor")
+  sensitiveAccesses          SensitiveAccess[]
+  settingsCreated            Setting[]
 
   @@map("users")
   @@schema("public")
@@ -879,6 +888,7 @@ model Permission {
   rolePermissions     RolePermission[]
   roleUnitPermissions RoleUnitPermission[]
   overrides           PermissionOverride[]
+  sensitiveAccesses   SensitiveAccess[]
   editableFields      ProtectedField[]
 
   @@map("permissions")
@@ -1054,8 +1064,9 @@ model ProtectedField {
   createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  editPermission Permission?     @relation(fields: [editPermissionKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "protected_fields_edit_permission_key_fkey")
-  maskRules      FieldMaskRule[]
+  editPermission    Permission?       @relation(fields: [editPermissionKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "protected_fields_edit_permission_key_fkey")
+  maskRules         FieldMaskRule[]
+  sensitiveAccesses SensitiveAccess[]
 
   @@map("protected_fields")
   @@schema("public")
@@ -1101,12 +1112,14 @@ model SupportAccessGrant {
   endedById             String?        @map("ended_by_id") @db.Uuid
   createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  supportUser    User       @relation("SupportGrantUser", fields: [supportUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_support_user_id_fkey")
-  grantedBy      User       @relation("SupportGrantGrantedBy", fields: [grantedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_granted_by_id_fkey")
-  scopeUnit      Unit?      @relation(fields: [scopeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_scope_unit_id_fkey")
-  scopeUnitGroup UnitGroup? @relation(fields: [scopeUnitGroupId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_scope_unit_group_id_fkey")
-  role           Role       @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_role_id_fkey")
-  endedBy        User?      @relation("SupportGrantEndedBy", fields: [endedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_ended_by_id_fkey")
+  supportUser       User              @relation("SupportGrantUser", fields: [supportUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_support_user_id_fkey")
+  grantedBy         User              @relation("SupportGrantGrantedBy", fields: [grantedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_granted_by_id_fkey")
+  scopeUnit         Unit?             @relation(fields: [scopeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_scope_unit_id_fkey")
+  scopeUnitGroup    UnitGroup?        @relation(fields: [scopeUnitGroupId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_scope_unit_group_id_fkey")
+  role              Role              @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_role_id_fkey")
+  endedBy           User?             @relation("SupportGrantEndedBy", fields: [endedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_ended_by_id_fkey")
+  auditEntries      AuditEntry[]
+  sensitiveAccesses SensitiveAccess[]
 
   @@index([supportUserId], map: "support_access_grants_user_idx")
   @@map("support_access_grants")
@@ -1126,13 +1139,228 @@ model ViewAsSession {
   endedAt      DateTime?        @map("ended_at") @db.Timestamptz(6)
   endReason    ViewAsEndReason? @map("end_reason")
 
-  admin      User      @relation("ViewAsAdmin", fields: [adminUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_admin_user_id_fkey")
-  target     User      @relation("ViewAsTarget", fields: [targetUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_target_user_id_fkey")
-  session    Session   @relation("ViewAsAdminSession", fields: [sessionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_session_id_fkey")
-  activeUnit Unit?     @relation(fields: [activeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_active_unit_id_fkey")
-  usedBy     Session[] @relation("SessionViewAs")
+  admin             User              @relation("ViewAsAdmin", fields: [adminUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_admin_user_id_fkey")
+  target            User              @relation("ViewAsTarget", fields: [targetUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_target_user_id_fkey")
+  session           Session           @relation("ViewAsAdminSession", fields: [sessionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_session_id_fkey")
+  activeUnit        Unit?             @relation(fields: [activeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_active_unit_id_fkey")
+  usedBy            Session[]         @relation("SessionViewAs")
+  sensitiveAccesses SensitiveAccess[]
 
   @@index([targetUserId], map: "view_as_sessions_target_idx")
   @@map("view_as_sessions")
+  @@schema("public")
+}
+
+// ── Platform core (migration 20261118120000_platform_core; area 02) ──────────
+
+enum AuditActorType {
+  USER
+  SYSTEM
+  INTERFACE
+  EXTERNAL_USER
+  SUPPORT
+
+  @@map("audit_actor_type")
+  @@schema("public")
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  STATUS_CHANGE
+  ARCHIVE
+  RESTORE
+  DELETE
+  ANONYMISE
+  LINK
+  UNLINK
+  APPROVE
+  REJECT
+  RETURN
+  REOPEN
+  EXPORT
+  DOWNLOAD
+  SEND
+  CONFIG_CHANGE
+
+  @@map("audit_action")
+  @@schema("public")
+}
+
+enum SensitiveAccessType {
+  VIEW_FIELD
+  VIEW_RECORD
+  DOWNLOAD_FILE
+  EXPORT
+  REVEAL_MASKED
+  VIEW_AS_START
+  VIEW_AS_END
+  SUPPORT_ACCESS
+
+  @@map("sensitive_access_type")
+  @@schema("public")
+}
+
+enum TextDirection {
+  LTR
+  RTL
+
+  @@map("text_direction")
+  @@schema("public")
+}
+
+/// One audited change or action. PLAT-66, PLAT-67, PLAT-68, PLAT-08, PLAT-33 · COM-16, SA-13.
+/// Append-only (no UPDATE or DELETE for anyone), partitioned by month, written in the transaction of
+/// the change. unitId null = a group-level change, readable at group level only.
+model AuditEntry {
+  id                   String         @db.Uuid
+  occurredAt           DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  unitId               String?        @map("unit_id") @db.Uuid
+  actorType            AuditActorType @map("actor_type")
+  actorUserId          String?        @map("actor_user_id") @db.Uuid
+  /// The name at the time; survives a later anonymisation of the user.
+  actorLabel           String         @map("actor_label")
+  interfaceKey         String?        @map("interface_key")
+  actingForUserId      String?        @map("acting_for_user_id") @db.Uuid
+  supportAccessGrantId String?        @map("support_access_grant_id") @db.Uuid
+  module               String
+  entityType           String         @map("entity_type")
+  entityId             String         @map("entity_id") @db.Uuid
+  /// The record whose history panel shows the entry.
+  rootEntityType       String         @map("root_entity_type")
+  rootEntityId         String         @map("root_entity_id") @db.Uuid
+  processNumber        String?        @map("process_number")
+  action               AuditAction
+  /// [{ field, old, new, sensitivity }].
+  changes              Json           @default("[]")
+  reason               String?
+  requestId            String         @map("request_id") @db.Uuid
+  ip                   String?        @db.Inet
+
+  unit               Unit?               @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "entries_unit_id_fkey")
+  actorUser          User?               @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "entries_actor_user_id_fkey")
+  actingForUser      User?               @relation("AuditActingFor", fields: [actingForUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "entries_acting_for_user_id_fkey")
+  supportAccessGrant SupportAccessGrant? @relation(fields: [supportAccessGrantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "entries_support_access_grant_id_fkey")
+
+  @@id([id, occurredAt])
+  @@index([rootEntityType, rootEntityId, occurredAt(sort: Desc)], map: "entries_root_idx")
+  @@index([unitId, occurredAt(sort: Desc)], map: "entries_unit_idx")
+  @@index([actorUserId, occurredAt(sort: Desc)], map: "entries_actor_idx")
+  @@index([requestId], map: "entries_request_idx")
+  @@map("entries")
+  @@schema("audit")
+}
+
+/// Every read of sensitive data. PLAT-71, HR-23, AUTH-25, PLAT-60 · SA-13. Append-only, partitioned.
+/// One table for what areas 01 and 02 each modelled (foundation plan, decision 19).
+model SensitiveAccess {
+  id                   String              @db.Uuid
+  occurredAt           DateTime            @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  unitId               String?             @map("unit_id") @db.Uuid
+  userId               String              @map("user_id") @db.Uuid
+  accessType           SensitiveAccessType @map("access_type")
+  fieldKey             String?             @map("field_key")
+  permissionKey        String?             @map("permission_key")
+  /// Whose data. FK to Employee is added in step 3.
+  subjectEmployeeId    String?             @map("subject_employee_id") @db.Uuid
+  entityType           String?             @map("entity_type")
+  entityId             String?             @map("entity_id") @db.Uuid
+  /// FK to FileVersion is added in step 2.
+  fileVersionId        String?             @map("file_version_id") @db.Uuid
+  viaDelegation        Boolean             @default(false) @map("via_delegation")
+  supportAccessGrantId String?             @map("support_access_grant_id") @db.Uuid
+  viewAsSessionId      String?             @map("view_as_session_id") @db.Uuid
+  requestId            String              @map("request_id") @db.Uuid
+
+  unit               Unit?               @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sensitive_access_unit_id_fkey")
+  user               User                @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sensitive_access_user_id_fkey")
+  field              ProtectedField?     @relation(fields: [fieldKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "sensitive_access_field_key_fkey")
+  permission         Permission?         @relation(fields: [permissionKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "sensitive_access_permission_key_fkey")
+  supportAccessGrant SupportAccessGrant? @relation(fields: [supportAccessGrantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sensitive_access_support_access_grant_id_fkey")
+  viewAsSession      ViewAsSession?      @relation(fields: [viewAsSessionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sensitive_access_view_as_session_id_fkey")
+
+  @@id([id, occurredAt])
+  @@index([userId, occurredAt(sort: Desc)], map: "sensitive_access_user_idx")
+  @@index([subjectEmployeeId, occurredAt(sort: Desc)], map: "sensitive_access_subject_idx")
+  @@index([unitId, occurredAt(sort: Desc)], map: "sensitive_access_unit_idx")
+  @@map("sensitive_access")
+  @@schema("audit")
+}
+
+/// A business value: the central default (unitId null) or a unit's own value. PLAT-17…21, PLAT-29, PLAT-70.
+/// Rows are history: a change is a new row. value null on a unit row = "use the central value".
+model Setting {
+  id            String   @id @db.Uuid
+  key           String
+  unitId        String?  @map("unit_id") @db.Uuid
+  value         Json?
+  effectiveFrom DateTime @default(now()) @map("effective_from") @db.Timestamptz(6)
+  reason        String?
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById   String   @map("created_by_id") @db.Uuid
+
+  unit      Unit? @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "settings_unit_id_fkey")
+  createdBy User  @relation(fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "settings_created_by_id_fkey")
+
+  @@index([unitId], map: "settings_unit_idx")
+  @@map("settings")
+  @@schema("public")
+}
+
+/// Counter per unit, process type and year. PLAT-51.
+model NumberSequence {
+  unitId String @map("unit_id") @db.Uuid
+  type   String
+  year   Int
+  next   Int    @default(1)
+
+  unit    Unit            @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "number_sequences_unit_id_fkey")
+  numbers ProcessNumber[]
+
+  @@id([unitId, type, year])
+  @@map("number_sequences")
+  @@schema("public")
+}
+
+/// Registry of every issued process number, e.g. POT-REP-2026-00125. PLAT-51 · COM-06. Append-only.
+model ProcessNumber {
+  id         String   @id @db.Uuid
+  unitId     String   @map("unit_id") @db.Uuid
+  number     String   @unique(map: "process_numbers_number_key")
+  type       String
+  year       Int
+  seq        Int
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id") @db.Uuid
+  issuedAt   DateTime @default(now()) @map("issued_at") @db.Timestamptz(6)
+
+  unit     Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "process_numbers_unit_id_fkey")
+  sequence NumberSequence @relation(fields: [unitId, type, year], references: [unitId, type, year], onDelete: NoAction, onUpdate: NoAction, map: "process_numbers_sequence_fkey")
+
+  @@unique([entityType, entityId], map: "process_numbers_entity_key")
+  @@unique([unitId, type, year, seq], map: "process_numbers_unit_type_year_seq_key")
+  @@map("process_numbers")
+  @@schema("public")
+}
+
+/// A UI language. MGMT-24, PLAT-55, OQ-9 · SA-23, COM-20. The texts are files in apps/web/messages.
+model Locale {
+  code                      String        @id
+  name                      String
+  nativeName                String        @map("native_name")
+  direction                 TextDirection @default(LTR)
+  enabled                   Boolean       @default(false)
+  isDefault                 Boolean       @default(false) @map("is_default")
+  fallbackCode              String?       @map("fallback_code")
+  /// Percent of string keys translated, written at deploy from the locale files.
+  uiCoverage                Decimal       @default(0) @map("ui_coverage") @db.Decimal(5, 2)
+  dynamicTranslationEnabled Boolean       @default(false) @map("dynamic_translation_enabled")
+  createdAt                 DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  fallback    Locale?  @relation("LocaleFallback", fields: [fallbackCode], references: [code], onDelete: NoAction, onUpdate: NoAction, map: "locales_fallback_code_fkey")
+  fallbackFor Locale[] @relation("LocaleFallback")
+
+  @@map("locales")
   @@schema("public")
 }

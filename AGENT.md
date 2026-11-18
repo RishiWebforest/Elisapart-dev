@@ -1,6 +1,6 @@
 # Elisapart portal — code rules
 
-One repository for the whole portal: the mobile-first web app (PWA) for every role, its API under `/api/v1`, and a background worker. Architecture: `../docs/ARCHITECTURE.md` (approved plan: `../docs/plans/architecture.md`). Built today (17 Nov 2026): the scaffold and the local part of step 0: tenancy helpers, `units` and `job_run_logs` with row-level security, the job queue with a run log, the route wrapper, security headers, health and readiness routes, CI checks. Next: step 1a (`../docs/plans/foundation.md`). Hosting (Docker, AWS, backups, Sentry) waits for the client's AWS account.
+One repository for the whole portal: the mobile-first web app (PWA) for every role, its API under `/api/v1`, and a background worker. Architecture: `../docs/ARCHITECTURE.md` (approved plan: `../docs/plans/architecture.md`). Built so far (18 Nov 2026): the scaffold, the local part of step 0, and the data layer of step 1a: identity, unit, rights and platform-core tables with their database rules, the permission catalogue in code with its deploy-time seed, and the settings, audit and numbering services. Next in 1a: the rights engine, sign-in, translations and the first screens (`../docs/plans/foundation.md`). Hosting (Docker, AWS, backups, Sentry) waits for the client's AWS account.
 
 The kit's default is two repositories (Express API + Next.js panel). This project departs from it (`../docs/DECISIONS.md`, 17 Nov 2026): Next.js only, with all domain code in `packages/core` so a separate API stays possible.
 
@@ -14,6 +14,8 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - **Tenancy (architecture §3):** every hotel- or Central-owned row has `unit_id`. Two locks:
   1. `core` resolves the actor's units once per request and filters every query by them.
   2. Every database access runs in `withScope(scope, fn)`, which sets `app.scope` and `app.unit_ids` for the transaction; PostgreSQL row-level security (enabled **and forced**) does the rest. With no scope, a query returns nothing.
+- **`unit_id` means ownership and nothing else.** A table with `unit_id` is unit-owned and gets forced row-level security (the tenancy test checks every one). A column that only refers to a unit has another name: `scope_unit_id` on grants, `member_unit_id` on group membership, `active_unit_id` on sessions. User-level and group-level tables (users, sessions, roles, assignments, overrides) have no `unit_id` and no RLS; only `core` reads them.
+- **Central rows** (`unit_id` null on settings, mask texts, audit): `withScope({ kind: 'units', unitIds, groupLevel: true })` for holders of a GROUP_WIDE grant; policies use `app.group_level()`.
 - **`systemScope(reason)`** sees every unit. Only jobs, migrations, health checks and seeds use it. Never from a request handler on behalf of a user.
 - **Jobs (pg-boss):** queues are listed in `QUEUES` (`packages/core/src/platform/jobs.ts`); a queue not listed doesn't exist. Create a job with `enqueue(tx, queue, data)` inside the same `withScope` transaction as the data it belongs to. Handlers in `apps/worker/src/handlers.ts` call `core`; no business logic in the worker. Cron schedules in `SCHEDULES`, always in Europe/Berlin.
 
@@ -46,6 +48,10 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 
 ## 4. Data integrity
 
+- **Audit:** every audited change calls `writeAudit(tx, actor, …)` in its own transaction. The three logs in schema `audit` (entries, sensitive_access, security_events) are append-only for everyone: the app role has INSERT and SELECT, forced RLS has no update or delete policy, and a trigger refuses the rest. Insert into them with `createMany` (no read-back): a hotel-scoped actor may write a group-level entry but not read one.
+- **Process numbers:** `allocateProcessNumber(tx, …)` inside the record's transaction; types only from `PROCESS_TYPES`.
+- **Settings:** define with `defineSetting` in `platform/settings/catalogue.ts`, read with `getSetting(tx, DEFINITION, { unitId })`, change with `setSetting` (new row, old rows stay).
+
 - History is never rewritten (spec §2): ledgers and evidence are append-only (the migration revokes `UPDATE` and `DELETE` from `elisapart_app`); corrections are new rows.
 - Money and stock change only through one effect helper per ledger, which writes the movement and the balance together, under a lock, inside the caller's transaction.
 - A write that touches several tables runs in one `withScope` transaction; jobs and notifications it causes are enqueued in the same transaction.
@@ -61,7 +67,9 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - Index foreign keys and the columns lists filter by.
 - **Migrations are hand-written SQL** in `packages/core/prisma/migrations/<YYYYMMDDHHMMSS>_<name>/migration.sql`. Never `prisma migrate dev`. Each migration that adds a tenant table also enables **and forces** row-level security and adds its policy (`app.unit_in_scope(unit_id)`); the tenancy test fails otherwise. If a migration changes a function, trigger or policy, change the matching `prisma/sql` file in the same commit.
 - After writing a migration, check it matches the schema: `pnpm --filter @elisapart/core exec dotenv -e ../../.env.development -- prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script` must print an empty migration.
-- Two database roles: `elisapart_owner` runs migrations and `setupJobs`; `elisapart_app` is what web and worker connect as (not owner, no `BYPASSRLS`).
+- **Schemas:** `public` (app tables), `audit` (logs; both are in the Prisma schema), `audit_parts` (monthly partitions, no rights for the app role), `pgboss` (jobs). Add `@@schema` to every model and enum.
+- **The permission catalogue is code** (`packages/core/src/platform/rights/catalogue/`, from `../docs/plans/architecture-permissions.md`). `pnpm db:migrate` seeds it as the owner into `permissions`, `protected_fields`, the standard `roles` and their `role_permissions`, which the app role can only read. Change the catalogue file and the document together.
+- Two database roles: `elisapart_owner` runs migrations, `setupJobs` and the catalogue seed; `elisapart_app` is what web and worker connect as (not owner, no `BYPASSRLS`).
 
 ## 6. Testing
 
@@ -118,7 +126,11 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/health` | Liveness and readiness (database, job schema) | `GET /api/v1/health`, `GET /api/v1/health/ready` | – |
 | `platform/job-runs` | Job run log (`job_run_logs`, insert-only), written by the worker | – (SA-16 in step 2) | – |
 | `platform/context` | Request and job context for logs (AsyncLocalStorage) | – | – |
-| `units` | Hotels and Central (stub until step 1) | – | `src/modules/units/CLAUDE.md` |
+| `units` | Hotels and Central, branding, groups, module stages, go-live (tables done; services in 1b) | – | `src/modules/units/CLAUDE.md` |
+| `platform/rights` | Permission catalogue (212 keys), protected fields, standard roles, seed; the engine comes next | – | `src/platform/rights/CLAUDE.md` |
+| `platform/audit` | `writeAudit`, `diffChanges`, `recordSensitiveAccess`, partition maintenance | – | this file §4 |
+| `platform/settings` | Setting definitions, lookup and change with history | – (`PUT /admin/settings/:key` with the engine) | this file §4 |
+| `platform/numbering` | Process numbers | – | this file §4 |
 
 ## 12. Packages
 
