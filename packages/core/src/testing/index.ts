@@ -49,3 +49,5 @@ export async function ownerQuery<T extends pg.QueryResultRow = pg.QueryResultRow
     client.release();
   }
 }
+
+export { assignRole, createUnit, createUser, createUserWithPassword, system } from './factories';

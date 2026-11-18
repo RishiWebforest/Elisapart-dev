@@ -1,0 +1,326 @@
+// Sessions (AUTH-03, AUTH-04; foundation plan A-7, A-9…A-11, A-22). A session is a random token in an
+// httpOnly cookie; the database holds its hash. Lock, unlock and step-up are states of that row.
+import { withScope, type Scope, type Tx } from '../../db/scope';
+import { AppError } from '../../platform/errors';
+import { newId } from '../../platform/ids';
+import { getSetting } from '../../platform/settings/settings.service';
+import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
+import { hashSecret, newSecret } from './crypto';
+import { writeSecurityEvent, type ClientInfo } from './events';
+
+/** Sign-in tables belong to no unit. This scope sees none, and still reads the central settings. */
+const AUTH_SCOPE: Scope = { kind: 'units', unitIds: [] };
+export const authTx = <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => withScope(AUTH_SCOPE, fn);
+
+export type AuthMethod = 'PASSKEY' | 'PASSWORD' | 'RECOVERY_LINK';
+export type SessionEndReason =
+  | 'LOGOUT'
+  | 'EXPIRED'
+  | 'ENDED_BY_USER'
+  | 'ENDED_BY_ADMIN'
+  | 'ACCOUNT_DEACTIVATED'
+  | 'PASSWORD_RESET'
+  | 'SUPPORT_ENDED'
+  | 'DEVICE_REMOVED'
+  | 'UNLOCK_FAILED';
+
+const EXTERNAL_KINDS = ['PAYROLL_OFFICE', 'TAX_OFFICE', 'OWNER_INVESTOR', 'SUPPORT'];
+
+/** "Safari on iPhone": a label the user recognises in their device list. */
+export function describeDevice(userAgent: string | null): { label: string; platform: string; browser: string } {
+  const ua = userAgent ?? '';
+  const platform =
+    [
+      [/iPhone/, 'iPhone'],
+      [/iPad/, 'iPad'],
+      [/Android/, 'Android'],
+      [/Macintosh|Mac OS X/, 'Mac'],
+      [/Windows/, 'Windows'],
+      [/Linux/, 'Linux'],
+    ].find(([pattern]) => (pattern as RegExp).test(ua))?.[1] ?? '';
+  const browser =
+    [
+      [/Edg\//, 'Edge'],
+      [/Firefox\//, 'Firefox'],
+      [/Chrome\/|CriOS\//, 'Chrome'],
+      [/Safari\//, 'Safari'],
+    ].find(([pattern]) => (pattern as RegExp).test(ua))?.[1] ?? '';
+  const parts = [browser, platform].filter(Boolean) as string[];
+  return {
+    label: parts.length === 2 ? `${parts[0]} on ${parts[1]}` : (parts[0] ?? 'Unknown device'),
+    platform: String(platform),
+    browser: String(browser),
+  };
+}
+
+export interface StartedSession {
+  sessionId: string;
+  /** The cookie value. It exists only here and in the browser. */
+  sessionToken: string;
+  /** The device cookie value: the one presented, or a new one for a browser not seen before. */
+  deviceKey: string;
+  expiresAt: Date;
+}
+
+export interface StartSessionInput {
+  user: { id: string; kind: string };
+  method: AuthMethod;
+  deviceKey?: string | null;
+  client: ClientInfo;
+  now?: Date;
+}
+
+export async function startSession(tx: Tx, input: StartSessionInput): Promise<StartedSession> {
+  const now = input.now ?? new Date();
+  const lifetimeDays = await getSetting(tx, AUTH_SETTINGS.sessionAbsoluteLifetimeDays);
+
+  let deviceKey = input.deviceKey ?? null;
+  let device = deviceKey
+    ? await tx.device.findFirst({ where: { userId: input.user.id, deviceKeyHash: hashSecret(deviceKey), revokedAt: null } })
+    : null;
+  if (device) {
+    await tx.device.update({ where: { id: device.id }, data: { lastSeenAt: now, lastIp: input.client.ip } });
+  } else {
+    const secret = newSecret();
+    deviceKey = secret.secret;
+    device = await tx.device.create({
+      data: {
+        id: newId(),
+        userId: input.user.id,
+        deviceKeyHash: secret.hash,
+        ...describeDevice(input.client.userAgent),
+        firstSeenAt: now,
+        lastSeenAt: now,
+        lastIp: input.client.ip,
+      },
+    });
+    // A new browser on an external account is worth a second look (S-6).
+    await writeSecurityEvent(tx, {
+      type: 'NEW_DEVICE',
+      userId: input.user.id,
+      deviceId: device.id,
+      suspicious: EXTERNAL_KINDS.includes(input.user.kind),
+      client: input.client,
+      at: now,
+    });
+  }
+
+  const token = newSecret();
+  const sessionId = newId();
+  const expiresAt = new Date(now.getTime() + lifetimeDays * 86_400_000);
+  await tx.session.create({
+    data: {
+      id: sessionId,
+      userId: input.user.id,
+      deviceId: device.id,
+      tokenHash: token.hash,
+      authMethod: input.method,
+      startedAt: now,
+      lastActivityAt: now,
+      absoluteExpiresAt: expiresAt,
+      ip: input.client.ip,
+    },
+  });
+  await tx.user.update({ where: { id: input.user.id }, data: { lastLoginAt: now, lockedUntil: null } });
+  await writeSecurityEvent(tx, {
+    type: 'LOGIN_SUCCEEDED',
+    userId: input.user.id,
+    sessionId,
+    deviceId: device.id,
+    detail: { method: input.method },
+    client: input.client,
+    at: now,
+  });
+  return { sessionId, sessionToken: token.secret, deviceKey: deviceKey as string, expiresAt };
+}
+
+export async function endSession(
+  tx: Tx,
+  sessionId: string,
+  reason: SessionEndReason,
+  options: { endedById?: string | null; client?: ClientInfo; now?: Date } = {},
+): Promise<boolean> {
+  const now = options.now ?? new Date();
+  const ended = await tx.session.updateMany({
+    where: { id: sessionId, endedAt: null },
+    data: { endedAt: now, endReason: reason, endedById: options.endedById ?? null },
+  });
+  if (ended.count === 0) return false;
+  const session = await tx.session.findUnique({ where: { id: sessionId }, select: { userId: true, deviceId: true } });
+  await writeSecurityEvent(tx, {
+    type: 'SESSION_ENDED',
+    userId: session?.userId,
+    sessionId,
+    deviceId: session?.deviceId,
+    detail: { reason },
+    client: options.client,
+    at: now,
+  });
+  return true;
+}
+
+export interface SessionState {
+  sessionId: string;
+  userId: string;
+  locked: boolean;
+  authMethod: AuthMethod;
+  /** An external account that came in by password although a passkey is required: only security setup (A-12). */
+  restricted: boolean;
+  activeUnitId: string | null;
+  stepUpAt: Date | null;
+  viewAsSessionId: string | null;
+  lockAfterMinutes: number;
+  user: { displayName: string; kind: string; locale: string; passkeyRequired: boolean };
+}
+
+export interface AuthenticateOptions {
+  /** Polling and refetching don't count as activity (header `X-Activity: background`). */
+  background?: boolean;
+  /** The lock screen's own calls and sign-out work on a locked session. */
+  allowLocked?: boolean;
+  /** Security setup works on a restricted session. */
+  allowRestricted?: boolean;
+  client?: ClientInfo;
+  now?: Date;
+}
+
+/** How often an active session's last-activity time is written; the lock only needs minute precision. */
+const ACTIVITY_WRITE_INTERVAL_MS = 15_000;
+
+/**
+ * Resolves the session cookie. Ends an expired session, locks an idle one, and refuses what the
+ * session's state does not allow (permissions §d step 0).
+ */
+export async function authenticateSession(
+  sessionToken: string | null | undefined,
+  options: AuthenticateOptions = {},
+): Promise<SessionState> {
+  if (!sessionToken) throw new AppError('UNAUTHENTICATED', 401, 'Please sign in.');
+  const now = options.now ?? new Date();
+
+  const outcome = await authTx(async (tx) => {
+    const session = await tx.session.findUnique({
+      where: { tokenHash: hashSecret(sessionToken) },
+      include: { user: { select: { displayName: true, kind: true, locale: true, passkeyRequired: true, status: true } } },
+    });
+    if (!session || session.endedAt) return { error: new AppError('UNAUTHENTICATED', 401, 'Please sign in.') };
+    if (now >= session.absoluteExpiresAt) {
+      await endSession(tx, session.id, 'EXPIRED', { client: options.client, now });
+      return { error: new AppError('UNAUTHENTICATED', 401, 'Your session has ended. Please sign in again.') };
+    }
+    if (session.user.status !== 'ACTIVE') {
+      await endSession(tx, session.id, 'ACCOUNT_DEACTIVATED', { client: options.client, now });
+      return { error: new AppError('ACCOUNT_DEACTIVATED', 403, 'This account is not active.') };
+    }
+
+    const lockAfterMinutes = await getSetting(tx, AUTH_SETTINGS.sessionLockAfterMinutes);
+    let locked = session.lockedAt !== null;
+    if (!locked && now.getTime() - session.lastActivityAt.getTime() >= lockAfterMinutes * 60_000) {
+      await tx.session.update({ where: { id: session.id }, data: { lockedAt: now } });
+      await writeSecurityEvent(tx, {
+        type: 'SESSION_LOCKED',
+        userId: session.userId,
+        sessionId: session.id,
+        deviceId: session.deviceId,
+        client: options.client,
+        at: now,
+      });
+      locked = true;
+    }
+    if (!locked && !options.background && now.getTime() - session.lastActivityAt.getTime() >= ACTIVITY_WRITE_INTERVAL_MS) {
+      await tx.session.update({ where: { id: session.id }, data: { lastActivityAt: now } });
+    }
+
+    const state: SessionState = {
+      sessionId: session.id,
+      userId: session.userId,
+      locked,
+      authMethod: session.authMethod,
+      restricted: session.user.passkeyRequired && session.authMethod !== 'PASSKEY',
+      activeUnitId: session.activeUnitId,
+      stepUpAt: session.stepUpAt,
+      viewAsSessionId: session.viewAsSessionId,
+      lockAfterMinutes,
+      user: {
+        displayName: session.user.displayName,
+        kind: session.user.kind,
+        locale: session.user.locale,
+        passkeyRequired: session.user.passkeyRequired,
+      },
+    };
+    return { state };
+  });
+
+  if ('error' in outcome) throw outcome.error;
+  const { state } = outcome;
+  if (state.locked && !options.allowLocked) throw new AppError('SESSION_LOCKED', 423, 'Your session is locked. Unlock it to continue.');
+  if (state.restricted && !options.allowRestricted && !options.allowLocked) {
+    throw new AppError('PASSKEY_REQUIRED', 403, 'Register a passkey to continue; the password is only for recovery.');
+  }
+  return state;
+}
+
+/** Marks the session as re-authenticated: unlocks it, or renews the step-up window. */
+export async function markReauthenticated(
+  tx: Tx,
+  session: { sessionId: string; userId: string; locked: boolean },
+  client: ClientInfo | undefined,
+  now: Date,
+): Promise<void> {
+  if (session.locked) {
+    await tx.session.update({
+      where: { id: session.sessionId },
+      data: { lockedAt: null, unlockedAt: now, lastActivityAt: now, failedUnlockAttempts: 0, stepUpAt: now },
+    });
+    await writeSecurityEvent(tx, { type: 'SESSION_UNLOCKED', userId: session.userId, sessionId: session.sessionId, client, at: now });
+  } else {
+    await tx.session.update({ where: { id: session.sessionId }, data: { stepUpAt: now, lastActivityAt: now, failedUnlockAttempts: 0 } });
+  }
+}
+
+/**
+ * Counts a wrong attempt on the lock screen or a step-up. After the allowed number the session ends
+ * and a full sign-in is needed (A-10). Returns the error to throw once the transaction has committed.
+ */
+export async function countFailedReauthentication(
+  tx: Tx,
+  session: { sessionId: string; userId: string },
+  client: ClientInfo | undefined,
+  now: Date,
+): Promise<AppError> {
+  const allowed = await getSetting(tx, AUTH_SETTINGS.unlockMaxFailedAttempts);
+  const updated = await tx.session.update({
+    where: { id: session.sessionId },
+    data: { failedUnlockAttempts: { increment: 1 } },
+    select: { failedUnlockAttempts: true },
+  });
+  const left = allowed - updated.failedUnlockAttempts;
+  if (left <= 0) {
+    await endSession(tx, session.sessionId, 'UNLOCK_FAILED', { client, now });
+    return new AppError('UNLOCK_ATTEMPTS_EXHAUSTED', 401, 'Too many wrong attempts. Please sign in again.');
+  }
+  return new AppError('INVALID_CREDENTIALS', 422, 'That was not correct.', [
+    { field: 'attemptsLeft', code: String(left), message: `${left} attempts left` },
+  ]);
+}
+
+/** A critical action needs a recent passkey or password check (A-21). */
+export async function requireStepUp(tx: Tx, session: Pick<SessionState, 'stepUpAt'>, now: Date = new Date()): Promise<void> {
+  const validMinutes = await getSetting(tx, AUTH_SETTINGS.stepUpValidMinutes);
+  if (!session.stepUpAt || now.getTime() - session.stepUpAt.getTime() > validMinutes * 60_000) {
+    throw new AppError('STEP_UP_REQUIRED', 403, 'Please confirm with your passkey or password first.');
+  }
+}
+
+export async function stepUpValidUntil(tx: Tx, now: Date): Promise<Date> {
+  return new Date(now.getTime() + (await getSetting(tx, AUTH_SETTINGS.stepUpValidMinutes)) * 60_000);
+}
+
+/** Sign-out: ends the session. Signing out twice is fine (A-22). */
+export async function signOut(sessionToken: string | null | undefined, client?: ClientInfo): Promise<void> {
+  if (!sessionToken) return;
+  await authTx(async (tx) => {
+    const session = await tx.session.findUnique({ where: { tokenHash: hashSecret(sessionToken) }, select: { id: true } });
+    if (session) await endSession(tx, session.id, 'LOGOUT', { client });
+  });
+}

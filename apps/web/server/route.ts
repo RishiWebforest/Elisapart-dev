@@ -1,15 +1,42 @@
-// The one wrapper every /api/v1 route handler goes through (docs/plans/foundation.md A1, A6).
-// It gives each request an id and log context, refuses cross-origin writes, parses input with zod,
-// and turns every failure into { error: { code, message, details } }. Step 1a adds auth: 'session'.
-import { AppError, isAppError, logger, newId, runWithContext, type ErrorDetail } from '@elisapart/core';
+// The one wrapper every /api/v1 route handler goes through (docs/plans/foundation.md A1, A6, B4).
+// It gives each request an id and log context, refuses cross-origin writes, resolves the session,
+// parses input with zod, and turns every failure into { error: { code, message, details } }.
+import {
+  AppError,
+  authenticateSession,
+  buildAuthContext,
+  extendContext,
+  isAppError,
+  logger,
+  newId,
+  runWithContext,
+  type AuthContext,
+  type ClientInfo,
+  type ErrorDetail,
+  type SessionState,
+} from '@elisapart/core';
 import { z } from 'zod';
+import { clearSessionCookie, readCookie, SESSION_COOKIE } from './cookies';
 
-export type Auth = 'public';
+/**
+ * Who may call the route:
+ * - 'public': anyone (sign-in, health).
+ * - 'session': a signed-in, unlocked session with full access. The handler gets the rights context.
+ * - 'session-restricted': also a session that may only set up its security (external account that
+ *   needs a passkey and came in by password).
+ * - 'session-any': also a locked session: the lock screen's own calls and sign-out.
+ */
+export type Auth = 'public' | 'session' | 'session-restricted' | 'session-any';
 
 type Params = Record<string, string | string[] | undefined>;
 
-export interface RouteOptions<B extends z.ZodType | undefined, Q extends z.ZodType | undefined, P extends z.ZodType | undefined> {
-  auth: Auth;
+export interface RouteOptions<
+  A extends Auth,
+  B extends z.ZodType | undefined,
+  Q extends z.ZodType | undefined,
+  P extends z.ZodType | undefined,
+> {
+  auth: A;
   body?: B;
   query?: Q;
   params?: P;
@@ -17,22 +44,31 @@ export interface RouteOptions<B extends z.ZodType | undefined, Q extends z.ZodTy
 
 type Infer<S> = S extends z.ZodType ? z.infer<S> : undefined;
 
-export interface RouteInput<B, Q, P> {
+type AuthInput<A extends Auth> = A extends 'session'
+  ? { session: SessionState; ctx: AuthContext }
+  : A extends 'session-restricted' | 'session-any'
+    ? { session: SessionState }
+    : object;
+
+export type RouteInput<A extends Auth, B, Q, P> = AuthInput<A> & {
   request: Request;
   requestId: string;
+  /** Where the request came from, for the security log. */
+  client: ClientInfo;
   body: B;
   query: Q;
   params: P;
-}
+};
 
 export interface RouteResult<T> {
   data: T;
   meta?: Record<string, unknown>;
   status?: number;
-  headers?: HeadersInit;
+  /** `Set-Cookie` values. */
+  cookies?: string[];
 }
 
-type Handler<B, Q, P> = (input: RouteInput<B, Q, P>) => Promise<RouteResult<unknown> | Response>;
+type Handler<A extends Auth, B, Q, P> = (input: RouteInput<A, B, Q, P>) => Promise<RouteResult<unknown> | Response>;
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -40,10 +76,17 @@ function appOrigin(request: Request): string {
   return process.env.APP_ORIGIN ?? new URL(request.url).origin;
 }
 
-function json(status: number, payload: unknown, requestId: string, headers?: HeadersInit): Response {
-  const response = Response.json(payload, { status, headers });
+/** The first address in X-Forwarded-For: the reverse proxy in front (Caddy) sets it. */
+export function clientInfo(request: Request): ClientInfo {
+  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  return { ip: forwarded && /^[0-9a-fA-F.:]+$/.test(forwarded) ? forwarded : null, userAgent: request.headers.get('user-agent') };
+}
+
+function respond(status: number, payload: unknown, requestId: string, cookies: string[] = []): Response {
+  const response = status === 204 ? new Response(null, { status }) : Response.json(payload, { status });
   response.headers.set('x-request-id', requestId);
   response.headers.set('cache-control', 'no-store');
+  for (const cookie of cookies) response.headers.append('set-cookie', cookie);
   return response;
 }
 
@@ -78,11 +121,29 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
+async function resolveSession(
+  auth: Exclude<Auth, 'public'>,
+  request: Request,
+  client: ClientInfo,
+): Promise<{ session: SessionState; ctx?: AuthContext }> {
+  const session = await authenticateSession(readCookie(request, SESSION_COOKIE()), {
+    background: request.headers.get('x-activity') === 'background',
+    allowLocked: auth === 'session-any',
+    allowRestricted: auth !== 'session',
+    client,
+  });
+  extendContext({ userId: session.userId });
+  if (auth !== 'session') return { session };
+  const ctx = await buildAuthContext(session.userId, { sessionId: session.sessionId });
+  return { session, ctx };
+}
+
 export function route<
+  A extends Auth,
   B extends z.ZodType | undefined = undefined,
   Q extends z.ZodType | undefined = undefined,
   P extends z.ZodType | undefined = undefined,
->(options: RouteOptions<B, Q, P>, handler: Handler<Infer<B>, Infer<Q>, Infer<P>>) {
+>(options: RouteOptions<A, B, Q, P>, handler: Handler<A, Infer<B>, Infer<Q>, Infer<P>>) {
   return async (request: Request, context?: { params?: Promise<Params> }): Promise<Response> => {
     const requestId = newId();
     return runWithContext({ requestId }, async () => {
@@ -91,25 +152,31 @@ export function route<
         if (!SAFE_METHODS.has(request.method) && request.headers.get('origin') !== appOrigin(request)) {
           throw new AppError('ORIGIN_MISMATCH', 403, 'This request did not come from the portal.');
         }
+        const client = clientInfo(request);
+        const auth = options.auth === 'public' ? {} : await resolveSession(options.auth, request, client);
+
         const params = (await parse(options.params, async () => (await context?.params) ?? {}, 'params')) as Infer<P>;
         const query = (await parse(options.query, () => Object.fromEntries(new URL(request.url).searchParams), 'query')) as Infer<Q>;
         const body = (await parse(options.body, () => readJson(request), 'body')) as Infer<B>;
 
-        const result = await handler({ request, requestId, body, query, params });
+        const input = { ...auth, request, requestId, client, body, query, params } as RouteInput<A, Infer<B>, Infer<Q>, Infer<P>>;
+        const result = await handler(input);
         if (result instanceof Response) {
           result.headers.set('x-request-id', requestId);
           return result;
         }
         const payload = result.meta ? { data: result.data, meta: result.meta } : { data: result.data };
-        return json(result.status ?? 200, payload, requestId, result.headers);
+        return respond(result.status ?? 200, payload, requestId, result.cookies);
       } catch (error) {
         if (isAppError(error)) {
           const level = error.status >= 500 ? 'error' : 'warn';
           log[level]({ code: error.code, status: error.status }, error.message);
-          return json(error.status, errorBody(error.code, error.message, error.details), requestId);
+          // "Signed out" also removes a cookie that no longer means anything.
+          const cookies = error.code === 'UNAUTHENTICATED' || error.code === 'UNLOCK_ATTEMPTS_EXHAUSTED' ? clearSessionCookie() : [];
+          return respond(error.status, errorBody(error.code, error.message, error.details), requestId, cookies);
         }
         log.error({ err: error }, 'unhandled error');
-        return json(500, errorBody('INTERNAL_ERROR', `Something went wrong. Reference: ${requestId}`), requestId);
+        return respond(500, errorBody('INTERNAL_ERROR', `Something went wrong. Reference: ${requestId}`), requestId);
       }
     });
   };

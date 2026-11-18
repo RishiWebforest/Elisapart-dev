@@ -1,0 +1,157 @@
+// The sign-in routes end to end: cookies, the session modes of the route wrapper, lock and unlock.
+import { disconnectDb } from '@elisapart/core';
+import { stopSenderBoss } from '@elisapart/core/jobs';
+import { assignRole, createUnit, createUserWithPassword, system } from '@elisapart/core/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { POST as logout } from '../app/api/v1/auth/logout/route';
+import { POST as passwordSignIn } from '../app/api/v1/auth/password/route';
+import { GET as getSession } from '../app/api/v1/auth/session/route';
+import { POST as unlock } from '../app/api/v1/auth/unlock/password/route';
+import { PUT as putActiveUnit } from '../app/api/v1/session/active-unit/route';
+
+const ORIGIN = 'http://localhost:3000';
+const PASSWORD = 'correct horse battery';
+let unitA: string;
+let unitB: string;
+
+beforeAll(async () => {
+  unitA = await createUnit('WAA');
+  unitB = await createUnit('WBB');
+});
+afterAll(async () => {
+  await stopSenderBoss();
+  await disconnectDb();
+});
+
+const request = (method: string, path: string, options: { body?: unknown; cookie?: string } = {}) =>
+  new Request(`${ORIGIN}${path}`, {
+    method,
+    headers: {
+      origin: ORIGIN,
+      'content-type': 'application/json',
+      'user-agent': 'Mozilla/5.0 (Macintosh) Chrome/140.0',
+      ...(options.cookie ? { cookie: options.cookie } : {}),
+    },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+
+/** The cookies a response sets, as a `Cookie` header for the next request. */
+const cookiesOf = (response: Response) =>
+  response.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(';')[0])
+    .join('; ');
+
+async function signedIn(role = 'LA', unit = unitA) {
+  const user = await createUserWithPassword(PASSWORD);
+  await assignRole(user.id, role, unit);
+  const response = await passwordSignIn(request('POST', '/api/v1/auth/password', { body: { email: user.email, password: PASSWORD } }));
+  return { user, response, cookie: cookiesOf(response) };
+}
+
+describe('POST /api/v1/auth/password', () => {
+  it('signs in and sets two httpOnly cookies', async () => {
+    const { user, response } = await signedIn();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: { user: expect.objectContaining({ id: user.id }), restricted: false, next: '/' } });
+    const cookies = response.headers.getSetCookie();
+    expect(cookies.map((c) => c.split('=')[0])).toEqual(['ep_session', 'ep_device']);
+    for (const cookie of cookies) expect(cookie).toMatch(/Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+/);
+  });
+
+  it('answers a wrong password with 422 and no cookie', async () => {
+    const user = await createUserWithPassword(PASSWORD);
+    const response = await passwordSignIn(request('POST', '/api/v1/auth/password', { body: { email: user.email, password: 'nope' } }));
+    expect(response.status).toBe(422);
+    expect((await response.json()).error).toMatchObject({ code: 'INVALID_CREDENTIALS', details: [{ field: 'attemptsLeft', code: '4' }] });
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
+  it('validates the input', async () => {
+    const response = await passwordSignIn(request('POST', '/api/v1/auth/password', { body: { email: 'a@example.test' } }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.details.map((d: { field: string }) => d.field)).toEqual(['body.password']);
+  });
+});
+
+describe('GET /api/v1/auth/session', () => {
+  it('tells the app who is signed in, with their hotels, rights and modules', async () => {
+    const { user, cookie } = await signedIn();
+    const response = await getSession(request('GET', '/api/v1/auth/session', { cookie }));
+    expect(response.status).toBe(200);
+    const { data } = await response.json();
+    expect(data.user).toMatchObject({ id: user.id, kind: 'INTERNAL', locale: 'de' });
+    expect(data.session).toMatchObject({ locked: false, authMethod: 'PASSWORD', lockAfterMinutes: 15, restricted: false });
+    expect(data.units).toEqual([{ id: unitA, code: 'WAA', shortName: 'WAA', type: 'HOTEL' }]);
+    expect(data.permissions[unitA]).toContain('roster.publish');
+    expect(data.permissions[unitA]).not.toContain('hr.salary_view');
+    expect(data.permissions.group).toEqual([]);
+  });
+
+  it('without a cookie: 401, and a stale cookie is cleared', async () => {
+    const response = await getSession(request('GET', '/api/v1/auth/session', { cookie: 'ep_session=stale' }));
+    expect(response.status).toBe(401);
+    expect((await response.json()).error.code).toBe('UNAUTHENTICATED');
+    expect(response.headers.getSetCookie()[0]).toMatch(/^ep_session=; .*Max-Age=0/);
+  });
+});
+
+describe('lock and unlock', () => {
+  it('an idle session is locked: 423 on normal routes, the lock screen sees only the name, the password unlocks', async () => {
+    const { user, cookie } = await signedIn();
+    await system((tx) =>
+      tx.session.updateMany({ where: { userId: user.id }, data: { lastActivityAt: new Date(Date.now() - 20 * 60_000) } }),
+    );
+
+    const blocked = await putActiveUnit(request('PUT', '/api/v1/session/active-unit', { cookie, body: { unitId: unitA } }));
+    expect(blocked.status).toBe(423);
+    expect((await blocked.json()).error.code).toBe('SESSION_LOCKED');
+
+    const lockScreen = await getSession(request('GET', '/api/v1/auth/session', { cookie }));
+    expect((await lockScreen.json()).data).toEqual({ user: { displayName: expect.any(String) }, session: { locked: true } });
+
+    const wrong = await unlock(request('POST', '/api/v1/auth/unlock/password', { cookie, body: { password: 'nope' } }));
+    expect(wrong.status).toBe(422);
+    expect((await wrong.json()).error.details).toEqual([expect.objectContaining({ field: 'attemptsLeft', code: '2' })]);
+
+    const right = await unlock(request('POST', '/api/v1/auth/unlock/password', { cookie, body: { password: PASSWORD } }));
+    expect(await right.json()).toEqual({ data: { ok: true } });
+    expect((await putActiveUnit(request('PUT', '/api/v1/session/active-unit', { cookie, body: { unitId: unitA } }))).status).toBe(200);
+  });
+});
+
+describe('PUT /api/v1/session/active-unit', () => {
+  it('switches to a hotel in the person’s area and refuses any other', async () => {
+    const { cookie } = await signedIn();
+    const own = await putActiveUnit(request('PUT', '/api/v1/session/active-unit', { cookie, body: { unitId: unitA } }));
+    expect((await own.json()).data.session.activeUnitId).toBe(unitA);
+    const other = await putActiveUnit(request('PUT', '/api/v1/session/active-unit', { cookie, body: { unitId: unitB } }));
+    expect(other.status).toBe(403);
+    expect((await other.json()).error.code).toBe('UNIT_OUT_OF_SCOPE');
+    const all = await putActiveUnit(request('PUT', '/api/v1/session/active-unit', { cookie, body: { unitId: null } }));
+    expect(all.status).toBe(403);
+  });
+
+  it('is closed to a session that may only set up its security', async () => {
+    const user = await createUserWithPassword(PASSWORD, { kind: 'PAYROLL_OFFICE', passkeyRequired: true });
+    await assignRole(user.id, 'PO', unitA);
+    const signIn = await passwordSignIn(request('POST', '/api/v1/auth/password', { body: { email: user.email, password: PASSWORD } }));
+    expect((await signIn.json()).data).toMatchObject({ restricted: true, next: '/account/security' });
+    const response = await putActiveUnit(
+      request('PUT', '/api/v1/session/active-unit', { cookie: cookiesOf(signIn), body: { unitId: unitA } }),
+    );
+    expect(response.status).toBe(403);
+    expect((await response.json()).error.code).toBe('PASSKEY_REQUIRED');
+  });
+});
+
+describe('POST /api/v1/auth/logout', () => {
+  it('ends the session and clears the cookie; a second call is fine', async () => {
+    const { cookie } = await signedIn();
+    const first = await logout(request('POST', '/api/v1/auth/logout', { cookie }));
+    expect(first.status).toBe(204);
+    expect(first.headers.getSetCookie()[0]).toMatch(/^ep_session=; .*Max-Age=0/);
+    expect((await logout(request('POST', '/api/v1/auth/logout', { cookie }))).status).toBe(204);
+    expect((await getSession(request('GET', '/api/v1/auth/session', { cookie }))).status).toBe(401);
+  });
+});

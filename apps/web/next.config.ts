@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
   // core ships TypeScript source; Next compiles it with the app.
   transpilePackages: ['@elisapart/core'],
-  serverExternalPackages: ['pg', 'pg-boss', 'pino'],
+  serverExternalPackages: ['pg', 'pg-boss', 'pino', '@node-rs/argon2'],
   poweredByHeader: false,
   // Static security headers on every response. HSTS is set by the reverse proxy in front (Caddy).
   async headers() {

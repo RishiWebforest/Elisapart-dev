@@ -1,0 +1,67 @@
+// What the app shell needs to know after sign-in: who, which hotels, which rights, which modules
+// (GET /auth/session). A locked session shows only the name for the lock screen.
+import { withScope } from '../../db/scope';
+import { AppError } from '../../platform/errors';
+import { buildAuthContext, scopeOf } from '../../platform/rights/engine/context';
+import type { AuthContext } from '../../platform/rights/engine/types';
+import { authTx, type SessionState } from './session.service';
+
+export interface SessionOverview {
+  user: { id?: string; displayName: string; kind?: string; locale?: string };
+  session: {
+    locked: boolean;
+    authMethod?: string;
+    activeUnitId?: string | null;
+    lockAfterMinutes?: number;
+    restricted?: boolean;
+    viewAs?: boolean;
+  };
+  units?: { id: string; code: string; shortName: string; type: string }[];
+  /** Effective permission keys per unit; `group` holds the group-level functions. */
+  permissions?: Record<string, string[]>;
+  /** Stage of each switchable module per unit; a module without an entry is off. */
+  modules?: Record<string, Record<string, string>>;
+}
+
+const effectiveKeys = (map: ReadonlyMap<string, { missing: string[] }> | undefined) =>
+  [...(map ?? [])].filter(([, info]) => info.missing.length === 0).map(([key]) => key);
+
+export async function sessionOverview(session: SessionState, ctx?: AuthContext): Promise<SessionOverview> {
+  if (session.locked) return { user: { displayName: session.user.displayName }, session: { locked: true } };
+  const context = ctx ?? (await buildAuthContext(session.userId, { sessionId: session.sessionId }));
+  const { units, stages } = await withScope(scopeOf(context), async (tx) => ({
+    units: await tx.unit.findMany({
+      select: { id: true, code: true, shortName: true, type: true },
+      orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
+    }),
+    stages: await tx.unitModule.findMany({ select: { unitId: true, module: true, stage: true } }),
+  }));
+
+  const permissions: Record<string, string[]> = { group: effectiveKeys(context.grants.group) };
+  for (const unit of units) permissions[unit.id] = effectiveKeys(context.grants.units.get(unit.id));
+  const modules: Record<string, Record<string, string>> = {};
+  for (const row of stages) (modules[row.unitId] ??= {})[row.module] = row.stage;
+
+  return {
+    user: { id: session.userId, displayName: session.user.displayName, kind: session.user.kind, locale: session.user.locale },
+    session: {
+      locked: false,
+      authMethod: session.authMethod,
+      activeUnitId: session.activeUnitId,
+      lockAfterMinutes: session.lockAfterMinutes,
+      restricted: session.restricted,
+      viewAs: session.viewAsSessionId !== null,
+    },
+    units,
+    permissions,
+    modules,
+  };
+}
+
+/** The hotel switcher. null = "All Hotels", for people with at least two units. */
+export async function setActiveUnit(session: SessionState, ctx: AuthContext, unitId: string | null): Promise<void> {
+  if (unitId === null ? ctx.grants.unitIds.length < 2 : !ctx.grants.unitIds.includes(unitId)) {
+    throw new AppError('UNIT_OUT_OF_SCOPE', 403, 'This hotel is not in your area.');
+  }
+  await authTx((tx) => tx.session.update({ where: { id: session.sessionId }, data: { activeUnitId: unitId } }));
+}

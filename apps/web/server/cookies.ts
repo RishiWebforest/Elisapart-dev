@@ -1,0 +1,41 @@
+// The two cookies of the portal (foundation plan A-7). Both are httpOnly: scripts never see them.
+//   session: the signed-in session; ends with the session's absolute lifetime
+//   device:  recognises this browser at the next sign-in, so "new device" is only said once
+// On HTTPS they carry the __Host- prefix (Secure, no Domain, Path=/): another subdomain cannot set or
+// overwrite them. Plain http://localhost in development uses the names without the prefix.
+
+const secure = () => (process.env.APP_ORIGIN ?? '').startsWith('https://');
+const name = (base: string) => (secure() ? `__Host-${base}` : base);
+
+export const SESSION_COOKIE = () => name('ep_session');
+export const DEVICE_COOKIE = () => name('ep_device');
+
+const DEVICE_MAX_AGE_SECONDS = 400 * 86_400; // the longest lifetime browsers accept
+
+export function readCookie(request: Request, cookieName: string): string | null {
+  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+    const [key, ...rest] = part.trim().split('=');
+    if (key === cookieName) return decodeURIComponent(rest.join('='));
+  }
+  return null;
+}
+
+function serialise(cookieName: string, value: string, maxAgeSeconds: number): string {
+  return [
+    `${cookieName}=${encodeURIComponent(value)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSeconds}`,
+    ...(secure() ? ['Secure'] : []),
+  ].join('; ');
+}
+
+export function sessionCookies(session: { sessionToken: string; deviceKey: string; expiresAt: Date }): string[] {
+  const maxAge = Math.max(0, Math.floor((session.expiresAt.getTime() - Date.now()) / 1000));
+  return [serialise(SESSION_COOKIE(), session.sessionToken, maxAge), serialise(DEVICE_COOKIE(), session.deviceKey, DEVICE_MAX_AGE_SECONDS)];
+}
+
+export function clearSessionCookie(): string[] {
+  return [serialise(SESSION_COOKIE(), '', 0)];
+}

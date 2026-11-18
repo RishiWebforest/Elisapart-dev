@@ -34,7 +34,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 
 ## 3. API rules
 
-- **Every handler uses `route({ auth, body?, query?, params? }, handler)`.** It sets the request id (`X-Request-Id`) and log context, refuses writes whose `Origin` isn't the portal (`403 ORIGIN_MISMATCH`), parses with zod (`400 VALIDATION_ERROR`, fields prefixed `body.`, `query.`, `params.`), maps `AppError`, and hides anything else behind `500 INTERNAL_ERROR` with the request id as reference. `auth: 'public'` today; step 1a adds `'session'`.
+- **Every handler uses `route({ auth, body?, query?, params? }, handler)`.** It sets the request id (`X-Request-Id`) and log context, refuses writes whose `Origin` isn't the portal (`403 ORIGIN_MISMATCH`), parses with zod (`400 VALIDATION_ERROR`, fields prefixed `body.`, `query.`, `params.`), maps `AppError`, and hides anything else behind `500 INTERNAL_ERROR` with the request id as reference. `auth` is `'public'`, `'session'` (the handler gets `session` and the rights context `ctx`), `'session-restricted'` (also a session that may only set up its security) or `'session-any'` (also a locked session: lock screen and sign-out). Return `cookies` from the handler to set them.
 - Unknown `/api/v1` paths answer `404 NOT_FOUND` in the same format.
 
 - **Success:** `{ "data": … }`; lists add `meta.pagination` (`page`, `limit`, `total`); long growing lists (audit, notifications, clock events) use `meta.nextCursor`.
@@ -129,6 +129,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/context` | Request and job context for logs (AsyncLocalStorage) | – | – |
 | `units` | Hotels and Central, branding, groups, module stages, go-live (tables done; services in 1b) | – | `src/modules/units/CLAUDE.md` |
 | `platform/rights` | Permission catalogue (212 keys), protected fields, standard roles, seed, and the engine: `buildAuthContext`, `authorize`, `scopeFilter`, `protectFields` | – | `src/platform/rights/CLAUDE.md` |
+| `auth` | Sessions, password sign-in, lock, unlock, step-up, sign-out (passkeys, links, account pages next) | `auth/password`, `auth/logout`, `auth/session`, `auth/unlock/password`, `auth/step-up/password`, `session/active-unit` | `src/modules/auth/CLAUDE.md` |
 | `platform/audit` | `writeAudit`, `diffChanges`, `recordSensitiveAccess`, partition maintenance | – | this file §4 |
 | `platform/settings` | Setting definitions, lookup and change with history | – (`PUT /admin/settings/:key` with the engine) | this file §4 |
 | `platform/numbering` | Process numbers | – | this file §4 |
