@@ -50,12 +50,13 @@ async function signedIn(role = 'LA', unit = unitA) {
 }
 
 describe('POST /api/v1/auth/password', () => {
-  it('signs in and sets two httpOnly cookies', async () => {
+  it('signs in and sets the session, device and language cookies, all httpOnly', async () => {
     const { user, response } = await signedIn();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ data: { user: expect.objectContaining({ id: user.id }), restricted: false, next: '/' } });
     const cookies = response.headers.getSetCookie();
-    expect(cookies.map((c) => c.split('=')[0])).toEqual(['ep_session', 'ep_device']);
+    expect(cookies.map((c) => c.split('=')[0])).toEqual(['ep_session', 'ep_device', 'ep_locale']);
+    expect(cookies[2]).toMatch(/^ep_locale=de;/);
     for (const cookie of cookies) expect(cookie).toMatch(/Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+/);
   });
 
@@ -197,5 +198,17 @@ describe('passkey routes', () => {
     );
     expect(response.status).toBe(400);
     expect((await response.json()).error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('PATCH /api/v1/account/preferences', () => {
+  it('changing the language sets the language cookie', async () => {
+    const { PATCH } = await import('../app/api/v1/account/preferences/route');
+    const { cookie } = await signedIn();
+    const response = await PATCH(request('PATCH', '/api/v1/account/preferences', { cookie, body: { locale: 'en' } }));
+    expect((await response.json()).data.locale).toBe('en');
+    expect(response.headers.getSetCookie()).toEqual([expect.stringMatching(/^ep_locale=en;/)]);
+    const theme = await PATCH(request('PATCH', '/api/v1/account/preferences', { cookie, body: { theme: 'DARK' } }));
+    expect(theme.headers.getSetCookie()).toEqual([]);
   });
 });

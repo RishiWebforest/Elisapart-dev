@@ -31,9 +31,19 @@ function serialise(cookieName: string, value: string, maxAgeSeconds: number): st
   ].join('; ');
 }
 
-export function sessionCookies(session: { sessionToken: string; deviceKey: string; expiresAt: Date }): string[] {
+/** The cookies of a new session; the person's saved language comes along so the UI switches at once. */
+export function sessionCookies(session: { sessionToken: string; deviceKey: string; expiresAt: Date; user?: { locale: string } }): string[] {
   const maxAge = Math.max(0, Math.floor((session.expiresAt.getTime() - Date.now()) / 1000));
-  return [serialise(SESSION_COOKIE(), session.sessionToken, maxAge), serialise(DEVICE_COOKIE(), session.deviceKey, DEVICE_MAX_AGE_SECONDS)];
+  return [
+    serialise(SESSION_COOKIE(), session.sessionToken, maxAge),
+    serialise(DEVICE_COOKIE(), session.deviceKey, DEVICE_MAX_AGE_SECONDS),
+    ...(session.user ? [localeCookie(session.user.locale)] : []),
+  ];
+}
+
+/** The UI language, chosen by the person; read by i18n/request.ts. Not secret, but httpOnly anyway. */
+export function localeCookie(locale: string): string {
+  return serialise('ep_locale', locale, DEVICE_MAX_AGE_SECONDS);
 }
 
 export function clearSessionCookie(): string[] {
