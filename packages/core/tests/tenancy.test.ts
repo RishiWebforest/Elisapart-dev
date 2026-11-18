@@ -134,7 +134,9 @@ describe('unit rules in the database', () => {
   it('there is only one Central unit', async () => {
     const central = (code: string) =>
       withScope(systemScope('test'), (tx) => tx.unit.create({ data: { id: newId(), type: 'CENTRAL', code, name: code, shortName: code } }));
-    await central('TCE');
+    // Another test file may already have created it; the rule is that a second one is refused.
+    const existing = await withScope(systemScope('test'), (tx) => tx.unit.count({ where: { type: 'CENTRAL' } }));
+    if (existing === 0) await central('TCE');
     await expect(central('TCX')).rejects.toThrow();
   });
 

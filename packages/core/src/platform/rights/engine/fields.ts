@@ -1,0 +1,132 @@
+// Step 5 of the authorisation order: protected fields (permissions §c; foundation plan R-15, R-16).
+// A value the reader may not see is left out of the data and listed with its replacement text, so
+// the API, exports and notifications all show the same thing.
+import type { Tx } from '../../../db/scope';
+import { recordSensitiveAccess } from '../../audit/audit.service';
+import { PROTECTED_FIELDS } from '../catalogue';
+import type { ProtectedFieldDef } from '../catalogue/types';
+import { recordPasses } from './authorize';
+import type { AuthContext, GrantInfo, RecordFacts } from './types';
+
+export interface FieldSubject {
+  /** The record's unit; null for records that belong to no unit. */
+  unitId: string | null;
+  record?: RecordFacts;
+  /** Whose data it is, to decide "the subject sees their own value". */
+  subjectUserId?: string | null;
+  subjectEmployeeId?: string | null;
+  entityType?: string;
+  entityId?: string;
+}
+
+export interface HiddenField {
+  field: string;
+  /** Replacement text in the reader's language, or null when the field is simply left out. */
+  text: string | null;
+  /** In lists: how many rows have the value hidden. */
+  rows?: number;
+}
+
+export function protectedField(key: string): ProtectedFieldDef {
+  const definition = PROTECTED_FIELDS.find((field) => field.key === key);
+  if (!definition) throw new Error(`protected field ${key} is not in the catalogue`);
+  return definition;
+}
+
+function effectiveAt(ctx: AuthContext, key: string, unitId: string | null): GrantInfo | undefined {
+  const usable = (info: GrantInfo | undefined) => (info && info.missing.length === 0 && info.scopes.length > 0 ? info : undefined);
+  if (unitId) return usable(ctx.grants.units.get(unitId)?.get(key));
+  for (const map of ctx.grants.units.values()) {
+    const info = usable(map.get(key));
+    if (info) return info;
+  }
+  return usable(ctx.grants.group.get(key));
+}
+
+/** May this reader see the value? The subject always sees their own where the field says so. */
+export function canReveal(ctx: AuthContext, definition: ProtectedFieldDef, subject: FieldSubject): boolean {
+  const isSubject =
+    (subject.subjectUserId != null && subject.subjectUserId === ctx.principal.userId) ||
+    (subject.subjectEmployeeId != null && subject.subjectEmployeeId === ctx.principal.employeeId);
+  if (definition.selfVisible && isSubject) return true;
+  if (definition.reveal.kind !== 'PERMISSIONS') return false;
+
+  const { allOf, recordScope } = definition.reveal;
+  const record: RecordFacts = { ...subject.record, subjectEmployeeId: subject.subjectEmployeeId ?? subject.record?.subjectEmployeeId };
+  return allOf.every((key, index) => {
+    const info = effectiveAt(ctx, key, subject.unitId);
+    if (!info) return false;
+    if (index === 0 && recordScope && !info.scopes.includes(recordScope)) return false;
+    return recordPasses(ctx, info, { unitId: subject.unitId ?? 'ANY', record });
+  });
+}
+
+async function replacementText(tx: Tx, ctx: AuthContext, definition: ProtectedFieldDef, unitId: string | null): Promise<string | null> {
+  if (definition.maskStyle !== 'REPLACEMENT_TEXT') return null;
+  const rules = await tx.fieldMaskRule.findMany({
+    where: { fieldKey: definition.key, active: true, OR: [{ unitId: null }, ...(unitId ? [{ unitId }] : [])] },
+  });
+  const rule = rules.find((r) => r.unitId === unitId) ?? rules.find((r) => r.unitId === null);
+  const texts = (rule?.replacementText ?? {}) as Record<string, string>;
+  return texts[ctx.principal.locale] ?? texts.de ?? null;
+}
+
+export interface FieldProtection<T> {
+  fieldKey: string;
+  /** The properties of the row that hold the protected value. */
+  paths: readonly (keyof T & string)[];
+  subject: (row: T) => FieldSubject;
+}
+
+/**
+ * Applies the field filter to rows about to leave core. Returns the rows without the hidden values
+ * and the list for `meta.hiddenFields`. Reveals of logged fields are written to the access log.
+ */
+export async function protectFields<T extends Record<string, unknown>>(
+  tx: Tx,
+  ctx: AuthContext,
+  rows: readonly T[],
+  protections: readonly FieldProtection<T>[],
+): Promise<{ rows: Partial<T>[]; hiddenFields: HiddenField[] }> {
+  const result: Partial<T>[] = rows.map((row) => ({ ...row }));
+  const hidden = new Map<string, HiddenField>();
+
+  for (const protection of protections) {
+    const definition = protectedField(protection.fieldKey);
+    for (const [index, row] of rows.entries()) {
+      const subject = protection.subject(row);
+      const present = protection.paths.filter((path) => row[path] !== null && row[path] !== undefined);
+      if (canReveal(ctx, definition, subject)) {
+        if (definition.logAccess && present.length) {
+          await recordSensitiveAccess(tx, {
+            unitId: subject.unitId,
+            userId: ctx.principal.userId,
+            accessType: 'VIEW_FIELD',
+            fieldKey: definition.key,
+            subjectEmployeeId: subject.subjectEmployeeId ?? undefined,
+            entityType: subject.entityType,
+            entityId: subject.entityId,
+          });
+        }
+        continue;
+      }
+      const text = await replacementText(tx, ctx, definition, subject.unitId);
+      const hiddenPaths: readonly string[] = protection.paths;
+      result[index] = Object.fromEntries(Object.entries(result[index] ?? {}).filter(([path]) => !hiddenPaths.includes(path))) as Partial<T>;
+      for (const path of protection.paths) {
+        const entry = hidden.get(path) ?? { field: path, text, rows: 0 };
+        entry.rows = (entry.rows ?? 0) + 1;
+        hidden.set(path, entry);
+      }
+    }
+  }
+  return { rows: result, hiddenFields: [...hidden.values()] };
+}
+
+/** A write that names a protected field needs its edit permission (422 FIELD_PROTECTED otherwise). */
+export function mayEditField(ctx: AuthContext, fieldKey: string, subject: FieldSubject): boolean {
+  const { editPermissionKey } = protectedField(fieldKey);
+  if (!editPermissionKey) return false;
+  const info = effectiveAt(ctx, editPermissionKey, subject.unitId);
+  return info !== undefined && recordPasses(ctx, info, { unitId: subject.unitId ?? 'ANY', record: subject.record });
+}

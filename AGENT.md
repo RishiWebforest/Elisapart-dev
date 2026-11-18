@@ -16,7 +16,8 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
   2. Every database access runs in `withScope(scope, fn)`, which sets `app.scope` and `app.unit_ids` for the transaction; PostgreSQL row-level security (enabled **and forced**) does the rest. With no scope, a query returns nothing.
 - **`unit_id` means ownership and nothing else.** A table with `unit_id` is unit-owned and gets forced row-level security (the tenancy test checks every one). A column that only refers to a unit has another name: `scope_unit_id` on grants, `member_unit_id` on group membership, `active_unit_id` on sessions. User-level and group-level tables (users, sessions, roles, assignments, overrides) have no `unit_id` and no RLS; only `core` reads them.
 - **Central rows** (`unit_id` null on settings, mask texts, audit): `withScope({ kind: 'units', unitIds, groupLevel: true })` for holders of a GROUP_WIDE grant; policies use `app.group_level()`.
-- **`systemScope(reason)`** sees every unit. Only jobs, migrations, health checks and seeds use it. Never from a request handler on behalf of a user.
+- **`systemScope(reason)`** sees every unit. Only jobs, migrations, health checks, seeds and the rights engine's grant loader use it. Never from a request handler on behalf of a user.
+- **Every service acting for a user:** `buildAuthContext` → `withScope(scopeOf(ctx))` → `authorize` before acting, `scopeFilter` for lists, `protectFields` before returning protected values (`src/platform/rights/CLAUDE.md`).
 - **Jobs (pg-boss):** queues are listed in `QUEUES` (`packages/core/src/platform/jobs.ts`); a queue not listed doesn't exist. Create a job with `enqueue(tx, queue, data)` inside the same `withScope` transaction as the data it belongs to. Handlers in `apps/worker/src/handlers.ts` call `core`; no business logic in the worker. Cron schedules in `SCHEDULES`, always in Europe/Berlin.
 
 ## 2. Folders
@@ -127,7 +128,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/job-runs` | Job run log (`job_run_logs`, insert-only), written by the worker | – (SA-16 in step 2) | – |
 | `platform/context` | Request and job context for logs (AsyncLocalStorage) | – | – |
 | `units` | Hotels and Central, branding, groups, module stages, go-live (tables done; services in 1b) | – | `src/modules/units/CLAUDE.md` |
-| `platform/rights` | Permission catalogue (212 keys), protected fields, standard roles, seed; the engine comes next | – | `src/platform/rights/CLAUDE.md` |
+| `platform/rights` | Permission catalogue (212 keys), protected fields, standard roles, seed, and the engine: `buildAuthContext`, `authorize`, `scopeFilter`, `protectFields` | – | `src/platform/rights/CLAUDE.md` |
 | `platform/audit` | `writeAudit`, `diffChanges`, `recordSensitiveAccess`, partition maintenance | – | this file §4 |
 | `platform/settings` | Setting definitions, lookup and change with history | – (`PUT /admin/settings/:key` with the engine) | this file §4 |
 | `platform/numbering` | Process numbers | – | this file §4 |

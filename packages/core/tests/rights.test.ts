@@ -162,12 +162,20 @@ describe('role assignments', () => {
   it('the last active group-wide Super Admin cannot be ended; with a second one it can', async () => {
     const first = await createUser();
     const a1 = await assign(first, 'SA', { type: 'GROUP_WIDE', reason: 'Managing director' });
-    const end = (id: string) =>
-      system((tx) => tx.roleAssignment.update({ where: { id }, data: { endedAt: new Date(), endedById: admin } }));
-    await expect(end(a1.id)).rejects.toThrow(/LAST_SUPER_ADMIN/);
+    // Other test files create Super Admins too. Inside one transaction, end all the others first:
+    // ending the last one is refused, and the refusal rolls the whole transaction back.
+    await expect(
+      system(async (tx) => {
+        await tx.roleAssignment.updateMany({
+          where: { id: { not: a1.id }, scopeType: 'GROUP_WIDE', role: { profile: 'SA' }, endedAt: null },
+          data: { endedAt: new Date() },
+        });
+        await tx.roleAssignment.update({ where: { id: a1.id }, data: { endedAt: new Date(), endedById: admin } });
+      }),
+    ).rejects.toThrow(/LAST_SUPER_ADMIN/);
     const second = await createUser();
     await assign(second, 'SA', { type: 'GROUP_WIDE', reason: 'Second admin' });
-    await end(a1.id);
+    await system((tx) => tx.roleAssignment.update({ where: { id: a1.id }, data: { endedAt: new Date(), endedById: admin } }));
   });
 
   it('assignments are never deleted', async () => {

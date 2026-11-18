@@ -1,0 +1,105 @@
+// Loads a person's active grants and computes what they are worth (permissions §d, steps 1 and 3).
+// This is the one sanctioned use of system scope on a user's behalf: the request's scope is not
+// known until these rows are read. It reads grant tables and unit ids only, never business data.
+import { systemScope, withScope, type Tx } from '../../../db/scope';
+import type { RecordScope } from '../catalogue/types';
+import { computeEffectiveGrants, type GrantInputs, type GrantSource } from './compute';
+import type { EffectiveGrants } from './types';
+
+/** Current members of every group, with the members of its sub-groups. */
+async function loadGroupMembers(tx: Tx, now: Date): Promise<Map<string, string[]>> {
+  const [groups, members] = await Promise.all([
+    tx.unitGroup.findMany({ where: { archivedAt: null }, select: { id: true, parentId: true } }),
+    tx.unitGroupMember.findMany({
+      where: { validFrom: { lte: now }, OR: [{ validTo: null }, { validTo: { gt: now } }] },
+      select: { unitGroupId: true, memberUnitId: true },
+    }),
+  ]);
+  const direct = new Map<string, string[]>();
+  for (const member of members) direct.set(member.unitGroupId, [...(direct.get(member.unitGroupId) ?? []), member.memberUnitId]);
+  const children = new Map<string, string[]>();
+  for (const g of groups) if (g.parentId) children.set(g.parentId, [...(children.get(g.parentId) ?? []), g.id]);
+
+  const resolved = new Map<string, string[]>();
+  const resolve = (groupId: string, seen: Set<string>): string[] => {
+    if (seen.has(groupId)) return [];
+    seen.add(groupId);
+    const own = direct.get(groupId) ?? [];
+    return [...new Set([...own, ...(children.get(groupId) ?? []).flatMap((child) => resolve(child, seen))])];
+  };
+  for (const g of groups) resolved.set(g.id, resolve(g.id, new Set()));
+  return resolved;
+}
+
+export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSources: readonly GrantSource[] = []): Promise<GrantInputs> {
+  const activeFrom = { validFrom: { lte: now } };
+  const notOver = { OR: [{ validTo: null }, { validTo: { gt: now } }] };
+
+  const [assignments, overrides, supportGrants, allUnits, groupMembers] = await Promise.all([
+    tx.roleAssignment.findMany({
+      where: { userId, ...activeFrom, AND: [notOver, { OR: [{ endedAt: null }, { endedAt: { gt: now } }] }] },
+      select: { roleId: true, scopeType: true, scopeUnitId: true, scopeUnitGroupId: true, source: true, sourceId: true },
+    }),
+    tx.permissionOverride.findMany({
+      where: { userId, ...activeFrom, AND: [notOver, { OR: [{ revokedAt: null }, { revokedAt: { gt: now } }] }] },
+      select: {
+        permissionKey: true,
+        module: true,
+        effect: true,
+        recordScope: true,
+        scopeType: true,
+        scopeUnitId: true,
+        scopeUnitGroupId: true,
+        subjectEmployeeId: true,
+        source: true,
+        sourceId: true,
+      },
+    }),
+    tx.supportAccessGrant.findMany({
+      where: { supportUserId: userId, startsAt: { lte: now }, endsAt: { gt: now }, OR: [{ endedAt: null }, { endedAt: { gt: now } }] },
+      select: { id: true, includedSensitiveKeys: true },
+    }),
+    tx.unit.findMany({ select: { id: true, type: true } }),
+    loadGroupMembers(tx, now),
+  ]);
+
+  const roleIds = [...new Set(assignments.map((a) => a.roleId))];
+  const [rolePermissionRows, roleUnitPermissions] = await Promise.all([
+    tx.rolePermission.findMany({ where: { roleId: { in: roleIds } }, select: { roleId: true, permissionKey: true, recordScope: true } }),
+    tx.roleUnitPermission.findMany({
+      where: { roleId: { in: roleIds } },
+      select: { roleId: true, unitId: true, permissionKey: true, effect: true, recordScope: true },
+    }),
+  ]);
+  const rolePermissions = new Map<string, { key: string; scope: RecordScope }[]>();
+  for (const row of rolePermissionRows) {
+    rolePermissions.set(row.roleId, [...(rolePermissions.get(row.roleId) ?? []), { key: row.permissionKey, scope: row.recordScope }]);
+  }
+
+  return {
+    assignments,
+    overrides,
+    rolePermissions,
+    roleUnitPermissions: roleUnitPermissions.map((r) => ({
+      roleId: r.roleId,
+      unitId: r.unitId,
+      key: r.permissionKey,
+      effect: r.effect,
+      scope: r.recordScope,
+    })),
+    supportGrants: new Map(supportGrants.map((g) => [g.id, { includedSensitiveKeys: g.includedSensitiveKeys }])),
+    allUnits,
+    groupMembers,
+    extraSources,
+  };
+}
+
+export async function loadEffectiveGrants(
+  userId: string,
+  now: Date = new Date(),
+  extraSources: readonly GrantSource[] = [],
+): Promise<EffectiveGrants> {
+  return withScope(systemScope('resolve grants'), async (tx) =>
+    computeEffectiveGrants(await loadGrantInputs(tx, userId, now, extraSources)),
+  );
+}
