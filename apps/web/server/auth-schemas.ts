@@ -5,3 +5,5 @@ import { z } from 'zod';
 export const linkToken = z.string().regex(/^[A-Za-z0-9_-]{20,100}$/);
 
 export const newPassword = { password: z.string().min(1).max(1024), passwordRepeat: z.string().max(1024) };
+
+export const idParams = z.object({ id: z.uuid() });

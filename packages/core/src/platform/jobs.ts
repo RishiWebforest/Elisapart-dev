@@ -17,6 +17,8 @@ export const QUEUES = {
   systemHeartbeat: 'system.heartbeat',
   /** Account mail (reset link, invitation, password changed). Queued in the transaction that needs it. */
   mailSend: 'mail.send',
+  /** Removes spent challenges and links, ends sessions past their lifetime. */
+  authCleanup: 'auth.cleanup',
   /** Creates the next months' partitions of the audit logs. */
   auditPartitionMaintenance: 'audit.partition-maintenance',
 } as const;
@@ -24,7 +26,13 @@ export const QUEUES = {
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
 /** Cron schedules, always in Europe/Berlin so daylight-saving changes don't shift them. */
-export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [{ queue: QUEUES.systemHeartbeat, cron: '*/5 * * * *' }];
+export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
+  { queue: QUEUES.systemHeartbeat, cron: '*/5 * * * *' },
+  // The 1st of each month, 03:10. The migrations create twelve months; this keeps three ahead.
+  { queue: QUEUES.auditPartitionMaintenance, cron: '10 3 1 * *' },
+  // Every night at 03:30.
+  { queue: QUEUES.authCleanup, cron: '30 3 * * *' },
+];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';
 

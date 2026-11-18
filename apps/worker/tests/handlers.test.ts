@@ -1,5 +1,5 @@
 import { disconnectDb, systemScope, withScope } from '@elisapart/core';
-import { QUEUES } from '@elisapart/core/jobs';
+import { QUEUES, SCHEDULES } from '@elisapart/core/jobs';
 import type { Job } from 'pg-boss';
 import { afterAll, describe, expect, it } from 'vitest';
 import { handlers } from '../src/handlers';
@@ -12,6 +12,12 @@ const fakeJob = (id: string) => ({ id, name: 'test', data: {} }) as unknown as J
 describe('worker handlers', () => {
   it('every queue in core has exactly one handler', () => {
     expect(Object.keys(handlers).sort()).toEqual(Object.values(QUEUES).sort());
+  });
+
+  it('the recurring jobs are scheduled: heartbeat, log partitions, sign-in cleanup', () => {
+    expect(SCHEDULES.map((schedule) => schedule.queue).sort()).toEqual(
+      [QUEUES.auditPartitionMaintenance, QUEUES.authCleanup, QUEUES.systemHeartbeat].sort(),
+    );
   });
 
   it('a successful run is logged as SUCCEEDED with its summary', async () => {

@@ -29,3 +29,16 @@ export {
 export type { AccountMailJob } from './tokens.service';
 export { bootstrap } from './bootstrap';
 export type { BootstrapInput, BootstrapResult } from './bootstrap';
+export {
+  accountSecurity,
+  renamePasskey,
+  removePasskey,
+  changePassword,
+  endOwnSession,
+  endOtherSessions,
+  removeOwnDevice,
+  updatePreferences,
+  cleanupAuth,
+} from './account.service';
+export type { AccountSecurity, PreferencesInput } from './account.service';
+export { userSessions, listSecurityEvents, adminEndSession, adminEndAllSessions, adminRevokeDevice } from './admin-sessions.service';
