@@ -4,6 +4,8 @@ import { withScope } from '../../db/scope';
 import { AppError } from '../../platform/errors';
 import { buildAuthContext, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
+import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
+import { getSetting } from '../../platform/settings/settings.service';
 import { authTx, type SessionState } from './session.service';
 
 export interface SessionOverview {
@@ -64,4 +66,25 @@ export async function setActiveUnit(session: SessionState, ctx: AuthContext, uni
     throw new AppError('UNIT_OUT_OF_SCOPE', 403, 'This hotel is not in your area.');
   }
   await authTx((tx) => tx.session.update({ where: { id: session.sessionId }, data: { activeUnitId: unitId } }));
+}
+
+export interface SignInSettings {
+  resetLinkMinutes: number;
+  resendCooldownSeconds: number;
+  passwordMinLength: number;
+  invitationDays: number;
+  maxFailedAttempts: number;
+  lockMinutes: number;
+}
+
+/** The setting values the sign-in screens show in their texts. Not secret: no session needed. */
+export async function signInSettings(): Promise<SignInSettings> {
+  return authTx(async (tx) => ({
+    resetLinkMinutes: await getSetting(tx, AUTH_SETTINGS.passwordResetValidityMinutes),
+    resendCooldownSeconds: await getSetting(tx, AUTH_SETTINGS.tokenResendCooldownSeconds),
+    passwordMinLength: await getSetting(tx, AUTH_SETTINGS.passwordMinLength),
+    invitationDays: await getSetting(tx, AUTH_SETTINGS.invitationValidityDays),
+    maxFailedAttempts: await getSetting(tx, AUTH_SETTINGS.loginMaxFailedAttempts),
+    lockMinutes: await getSetting(tx, AUTH_SETTINGS.loginTempLockMinutes),
+  }));
 }

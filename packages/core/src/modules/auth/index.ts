@@ -2,8 +2,8 @@ export { signInWithPassword, reauthenticateWithPassword } from './password.servi
 export type { SignedIn, PasswordSignInInput } from './password.service';
 export { authenticateSession, signOut, requireStepUp, authTx } from './session.service';
 export type { SessionState, AuthenticateOptions, AuthMethod, StartedSession } from './session.service';
-export { sessionOverview, setActiveUnit } from './overview';
-export type { SessionOverview } from './overview';
+export { sessionOverview, setActiveUnit, signInSettings } from './overview';
+export type { SessionOverview, SignInSettings } from './overview';
 export type { ClientInfo } from './events';
 export {
   passkeySignInOptions,
