@@ -1,6 +1,7 @@
 // Rebuilds the test database from the migrations before the suite, exactly as a deploy would.
 import { execFileSync } from 'node:child_process';
 import { setupJobs } from '../src/platform/jobs';
+import { seedCatalogue } from '../src/platform/rights/seed';
 import { assertTestDatabase, ownerPool, resetTestDatabase } from '../src/testing';
 
 export default async function setup(): Promise<void> {
@@ -14,4 +15,5 @@ export default async function setup(): Promise<void> {
   }
   execFileSync('prisma', ['migrate', 'deploy'], { stdio: 'pipe', env: process.env });
   await setupJobs(ownerUrl);
+  await seedCatalogue(ownerUrl);
 }

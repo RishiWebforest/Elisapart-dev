@@ -1,0 +1,191 @@
+// Deploy-time seed (scripts/migrate.ts, after `prisma migrate deploy`): writes the code catalogue
+// into permissions, protected_fields, roles and role_permissions. Runs as the owner, because the app
+// role may only read these tables. Idempotent: a second run changes nothing, so rights_version is
+// bumped only when a profile really changed.
+import pg from 'pg';
+import { newId } from '../ids';
+import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
+import { SEEDED_CUSTOM_ROLES, STANDARD_ROLES, type RoleDef } from './catalogue/roles';
+import type { Profile, RecordScope } from './catalogue/types';
+
+export const SYSTEM_USER_ID = '00000000-0000-7000-8000-000000000001';
+
+/** Spec §3.2, p. 5: the client's own replacement text for a hidden salary. Configuration, not code:
+ * the Super Admin changes it on SA-05; the seed only creates it when it is missing. */
+const SALARY_MASK_TEXT = 'Ditt jeht Dir janüscht an 🫵☠️';
+
+export interface SeedResult {
+  permissions: number;
+  protectedFields: number;
+  roles: number;
+  rolePermissionsChanged: number;
+}
+
+function profilePermissions(profile: Profile): Map<string, RecordScope> {
+  const result = new Map<string, RecordScope>();
+  for (const permission of CATALOGUE) {
+    const scope = permission.defaults[profile];
+    if (scope) result.set(permission.key, scope);
+  }
+  return result;
+}
+
+function rolePermissions(role: RoleDef): Map<string, RecordScope> {
+  const base = profilePermissions(role.profile ?? role.basedOn ?? 'AST');
+  for (const [key, scope] of Object.entries(role.extra ?? {})) base.set(key, scope);
+  return base;
+}
+
+export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
+  const client = new pg.Client({ connectionString: ownerUrl });
+  await client.connect();
+  let rolePermissionsChanged = 0;
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.scope', 'system', true)`);
+
+    // ── permissions ────────────────────────────────────────────────────────
+    for (const p of CATALOGUE) {
+      await client.query(
+        `INSERT INTO permissions (key, module, description, sensitive, central_only, scope_kind, allowed_record_scopes, requires, self_approval_forbidden)
+         VALUES ($1, $2::module_key, $3, $4, $5, $6::permission_scope_kind, $7::record_scope[], $8, $9)
+         ON CONFLICT (key) DO UPDATE SET module = EXCLUDED.module, description = permissions.description || EXCLUDED.description,
+           sensitive = EXCLUDED.sensitive, central_only = EXCLUDED.central_only, scope_kind = EXCLUDED.scope_kind,
+           allowed_record_scopes = EXCLUDED.allowed_record_scopes, requires = EXCLUDED.requires,
+           self_approval_forbidden = EXCLUDED.self_approval_forbidden, updated_at = now()
+         WHERE (permissions.module, permissions.sensitive, permissions.central_only, permissions.scope_kind, permissions.allowed_record_scopes,
+                permissions.requires, permissions.self_approval_forbidden, permissions.description->>'en')
+           IS DISTINCT FROM (EXCLUDED.module, EXCLUDED.sensitive, EXCLUDED.central_only, EXCLUDED.scope_kind, EXCLUDED.allowed_record_scopes,
+                EXCLUDED.requires, EXCLUDED.self_approval_forbidden, EXCLUDED.description->>'en')`,
+        [
+          p.key,
+          p.module,
+          JSON.stringify({ en: p.meaning }),
+          p.sensitive,
+          p.centralOnly,
+          p.scopeKind,
+          [...p.allowedRecordScopes],
+          [...p.requires],
+          p.selfApprovalForbidden,
+        ],
+      );
+    }
+    const keys: string[] = CATALOGUE.map((p) => p.key);
+
+    // ── roles ──────────────────────────────────────────────────────────────
+    const roleIds = new Map<string, string>();
+    for (const role of [...STANDARD_ROLES, ...SEEDED_CUSTOM_ROLES]) {
+      const standard = role.profile !== null;
+      const inserted = await client.query<{ id: string; created: boolean }>(
+        `INSERT INTO roles (id, key, name, kind, profile, allowed_account_kinds, allows_group_scopes)
+         VALUES ($1, $2, $3, $4::role_kind, $5::role_profile, $6::user_kind[], $7)
+         ON CONFLICT (key) DO UPDATE SET name = CASE WHEN $8 THEN EXCLUDED.name ELSE roles.name END,
+           allowed_account_kinds = CASE WHEN $8 THEN EXCLUDED.allowed_account_kinds ELSE roles.allowed_account_kinds END,
+           allows_group_scopes = CASE WHEN $8 THEN EXCLUDED.allows_group_scopes ELSE roles.allows_group_scopes END
+         RETURNING id, (xmax = 0) AS created`,
+        [
+          newId(),
+          role.key,
+          JSON.stringify(role.name),
+          standard ? 'STANDARD' : 'CUSTOM',
+          role.profile,
+          [...role.allowedAccountKinds],
+          role.allowsGroupScopes,
+          standard,
+        ],
+      );
+      const row = inserted.rows[0];
+      if (!row) throw new Error(`role ${role.key} was not written`);
+      roleIds.set(role.key, row.id);
+
+      // Standard roles follow the catalogue on every deploy; a seeded custom role gets its rights once.
+      if (!standard && !row.created) continue;
+      const wanted = rolePermissions(role);
+      const existing = await client.query<{ permission_key: string; record_scope: RecordScope }>(
+        'SELECT permission_key, record_scope FROM role_permissions WHERE role_id = $1',
+        [row.id],
+      );
+      const have = new Map(existing.rows.map((r) => [r.permission_key, r.record_scope]));
+      for (const [key, scope] of wanted) {
+        if (have.get(key) === scope) continue;
+        await client.query(
+          `INSERT INTO role_permissions (role_id, permission_key, record_scope) VALUES ($1, $2, $3::record_scope)
+           ON CONFLICT (role_id, permission_key) DO UPDATE SET record_scope = EXCLUDED.record_scope`,
+          [row.id, key, scope],
+        );
+        rolePermissionsChanged += 1;
+      }
+      for (const key of have.keys()) {
+        if (wanted.has(key)) continue;
+        await client.query('DELETE FROM role_permissions WHERE role_id = $1 AND permission_key = $2', [row.id, key]);
+        rolePermissionsChanged += 1;
+      }
+    }
+    for (const role of SEEDED_CUSTOM_ROLES) {
+      if (!role.basedOn) continue;
+      await client.query('UPDATE roles SET based_on_role_id = $1 WHERE key = $2 AND based_on_role_id IS NULL', [
+        roleIds.get(role.basedOn),
+        role.key,
+      ]);
+    }
+
+    // ── protected fields ───────────────────────────────────────────────────
+    for (const f of PROTECTED_FIELDS) {
+      const revealKeys = f.reveal.kind === 'PERMISSIONS' ? [...f.reveal.allOf] : [];
+      const missing = revealKeys.filter((key) => !keys.includes(key));
+      if (missing.length) throw new Error(`protected field ${f.key} names unknown permissions: ${missing.join(', ')}`);
+      await client.query(
+        `INSERT INTO protected_fields (key, entity_name, field_paths, category, reveal_kind, reveal_permission_keys, reveal_record_scope,
+           edit_permission_key, self_visible, mask_style, log_access, description)
+         VALUES ($1, $2, $3, $4::field_category, $5::reveal_kind, $6, $7::record_scope, $8, $9, $10::mask_style, $11, $12)
+         ON CONFLICT (key) DO UPDATE SET entity_name = EXCLUDED.entity_name, field_paths = EXCLUDED.field_paths, category = EXCLUDED.category,
+           reveal_kind = EXCLUDED.reveal_kind, reveal_permission_keys = EXCLUDED.reveal_permission_keys,
+           reveal_record_scope = EXCLUDED.reveal_record_scope, edit_permission_key = EXCLUDED.edit_permission_key,
+           self_visible = EXCLUDED.self_visible, mask_style = EXCLUDED.mask_style, log_access = EXCLUDED.log_access,
+           description = protected_fields.description || EXCLUDED.description, updated_at = now()`,
+        [
+          f.key,
+          f.entityName,
+          [...f.fieldPaths],
+          f.category,
+          f.reveal.kind,
+          revealKeys,
+          f.reveal.kind === 'PERMISSIONS' ? (f.reveal.recordScope ?? null) : null,
+          f.editPermissionKey,
+          f.selfVisible,
+          f.maskStyle,
+          f.logAccess,
+          JSON.stringify({ en: f.meaning }),
+        ],
+      );
+    }
+
+    // ── removed keys ───────────────────────────────────────────────────────
+    // A key that left the catalogue is deleted. If a grant still refers to it, the foreign key stops
+    // the deploy: decide what happens to those grants first.
+    await client.query('DELETE FROM role_permissions WHERE NOT (permission_key = ANY ($1))', [keys]);
+    await client.query('DELETE FROM protected_fields WHERE NOT (key = ANY ($1))', [PROTECTED_FIELDS.map((f) => f.key)]);
+    await client.query('DELETE FROM permissions WHERE NOT (key = ANY ($1))', [keys]);
+
+    // ── central salary mask text (created once) ────────────────────────────
+    await client.query(
+      `INSERT INTO field_mask_rules (id, field_key, unit_id, replacement_text, set_by_id)
+       SELECT $1, 'hr.employee.salary', NULL, $2, $3
+       WHERE NOT EXISTS (SELECT 1 FROM field_mask_rules WHERE field_key = 'hr.employee.salary' AND unit_id IS NULL)`,
+      [newId(), JSON.stringify({ de: SALARY_MASK_TEXT, en: SALARY_MASK_TEXT }), SYSTEM_USER_ID],
+    );
+
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    await client.end();
+  }
+  return {
+    permissions: CATALOGUE.length,
+    protectedFields: PROTECTED_FIELDS.length,
+    roles: STANDARD_ROLES.length + SEEDED_CUSTOM_ROLES.length,
+    rolePermissionsChanged,
+  };
+}

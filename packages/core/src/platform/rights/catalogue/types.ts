@@ -78,17 +78,26 @@ export const FIELD_CATEGORIES = [
 ] as const;
 export type FieldCategory = (typeof FIELD_CATEGORIES)[number];
 
+/** Who may see a protected value. */
+export type RevealRule =
+  /** Holders of every key in allOf; with recordScope, the first key must be held with that scope. */
+  | { kind: 'PERMISSIONS'; allOf: readonly string[]; recordScope?: RecordScope }
+  /** Never serialised, for anyone (hashes, tokens). */
+  | { kind: 'NOBODY' }
+  /** Old and new values in the audit log: the rule of the field that was changed applies. */
+  | { kind: 'AS_AUDITED_FIELD' };
+
 /** A maskable field (architecture-permissions.md §c; area 01 ProtectedField). */
 export interface ProtectedFieldDef {
   /** e.g. `hr.employee.salary`. */
   key: string;
   /** Prisma model the serialiser filters; the model may not exist yet (it arrives with its module). */
   entityName: string;
-  /** Columns or JSON paths covered. */
+  /** Columns or JSON paths covered; ['*'] = the whole row. */
   fieldPaths: readonly string[];
-  category: FieldCategory;
-  /** The permission that reveals the value; null = nobody (never serialised). */
-  revealPermissionKey: string | null;
+  /** null only for the audit-values rule, which takes the category of the audited field. */
+  category: FieldCategory | null;
+  reveal: RevealRule;
   editPermissionKey: string | null;
   /** The data subject sees their own value. */
   selfVisible: boolean;

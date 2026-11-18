@@ -3,10 +3,12 @@
 // variables set: pnpm --filter @elisapart/core db:migrate:env
 import { execFileSync } from 'node:child_process';
 import { setupJobs } from '../src/platform/jobs';
+import { seedCatalogue } from '../src/platform/rights/seed';
 
 const ownerUrl = process.env.DATABASE_OWNER_URL;
 if (!ownerUrl) throw new Error('DATABASE_OWNER_URL is not set');
 
 execFileSync('prisma', ['migrate', 'deploy'], { stdio: 'inherit', env: process.env });
 await setupJobs(ownerUrl);
-process.stdout.write('job queues ready\n');
+await seedCatalogue(ownerUrl);
+process.stdout.write('job queues and catalogue ready\n');

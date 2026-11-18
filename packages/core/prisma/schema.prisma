@@ -59,17 +59,23 @@ model Unit {
   version         Int        @default(1)
   archivedAt      DateTime?  @map("archived_at") @db.Timestamptz(6)
 
-  jobRunLogs         JobRunLog[]
-  createdBy          User?                   @relation("UnitCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "units_created_by_id_fkey")
-  updatedBy          User?                   @relation("UnitUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "units_updated_by_id_fkey")
-  defaultForUsers    UserPreference[]
-  activeInSessions   Session[]
-  branding           UnitBranding?
-  groupMemberships   UnitGroupMember[]
-  modules            UnitModule[]
-  moduleParticipants UnitModuleParticipant[]
-  parallelRuns       ModuleParallelRun[]
-  goLiveRecords      GoLiveRecord[]
+  jobRunLogs               JobRunLog[]
+  createdBy                User?                   @relation("UnitCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "units_created_by_id_fkey")
+  updatedBy                User?                   @relation("UnitUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "units_updated_by_id_fkey")
+  defaultForUsers          UserPreference[]
+  activeInSessions         Session[]
+  branding                 UnitBranding?
+  groupMemberships         UnitGroupMember[]
+  modules                  UnitModule[]
+  moduleParticipants       UnitModuleParticipant[]
+  parallelRuns             ModuleParallelRun[]
+  goLiveRecords            GoLiveRecord[]
+  roleUnitPermissions      RoleUnitPermission[]
+  roleAssignmentScopes     RoleAssignment[]
+  permissionOverrideScopes PermissionOverride[]
+  fieldMaskRules           FieldMaskRule[]
+  supportGrantScopes       SupportAccessGrant[]
+  viewAsSessions           ViewAsSession[]
 
   @@map("units")
   @@schema("public")
@@ -182,26 +188,41 @@ model User {
   accountTokens      AccountToken[]
   securityEvents     SecurityEvent[]
 
-  deactivatedUsers    User[]                  @relation("UserDeactivatedBy")
-  invitedUsers        User[]                  @relation("UserInvitedBy")
-  unitsCreated        Unit[]                  @relation("UnitCreatedBy")
-  unitsUpdated        Unit[]                  @relation("UnitUpdatedBy")
-  passkeysRevoked     PasskeyCredential[]     @relation("PasskeyRevokedBy")
-  devicesRevoked      Device[]                @relation("DeviceRevokedBy")
-  sessionsEnded       Session[]               @relation("SessionEndedBy")
-  brandingsCreated    UnitBranding[]          @relation("UnitBrandingCreatedBy")
-  brandingsUpdated    UnitBranding[]          @relation("UnitBrandingUpdatedBy")
-  groupsCreated       UnitGroup[]             @relation("UnitGroupCreatedBy")
-  groupsUpdated       UnitGroup[]             @relation("UnitGroupUpdatedBy")
-  groupMembersCreated UnitGroupMember[]
-  modulesCreated      UnitModule[]            @relation("UnitModuleCreatedBy")
-  modulesUpdated      UnitModule[]            @relation("UnitModuleUpdatedBy")
-  pilotParticipations UnitModuleParticipant[] @relation("ParticipantUser")
-  participantsCreated UnitModuleParticipant[] @relation("ParticipantCreatedBy")
-  parallelRunsEnded   ModuleParallelRun[]     @relation("ParallelRunEndedBy")
-  parallelRunsCreated ModuleParallelRun[]     @relation("ParallelRunCreatedBy")
-  parallelRunsUpdated ModuleParallelRun[]     @relation("ParallelRunUpdatedBy")
-  goLivesApproved     GoLiveRecord[]
+  deactivatedUsers           User[]                  @relation("UserDeactivatedBy")
+  invitedUsers               User[]                  @relation("UserInvitedBy")
+  unitsCreated               Unit[]                  @relation("UnitCreatedBy")
+  unitsUpdated               Unit[]                  @relation("UnitUpdatedBy")
+  passkeysRevoked            PasskeyCredential[]     @relation("PasskeyRevokedBy")
+  devicesRevoked             Device[]                @relation("DeviceRevokedBy")
+  sessionsEnded              Session[]               @relation("SessionEndedBy")
+  brandingsCreated           UnitBranding[]          @relation("UnitBrandingCreatedBy")
+  brandingsUpdated           UnitBranding[]          @relation("UnitBrandingUpdatedBy")
+  groupsCreated              UnitGroup[]             @relation("UnitGroupCreatedBy")
+  groupsUpdated              UnitGroup[]             @relation("UnitGroupUpdatedBy")
+  groupMembersCreated        UnitGroupMember[]
+  modulesCreated             UnitModule[]            @relation("UnitModuleCreatedBy")
+  modulesUpdated             UnitModule[]            @relation("UnitModuleUpdatedBy")
+  pilotParticipations        UnitModuleParticipant[] @relation("ParticipantUser")
+  participantsCreated        UnitModuleParticipant[] @relation("ParticipantCreatedBy")
+  parallelRunsEnded          ModuleParallelRun[]     @relation("ParallelRunEndedBy")
+  parallelRunsCreated        ModuleParallelRun[]     @relation("ParallelRunCreatedBy")
+  parallelRunsUpdated        ModuleParallelRun[]     @relation("ParallelRunUpdatedBy")
+  goLivesApproved            GoLiveRecord[]
+  rolesCreated               Role[]                  @relation("RoleCreatedBy")
+  rolesUpdated               Role[]                  @relation("RoleUpdatedBy")
+  roleUnitPermissionsSet     RoleUnitPermission[]
+  roleAssignments            RoleAssignment[]        @relation("RoleAssignmentUser")
+  roleAssignmentsAssigned    RoleAssignment[]        @relation("RoleAssignmentAssignedBy")
+  roleAssignmentsEnded       RoleAssignment[]        @relation("RoleAssignmentEndedBy")
+  permissionOverrides        PermissionOverride[]    @relation("OverrideUser")
+  permissionOverridesGranted PermissionOverride[]    @relation("OverrideGrantedBy")
+  permissionOverridesRevoked PermissionOverride[]    @relation("OverrideRevokedBy")
+  fieldMaskRulesSet          FieldMaskRule[]
+  supportGrants              SupportAccessGrant[]    @relation("SupportGrantUser")
+  supportGrantsGranted       SupportAccessGrant[]    @relation("SupportGrantGrantedBy")
+  supportGrantsEnded         SupportAccessGrant[]    @relation("SupportGrantEndedBy")
+  viewAsAsAdmin              ViewAsSession[]         @relation("ViewAsAdmin")
+  viewAsAsTarget             ViewAsSession[]         @relation("ViewAsTarget")
 
   @@map("users")
   @@schema("public")
@@ -360,10 +381,12 @@ model Session {
   endReason            SessionEndReason? @map("end_reason")
   endedById            String?           @map("ended_by_id") @db.Uuid
 
-  user       User   @relation("SessionUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_user_id_fkey")
-  device     Device @relation(fields: [deviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_device_id_fkey")
-  activeUnit Unit?  @relation(fields: [activeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_active_unit_id_fkey")
-  endedBy    User?  @relation("SessionEndedBy", fields: [endedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_ended_by_id_fkey")
+  user          User            @relation("SessionUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_user_id_fkey")
+  device        Device          @relation(fields: [deviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_device_id_fkey")
+  activeUnit    Unit?           @relation(fields: [activeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_active_unit_id_fkey")
+  endedBy       User?           @relation("SessionEndedBy", fields: [endedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_ended_by_id_fkey")
+  viewAsSession ViewAsSession?  @relation("SessionViewAs", fields: [viewAsSessionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_view_as_session_id_fkey")
+  viewAsStarted ViewAsSession[] @relation("ViewAsAdminSession")
 
   authChallenges AuthChallenge[]
   securityEvents SecurityEvent[]
@@ -561,11 +584,14 @@ model UnitGroup {
   version     Int       @default(1)
   archivedAt  DateTime? @map("archived_at") @db.Timestamptz(6)
 
-  parent    UnitGroup?        @relation("UnitGroupTree", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_groups_parent_id_fkey")
-  children  UnitGroup[]       @relation("UnitGroupTree")
-  createdBy User?             @relation("UnitGroupCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_groups_created_by_id_fkey")
-  updatedBy User?             @relation("UnitGroupUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_groups_updated_by_id_fkey")
-  members   UnitGroupMember[]
+  parent                   UnitGroup?           @relation("UnitGroupTree", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_groups_parent_id_fkey")
+  children                 UnitGroup[]          @relation("UnitGroupTree")
+  createdBy                User?                @relation("UnitGroupCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_groups_created_by_id_fkey")
+  updatedBy                User?                @relation("UnitGroupUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_groups_updated_by_id_fkey")
+  members                  UnitGroupMember[]
+  roleAssignmentScopes     RoleAssignment[]
+  permissionOverrideScopes PermissionOverride[]
+  supportGrantScopes       SupportAccessGrant[]
 
   @@index([parentId], map: "unit_groups_parent_idx")
   @@map("unit_groups")
@@ -703,5 +729,410 @@ model UnitModuleParticipant {
   @@unique([unitModuleId, userId, validFrom], map: "unit_module_participants_key")
   @@index([userId], map: "unit_module_participants_user_idx")
   @@map("unit_module_participants")
+  @@schema("public")
+}
+
+// ── Rights (migration 20261118110000_rights; area 01, architecture-permissions.md) ──
+// permissions, protected_fields, standard roles and their role_permissions are written only by the
+// deploy-time seed from the code catalogue; the app role reads them.
+
+enum RecordScope {
+  ALL
+  DEPARTMENT
+  OWN
+  SUMMARY
+
+  @@map("record_scope")
+  @@schema("public")
+}
+
+enum PermissionScopeKind {
+  UNIT
+  GROUP
+
+  @@map("permission_scope_kind")
+  @@schema("public")
+}
+
+enum RoleKind {
+  STANDARD
+  CUSTOM
+
+  @@map("role_kind")
+  @@schema("public")
+}
+
+enum RoleProfile {
+  SA
+  LA
+  DH
+  EMP
+  AST
+  OWN
+  PO
+  TO
+  SUP
+
+  @@map("role_profile")
+  @@schema("public")
+}
+
+enum GrantEffect {
+  GRANT
+  DENY
+
+  @@map("grant_effect")
+  @@schema("public")
+}
+
+enum GrantScopeType {
+  UNIT
+  UNIT_GROUP
+  ALL_HOTELS
+  GROUP_WIDE
+
+  @@map("grant_scope_type")
+  @@schema("public")
+}
+
+enum RoleAssignmentSource {
+  MANUAL
+  ONBOARDING
+  SETUP_ASSISTANT
+  SUPPORT_GRANT
+  IMPORT
+
+  @@map("role_assignment_source")
+  @@schema("public")
+}
+
+enum PermissionOverrideSource {
+  MANUAL
+  SENSITIVE_DELEGATION
+  SUPPORT_GRANT
+  EMERGENCY_OFF_DUTY
+  HOME_OFFICE
+  FLOATER
+  SYSTEM
+
+  @@map("permission_override_source")
+  @@schema("public")
+}
+
+enum FieldCategory {
+  SALARY
+  BANK
+  DISCIPLINARY
+  PERSONNEL_INTERNAL
+  LEADERSHIP_NOTE
+  HEALTH
+  PAYROLL
+  BONUS
+  SECURITY
+
+  @@map("field_category")
+  @@schema("public")
+}
+
+enum MaskStyle {
+  REPLACEMENT_TEXT
+  HIDE_COLUMN
+  CHANGED_ONLY
+
+  @@map("mask_style")
+  @@schema("public")
+}
+
+enum RevealKind {
+  PERMISSIONS
+  NOBODY
+  AS_AUDITED_FIELD
+
+  @@map("reveal_kind")
+  @@schema("public")
+}
+
+enum ViewAsEndReason {
+  ENDED_BY_ADMIN
+  TIMEOUT
+  SESSION_ENDED
+
+  @@map("view_as_end_reason")
+  @@schema("public")
+}
+
+/// The permission catalogue, seeded from code. AUTH-08, AUTH-12 · SA-05, SA-06. Read-only for the app.
+model Permission {
+  key                   String              @id
+  module                ModuleKey
+  /// { de, en } for the rights editor.
+  description           Json
+  sensitive             Boolean             @default(false)
+  centralOnly           Boolean             @default(false) @map("central_only")
+  scopeKind             PermissionScopeKind @default(UNIT) @map("scope_kind")
+  allowedRecordScopes   RecordScope[]       @map("allowed_record_scopes")
+  requires              String[]            @default([])
+  selfApprovalForbidden Boolean             @default(false) @map("self_approval_forbidden")
+  createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  rolePermissions     RolePermission[]
+  roleUnitPermissions RoleUnitPermission[]
+  overrides           PermissionOverride[]
+  editableFields      ProtectedField[]
+
+  @@map("permissions")
+  @@schema("public")
+}
+
+/// Standard profile or custom role. AUTH-14 · SA-06. Standard rows are locked for the app (trigger).
+model Role {
+  id                  String       @id @db.Uuid
+  key                 String       @unique(map: "roles_key_key")
+  /// { de, en }.
+  name                Json
+  kind                RoleKind     @default(CUSTOM)
+  profile             RoleProfile? @unique(map: "roles_profile_key")
+  basedOnRoleId       String?      @map("based_on_role_id") @db.Uuid
+  allowedAccountKinds UserKind[]   @map("allowed_account_kinds")
+  allowsGroupScopes   Boolean      @default(false) @map("allows_group_scopes")
+  description         String?
+  active              Boolean      @default(true)
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById         String?      @map("created_by_id") @db.Uuid
+  updatedAt           DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById         String?      @map("updated_by_id") @db.Uuid
+  version             Int          @default(1)
+
+  basedOn   Role?  @relation("RoleBasedOn", fields: [basedOnRoleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roles_based_on_role_id_fkey")
+  copies    Role[] @relation("RoleBasedOn")
+  createdBy User?  @relation("RoleCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roles_created_by_id_fkey")
+  updatedBy User?  @relation("RoleUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roles_updated_by_id_fkey")
+
+  permissions     RolePermission[]
+  unitPermissions RoleUnitPermission[]
+  assignments     RoleAssignment[]
+  supportGrants   SupportAccessGrant[]
+
+  @@map("roles")
+  @@schema("public")
+}
+
+/// A permission in a role, with its record scope. AUTH-14 · SA-06.
+model RolePermission {
+  roleId        String      @map("role_id") @db.Uuid
+  permissionKey String      @map("permission_key")
+  recordScope   RecordScope @map("record_scope")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_permissions_role_id_fkey")
+  permission Permission @relation(fields: [permissionKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "role_permissions_permission_key_fkey")
+
+  @@id([roleId, permissionKey])
+  @@index([permissionKey], map: "role_permissions_permission_idx")
+  @@map("role_permissions")
+  @@schema("public")
+}
+
+/// A hotel's exception on a role. AUTH-08, PLAT-11 · SA-06. Unit-owned (RLS).
+model RoleUnitPermission {
+  id            String       @id @db.Uuid
+  roleId        String       @map("role_id") @db.Uuid
+  unitId        String       @map("unit_id") @db.Uuid
+  permissionKey String       @map("permission_key")
+  effect        GrantEffect
+  /// Set for GRANT only.
+  recordScope   RecordScope? @map("record_scope")
+  reason        String
+  setById       String       @map("set_by_id") @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version       Int          @default(1)
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_unit_permissions_role_id_fkey")
+  unit       Unit       @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_unit_permissions_unit_id_fkey")
+  permission Permission @relation(fields: [permissionKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "role_unit_permissions_permission_key_fkey")
+  setBy      User       @relation(fields: [setById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_unit_permissions_set_by_id_fkey")
+
+  @@unique([roleId, unitId, permissionKey], map: "role_unit_permissions_key")
+  @@index([unitId], map: "role_unit_permissions_unit_idx")
+  @@map("role_unit_permissions")
+  @@schema("public")
+}
+
+/// A user holds a role in a scope, optionally dated. AUTH-08, AUTH-09, AUTH-15, PLAT-14, PLAT-15 · SA-05, SA-22.
+/// Active = validFrom <= now < coalesce(endedAt, validTo, ∞). Never deleted.
+model RoleAssignment {
+  id               String               @id @db.Uuid
+  userId           String               @map("user_id") @db.Uuid
+  roleId           String               @map("role_id") @db.Uuid
+  scopeType        GrantScopeType       @map("scope_type")
+  scopeUnitId      String?              @map("scope_unit_id") @db.Uuid
+  scopeUnitGroupId String?              @map("scope_unit_group_id") @db.Uuid
+  validFrom        DateTime             @default(now()) @map("valid_from") @db.Timestamptz(6)
+  validTo          DateTime?            @map("valid_to") @db.Timestamptz(6)
+  /// Required when the scope is not one unit.
+  reason           String?
+  assignedById     String               @map("assigned_by_id") @db.Uuid
+  source           RoleAssignmentSource @default(MANUAL)
+  sourceId         String?              @map("source_id") @db.Uuid
+  endedAt          DateTime?            @map("ended_at") @db.Timestamptz(6)
+  endedById        String?              @map("ended_by_id") @db.Uuid
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user           User       @relation("RoleAssignmentUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_user_id_fkey")
+  role           Role       @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_role_id_fkey")
+  scopeUnit      Unit?      @relation(fields: [scopeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_scope_unit_id_fkey")
+  scopeUnitGroup UnitGroup? @relation(fields: [scopeUnitGroupId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_scope_unit_group_id_fkey")
+  assignedBy     User       @relation("RoleAssignmentAssignedBy", fields: [assignedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_assigned_by_id_fkey")
+  endedBy        User?      @relation("RoleAssignmentEndedBy", fields: [endedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_ended_by_id_fkey")
+
+  @@index([userId], map: "role_assignments_user_idx")
+  @@index([roleId], map: "role_assignments_role_idx")
+  @@index([scopeUnitId], map: "role_assignments_unit_idx")
+  @@index([source, sourceId], map: "role_assignments_source_idx")
+  @@map("role_assignments")
+  @@schema("public")
+}
+
+/// An individually added or removed right, dated. AUTH-08, AUTH-09, AUTH-10, AUTH-18 · SA-05.
+/// One permission, or every non-sensitive permission of a module. DENY beats every grant. Never deleted.
+model PermissionOverride {
+  id                   String                   @id @db.Uuid
+  userId               String                   @map("user_id") @db.Uuid
+  permissionKey        String?                  @map("permission_key")
+  module               ModuleKey?
+  effect               GrantEffect
+  recordScope          RecordScope?             @map("record_scope")
+  scopeType            GrantScopeType           @map("scope_type")
+  scopeUnitId          String?                  @map("scope_unit_id") @db.Uuid
+  scopeUnitGroupId     String?                  @map("scope_unit_group_id") @db.Uuid
+  /// DENY only: excludes one subject. FK to Employee is added in step 3.
+  subjectEmployeeId    String?                  @map("subject_employee_id") @db.Uuid
+  validFrom            DateTime                 @default(now()) @map("valid_from") @db.Timestamptz(6)
+  validTo              DateTime?                @map("valid_to") @db.Timestamptz(6)
+  reason               String?
+  grantedById          String                   @map("granted_by_id") @db.Uuid
+  source               PermissionOverrideSource @default(MANUAL)
+  sourceId             String?                  @map("source_id") @db.Uuid
+  expiryReminderSentAt DateTime?                @map("expiry_reminder_sent_at") @db.Timestamptz(6)
+  revokedAt            DateTime?                @map("revoked_at") @db.Timestamptz(6)
+  revokedById          String?                  @map("revoked_by_id") @db.Uuid
+  revokeReason         String?                  @map("revoke_reason")
+  createdAt            DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user           User        @relation("OverrideUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "permission_overrides_user_id_fkey")
+  permission     Permission? @relation(fields: [permissionKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "permission_overrides_permission_key_fkey")
+  scopeUnit      Unit?       @relation(fields: [scopeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "permission_overrides_scope_unit_id_fkey")
+  scopeUnitGroup UnitGroup?  @relation(fields: [scopeUnitGroupId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "permission_overrides_scope_unit_group_id_fkey")
+  grantedBy      User        @relation("OverrideGrantedBy", fields: [grantedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "permission_overrides_granted_by_id_fkey")
+  revokedBy      User?       @relation("OverrideRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "permission_overrides_revoked_by_id_fkey")
+
+  @@index([userId], map: "permission_overrides_user_idx")
+  @@index([scopeUnitId], map: "permission_overrides_unit_idx")
+  @@index([source, sourceId], map: "permission_overrides_source_idx")
+  @@index([validTo], map: "permission_overrides_expiry_idx")
+  @@map("permission_overrides")
+  @@schema("public")
+}
+
+/// Catalogue of maskable fields, seeded from code. AUTH-13, PLAT-71 · ADM-20, SA-05. Read-only for the app.
+model ProtectedField {
+  key                  String         @id
+  entityName           String         @map("entity_name")
+  fieldPaths           String[]       @map("field_paths")
+  /// null only for the audit-values rule (it takes the audited field's category).
+  category             FieldCategory?
+  revealKind           RevealKind     @map("reveal_kind")
+  /// Every key is needed. No FK (array); the seed checks each key exists.
+  revealPermissionKeys String[]       @default([]) @map("reveal_permission_keys")
+  revealRecordScope    RecordScope?   @map("reveal_record_scope")
+  editPermissionKey    String?        @map("edit_permission_key")
+  selfVisible          Boolean        @default(false) @map("self_visible")
+  maskStyle            MaskStyle      @map("mask_style")
+  logAccess            Boolean        @default(false) @map("log_access")
+  description          Json
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  editPermission Permission?     @relation(fields: [editPermissionKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "protected_fields_edit_permission_key_fkey")
+  maskRules      FieldMaskRule[]
+
+  @@map("protected_fields")
+  @@schema("public")
+}
+
+/// Replacement text for a masked field. AUTH-13 · SA-05. unitId null = the central default.
+/// RLS: everyone reads the central row; only group level changes it.
+model FieldMaskRule {
+  id              String   @id @db.Uuid
+  fieldKey        String   @map("field_key")
+  unitId          String?  @map("unit_id") @db.Uuid
+  /// { de, en, … }.
+  replacementText Json     @map("replacement_text")
+  active          Boolean  @default(true)
+  setById         String   @map("set_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version         Int      @default(1)
+
+  field ProtectedField @relation(fields: [fieldKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "field_mask_rules_field_key_fkey")
+  unit  Unit?          @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "field_mask_rules_unit_id_fkey")
+  setBy User           @relation(fields: [setById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "field_mask_rules_set_by_id_fkey")
+
+  @@index([unitId], map: "field_mask_rules_unit_idx")
+  @@map("field_mask_rules")
+  @@schema("public")
+}
+
+/// Time-limited, rights-limited support access. PLAT-60 · SA-25, SA-04. Never deleted.
+model SupportAccessGrant {
+  id                    String         @id @db.Uuid
+  supportUserId         String         @map("support_user_id") @db.Uuid
+  grantedById           String         @map("granted_by_id") @db.Uuid
+  reason                String
+  scopeType             GrantScopeType @map("scope_type")
+  scopeUnitId           String?        @map("scope_unit_id") @db.Uuid
+  scopeUnitGroupId      String?        @map("scope_unit_group_id") @db.Uuid
+  roleId                String         @map("role_id") @db.Uuid
+  includedSensitiveKeys String[]       @default([]) @map("included_sensitive_keys")
+  startsAt              DateTime       @default(now()) @map("starts_at") @db.Timestamptz(6)
+  endsAt                DateTime       @map("ends_at") @db.Timestamptz(6)
+  endedAt               DateTime?      @map("ended_at") @db.Timestamptz(6)
+  endedById             String?        @map("ended_by_id") @db.Uuid
+  createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  supportUser    User       @relation("SupportGrantUser", fields: [supportUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_support_user_id_fkey")
+  grantedBy      User       @relation("SupportGrantGrantedBy", fields: [grantedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_granted_by_id_fkey")
+  scopeUnit      Unit?      @relation(fields: [scopeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_scope_unit_id_fkey")
+  scopeUnitGroup UnitGroup? @relation(fields: [scopeUnitGroupId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_scope_unit_group_id_fkey")
+  role           Role       @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_role_id_fkey")
+  endedBy        User?      @relation("SupportGrantEndedBy", fields: [endedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "support_access_grants_ended_by_id_fkey")
+
+  @@index([supportUserId], map: "support_access_grants_user_idx")
+  @@map("support_access_grants")
+  @@schema("public")
+}
+
+/// A Super Admin simulating a user's view, read-only. AUTH-25 · SA-14. One active per admin.
+model ViewAsSession {
+  id           String           @id @db.Uuid
+  adminUserId  String           @map("admin_user_id") @db.Uuid
+  targetUserId String           @map("target_user_id") @db.Uuid
+  /// The admin's own session.
+  sessionId    String           @map("session_id") @db.Uuid
+  activeUnitId String?          @map("active_unit_id") @db.Uuid
+  reason       String?
+  startedAt    DateTime         @default(now()) @map("started_at") @db.Timestamptz(6)
+  endedAt      DateTime?        @map("ended_at") @db.Timestamptz(6)
+  endReason    ViewAsEndReason? @map("end_reason")
+
+  admin      User      @relation("ViewAsAdmin", fields: [adminUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_admin_user_id_fkey")
+  target     User      @relation("ViewAsTarget", fields: [targetUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_target_user_id_fkey")
+  session    Session   @relation("ViewAsAdminSession", fields: [sessionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_session_id_fkey")
+  activeUnit Unit?     @relation(fields: [activeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "view_as_sessions_active_unit_id_fkey")
+  usedBy     Session[] @relation("SessionViewAs")
+
+  @@index([targetUserId], map: "view_as_sessions_target_idx")
+  @@map("view_as_sessions")
   @@schema("public")
 }

@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import pg from 'pg';
 import { setupJobs } from '../src/platform/jobs';
+import { seedCatalogue } from '../src/platform/rights/seed';
 import { resetTestDatabase } from '../src/testing';
 
 const ownerUrl = process.env.DATABASE_OWNER_URL;
@@ -18,4 +19,5 @@ try {
 }
 execFileSync('prisma', ['migrate', 'deploy'], { stdio: 'inherit', env: process.env });
 await setupJobs(ownerUrl);
+await seedCatalogue(ownerUrl);
 process.stdout.write(`${database} rebuilt\n`);
