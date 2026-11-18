@@ -76,7 +76,9 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 ## 6. Testing
 
 - Vitest. Integration tests run against a real local database whose name contains `test` (the global setup refuses anything else); the setup drops and rebuilds it from the migrations before the suite.
-- Test `core` directly (most tests); route handlers by calling the exported function with a `Request`; flows end to end with Playwright on a phone viewport (from step 1).
+- Test `core` directly (most tests); route handlers by calling the exported function with a `Request`; flows end to end with Playwright on a phone viewport.
+- `pnpm e2e` builds the web app, rebuilds the test database, starts the app on port 3918 (`apps/web/scripts/e2e.mjs`), runs `apps/web/e2e/` and stops that server. It is not part of `pnpm test`. Each spec signs in through the screens; fixtures come from `e2e/global-setup.ts`.
+- Every text key a page uses must exist in `apps/web/messages/de.json`; the typecheck enforces it (`apps/web/global.d.ts`). Build keys from a value only with a `has()` check and a fallback.
 - Every new route and rule gets tests: happy path, validation, permission, **another unit's data**, wrong state, duplicate or retry.
 - The tenancy tests (`packages/core/tests/tenancy.test.ts`) must stay green: they prove the app role can't see another hotel's rows.
 

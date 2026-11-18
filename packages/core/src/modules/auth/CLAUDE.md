@@ -1,4 +1,4 @@
-# auth module (18 Nov 2026: sessions, password, passkeys, e-mail links, own security page, session administration)
+# auth module (18 Nov 2026: sessions, password, passkeys, e-mail links, own security page, session administration; screens COM-01…04, SA-07)
 
 ## Owns
 
@@ -11,7 +11,8 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 - `account.service.ts`: the own security page (COM-04) and `cleanupAuth` (nightly job).
 - `admin-sessions.service.ts`: other people's sessions, devices and the security log (SA-07).
 - `bootstrap.ts` + `scripts/cli.ts`: `pnpm cli bootstrap` creates Central, a hotel and an invited Super Admin.
-- `overview.ts`: `sessionOverview` (what the app shell needs), `setActiveUnit` (hotel switcher).
+- `overview.ts`: `sessionOverview` (what the app shell needs; for a locked session only the first name, when it locked, the lock minutes and whether a passkey can unlock it), `setActiveUnit` (hotel switcher), `signInSettings` (the setting values the sign-in screens put in their texts; needs no session).
+- Screens (`apps/web/app/`): `login/` (COM-01), `login/reset/` (COM-02, also the invitation landing), `lock/` (COM-03), `(app)/account/security/` (COM-04), `(app)/settings/users/[id]/sessions/` (SA-07). Server pages get the session from `apps/web/server/session.ts` (`requirePageSession`).
 - `events.ts`: `writeSecurityEvent`. `crypto.ts`: random secrets, SHA-256, Argon2id.
 - Routes (`apps/web/app/api/v1/`): `auth/password`, `auth/passkey/{options,verify}`, `auth/logout`, `auth/session`, `auth/unlock/{password,passkey/…}`, `auth/step-up/{password,passkey/…}`, `auth/password-reset/{request,complete}`, `auth/account-tokens/check`, `auth/invitation/{complete,passkey/…}`, `session/active-unit`, `account/{security,password,preferences}`, `account/passkeys[/…]`, `account/sessions/…`, `account/devices/:id`, `admin/users/:id/sessions[/end-all]`, `admin/security-events`, `admin/sessions/:id/end`, `admin/devices/:id/revoke`.
 
@@ -45,7 +46,8 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 - Signing in counts as a fresh check: the step-up window starts with the session.
 - Passkeys: user verification is always required; a challenge works once; a signature counter that goes backwards is refused and logged as suspicious; the same passkey cannot be registered twice.
 - Links: the secret is created by the mail job at sending time and travels in the URL fragment (`/login/reset#token=…`), so neither the job row nor a server log holds it. A link works once; a newer one of the same kind replaces it; "forgot password" answers the same for unknown addresses and allows one request per address within the cooldown.
-- A completed reset ends every session of the person; a password change ends every other one. Both send the "password changed" mail.
+- A completed reset ends every session of the person; a password change ends every other one unless `endOtherSessions: false` is sent (the dialog's box, on by default). Both send the "password changed" mail.
+- Session rows for COM-04 and SA-07 carry `browser` and `platform` recognised from the user agent; the screens phrase them in the reader's language. `userSessions` also returns the person (`user`: id, name, kind) for the page heading.
 - Removing the last passkey is refused only where the account needs one (`passkey_required`).
 - Who sees whose sessions: a holder of `admin.sessions_manage` sees accounts whose only role assignments are in the units where they hold that right. Accounts with a wider assignment, or none, and log entries without an account are group level. Hidden accounts answer `NOT_FOUND`.
 - An admin can end sessions and remove devices, never read or set a password; each such action writes an audit entry.
@@ -82,7 +84,7 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 
 ## Tests
 
-`packages/core/tests/auth-password.test.ts`, `auth-passkey.test.ts` (software authenticator in `src/testing/virtual-authenticator.ts`), `auth-links.test.ts`, `auth-account.test.ts`; `apps/web/tests/auth-routes.test.ts`.
+`packages/core/tests/auth-password.test.ts`, `auth-passkey.test.ts` (software authenticator in `src/testing/virtual-authenticator.ts`), `auth-links.test.ts`, `auth-account.test.ts`; `apps/web/tests/auth-routes.test.ts`. In the browser: `apps/web/e2e/sign-in.spec.ts` (`pnpm e2e`; passkeys through Chromium's virtual authenticator).
 
 ## Pitfalls
 
