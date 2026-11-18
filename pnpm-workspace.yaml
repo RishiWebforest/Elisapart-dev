@@ -13,3 +13,11 @@ allowBuilds:
 overrides:
   # GHSA-g3hv-75wg-m249 (moderate, dev only): typescript-eslint asks for ^10, the fix is in 11.0.1.
   minimatch@>=7.0.0 <11.0.1: ^11.0.1
+
+# Advisories accepted for now, each with its reason in AGENT.md §12. Recheck at every step and
+# remove the entry as soon as a patched version exists.
+auditConfig:
+  ignoreGhsas:
+    # picomatch ReDoS, no patched version yet (18 Nov 2026). Dev tools only (lint, test runner);
+    # glob patterns come from our own config, never from users.
+    - GHSA-fc5q-39xc-vjpf

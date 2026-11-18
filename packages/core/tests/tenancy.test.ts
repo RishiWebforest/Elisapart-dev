@@ -13,8 +13,8 @@ beforeAll(async () => {
   await withScope(systemScope('test setup'), (tx) =>
     tx.unit.createMany({
       data: [
-        { id: potsdam, type: 'HOTEL', code: 'TPOT', name: 'Test Potsdam', shortName: 'Potsdam' },
-        { id: berlin, type: 'HOTEL', code: 'TBER', name: 'Test Berlin', shortName: 'Berlin' },
+        { id: potsdam, type: 'HOTEL', code: 'TPA', name: 'Test Potsdam', shortName: 'Potsdam' },
+        { id: berlin, type: 'HOTEL', code: 'TBA', name: 'Test Berlin', shortName: 'Berlin' },
       ],
     }),
   );
@@ -39,23 +39,35 @@ describe('database roles', () => {
   });
 
   it('every table with a unit_id column, and units itself, has row-level security enabled and forced', async () => {
+    // All our schemas; partitions are checked separately below. pgboss has no tenant data.
     const result = await owner.query(`
-      SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+      SELECT n.nspname || '.' || c.relname AS name, c.relrowsecurity, c.relforcerowsecurity
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+      WHERE n.nspname IN ('public', 'audit') AND c.relkind IN ('r', 'p') AND NOT c.relispartition
         AND (c.relname = 'units' OR EXISTS (
           SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'unit_id' AND NOT a.attisdropped))
     `);
     expect(result.rows.length).toBeGreaterThan(0);
-    const unprotected = result.rows.filter((r) => !r.relrowsecurity || !r.relforcerowsecurity).map((r) => r.relname);
+    const unprotected = result.rows.filter((r) => !r.relrowsecurity || !r.relforcerowsecurity).map((r) => r.name);
     expect(unprotected).toEqual([]);
+  });
+
+  it('the app role has no rights on log partitions: rows are reachable only through the parent table', async () => {
+    const result = await owner.query(`
+      SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'audit_parts' AND c.relkind = 'r'
+        AND (has_table_privilege('elisapart_app', c.oid, 'SELECT') OR has_table_privilege('elisapart_app', c.oid, 'INSERT'))
+    `);
+    expect(result.rows).toEqual([]);
+    const usage = await owner.query(`SELECT has_schema_privilege('elisapart_app', 'audit_parts', 'USAGE') AS u`);
+    expect(usage.rows[0].u).toBe(false);
   });
 });
 
 describe('row-level security on units', () => {
   it('an actor sees only the units in their scope', async () => {
     const units = await withScope({ kind: 'units', unitIds: [potsdam] }, listUnitsInScope);
-    expect(units.map((u) => u.code)).toEqual(['TPOT']);
+    expect(units.map((u) => u.code)).toEqual(['TPA']);
   });
 
   it('row-level security is forced: even the owner sees no rows without a scope', async () => {
@@ -100,6 +112,17 @@ describe('row-level security on units', () => {
   });
 });
 
+describe('group level', () => {
+  const groupLevel = (scope: Parameters<typeof withScope>[0]) =>
+    withScope(scope, async (tx) => (await tx.$queryRaw<{ g: boolean }[]>`SELECT app.group_level() AS g`)[0]?.g);
+
+  it('is off unless the scope says so; system scope counts as group level', async () => {
+    expect(await groupLevel({ kind: 'units', unitIds: [potsdam] })).toBe(false);
+    expect(await groupLevel({ kind: 'units', unitIds: [potsdam], groupLevel: true })).toBe(true);
+    expect(await groupLevel(systemScope('test'))).toBe(true);
+  });
+});
+
 describe('unit rules in the database', () => {
   it('the code is fixed once code_fixed_at is set', async () => {
     await withScope(systemScope('test'), (tx) => tx.unit.update({ where: { id: potsdam }, data: { codeFixedAt: new Date() } }));
@@ -111,11 +134,11 @@ describe('unit rules in the database', () => {
   it('there is only one Central unit', async () => {
     const central = (code: string) =>
       withScope(systemScope('test'), (tx) => tx.unit.create({ data: { id: newId(), type: 'CENTRAL', code, name: code, shortName: code } }));
-    await central('TCEN');
-    await expect(central('TCEX')).rejects.toThrow();
+    await central('TCE');
+    await expect(central('TCX')).rejects.toThrow();
   });
 
-  it('the code must be 2–5 upper-case letters', async () => {
+  it('the code must be exactly three upper-case letters', async () => {
     await expect(
       withScope(systemScope('test'), (tx) =>
         tx.unit.create({ data: { id: newId(), type: 'HOTEL', code: 'pot1', name: 'x', shortName: 'x' } }),

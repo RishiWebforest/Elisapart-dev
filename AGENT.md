@@ -130,6 +130,7 @@ No deprecated, end-of-life or outdated packages (Rishi, 17 Nov 2026). Every pack
 | eslint, @eslint/js | 9.39 (maintained) | 10 | eslint-config-next pulls in eslint-plugin-react, -import and -jsx-a11y, which support ESLint 9 at most | those plugins support 10 |
 | prisma, @prisma/* | 7.10 | 8.0 release candidate | 8 is not released yet | Prisma 8 is stable |
 | @types/node | 24 | 26 | Matches the Node version we run (24 LTS) | We move to the next Node LTS |
+| picomatch (accepted advisory) | 4.0.7 | 4.0.7 | GHSA-fc5q-39xc-vjpf (ReDoS, high) has no patched version. Reached only through lint and test tools; patterns come from our own config, never from users. Ignored by ID in `pnpm-workspace.yaml` (`auditConfig`), so every other advisory still fails the audit | A patched picomatch is released; then remove the entry |
 | minimatch (override) | 11.0 | 11.0 | Forced up for GHSA-g3hv-75wg-m249 under typescript-eslint, which still asks for ^10 (`overrides` in `pnpm-workspace.yaml`) | typescript-eslint's range includes 11; then remove the override |
 
 - **Runtime:** Node 24 LTS (`.nvmrc`, `engines`). pnpm 12, installed with npm: corepack can't run pnpm 12 and leaves Node from version 25.

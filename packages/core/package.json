@@ -16,7 +16,8 @@
     "db:setup-local": "tsx scripts/db-setup-local.ts",
     "db:migrate": "dotenv run -q -f ../../.env.development -- tsx scripts/migrate.ts",
     "db:migrate:env": "tsx scripts/migrate.ts",
-    "db:reset": "dotenv run -q -f ../../.env.development -- tsx scripts/db-reset.ts"
+    "db:reset": "dotenv run -q -f ../../.env.development -- tsx scripts/db-reset.ts",
+    "test:unit": "vitest run --config vitest.unit.config.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

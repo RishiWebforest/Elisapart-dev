@@ -10,6 +10,9 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+  // audit holds the append-only logs. Their monthly partitions live in audit_parts and the job queue
+  // in pgboss; neither is listed here, so Prisma leaves them alone.
+  schemas  = ["public", "audit"]
 }
 
 enum UnitType {
@@ -17,6 +20,7 @@ enum UnitType {
   CENTRAL
 
   @@map("unit_type")
+  @@schema("public")
 }
 
 enum UnitStatus {
@@ -25,6 +29,7 @@ enum UnitStatus {
   ARCHIVED
 
   @@map("unit_status")
+  @@schema("public")
 }
 
 /// A hotel or the Central/Group entity: the tenant. PLAT-01, PLAT-09, PLAT-12, PLAT-51 · SA-01, SA-03.
@@ -54,9 +59,20 @@ model Unit {
   version         Int        @default(1)
   archivedAt      DateTime?  @map("archived_at") @db.Timestamptz(6)
 
-  jobRunLogs JobRunLog[]
+  jobRunLogs         JobRunLog[]
+  createdBy          User?                   @relation("UnitCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "units_created_by_id_fkey")
+  updatedBy          User?                   @relation("UnitUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "units_updated_by_id_fkey")
+  defaultForUsers    UserPreference[]
+  activeInSessions   Session[]
+  branding           UnitBranding?
+  groupMemberships   UnitGroupMember[]
+  modules            UnitModule[]
+  moduleParticipants UnitModuleParticipant[]
+  parallelRuns       ModuleParallelRun[]
+  goLiveRecords      GoLiveRecord[]
 
   @@map("units")
+  @@schema("public")
 }
 
 enum JobRunStatus {
@@ -65,6 +81,7 @@ enum JobRunStatus {
   SKIPPED
 
   @@map("job_run_status")
+  @@schema("public")
 }
 
 /// JobRunLog (area 02): one row per background job run. PLAT-57, PLAT-58 · SA-16.
@@ -86,4 +103,605 @@ model JobRunLog {
   @@index([jobType, startedAt(sort: Desc)], map: "job_run_logs_type_started_idx")
   @@index([unitId], map: "job_run_logs_unit_idx")
   @@map("job_run_logs")
+  @@schema("public")
+}
+
+// ── Identity (migration 20261118090000_identity; area 01) ─────────────────────
+// User-level tables: no unit_id, no row-level security. Only core reads them.
+
+enum UserKind {
+  INTERNAL
+  PAYROLL_OFFICE
+  TAX_OFFICE
+  OWNER_INVESTOR
+  SUPPORT
+  SYSTEM
+
+  @@map("user_kind")
+  @@schema("public")
+}
+
+enum UserStatus {
+  INVITED
+  ACTIVE
+  DEACTIVATED
+
+  @@map("user_status")
+  @@schema("public")
+}
+
+enum DeactivationReason {
+  OFFBOARDING
+  IMMEDIATE_BY_ADMIN
+  SUPPORT_ENDED
+  EXTERNAL_ENDED
+  OTHER
+
+  @@map("deactivation_reason")
+  @@schema("public")
+}
+
+/// An account that can sign in. AUTH-06, AUTH-14, PLAT-09, PLAT-60, PLAT-73, HR-01, HR-15 · SA-04.
+/// Never deleted: deactivated, later anonymised by retention. Units come from grants, not from here.
+model User {
+  id                      String              @id @db.Uuid
+  kind                    UserKind
+  /// FK to Employee is added in step 3.
+  employeeId              String?             @unique(map: "users_employee_id_key") @map("employee_id") @db.Uuid
+  email                   String              @unique(map: "users_email_key") @db.Citext
+  firstName               String              @map("first_name")
+  lastName                String              @map("last_name")
+  displayName             String              @map("display_name")
+  organisationName        String?             @map("organisation_name")
+  locale                  String              @default("de")
+  status                  UserStatus          @default(INVITED)
+  lockedUntil             DateTime?           @map("locked_until") @db.Timestamptz(6)
+  passkeyRequired         Boolean             @default(false) @map("passkey_required")
+  scheduledDeactivationOn DateTime?           @map("scheduled_deactivation_on") @db.Date
+  deactivatedAt           DateTime?           @map("deactivated_at") @db.Timestamptz(6)
+  deactivatedById         String?             @map("deactivated_by_id") @db.Uuid
+  deactivationReason      DeactivationReason? @map("deactivation_reason")
+  invitedAt               DateTime?           @map("invited_at") @db.Timestamptz(6)
+  invitedById             String?             @map("invited_by_id") @db.Uuid
+  lastLoginAt             DateTime?           @map("last_login_at") @db.Timestamptz(6)
+  /// Bumped on every change to the user's grants; the key of the permission cache.
+  rightsVersion           Int                 @default(1) @map("rights_version")
+  createdAt               DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version                 Int                 @default(1)
+
+  deactivatedBy User? @relation("UserDeactivatedBy", fields: [deactivatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_deactivated_by_id_fkey")
+  invitedBy     User? @relation("UserInvitedBy", fields: [invitedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_invited_by_id_fkey")
+
+  preference         UserPreference?
+  passwordCredential PasswordCredential?
+  passkeys           PasskeyCredential[] @relation("PasskeyUser")
+  devices            Device[]            @relation("DeviceUser")
+  sessions           Session[]           @relation("SessionUser")
+  authChallenges     AuthChallenge[]
+  accountTokens      AccountToken[]
+  securityEvents     SecurityEvent[]
+
+  deactivatedUsers    User[]                  @relation("UserDeactivatedBy")
+  invitedUsers        User[]                  @relation("UserInvitedBy")
+  unitsCreated        Unit[]                  @relation("UnitCreatedBy")
+  unitsUpdated        Unit[]                  @relation("UnitUpdatedBy")
+  passkeysRevoked     PasskeyCredential[]     @relation("PasskeyRevokedBy")
+  devicesRevoked      Device[]                @relation("DeviceRevokedBy")
+  sessionsEnded       Session[]               @relation("SessionEndedBy")
+  brandingsCreated    UnitBranding[]          @relation("UnitBrandingCreatedBy")
+  brandingsUpdated    UnitBranding[]          @relation("UnitBrandingUpdatedBy")
+  groupsCreated       UnitGroup[]             @relation("UnitGroupCreatedBy")
+  groupsUpdated       UnitGroup[]             @relation("UnitGroupUpdatedBy")
+  groupMembersCreated UnitGroupMember[]
+  modulesCreated      UnitModule[]            @relation("UnitModuleCreatedBy")
+  modulesUpdated      UnitModule[]            @relation("UnitModuleUpdatedBy")
+  pilotParticipations UnitModuleParticipant[] @relation("ParticipantUser")
+  participantsCreated UnitModuleParticipant[] @relation("ParticipantCreatedBy")
+  parallelRunsEnded   ModuleParallelRun[]     @relation("ParallelRunEndedBy")
+  parallelRunsCreated ModuleParallelRun[]     @relation("ParallelRunCreatedBy")
+  parallelRunsUpdated ModuleParallelRun[]     @relation("ParallelRunUpdatedBy")
+  goLivesApproved     GoLiveRecord[]
+
+  @@map("users")
+  @@schema("public")
+}
+
+enum Theme {
+  SYSTEM
+  LIGHT
+  DARK
+
+  @@map("theme")
+  @@schema("public")
+}
+
+enum DisplayFilter {
+  PERSONAL
+  DEPARTMENT_HEAD
+  ADMIN
+
+  @@map("display_filter")
+  @@schema("public")
+}
+
+/// Personal display settings. MGMT-21, MGMT-22, MGMT-24, PLAT-54 · COM-05, COM-20.
+/// largeText and displayFilter are used from step 2.
+model UserPreference {
+  userId         String        @id @map("user_id") @db.Uuid
+  theme          Theme         @default(SYSTEM)
+  largeText      Boolean       @default(false) @map("large_text")
+  defaultUnitId  String?       @map("default_unit_id") @db.Uuid
+  startAllHotels Boolean       @default(false) @map("start_all_hotels")
+  displayFilter  DisplayFilter @default(PERSONAL) @map("display_filter")
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user        User  @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "user_preferences_user_id_fkey")
+  defaultUnit Unit? @relation(fields: [defaultUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "user_preferences_default_unit_id_fkey")
+
+  @@map("user_preferences")
+  @@schema("public")
+}
+
+/// The fallback password, hash only (Argon2id). AUTH-01, AUTH-04 · COM-01, COM-02, COM-04.
+/// The hash is never returned by any API: core omits it from every select.
+model PasswordCredential {
+  userId         String    @id @map("user_id") @db.Uuid
+  hash           String
+  changedAt      DateTime  @default(now()) @map("changed_at") @db.Timestamptz(6)
+  mustChange     Boolean   @default(false) @map("must_change")
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  lastFailedAt   DateTime? @map("last_failed_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "password_credentials_user_id_fkey")
+
+  @@map("password_credentials")
+  @@schema("public")
+}
+
+/// A WebAuthn credential. AUTH-01, AUTH-03 · COM-01, COM-03, COM-04. Revoked rows are kept.
+model PasskeyCredential {
+  id             String    @id @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  credentialId   Bytes     @unique(map: "passkey_credentials_credential_id_key") @map("credential_id")
+  publicKey      Bytes     @map("public_key")
+  signCount      BigInt    @default(0) @map("sign_count")
+  transports     String[]  @default([])
+  aaguid         String?   @db.Uuid
+  backupEligible Boolean   @default(false) @map("backup_eligible")
+  backedUp       Boolean   @default(false) @map("backed_up")
+  name           String
+  lastUsedAt     DateTime? @map("last_used_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedById    String?   @map("revoked_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user      User  @relation("PasskeyUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "passkey_credentials_user_id_fkey")
+  revokedBy User? @relation("PasskeyRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "passkey_credentials_revoked_by_id_fkey")
+
+  @@map("passkey_credentials")
+  @@schema("public")
+}
+
+/// A browser or device a user signed in from. AUTH-04 · COM-04, SA-07.
+model Device {
+  id            String    @id @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  /// Hash of a long-lived random cookie value that identifies the device.
+  deviceKeyHash Bytes     @map("device_key_hash")
+  label         String
+  platform      String    @default("")
+  browser       String    @default("")
+  firstSeenAt   DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt    DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  lastIp        String?   @map("last_ip") @db.Inet
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedById   String?   @map("revoked_by_id") @db.Uuid
+
+  user      User  @relation("DeviceUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "devices_user_id_fkey")
+  revokedBy User? @relation("DeviceRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "devices_revoked_by_id_fkey")
+
+  sessions       Session[]
+  securityEvents SecurityEvent[]
+
+  @@unique([userId, deviceKeyHash], map: "devices_user_key_hash_key")
+  @@map("devices")
+  @@schema("public")
+}
+
+enum AuthMethod {
+  PASSKEY
+  PASSWORD
+  RECOVERY_LINK
+
+  @@map("auth_method")
+  @@schema("public")
+}
+
+enum SessionEndReason {
+  LOGOUT
+  EXPIRED
+  ENDED_BY_USER
+  ENDED_BY_ADMIN
+  ACCOUNT_DEACTIVATED
+  PASSWORD_RESET
+  SUPPORT_ENDED
+  DEVICE_REMOVED
+  UNLOCK_FAILED
+
+  @@map("session_end_reason")
+  @@schema("public")
+}
+
+/// A signed-in session. AUTH-03, AUTH-04, MGMT-20, MGMT-21 · COM-03, COM-04, SA-07.
+/// ACTIVE → LOCKED (inactivity) → ACTIVE (re-authentication); ACTIVE/LOCKED → ENDED.
+model Session {
+  id                   String            @id @db.Uuid
+  userId               String            @map("user_id") @db.Uuid
+  deviceId             String            @map("device_id") @db.Uuid
+  /// SHA-256 of the session cookie value; the value itself is only in the cookie.
+  tokenHash            Bytes             @unique(map: "sessions_token_hash_key") @map("token_hash")
+  authMethod           AuthMethod        @map("auth_method")
+  startedAt            DateTime          @default(now()) @map("started_at") @db.Timestamptz(6)
+  /// Moved by user-initiated requests only, never by polling.
+  lastActivityAt       DateTime          @default(now()) @map("last_activity_at") @db.Timestamptz(6)
+  lockedAt             DateTime?         @map("locked_at") @db.Timestamptz(6)
+  unlockedAt           DateTime?         @map("unlocked_at") @db.Timestamptz(6)
+  failedUnlockAttempts Int               @default(0) @map("failed_unlock_attempts")
+  /// Last re-authentication for a critical action (auth.stepUp.validMinutes).
+  stepUpAt             DateTime?         @map("step_up_at") @db.Timestamptz(6)
+  absoluteExpiresAt    DateTime          @map("absolute_expires_at") @db.Timestamptz(6)
+  /// Hotel switcher; null = "All Hotels".
+  activeUnitId         String?           @map("active_unit_id") @db.Uuid
+  /// FK to ViewAsSession is added with that table.
+  viewAsSessionId      String?           @map("view_as_session_id") @db.Uuid
+  ip                   String?           @db.Inet
+  endedAt              DateTime?         @map("ended_at") @db.Timestamptz(6)
+  endReason            SessionEndReason? @map("end_reason")
+  endedById            String?           @map("ended_by_id") @db.Uuid
+
+  user       User   @relation("SessionUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_user_id_fkey")
+  device     Device @relation(fields: [deviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_device_id_fkey")
+  activeUnit Unit?  @relation(fields: [activeUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_active_unit_id_fkey")
+  endedBy    User?  @relation("SessionEndedBy", fields: [endedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "sessions_ended_by_id_fkey")
+
+  authChallenges AuthChallenge[]
+  securityEvents SecurityEvent[]
+
+  @@index([deviceId], map: "sessions_device_idx")
+  @@map("sessions")
+  @@schema("public")
+}
+
+enum AuthChallengePurpose {
+  REGISTER
+  AUTHENTICATE
+  UNLOCK
+  STEP_UP
+
+  @@map("auth_challenge_purpose")
+  @@schema("public")
+}
+
+/// Short-lived, single-use WebAuthn challenge. AUTH-01, AUTH-03.
+model AuthChallenge {
+  id        String               @id @db.Uuid
+  challenge Bytes                @unique(map: "auth_challenges_challenge_key")
+  purpose   AuthChallengePurpose
+  /// null for a sign-in without a user name.
+  userId    String?              @map("user_id") @db.Uuid
+  sessionId String?              @map("session_id") @db.Uuid
+  expiresAt DateTime             @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime?            @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "auth_challenges_user_id_fkey")
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "auth_challenges_session_id_fkey")
+
+  @@index([expiresAt], map: "auth_challenges_expires_idx")
+  @@map("auth_challenges")
+  @@schema("public")
+}
+
+enum AccountTokenPurpose {
+  PASSWORD_RESET
+  INVITATION
+  PASSKEY_ENROLMENT
+
+  @@map("account_token_purpose")
+  @@schema("public")
+}
+
+/// E-mailed single-use link. AUTH-01, HR-11 · COM-02, ADM-22. Only the token's SHA-256 is stored.
+model AccountToken {
+  id          String              @id @db.Uuid
+  userId      String              @map("user_id") @db.Uuid
+  purpose     AccountTokenPurpose
+  tokenHash   Bytes               @unique(map: "account_tokens_token_hash_key") @map("token_hash")
+  expiresAt   DateTime            @map("expires_at") @db.Timestamptz(6)
+  usedAt      DateTime?           @map("used_at") @db.Timestamptz(6)
+  requestedIp String?             @map("requested_ip") @db.Inet
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "account_tokens_user_id_fkey")
+
+  @@map("account_tokens")
+  @@schema("public")
+}
+
+enum SecurityEventType {
+  LOGIN_SUCCEEDED
+  LOGIN_FAILED
+  ACCOUNT_TEMP_LOCKED
+  SESSION_LOCKED
+  SESSION_UNLOCKED
+  SESSION_ENDED
+  PASSKEY_REGISTERED
+  PASSKEY_REMOVED
+  PASSWORD_CHANGED
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_RESET_COMPLETED
+  ACCOUNT_DEACTIVATED
+  ACCOUNT_REACTIVATED
+  NEW_DEVICE
+  SIGNCOUNT_ANOMALY
+  KIOSK_REGISTERED
+  KIOSK_REPLACED
+  KIOSK_PIN_FAILED
+  KIOSK_PIN_PAUSED
+  KIOSK_PIN_ASSIGNED
+  VIEW_AS_STARTED
+  VIEW_AS_ENDED
+  SUPPORT_ACCESS_STARTED
+  SUPPORT_ACCESS_ENDED
+
+  @@map("security_event_type")
+  @@schema("public")
+}
+
+/// Sign-in and security log. AUTH-05 · SA-07, SA-13. Append-only (the app role has INSERT and SELECT),
+/// partitioned by month. "suspicious" is decided when the event is written.
+model SecurityEvent {
+  id             String            @db.Uuid
+  occurredAt     DateTime          @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  /// null when the e-mail is unknown.
+  userId         String?           @map("user_id") @db.Uuid
+  emailAttempted String?           @map("email_attempted") @db.Citext
+  type           SecurityEventType
+  suspicious     Boolean           @default(false)
+  sessionId      String?           @map("session_id") @db.Uuid
+  deviceId       String?           @map("device_id") @db.Uuid
+  /// FK to KioskDevice is added in step 6.
+  kioskDeviceId  String?           @map("kiosk_device_id") @db.Uuid
+  ip             String?           @db.Inet
+  userAgent      String?           @map("user_agent")
+  detail         Json              @default("{}")
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_user_id_fkey")
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_session_id_fkey")
+  device  Device?  @relation(fields: [deviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_device_id_fkey")
+
+  @@id([id, occurredAt])
+  @@index([userId, occurredAt(sort: Desc)], map: "security_events_user_idx")
+  @@index([type, occurredAt(sort: Desc)], map: "security_events_type_idx")
+  @@map("security_events")
+  @@schema("audit")
+}
+
+// ── Units, completed (migration 20261118100000_units_complete; area 01) ──────
+
+/// The 24 modules (docs/plans/architecture-permissions.md §0).
+enum ModuleKey {
+  platform
+  admin
+  hr
+  tasks
+  roster
+  time
+  absence
+  max
+  payroll
+  accounting
+  budget
+  purchasing
+  stock
+  technology
+  contracts
+  notices
+  knowledge
+  meetings
+  training
+  conversations
+  complaints
+  media
+  reports
+  emergency
+
+  @@map("module_key")
+  @@schema("public")
+}
+
+/// Name, logo, colours and labels of a unit. PLAT-01, PLAT-11 · SA-02, SA-03. Unit-owned (RLS).
+model UnitBranding {
+  id             String   @id @db.Uuid
+  unitId         String   @unique(map: "unit_brandings_unit_id_key") @map("unit_id") @db.Uuid
+  displayName    String   @map("display_name")
+  /// FKs to File are added in step 2.
+  logoFileId     String?  @map("logo_file_id") @db.Uuid
+  logoDarkFileId String?  @map("logo_dark_file_id") @db.Uuid
+  primaryColor   String   @map("primary_color")
+  accentColor    String   @map("accent_color")
+  /// Unit-specific labels: { labelKey: { de, en } }.
+  labels         Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById    String?  @map("created_by_id") @db.Uuid
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById    String?  @map("updated_by_id") @db.Uuid
+  version        Int      @default(1)
+
+  unit      Unit  @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_unit_id_fkey")
+  createdBy User? @relation("UnitBrandingCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_created_by_id_fkey")
+  updatedBy User? @relation("UnitBrandingUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_updated_by_id_fkey")
+
+  @@map("unit_brandings")
+  @@schema("public")
+}
+
+/// A named set of units in the group hierarchy. PLAT-14, PLAT-15, AUTH-15 · SA-22. Group level.
+/// DB: no cycles (trigger), name unique among siblings (expression index).
+model UnitGroup {
+  id          String    @id @db.Uuid
+  name        String
+  parentId    String?   @map("parent_id") @db.Uuid
+  description String?
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById String?   @map("created_by_id") @db.Uuid
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById String?   @map("updated_by_id") @db.Uuid
+  version     Int       @default(1)
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(6)
+
+  parent    UnitGroup?        @relation("UnitGroupTree", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_groups_parent_id_fkey")
+  children  UnitGroup[]       @relation("UnitGroupTree")
+  createdBy User?             @relation("UnitGroupCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_groups_created_by_id_fkey")
+  updatedBy User?             @relation("UnitGroupUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_groups_updated_by_id_fkey")
+  members   UnitGroupMember[]
+
+  @@index([parentId], map: "unit_groups_parent_idx")
+  @@map("unit_groups")
+  @@schema("public")
+}
+
+/// Dated membership of a unit in a group. PLAT-14 · SA-22. DB: no overlapping periods (exclusion).
+model UnitGroupMember {
+  id           String    @id @db.Uuid
+  unitGroupId  String    @map("unit_group_id") @db.Uuid
+  memberUnitId String    @map("member_unit_id") @db.Uuid
+  validFrom    DateTime  @default(now()) @map("valid_from") @db.Timestamptz(6)
+  validTo      DateTime? @map("valid_to") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById  String?   @map("created_by_id") @db.Uuid
+
+  unitGroup  UnitGroup @relation(fields: [unitGroupId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_group_members_unit_group_id_fkey")
+  memberUnit Unit      @relation(fields: [memberUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_group_members_member_unit_id_fkey")
+  createdBy  User?     @relation(fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_group_members_created_by_id_fkey")
+
+  @@index([memberUnitId], map: "unit_group_members_unit_idx")
+  @@map("unit_group_members")
+  @@schema("public")
+}
+
+/// Limited parallel operation next to an old system. PLAT-78 · SA-03, SA-17. Unit-owned (RLS).
+/// PLANNED → RUNNING → ENDED is derived from the dates. DB: no overlapping runs per unit and module.
+model ModuleParallelRun {
+  id           String    @id @db.Uuid
+  unitId       String    @map("unit_id") @db.Uuid
+  module       ModuleKey
+  legacySystem String    @map("legacy_system")
+  startsOn     DateTime  @map("starts_on") @db.Date
+  plannedEndOn DateTime  @map("planned_end_on") @db.Date
+  endedOn      DateTime? @map("ended_on") @db.Date
+  endedById    String?   @map("ended_by_id") @db.Uuid
+  note         String?
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById  String?   @map("created_by_id") @db.Uuid
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById  String?   @map("updated_by_id") @db.Uuid
+  version      Int       @default(1)
+
+  unit      Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "module_parallel_runs_unit_id_fkey")
+  endedBy   User?          @relation("ParallelRunEndedBy", fields: [endedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "module_parallel_runs_ended_by_id_fkey")
+  createdBy User?          @relation("ParallelRunCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "module_parallel_runs_created_by_id_fkey")
+  updatedBy User?          @relation("ParallelRunUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "module_parallel_runs_updated_by_id_fkey")
+  goLives   GoLiveRecord[]
+
+  @@unique([unitId, id], map: "module_parallel_runs_unit_id_id_key")
+  @@map("module_parallel_runs")
+  @@schema("public")
+}
+
+/// Approval of a module's productive activation in a unit. PLAT-77 · SA-03, SA-17.
+/// Append-only: a withdrawal is a stage change with an audit entry; the record stays.
+model GoLiveRecord {
+  id             String    @id @db.Uuid
+  unitId         String    @map("unit_id") @db.Uuid
+  module         ModuleKey
+  effectiveDate  DateTime  @map("effective_date") @db.Date
+  approvedById   String    @map("approved_by_id") @db.Uuid
+  approvedAt     DateTime  @default(now()) @map("approved_at") @db.Timestamptz(6)
+  /// Portal release version live at approval (spec §24.2).
+  releaseVersion String    @map("release_version")
+  parallelRunId  String?   @map("parallel_run_id") @db.Uuid
+  note           String?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  unit        Unit               @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "go_live_records_unit_id_fkey")
+  approvedBy  User               @relation(fields: [approvedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "go_live_records_approved_by_id_fkey")
+  parallelRun ModuleParallelRun? @relation(fields: [unitId, parallelRunId], references: [unitId, id], onDelete: NoAction, onUpdate: NoAction, map: "go_live_records_parallel_run_fkey")
+  currentFor  UnitModule[]
+
+  @@unique([unitId, id], map: "go_live_records_unit_id_id_key")
+  @@index([unitId, module, approvedAt(sort: Desc)], map: "go_live_records_unit_module_idx")
+  @@map("go_live_records")
+  @@schema("public")
+}
+
+enum ModuleStage {
+  TEST
+  PILOT
+  PRODUCTION
+  OFF
+
+  @@map("module_stage")
+  @@schema("public")
+}
+
+/// Module flag and stage per unit. PLAT-02, PLAT-03, PLAT-77, MAX-01 · SA-01, SA-03, SA-17, COM-05.
+/// platform, admin, hr and tasks are always on and have no row. Production needs a go-live record.
+model UnitModule {
+  id              String      @id @db.Uuid
+  unitId          String      @map("unit_id") @db.Uuid
+  module          ModuleKey
+  stage           ModuleStage @default(OFF)
+  stageSince      DateTime    @default(now()) @map("stage_since") @db.Timestamptz(6)
+  pilotRestricted Boolean     @default(false) @map("pilot_restricted")
+  currentGoLiveId String?     @map("current_go_live_id") @db.Uuid
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById     String?     @map("created_by_id") @db.Uuid
+  updatedAt       DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById     String?     @map("updated_by_id") @db.Uuid
+  version         Int         @default(1)
+
+  unit          Unit                    @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_modules_unit_id_fkey")
+  currentGoLive GoLiveRecord?           @relation(fields: [unitId, currentGoLiveId], references: [unitId, id], onDelete: NoAction, onUpdate: NoAction, map: "unit_modules_go_live_fkey")
+  createdBy     User?                   @relation("UnitModuleCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_modules_created_by_id_fkey")
+  updatedBy     User?                   @relation("UnitModuleUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_modules_updated_by_id_fkey")
+  participants  UnitModuleParticipant[]
+
+  @@unique([unitId, module], map: "unit_modules_unit_module_key")
+  @@unique([unitId, id], map: "unit_modules_unit_id_id_key")
+  @@map("unit_modules")
+  @@schema("public")
+}
+
+/// Pilot users of a module in a unit. PLAT-77, PLAT-78 · SA-17. Unit-owned (RLS).
+model UnitModuleParticipant {
+  id           String    @id @db.Uuid
+  unitId       String    @map("unit_id") @db.Uuid
+  unitModuleId String    @map("unit_module_id") @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  validFrom    DateTime  @default(now()) @map("valid_from") @db.Timestamptz(6)
+  validTo      DateTime? @map("valid_to") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById  String?   @map("created_by_id") @db.Uuid
+
+  unit       Unit       @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_module_participants_unit_id_fkey")
+  unitModule UnitModule @relation(fields: [unitId, unitModuleId], references: [unitId, id], onDelete: NoAction, onUpdate: NoAction, map: "unit_module_participants_module_fkey")
+  user       User       @relation("ParticipantUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_module_participants_user_id_fkey")
+  createdBy  User?      @relation("ParticipantCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_module_participants_created_by_id_fkey")
+
+  @@unique([unitModuleId, userId, validFrom], map: "unit_module_participants_key")
+  @@index([userId], map: "unit_module_participants_user_idx")
+  @@map("unit_module_participants")
+  @@schema("public")
 }

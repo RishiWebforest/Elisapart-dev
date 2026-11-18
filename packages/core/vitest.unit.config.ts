@@ -1,0 +1,6 @@
+// Pure unit tests (no database): tests/unit. The full suite (vitest.config.ts) runs them too.
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: { env: { LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent' }, include: ['tests/unit/**/*.test.ts'] },
+});

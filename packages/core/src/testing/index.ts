@@ -18,6 +18,8 @@ export function ownerPool(): pg.Pool {
 export async function resetTestDatabase(pool: pg.Pool): Promise<void> {
   await pool.query(`
     DROP SCHEMA IF EXISTS pgboss CASCADE;
+    DROP SCHEMA IF EXISTS audit_parts CASCADE;
+    DROP SCHEMA IF EXISTS audit CASCADE;
     DROP SCHEMA IF EXISTS app CASCADE;
     DROP SCHEMA IF EXISTS public CASCADE;
     CREATE SCHEMA public;
