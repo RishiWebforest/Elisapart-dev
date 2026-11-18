@@ -1,7 +1,10 @@
 // Factories for integration tests in every package. Everything is created in system scope.
 import { systemScope, withScope } from '../db/scope';
 import { hashPassword } from '../modules/auth/crypto';
+import { passkeyRegistrationOptionsFor, storePasskey } from '../modules/auth/passkey.service';
+import { authTx } from '../modules/auth/session.service';
 import { newId } from '../platform/ids';
+import { VirtualAuthenticator } from './virtual-authenticator';
 
 type ExternalOrInternal = 'INTERNAL' | 'PAYROLL_OFFICE' | 'TAX_OFFICE' | 'OWNER_INVESTOR' | 'SUPPORT';
 let counter = 0;
@@ -63,4 +66,17 @@ export async function assignRole(userId: string, roleKey: string, unitId?: strin
       },
     });
   });
+}
+
+/** Registers a software passkey for a user, through the real registration code. */
+export async function createPasskey(userId: string, name = 'Test passkey'): Promise<VirtualAuthenticator> {
+  const authenticator = new VirtualAuthenticator();
+  const now = new Date();
+  const result = await authTx(async (tx) => {
+    const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, email: true, displayName: true } });
+    const { challengeId, options } = await passkeyRegistrationOptionsFor(tx, user, {}, now);
+    return storePasskey(tx, userId, { challengeId, response: authenticator.create(options), name }, undefined, now);
+  });
+  if ('error' in result) throw result.error;
+  return authenticator;
 }

@@ -50,4 +50,5 @@ export async function ownerQuery<T extends pg.QueryResultRow = pg.QueryResultRow
   }
 }
 
-export { assignRole, createUnit, createUser, createUserWithPassword, system } from './factories';
+export { assignRole, createPasskey, createUnit, createUser, createUserWithPassword, system } from './factories';
+export { VirtualAuthenticator } from './virtual-authenticator';

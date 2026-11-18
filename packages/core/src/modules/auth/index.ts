@@ -5,3 +5,13 @@ export type { SessionState, AuthenticateOptions, AuthMethod, StartedSession } fr
 export { sessionOverview, setActiveUnit } from './overview';
 export type { SessionOverview } from './overview';
 export type { ClientInfo } from './events';
+export {
+  passkeySignInOptions,
+  signInWithPasskey,
+  passkeyReauthOptions,
+  reauthenticateWithPasskey,
+  passkeyRegistrationOptions,
+  registerPasskey,
+  relyingParty,
+} from './passkey.service';
+export type { PasskeySignInInput } from './passkey.service';

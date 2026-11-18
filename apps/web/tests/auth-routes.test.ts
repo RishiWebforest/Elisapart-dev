@@ -155,3 +155,47 @@ describe('POST /api/v1/auth/logout', () => {
     expect((await getSession(request('GET', '/api/v1/auth/session', { cookie }))).status).toBe(401);
   });
 });
+
+describe('passkey routes', () => {
+  it('sign in with a passkey, then register a second one from the account page', async () => {
+    const { createPasskey, createUser, VirtualAuthenticator } = await import('@elisapart/core/testing');
+    const { POST: options } = await import('../app/api/v1/auth/passkey/options/route');
+    const { POST: verify } = await import('../app/api/v1/auth/passkey/verify/route');
+    const { POST: registerOptions } = await import('../app/api/v1/account/passkeys/options/route');
+    const { POST: register } = await import('../app/api/v1/account/passkeys/route');
+
+    const userId = await createUser();
+    await assignRole(userId, 'EMP', unitA);
+    const phone = await createPasskey(userId, 'iPhone');
+
+    const started = (await (await options(request('POST', '/api/v1/auth/passkey/options', { body: {} }))).json()).data;
+    const signIn = await verify(
+      request('POST', '/api/v1/auth/passkey/verify', { body: { challengeId: started.challengeId, response: phone.get(started.options) } }),
+    );
+    expect(signIn.status).toBe(200);
+    const cookie = cookiesOf(signIn);
+    const session = (await (await getSession(request('GET', '/api/v1/auth/session', { cookie }))).json()).data;
+    expect(session).toMatchObject({ user: { id: userId }, session: { authMethod: 'PASSKEY' } });
+
+    const laptop = new VirtualAuthenticator();
+    const registration = (await (await registerOptions(request('POST', '/api/v1/account/passkeys/options', { cookie, body: {} }))).json())
+      .data;
+    const created = await register(
+      request('POST', '/api/v1/account/passkeys', {
+        cookie,
+        body: { challengeId: registration.challengeId, response: laptop.create(registration.options), name: 'MacBook' },
+      }),
+    );
+    expect(created.status).toBe(201);
+    expect((await created.json()).data).toEqual({ id: expect.any(String), name: 'MacBook' });
+  });
+
+  it('rejects a malformed passkey message before it reaches the verification', async () => {
+    const { POST: verify } = await import('../app/api/v1/auth/passkey/verify/route');
+    const response = await verify(
+      request('POST', '/api/v1/auth/passkey/verify', { body: { challengeId: 'nope', response: { id: 'a b' } } }),
+    );
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.code).toBe('VALIDATION_ERROR');
+  });
+});

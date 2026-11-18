@@ -117,6 +117,8 @@ export async function startSession(tx: Tx, input: StartSessionInput): Promise<St
       authMethod: input.method,
       startedAt: now,
       lastActivityAt: now,
+      // Signing in is itself a fresh check: critical actions are open for the step-up window.
+      stepUpAt: now,
       absoluteExpiresAt: expiresAt,
       ip: input.client.ip,
     },

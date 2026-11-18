@@ -203,15 +203,19 @@ describe('unlock and step-up with the password', () => {
     expect((await system((tx) => tx.session.findUniqueOrThrow({ where: { id: sessionId } }))).endReason).toBe('UNLOCK_FAILED');
   });
 
-  it('a critical action needs a check from the last five minutes', async () => {
+  it('a critical action needs a check from the last five minutes; signing in counts as one', async () => {
     const start = new Date();
     const { sessionToken } = await signIn((await createUserWithPassword(PASSWORD)).email, PASSWORD, { now: start });
-    const state = await authenticateSession(sessionToken, { now: start });
-    await expect(authTx((tx) => requireStepUp(tx, state, start))).rejects.toMatchObject({ code: 'STEP_UP_REQUIRED', status: 403 });
-    const { validUntil } = await reauthenticateWithPassword(state, PASSWORD, client, start);
-    expect(validUntil.getTime()).toBe(minutes(5, start).getTime());
-    const fresh = await authenticateSession(sessionToken, { now: minutes(4, start) });
-    await authTx((tx) => requireStepUp(tx, fresh, minutes(4, start)));
-    await expect(authTx((tx) => requireStepUp(tx, fresh, minutes(6, start)))).rejects.toMatchObject({ code: 'STEP_UP_REQUIRED' });
+    const justSignedIn = await authenticateSession(sessionToken, { now: minutes(1, start) });
+    await authTx((tx) => requireStepUp(tx, justSignedIn, minutes(1, start)));
+
+    const later = minutes(10, start);
+    const state = await authenticateSession(sessionToken, { now: later });
+    await expect(authTx((tx) => requireStepUp(tx, state, later))).rejects.toMatchObject({ code: 'STEP_UP_REQUIRED', status: 403 });
+    const { validUntil } = await reauthenticateWithPassword(state, PASSWORD, client, later);
+    expect(validUntil.getTime()).toBe(minutes(5, later).getTime());
+    const fresh = await authenticateSession(sessionToken, { now: minutes(4, later) });
+    await authTx((tx) => requireStepUp(tx, fresh, minutes(4, later)));
+    await expect(authTx((tx) => requireStepUp(tx, fresh, minutes(6, later)))).rejects.toMatchObject({ code: 'STEP_UP_REQUIRED' });
   });
 });

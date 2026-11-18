@@ -50,6 +50,7 @@ These are raised by database triggers as message text; the engine maps them to `
 `packages/core/tests/unit/catalogue.test.ts` (catalogue against the document's counts and rules), `tests/unit/engine-compute.test.ts` (grant computation, and 300 random grant sets proving a list and its detail check agree), `tests/rights.test.ts` (database rules, seed, RLS), `tests/engine.test.ts` (scopes over time, dates, module stages, refusals, protected fields).
 
 ## Pitfalls
+
 - The order of refusals is unit, module, permission, record. A test that expects `PERMISSION_DENIED` on a switchable module gets `MODULE_DISABLED` first unless the module is live in that unit.
 - DEPARTMENT grants pass for nobody until step 3 fills `ctx.headedDepartments`.
 - `loadEffectiveGrants` uses system scope by design. Don't copy that pattern: it reads grant rows and unit ids only.
