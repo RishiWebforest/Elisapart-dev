@@ -1,0 +1,205 @@
+'use client';
+// SA-07 (frames 310:15576 desktop, 310:16050 mobile, 310:16482 terminated, 310:17111 suspicious event,
+// 337:38363 confirm end all sessions). Another person's sessions and security events; IP addresses
+// only for holders of the session right (otherwise hidden and said so).
+import { CircleAlert, CircleCheck, Clock, KeyRound, LogIn, MonitorSmartphone, ShieldAlert, UserRound } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useState, type ReactNode } from 'react';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { api } from '@/lib/api';
+import { formatDateTime } from '@/lib/format';
+
+interface View {
+  user: { id: string; displayName: string };
+  sessions: {
+    id: string;
+    device: string;
+    authMethod: string;
+    startedAt: string;
+    lastActivityAt: string;
+    locked: boolean;
+    ip?: string | null;
+  }[];
+  events: { id: string; occurredAt: string; type: string; suspicious: boolean; ip?: string | null; detail: Record<string, unknown> }[];
+  hiddenFields: { field: string }[];
+}
+
+const eventIcon: Record<string, ReactNode> = {
+  LOGIN_SUCCEEDED: <LogIn />,
+  LOGIN_FAILED: <CircleAlert />,
+  ACCOUNT_TEMP_LOCKED: <ShieldAlert />,
+  SESSION_LOCKED: <Clock />,
+  SESSION_UNLOCKED: <CircleCheck />,
+  PASSKEY_REGISTERED: <KeyRound />,
+  PASSKEY_REMOVED: <KeyRound />,
+  NEW_DEVICE: <MonitorSmartphone />,
+};
+
+function Card({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+      <h2 className="text-base font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Row({ icon, title, meta, action, tone }: { icon: ReactNode; title: string; meta: string; action?: ReactNode; tone?: 'warning' }) {
+  return (
+    <li
+      className={`flex items-center gap-3 rounded-md border px-4 py-3 ${tone === 'warning' ? 'border-status-warning-fg/40 bg-status-warning-bg' : 'border-border'}`}
+    >
+      <span aria-hidden className="text-fg-muted [&_svg]:size-5">
+        {icon}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium">{title}</p>
+        <p className="text-xs text-fg-muted">{meta}</p>
+      </div>
+      {action}
+    </li>
+  );
+}
+
+export function UserSessions({ view }: { view: View }) {
+  const t = useTranslations('system');
+  const tEvents = useTranslations('securityevents');
+  const tNav = useTranslations('nav');
+  const tCommon = useTranslations('common');
+  const router = useRouter();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const suspicious = view.events.filter((event) => event.suspicious);
+  const lastSuspicious = suspicious[0];
+  const ipHidden = view.hiddenFields.some((field) => field.field === 'ip');
+  const method = (value: string) =>
+    t(value === 'PASSKEY' ? 'method-passkey' : value === 'PASSWORD' ? 'method-password' : 'method-recovery-link');
+  const eventLabel = (type: string) => {
+    const key = type.toLowerCase().replaceAll('_', '-');
+    return tEvents.has(key) ? tEvents(key) : type;
+  };
+
+  async function endSession(id: string) {
+    setBusy(true);
+    await api(`/admin/sessions/${id}/end`, { body: {} }).catch(() => undefined);
+    setBusy(false);
+    router.refresh();
+  }
+
+  async function endAll() {
+    setBusy(true);
+    try {
+      const { ended } = await api<{ ended: number }>(`/admin/users/${view.user.id}/sessions/end-all`, { body: {} });
+      setNotice(t('sessions-ended', { count: ended }));
+    } finally {
+      setBusy(false);
+      setConfirming(false);
+      router.refresh();
+    }
+  }
+
+  return (
+    <div className="flex max-w-[58rem] flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <nav aria-label="Breadcrumb" className="text-sm text-fg-muted">
+          <span>{tNav('users')}</span> <span aria-hidden>›</span> <span>{view.user.displayName}</span> <span aria-hidden>›</span>{' '}
+          <span className="text-fg">{t('sessions')}</span>
+        </nav>
+        <h1 className="text-2xl font-semibold">{t('sessions-devices')}</h1>
+        <p className="text-sm text-fg-muted">{view.user.displayName}</p>
+      </div>
+
+      {lastSuspicious ? (
+        <Alert tone="warning" title={t('unusual-signin-attempts')}>
+          {t('unusual-signin-attempts-text', {
+            count: suspicious.length,
+            time: formatDateTime(new Date(lastSuspicious.occurredAt)),
+          })}
+        </Alert>
+      ) : null}
+      {notice ? <Alert tone="success" title={notice} /> : null}
+
+      {view.sessions.length ? (
+        <Button variant="destructive" onClick={() => setConfirming(true)} disabled={busy} className="self-start">
+          {t('end-all-sessions')}
+        </Button>
+      ) : null}
+
+      <Card title={t('active-sessions')}>
+        {view.sessions.length ? (
+          <ul className="flex flex-col gap-2">
+            {view.sessions.map((session) => (
+              <Row
+                key={session.id}
+                icon={<UserRound />}
+                title={session.device}
+                meta={[
+                  method(session.authMethod),
+                  session.ip,
+                  session.locked
+                    ? t('locked-since-time', { time: formatDateTime(new Date(session.lastActivityAt)) })
+                    : t('active-since', { time: formatDateTime(new Date(session.startedAt)) }),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                action={
+                  <Button variant="ghost" size="small" onClick={() => endSession(session.id)} disabled={busy}>
+                    {t('end-session')}
+                  </Button>
+                }
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-fg-muted">{t('no-active-sessions')}</p>
+        )}
+      </Card>
+
+      <Card title={t('security-events')}>
+        {view.events.length ? (
+          <ul className="flex flex-col gap-2">
+            {view.events.map((event) => (
+              <Row
+                key={event.id}
+                tone={event.suspicious ? 'warning' : undefined}
+                icon={eventIcon[event.type] ?? <ShieldAlert />}
+                title={eventLabel(event.type)}
+                meta={[formatDateTime(new Date(event.occurredAt)), event.ip].filter(Boolean).join(' · ')}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-fg-muted">{t('no-security-events')}</p>
+        )}
+      </Card>
+
+      <p className="text-xs text-fg-muted">
+        {t('nobody-sees-passwords-signins-and')} {ipHidden ? t('hidden-ip') : null}
+      </p>
+
+      <Dialog
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        title={t('end-all-sessions-2')}
+        closeLabel={tCommon('cancel')}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setConfirming(false)}>
+              {tCommon('cancel')}
+            </Button>
+            <Button variant="destructive" onClick={endAll} disabled={busy}>
+              {t('end-all-sessions')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-fg-muted">{t('end-all-sessions-text', { name: view.user.displayName })}</p>
+      </Dialog>
+    </div>
+  );
+}

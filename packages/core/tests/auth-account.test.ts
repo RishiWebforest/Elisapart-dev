@@ -199,6 +199,7 @@ describe('session administration (SA-07)', () => {
     const ctx = await contextOf(director);
 
     const view = await userSessions(ctx, sameHotel.id);
+    expect(view.user).toMatchObject({ id: sameHotel.id, kind: 'INTERNAL' });
     expect(view.sessions).toHaveLength(1);
     expect(view.sessions[0]).toMatchObject({ ip: client.ip, device: 'Chrome on Mac' });
     expect(view.events.map((e) => e.type)).toEqual(expect.arrayContaining(['LOGIN_SUCCEEDED', 'NEW_DEVICE']));

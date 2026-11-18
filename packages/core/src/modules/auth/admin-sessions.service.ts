@@ -53,6 +53,7 @@ const ipProtection = <T extends { userId: string | null }>(paths: readonly (keyo
 });
 
 export interface UserSessionsView {
+  user: { id: string; displayName: string; kind: string };
   sessions: Record<string, unknown>[];
   devices: Record<string, unknown>[];
   events: Record<string, unknown>[];
@@ -63,10 +64,11 @@ export interface UserSessionsView {
 export async function userSessions(ctx: AuthContext, userId: string): Promise<UserSessionsView> {
   return withScope(scopeOf(ctx), async (tx) => {
     await assertVisible(tx, ctx, userId, 'read');
+    const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, displayName: true, kind: true } });
     const [sessions, devices, events] = await Promise.all([
       tx.session.findMany({
         where: { userId, endedAt: null },
-        include: { device: { select: { label: true } } },
+        include: { device: { select: { label: true, browser: true, platform: true } } },
         orderBy: { lastActivityAt: 'desc' },
       }),
       tx.device.findMany({ where: { userId, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } }),
@@ -79,6 +81,8 @@ export async function userSessions(ctx: AuthContext, userId: string): Promise<Us
         id: row.id,
         userId: row.userId,
         device: row.device.label,
+        browser: row.device.browser,
+        platform: row.device.platform,
         authMethod: row.authMethod,
         startedAt: row.startedAt,
         lastActivityAt: row.lastActivityAt,
@@ -101,7 +105,13 @@ export async function userSessions(ctx: AuthContext, userId: string): Promise<Us
       [ipProtection(['lastIp'])],
     );
     const e = await protectFields(tx, ctx, events.map(eventRow), [ipProtection(['ip', 'userAgent'])]);
-    return { sessions: s.rows, devices: d.rows, events: e.rows, hiddenFields: [...s.hiddenFields, ...d.hiddenFields, ...e.hiddenFields] };
+    return {
+      user,
+      sessions: s.rows,
+      devices: d.rows,
+      events: e.rows,
+      hiddenFields: [...s.hiddenFields, ...d.hiddenFields, ...e.hiddenFields],
+    };
   });
 }
 
