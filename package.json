@@ -19,7 +19,8 @@
     "db:reset": "pnpm --filter @elisapart/core db:reset",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint:css": "node scripts/check-logical-css.mjs"
+    "lint:css": "node scripts/check-logical-css.mjs",
+    "cli": "pnpm --filter @elisapart/core cli"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

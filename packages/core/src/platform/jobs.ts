@@ -15,6 +15,8 @@ export const JOB_SCHEMA = 'pgboss';
 export const QUEUES = {
   /** Proves the worker and its schedule run; SA-16 will read its last run. */
   systemHeartbeat: 'system.heartbeat',
+  /** Account mail (reset link, invitation, password changed). Queued in the transaction that needs it. */
+  mailSend: 'mail.send',
   /** Creates the next months' partitions of the audit logs. */
   auditPartitionMaintenance: 'audit.partition-maintenance',
 } as const;

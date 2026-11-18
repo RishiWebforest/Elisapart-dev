@@ -15,3 +15,17 @@ export {
   relyingParty,
 } from './passkey.service';
 export type { PasskeySignInInput } from './passkey.service';
+export {
+  requestPasswordReset,
+  checkAccountToken,
+  completePasswordReset,
+  completeInvitationWithPassword,
+  invitationPasskeyOptions,
+  completeInvitationWithPasskey,
+  sendAccountMail,
+  issueAccountToken,
+  accountLink,
+} from './tokens.service';
+export type { AccountMailJob } from './tokens.service';
+export { bootstrap } from './bootstrap';
+export type { BootstrapInput, BootstrapResult } from './bootstrap';

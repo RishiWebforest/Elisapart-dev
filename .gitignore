@@ -11,3 +11,6 @@ packages/core/src/generated/
 !.env.example
 
 .DS_Store
+
+# development mail (file transport)
+.mail/
