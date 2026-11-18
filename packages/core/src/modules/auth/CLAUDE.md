@@ -1,60 +1,84 @@
-# auth module (sessions and password sign-in, 18 Nov 2026; passkeys, e-mail links, account pages next)
+# auth module (18 Nov 2026: sessions, password, passkeys, e-mail links, own security page, session administration)
 
 ## Owns
-
 Signing in and the session that follows. Plan: `../../../../../docs/plans/foundation.md` (rules A-1…A-24, S-1…S-6; routes in B4). Tables: area 01 of the data model (users, credentials, devices, sessions, `audit.security_events`).
-
 - `session.service.ts`: `startSession`, `authenticateSession` (expiry, idle lock, restricted sessions), `endSession`, `signOut`, `requireStepUp`, and the two helpers every re-authentication uses (`markReauthenticated`, `countFailedReauthentication`). `authTx` is the scope for sign-in work: no units, central settings readable.
 - `password.service.ts`: `signInWithPassword`, `reauthenticateWithPassword` (unlock and step-up), `assertMaySignIn`.
+- `passkey.service.ts`: sign-in without a user name, unlock and step-up with the person's own passkeys, registration (`storePasskey` is shared with invitations). `relyingParty()` reads `APP_ORIGIN` / `WEBAUTHN_RP_ID`.
+- `tokens.service.ts`: reset and invitation links (`requestPasswordReset`, `checkAccountToken`, `completePasswordReset`, `completeInvitationWith…`), `sendAccountMail` (the `mail.send` job), `setPassword`, `endSessionsOf`.
+- `account.service.ts`: the own security page (COM-04) and `cleanupAuth` (nightly job).
+- `admin-sessions.service.ts`: other people's sessions, devices and the security log (SA-07).
+- `bootstrap.ts` + `scripts/cli.ts`: `pnpm cli bootstrap` creates Central, a hotel and an invited Super Admin.
 - `overview.ts`: `sessionOverview` (what the app shell needs), `setActiveUnit` (hotel switcher).
 - `events.ts`: `writeSecurityEvent`. `crypto.ts`: random secrets, SHA-256, Argon2id.
-- Routes (`apps/web/app/api/v1/`): `POST auth/password`, `POST auth/logout`, `GET auth/session`, `POST auth/unlock/password`, `POST auth/step-up/password`, `PUT session/active-unit`.
+- Routes (`apps/web/app/api/v1/`): `auth/password`, `auth/passkey/{options,verify}`, `auth/logout`, `auth/session`, `auth/unlock/{password,passkey/…}`, `auth/step-up/{password,passkey/…}`, `auth/password-reset/{request,complete}`, `auth/account-tokens/check`, `auth/invitation/{complete,passkey/…}`, `session/active-unit`, `account/{security,password,preferences}`, `account/passkeys[/…]`, `account/sessions/…`, `account/devices/:id`, `admin/users/:id/sessions[/end-all]`, `admin/security-events`, `admin/sessions/:id/end`, `admin/devices/:id/revoke`.
 
 ## Model
-
 - `sessions`: the cookie holds a random token; the row holds its SHA-256. `last_activity_at` moves on user requests only; `locked_at`, `failed_unlock_attempts`, `step_up_at`, `absolute_expires_at`, `ended_at` + `end_reason`.
 - `devices`: one per browser and user, recognised by the device cookie's hash.
 - `password_credentials.hash`: Argon2id (19 MiB, 2 passes). Never selected for an API response.
+- `passkey_credentials`: public key, signature counter, name; revoked rows stay. `auth_challenges`: single use, five minutes, bound to a purpose (and a session for unlock and step-up).
+- `account_tokens`: SHA-256 of a link's secret, purpose, expiry, used time.
 - `audit.security_events`: append-only; `occurred_at` is the time of the action (pass `at: now`), not the database clock.
 
 ## States and transitions
-
-| From           | To     | Where                                                                                                                   | Who            |
-| -------------- | ------ | ----------------------------------------------------------------------------------------------------------------------- | -------------- |
-| –              | ACTIVE | `startSession` after a correct password (later passkey, link)                                                           | the user       |
-| ACTIVE         | LOCKED | `authenticateSession`, idle ≥ `auth.session.lockAfterMinutes`                                                           | System         |
-| LOCKED         | ACTIVE | `reauthenticateWithPassword` (later passkey)                                                                            | the user       |
-| ACTIVE, LOCKED | ENDED  | sign-out (LOGOUT), expiry (EXPIRED), too many unlock attempts (UNLOCK_FAILED), account not active (ACCOUNT_DEACTIVATED) | user or System |
+| From | To | Where | Who |
+|---|---|---|---|
+| – | ACTIVE | `startSession` after a correct password or passkey, or a reset or invitation link (method RECOVERY_LINK) | the user |
+| ACTIVE | LOCKED | `authenticateSession`, idle ≥ `auth.session.lockAfterMinutes` | System |
+| LOCKED | ACTIVE | `reauthenticateWithPassword`, `reauthenticateWithPasskey` | the user |
+| ACTIVE, LOCKED | ENDED | sign-out (LOGOUT), expiry (EXPIRED), too many unlock attempts (UNLOCK_FAILED), account not active (ACCOUNT_DEACTIVATED), reset (PASSWORD_RESET), by the user or an admin (ENDED_BY_USER, ENDED_BY_ADMIN), device removed (DEVICE_REMOVED) | user, admin or System |
+| account INVITED | ACTIVE | first sign-in from the invitation link | the invited person |
 
 ## Rules
-
 - A wrong address and a wrong password get the same answer and take the same time (`burnPasswordCheck`). Attempts are counted per address entered, from the security events, so unknown addresses are counted and blocked the same way.
-- After `auth.login.maxFailedAttempts` failures the address is blocked for `auth.login.tempLockMinutes`; attempts during the block are not counted, so hammering cannot extend it. A known account also gets `users.locked_until`.
-- "Not active" and "support access not active" are said only after a correct password.
+- After `auth.login.maxFailedAttempts` failures the address is blocked for `auth.login.tempLockMinutes`; attempts during the block are not counted, so hammering cannot extend it. A known account also gets `users.locked_until`, which stops passkey sign-in too.
+- "Not active" and "support access not active" are said only after correct credentials.
 - Requests with `X-Activity: background` do not count as activity.
-- A locked session accepts only routes with `auth: 'session-any'`; a restricted session (external account that needs a passkey, signed in by password) only `'session-restricted'` and `'session-any'`.
-- Wrong attempts on the lock screen or a step-up: `auth.unlock.maxFailedAttempts`, then the session ends.
+- A locked session accepts only routes with `auth: 'session-any'`; a restricted session (external account that needs a passkey, signed in by password or link) only `'session-restricted'` and `'session-any'`. It becomes a full session when the person registers a passkey in it.
+- Wrong attempts on the lock screen or a step-up: `auth.unlock.maxFailedAttempts`, then the session ends. Someone else's passkey counts as a wrong attempt.
+- Signing in counts as a fresh check: the step-up window starts with the session.
+- Passkeys: user verification is always required; a challenge works once; a signature counter that goes backwards is refused and logged as suspicious; the same passkey cannot be registered twice.
+- Links: the secret is created by the mail job at sending time and travels in the URL fragment (`/login/reset#token=…`), so neither the job row nor a server log holds it. A link works once; a newer one of the same kind replaces it; "forgot password" answers the same for unknown addresses and allows one request per address within the cooldown.
+- A completed reset ends every session of the person; a password change ends every other one. Both send the "password changed" mail.
+- Removing the last passkey is refused only where the account needs one (`passkey_required`).
+- Who sees whose sessions: a holder of `admin.sessions_manage` sees accounts whose only role assignments are in the units where they hold that right. Accounts with a wider assignment, or none, and log entries without an account are group level. Hidden accounts answer `NOT_FOUND`.
+- An admin can end sessions and remove devices, never read or set a password; each such action writes an audit entry.
 - A failure that must be recorded returns its error from the transaction and throws after the commit; throwing inside would roll the record back.
 
 ## Errors
+| Code | HTTP | When |
+|---|---|---|
+| `UNAUTHENTICATED` | 401 | No, unknown, ended or expired session (the route wrapper clears the cookie) |
+| `SESSION_LOCKED` | 423 | Locked session on a normal route: show the lock screen |
+| `PASSKEY_REQUIRED` | 403 | Restricted session on a normal route |
+| `INVALID_CREDENTIALS` | 422 | Wrong address or password; `details[0]` = `attemptsLeft` |
+| `LOGIN_TEMPORARILY_LOCKED` | 429 | Address blocked; `details[0]` = `retryAfter` in seconds |
+| `ACCOUNT_DEACTIVATED`, `SUPPORT_ACCESS_INACTIVE` | 403 | After correct credentials only |
+| `UNLOCK_ATTEMPTS_EXHAUSTED` | 401 | Third wrong attempt on the lock screen; the session has ended |
+| `STEP_UP_REQUIRED` | 403 | A critical action without a check in the last `auth.stepUp.validMinutes` |
+| `PASSKEY_VERIFICATION_FAILED` | 422 | Unknown, removed or wrong passkey, wrong site, no user verification, counter anomaly |
+| `CHALLENGE_EXPIRED` | 422 | Challenge used, older than five minutes, or made for another session |
+| `CREDENTIAL_EXISTS` | 409 | The passkey is already registered |
+| `LAST_PASSKEY_REQUIRED` | 409 | Removing the last passkey of an account that needs one |
+| `LINK_INVALID_OR_EXPIRED` | 422 | Unknown, used, replaced or expired link |
+| `RESEND_TOO_SOON` | 429 | A second reset request for the address within the cooldown; `details[0]` = `retryAfter` |
+| `CURRENT_PASSWORD_WRONG` | 422 | Password change with a wrong current password |
+| `VALIDATION_ERROR` | 400 | New password: `too_short`, `mismatch`; a language that is not switched on |
+| `UNIT_OUT_OF_SCOPE` | 403 | Switching to, or starting in, a hotel outside the person's area; "All Hotels" with fewer than two |
+| `NOT_FOUND` | 404 | A passkey, session or device that isn't the person's own; an account the admin may not see |
 
-| Code                                             | HTTP | When                                                                                |
-| ------------------------------------------------ | ---- | ----------------------------------------------------------------------------------- |
-| `UNAUTHENTICATED`                                | 401  | No, unknown, ended or expired session (the route wrapper clears the cookie)         |
-| `SESSION_LOCKED`                                 | 423  | Locked session on a normal route: show the lock screen                              |
-| `PASSKEY_REQUIRED`                               | 403  | Restricted session on a normal route                                                |
-| `INVALID_CREDENTIALS`                            | 422  | Wrong address or password; `details[0]` = `attemptsLeft`                            |
-| `LOGIN_TEMPORARILY_LOCKED`                       | 429  | Address blocked; `details[0]` = `retryAfter` in seconds                             |
-| `ACCOUNT_DEACTIVATED`, `SUPPORT_ACCESS_INACTIVE` | 403  | After correct credentials only                                                      |
-| `UNLOCK_ATTEMPTS_EXHAUSTED`                      | 401  | Third wrong attempt on the lock screen; the session has ended                       |
-| `STEP_UP_REQUIRED`                               | 403  | A critical action without a check in the last `auth.stepUp.validMinutes`            |
-| `UNIT_OUT_OF_SCOPE`                              | 403  | Switching to a hotel outside the person's area, or "All Hotels" with fewer than two |
+## Callers and side effects
+- The route wrapper (`apps/web/server/route.ts`) calls `authenticateSession` and `buildAuthContext` for every non-public route.
+- Jobs: `mail.send` (queued in the transaction that needs it), `auth.cleanup` (nightly).
+- Mail: `platform/mail` (file transport in development, memory in tests, SES with hosting).
 
 ## Tests
-
-`packages/core/tests/auth-password.test.ts`, `apps/web/tests/auth-routes.test.ts`.
+`packages/core/tests/auth-password.test.ts`, `auth-passkey.test.ts` (software authenticator in `src/testing/virtual-authenticator.ts`), `auth-links.test.ts`, `auth-account.test.ts`; `apps/web/tests/auth-routes.test.ts`.
 
 ## Pitfalls
-
 - Every function takes `now`; tests move time with it. Don't call `new Date()` inside the rules.
 - Cookie names carry the `__Host-` prefix on HTTPS only (`apps/web/server/cookies.ts`); on `http://localhost` they are `ep_session` and `ep_device`.
+- The relying-party id is the domain: changing `APP_ORIGIN` / `WEBAUTHN_RP_ID` after people have registered invalidates every passkey. Fix production's and staging's before the first registration.
+- Mail in development goes to files in `.mail/` at the repository root. Message bodies are never logged.
+- A context built before a role assignment was created does not see it (`ctx.now` is the request time). In tests, build the context after the fixtures.

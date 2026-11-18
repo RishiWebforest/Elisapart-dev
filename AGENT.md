@@ -110,6 +110,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | Typecheck · lint · test · all three | `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm check` |
 | One package's tests | `pnpm --filter @elisapart/core test` |
 | Apply migrations and job queues to dev | `pnpm db:migrate` |
+| First Super Admin, or one more hotel | `pnpm cli bootstrap --central ZEN "Name" --hotel POT "Name" --short Potsdam --admin you@example.com "First" "Last"` (prints a single-use link; safe to run again) |
 | Rebuild the dev database from scratch | `pnpm db:reset` (dev and test databases only) |
 | Format | `pnpm format` (Prettier; `check` runs `format:check`) |
 | Right-to-left safe classes | `pnpm lint:css` (no `ml-`, `pr-`, `left-`, `text-right`…; use `ms-`, `pe-`, `start-`, `text-end`) |
@@ -129,7 +130,8 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/context` | Request and job context for logs (AsyncLocalStorage) | – | – |
 | `units` | Hotels and Central, branding, groups, module stages, go-live (tables done; services in 1b) | – | `src/modules/units/CLAUDE.md` |
 | `platform/rights` | Permission catalogue (212 keys), protected fields, standard roles, seed, and the engine: `buildAuthContext`, `authorize`, `scopeFilter`, `protectFields` | – | `src/platform/rights/CLAUDE.md` |
-| `auth` | Sessions, password sign-in, lock, unlock, step-up, sign-out (passkeys, links, account pages next) | `auth/password`, `auth/logout`, `auth/session`, `auth/unlock/password`, `auth/step-up/password`, `session/active-unit` | `src/modules/auth/CLAUDE.md` |
+| `auth` | Sessions, password and passkey sign-in, lock, unlock, step-up, e-mailed links, own security page, session administration, first-admin command | `auth/*`, `session/active-unit`, `account/*`, `admin/users/:id/sessions`, `admin/security-events`, `admin/sessions/:id/end`, `admin/devices/:id/revoke` | `src/modules/auth/CLAUDE.md` |
+| `platform/mail` | Mail adapter (file, memory; SES with hosting) and account mail templates | – | `src/modules/auth/CLAUDE.md` |
 | `platform/audit` | `writeAudit`, `diffChanges`, `recordSensitiveAccess`, partition maintenance | – | this file §4 |
 | `platform/settings` | Setting definitions, lookup and change with history | – (`PUT /admin/settings/:key` with the engine) | this file §4 |
 | `platform/numbering` | Process numbers | – | this file §4 |
