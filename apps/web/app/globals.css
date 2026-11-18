@@ -1,2 +1,21 @@
 @import 'tailwindcss';
-/* Design tokens from Figma (colours, spacing, type) are added in step 1 with the shadcn setup. */
+@import './tokens.css';
+
+/* Dark mode follows data-theme on <html> (the person's choice) or, without it, the system setting. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background: var(--bg-canvas);
+    color: var(--fg-default);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+  }
+}

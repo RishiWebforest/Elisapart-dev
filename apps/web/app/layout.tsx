@@ -2,9 +2,18 @@ import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale } from 'next-intl/server';
+import { Plus_Jakarta_Sans } from 'next/font/google';
 import type { ReactNode } from 'react';
 import { directionOf } from '@/i18n/locales';
 import './globals.css';
+
+// Downloaded at build time and served from the portal: no browser request to Google (data protection).
+const sans = Plus_Jakarta_Sans({
+  subsets: ['latin', 'latin-ext'],
+  weight: ['400', '500', '600'],
+  variable: '--family-sans',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
   title: 'ELISAPART',
@@ -22,7 +31,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const locale = await getLocale();
   return (
     <html lang={locale} dir={directionOf(locale)}>
-      <body>
+      <body className={sans.variable}>
         <NextIntlClientProvider>{children}</NextIntlClientProvider>
       </body>
     </html>
