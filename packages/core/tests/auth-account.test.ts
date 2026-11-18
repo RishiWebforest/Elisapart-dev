@@ -114,6 +114,15 @@ describe('the own security page', () => {
     await signInWithPassword({ email: user.email, password: NEW, client });
   });
 
+  it('changing the password can keep the other sessions when the person unticks the box', async () => {
+    const user = await passwordUser();
+    const other = await signInWithPassword({ email: user.email, password: PASSWORD, client });
+    expect(
+      await changePassword(user.state, { currentPassword: PASSWORD, password: NEW, passwordRepeat: NEW, endOtherSessions: false }, client),
+    ).toEqual({ endedSessions: 0 });
+    expect((await authenticateSession(other.sessionToken)).locked).toBe(false);
+  });
+
   it('a passkey-only account sets a first password after a recent check, without a current one', async () => {
     const userId = await createUser();
     const authenticator = await createPasskey(userId);

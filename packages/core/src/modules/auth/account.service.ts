@@ -108,7 +108,7 @@ export async function removePasskey(session: SessionState, id: string, client: C
  */
 export async function changePassword(
   session: SessionState,
-  input: { currentPassword?: string; password: string; passwordRepeat: string },
+  input: { currentPassword?: string; password: string; passwordRepeat: string; endOtherSessions?: boolean },
   client: ClientInfo,
   now: Date = new Date(),
 ): Promise<{ endedSessions: number }> {
@@ -125,12 +125,16 @@ export async function changePassword(
     }
     await assertNewPassword(tx, input.password, input.passwordRepeat);
     await setPassword(tx, session.userId, input.password, now);
-    const endedSessions = await endSessionsOf(tx, session.userId, 'ENDED_BY_USER', {
-      exceptSessionId: session.sessionId,
-      endedById: session.userId,
-      client,
-      now,
-    });
+    // The design offers a checkbox, on by default (COM-04 "change password" dialog).
+    const endedSessions =
+      input.endOtherSessions === false
+        ? 0
+        : await endSessionsOf(tx, session.userId, 'ENDED_BY_USER', {
+            exceptSessionId: session.sessionId,
+            endedById: session.userId,
+            client,
+            now,
+          });
     await writeSecurityEvent(tx, { type: 'PASSWORD_CHANGED', userId: session.userId, sessionId: session.sessionId, client, at: now });
     await enqueue(tx, QUEUES.mailSend, { kind: 'PASSWORD_CHANGED', userId: session.userId });
     return { endedSessions };
