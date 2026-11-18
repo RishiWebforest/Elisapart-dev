@@ -21,6 +21,8 @@ export interface AccountSecurity {
     current: boolean;
     locked: boolean;
     device: string;
+    browser: string;
+    platform: string;
     authMethod: string;
     startedAt: Date;
     lastActivityAt: Date;
@@ -37,7 +39,7 @@ export async function accountSecurity(session: SessionState): Promise<AccountSec
       tx.passwordCredential.findUnique({ where: { userId: session.userId }, select: { changedAt: true } }),
       tx.session.findMany({
         where: { userId: session.userId, endedAt: null },
-        include: { device: { select: { label: true } } },
+        include: { device: { select: { label: true, browser: true, platform: true } } },
         orderBy: { lastActivityAt: 'desc' },
       }),
       tx.device.findMany({ where: { userId: session.userId, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } }),
@@ -52,6 +54,8 @@ export async function accountSecurity(session: SessionState): Promise<AccountSec
         current: s.id === session.sessionId,
         locked: s.lockedAt !== null,
         device: s.device.label,
+        browser: s.device.browser,
+        platform: s.device.platform,
         authMethod: s.authMethod,
         startedAt: s.startedAt,
         lastActivityAt: s.lastActivityAt,

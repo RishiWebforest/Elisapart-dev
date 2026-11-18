@@ -25,6 +25,8 @@ interface Security {
     current: boolean;
     locked: boolean;
     device: string;
+    browser: string;
+    platform: string;
     authMethod: string;
     startedAt: string;
     lastActivityAt: string;
@@ -293,7 +295,11 @@ export function SecurityPage({ security, minLength, restricted }: { security: Se
             <Row
               key={session.id}
               icon={<UserRound />}
-              title={session.device}
+              title={
+                session.browser && session.platform
+                  ? t('device-label', { browser: session.browser, platform: session.platform })
+                  : session.device
+              }
               meta={
                 session.current
                   ? t('potsdam-now-this-session', { when: formatDateTime(new Date(session.lastActivityAt)) })
