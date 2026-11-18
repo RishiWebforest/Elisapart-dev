@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { api, ApiError, isPasskeyCancel } from '@/lib/api';
 import { formatTime } from '@/lib/format';
+import { safeNext } from '@/lib/next-path';
 
 type Problem = { tone: 'danger' | 'warning'; title: string; text?: string; locked?: boolean; fieldError?: boolean };
 
@@ -27,7 +28,7 @@ export function usePasskeySupport(): boolean | null {
   return useSyncExternalStore(noSubscription, browserSupportsWebAuthn, () => null);
 }
 
-export function SignInForm() {
+export function SignInForm({ next }: { next?: string }) {
   const t = useTranslations('auth');
   const tErrors = useTranslations('errors');
   const router = useRouter();
@@ -73,7 +74,8 @@ export function SignInForm() {
   }
 
   async function finish(result: SignedIn) {
-    router.replace(result.next);
+    // The API names the security page for a restricted session; otherwise back to where the person came from.
+    router.replace(result.next === '/' ? safeNext(next) : result.next);
     router.refresh();
   }
 

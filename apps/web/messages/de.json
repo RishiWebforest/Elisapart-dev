@@ -2968,11 +2968,14 @@
   },
   "shell": {
     "4-open-1-as-substitute": "4 offen · 1 als Vertretung",
+    "account-menu": "Konto-Menü",
     "admin": "Admin",
     "budget-march": "Budget März",
     "deadlines": "Fristen",
     "emergency-message": "Notfallmeldung",
+    "home-coming-soon": "Hier erscheinen bald deine Schichten, Aufgaben und Mitteilungen.",
     "knowledge-base": "Wissensdatenbank",
+    "main-navigation": "Hauptnavigation",
     "module-not-active-in-this": "Modul in diesem Hotel nicht aktiv – ausgeblendet, wenn deaktiviert",
     "next-shifts": "Nächste Schichten",
     "next-vacation": "Nächster Urlaub",
@@ -2987,11 +2990,13 @@
     "status-in-the-house": "Status im Haus",
     "stock": "Lager",
     "submit-a-need-my-requests": "Bedarf anmelden · meine Anfragen",
+    "switch-hotel": "Hotel wechseln",
     "task": "Aufgabe",
     "time-correction": "Zeitkorrektur",
     "vacation-request": "Urlaubsantrag",
     "view-personal": "Ansicht: Persönlich",
-    "warnings": "Warnungen"
+    "warnings": "Warnungen",
+    "welcome": "Willkommen, {name}"
   },
   "shiftmodels": {
     "48-shifts-in-march-3": "48 Schichten im März · 3 Hotels",

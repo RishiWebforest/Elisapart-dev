@@ -2968,11 +2968,14 @@
   },
   "shell": {
     "4-open-1-as-substitute": "4 open · 1 as substitute",
+    "account-menu": "Account menu",
     "admin": "Admin",
     "budget-march": "Budget March",
     "deadlines": "Deadlines",
     "emergency-message": "Emergency message",
+    "home-coming-soon": "Your shifts, tasks and notices will appear here soon.",
     "knowledge-base": "Knowledge base",
+    "main-navigation": "Main navigation",
     "module-not-active-in-this": "Module not active in this hotel – hidden when disabled",
     "next-shifts": "Next shifts",
     "next-vacation": "Next vacation",
@@ -2987,11 +2990,13 @@
     "status-in-the-house": "Status in the house",
     "stock": "Stock",
     "submit-a-need-my-requests": "Submit a need · my requests",
+    "switch-hotel": "Switch hotel",
     "task": "Task",
     "time-correction": "Time correction",
     "vacation-request": "Vacation request",
     "view-personal": "View: personal",
-    "warnings": "Warnings"
+    "warnings": "Warnings",
+    "welcome": "Welcome, {name}"
   },
   "shiftmodels": {
     "48-shifts-in-march-3": "48 shifts in March · 3 hotels",

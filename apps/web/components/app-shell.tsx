@@ -1,0 +1,142 @@
+'use client';
+// A minimal shell for build step 1 (foundation plan decision 17): charcoal sidebar with the
+// navigation the person's rights allow, a top bar with the hotel switcher and the account menu.
+// The full shell (COM-05: new-item menu, search, notifications, bottom bar) comes in step 2.
+import type { SessionOverview } from '@elisapart/core';
+import { House, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useState, type ReactNode } from 'react';
+import { api } from '@/lib/api';
+import { cn } from '@/lib/cn';
+
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join('');
+
+export function AppShell({ overview, children }: { overview: SessionOverview; children: ReactNode }) {
+  const t = useTranslations('shell');
+  const tNav = useTranslations('nav');
+  const tAuth = useTranslations('auth');
+  const tSystem = useTranslations('system');
+  const tCommon = useTranslations('common');
+  const router = useRouter();
+  const pathname = usePathname();
+  const [activeUnit, setActiveUnit] = useState(overview.session.activeUnitId ?? '');
+  const units = overview.units ?? [];
+  const managesSessions = Object.entries(overview.permissions ?? {}).some(
+    ([scope, keys]) => scope !== 'group' && keys.includes('admin.sessions_manage'),
+  );
+
+  const nav = [
+    { href: '/', label: tNav('home'), Icon: House },
+    { href: '/account/security', label: tAuth('security'), Icon: ShieldCheck },
+    // Until the user list (SA-04, step 1b) links to each person's sessions, the admin sees their own.
+    ...(managesSessions && overview.user.id
+      ? [{ href: `/settings/users/${overview.user.id}/sessions`, label: tSystem('sessions-devices'), Icon: MonitorSmartphone }]
+      : []),
+  ];
+
+  async function switchUnit(unitId: string) {
+    setActiveUnit(unitId);
+    await api('/session/active-unit', { method: 'PUT', body: { unitId: unitId || null } });
+    router.refresh();
+  }
+
+  async function signOut() {
+    await api('/auth/logout', { body: {} }).catch(() => undefined);
+    router.replace('/login');
+  }
+
+  return (
+    <div className="flex min-h-dvh">
+      <aside className="hidden w-60 shrink-0 flex-col gap-6 bg-sidebar p-4 text-fg-on-sidebar md:flex">
+        {/* eslint-disable-next-line @next/next/no-img-element -- fixed SVG */}
+        <img src="/brand/elisapart-logo-on-dark.svg" alt="elisapart" width={140} height={42} className="h-10 w-auto self-start" />
+        <nav aria-label={t('main-navigation')} className="flex flex-col gap-1">
+          {nav.map(({ href, label, Icon }) => (
+            <Link
+              key={href}
+              href={href}
+              aria-current={pathname === href ? 'page' : undefined}
+              className={cn(
+                'flex items-center gap-3 rounded-sm px-3 py-2 text-sm text-fg-on-sidebar-muted hover:bg-white/10',
+                pathname === href && 'bg-white/10 font-medium text-fg-on-sidebar',
+              )}
+            >
+              <Icon aria-hidden className="size-5" />
+              {label}
+            </Link>
+          ))}
+        </nav>
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 items-center justify-between gap-3 border-b border-border bg-surface px-4">
+          {units.length > 1 ? (
+            <label className="flex items-center gap-2 text-sm">
+              <span className="sr-only">{t('switch-hotel')}</span>
+              <select
+                value={activeUnit}
+                onChange={(e) => switchUnit(e.target.value)}
+                className="h-10 rounded-sm border border-border-control bg-surface px-2 text-sm"
+              >
+                <option value="">{tSystem('all-hotels')}</option>
+                {units.map((unit) => (
+                  <option key={unit.id} value={unit.id}>
+                    {unit.shortName} · {unit.code}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <span className="text-sm font-medium">{units[0] ? `${units[0].shortName} · ${units[0].code}` : ''}</span>
+          )}
+          <details className="relative">
+            <summary
+              aria-label={t('account-menu')}
+              className="flex size-10 cursor-pointer list-none items-center justify-center rounded-full bg-primary-subtle text-sm font-medium text-fg-brand"
+            >
+              {initials(overview.user.displayName)}
+            </summary>
+            <div className="absolute end-0 z-10 mt-2 flex w-60 flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg">
+              <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
+              <Link href="/account/security" className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted">
+                <ShieldCheck aria-hidden className="size-4" />
+                {t('passkeys-password-sessions')}
+              </Link>
+              <button
+                type="button"
+                onClick={signOut}
+                className="flex items-center gap-2 rounded-sm px-3 py-2 text-start text-sm hover:bg-muted"
+              >
+                <LogOut aria-hidden className="size-4" />
+                {tCommon('sign-out')}
+              </button>
+            </div>
+          </details>
+        </header>
+        <nav aria-label={t('main-navigation')} className="flex gap-1 overflow-x-auto border-b border-border bg-surface px-2 md:hidden">
+          {nav.map(({ href, label }) => (
+            <Link
+              key={href}
+              href={href}
+              aria-current={pathname === href ? 'page' : undefined}
+              className={cn(
+                'whitespace-nowrap px-3 py-3 text-sm text-fg-muted',
+                pathname === href && 'border-b-2 border-primary font-medium text-fg',
+              )}
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+        <main className="flex-1 p-4 md:p-8">{children}</main>
+      </div>
+    </div>
+  );
+}

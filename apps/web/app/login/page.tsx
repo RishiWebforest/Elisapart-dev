@@ -9,10 +9,10 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: `${t('sign-in')} · ELISAPART` };
 }
 
-export default function SignInPage() {
+export default async function SignInPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   return (
     <AuthFrame>
-      <SignInForm />
+      <SignInForm next={(await searchParams).next} />
     </AuthFrame>
   );
 }
