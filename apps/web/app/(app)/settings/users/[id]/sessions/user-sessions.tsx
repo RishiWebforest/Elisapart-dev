@@ -17,6 +17,8 @@ interface View {
   sessions: {
     id: string;
     device: string;
+    browser?: string;
+    platform?: string;
     authMethod: string;
     startedAt: string;
     lastActivityAt: string;
@@ -69,6 +71,7 @@ export function UserSessions({ view }: { view: View }) {
   const tEvents = useTranslations('securityevents');
   const tNav = useTranslations('nav');
   const tCommon = useTranslations('common');
+  const tAuth = useTranslations('auth');
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -137,7 +140,11 @@ export function UserSessions({ view }: { view: View }) {
               <Row
                 key={session.id}
                 icon={<UserRound />}
-                title={session.device}
+                title={
+                  session.browser && session.platform
+                    ? tAuth('device-label', { browser: session.browser, platform: session.platform })
+                    : session.device
+                }
                 meta={[
                   method(session.authMethod),
                   session.ip,
