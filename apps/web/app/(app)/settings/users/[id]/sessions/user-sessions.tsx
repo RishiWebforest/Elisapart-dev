@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import type { Messages } from 'next-intl';
 
 interface View {
   user: { id: string; displayName: string };
@@ -83,7 +84,8 @@ export function UserSessions({ view }: { view: View }) {
   const method = (value: string) =>
     t(value === 'PASSKEY' ? 'method-passkey' : value === 'PASSWORD' ? 'method-password' : 'method-recovery-link');
   const eventLabel = (type: string) => {
-    const key = type.toLowerCase().replaceAll('_', '-');
+    // Checked with has(): an event type without a text shows its code.
+    const key = type.toLowerCase().replaceAll('_', '-') as keyof Messages['securityevents'];
     return tEvents.has(key) ? tEvents(key) : type;
   };
 

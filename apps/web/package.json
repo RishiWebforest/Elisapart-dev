@@ -9,7 +9,8 @@
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
     "test": "dotenv run -q -f ../../.env.test -- vitest run",
-    "i18n:check": "node scripts/i18n/check.ts"
+    "i18n:check": "node scripts/i18n/check.ts",
+    "e2e": "next build && node scripts/e2e.mjs"
   },
   "dependencies": {
     "@elisapart/core": "workspace:*",
@@ -30,11 +31,13 @@
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "dotenv": "^18.0.10",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.4.6",
+    "pg": "^8.23.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"

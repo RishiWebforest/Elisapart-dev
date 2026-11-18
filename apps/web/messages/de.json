@@ -567,6 +567,7 @@
     "confirm-identity-text": "Bestätige mit deinem Passkey oder Passwort, bevor du fortfährst.",
     "confirm-with-passkey": "Mit Passkey bestätigen",
     "current-password": "Aktuelles Passwort",
+    "device-label": "{platform} · {browser}",
     "email": "E-Mail",
     "end-all-other-sessions": "Alle anderen Sitzungen beenden",
     "enter-password": "Passwort eingeben",

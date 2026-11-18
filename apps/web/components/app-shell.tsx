@@ -28,6 +28,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const router = useRouter();
   const pathname = usePathname();
   const [activeUnit, setActiveUnit] = useState(overview.session.activeUnitId ?? '');
+  const [menuOpen, setMenuOpen] = useState(false);
   const units = overview.units ?? [];
   const managesSessions = Object.entries(overview.permissions ?? {}).some(
     ([scope, keys]) => scope !== 'group' && keys.includes('admin.sessions_manage'),
@@ -96,29 +97,42 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
           ) : (
             <span className="text-sm font-medium">{units[0] ? `${units[0].shortName} · ${units[0].code}` : ''}</span>
           )}
-          <details className="relative">
-            <summary
+          <div className="relative">
+            <button
+              type="button"
               aria-label={t('account-menu')}
-              className="flex size-10 cursor-pointer list-none items-center justify-center rounded-full bg-primary-subtle text-sm font-medium text-fg-brand"
+              aria-expanded={menuOpen}
+              aria-controls="account-menu"
+              onClick={() => setMenuOpen((open) => !open)}
+              className="flex size-10 items-center justify-center rounded-full bg-primary-subtle text-sm font-medium text-fg-brand"
             >
               {initials(overview.user.displayName)}
-            </summary>
-            <div className="absolute end-0 z-10 mt-2 flex w-60 flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg">
-              <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
-              <Link href="/account/security" className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted">
-                <ShieldCheck aria-hidden className="size-4" />
-                {t('passkeys-password-sessions')}
-              </Link>
-              <button
-                type="button"
-                onClick={signOut}
-                className="flex items-center gap-2 rounded-sm px-3 py-2 text-start text-sm hover:bg-muted"
+            </button>
+            {menuOpen ? (
+              <div
+                id="account-menu"
+                className="absolute end-0 z-10 mt-2 flex w-60 flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg"
               >
-                <LogOut aria-hidden className="size-4" />
-                {tCommon('sign-out')}
-              </button>
-            </div>
-          </details>
+                <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
+                <Link
+                  href="/account/security"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
+                >
+                  <ShieldCheck aria-hidden className="size-4" />
+                  {t('passkeys-password-sessions')}
+                </Link>
+                <button
+                  type="button"
+                  onClick={signOut}
+                  className="flex items-center gap-2 rounded-sm px-3 py-2 text-start text-sm hover:bg-muted"
+                >
+                  <LogOut aria-hidden className="size-4" />
+                  {tCommon('sign-out')}
+                </button>
+              </div>
+            ) : null}
+          </div>
         </header>
         <nav aria-label={t('main-navigation')} className="flex gap-1 overflow-x-auto border-b border-border bg-surface px-2 md:hidden">
           {nav.map(({ href, label }) => (
