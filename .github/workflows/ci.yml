@@ -47,6 +47,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm lint:css
+      - run: pnpm i18n:check
       - run: pnpm test
       - run: pnpm build
       - name: No deprecated packages, no known vulnerabilities

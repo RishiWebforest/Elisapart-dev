@@ -10,7 +10,7 @@
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --workspace-concurrency=1 test",
-    "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm lint:css && pnpm test",
+    "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm lint:css && pnpm i18n:check && pnpm test",
     "dev": "pnpm --filter @elisapart/web dev",
     "dev:worker": "pnpm --filter @elisapart/worker dev",
     "db:setup-local": "pnpm --filter @elisapart/core db:setup-local",
@@ -20,7 +20,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint:css": "node scripts/check-logical-css.mjs",
-    "cli": "pnpm --filter @elisapart/core cli"
+    "cli": "pnpm --filter @elisapart/core cli",
+    "i18n:check": "pnpm --filter @elisapart/web i18n:check"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
