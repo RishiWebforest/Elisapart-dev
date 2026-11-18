@@ -36,13 +36,16 @@ async function lockedUntil(tx: Tx, email: string, now: Date): Promise<Date | nul
   return lock ? new Date(lock.occurredAt.getTime() + lockMinutes * 60_000) : null;
 }
 
-const temporarilyLocked = (until: Date, now: Date) =>
+/** The sign-in screen shows "locked until 09:55 (15 minutes)": the details carry both, from the settings. */
+const temporarilyLocked = (until: Date, now: Date, lockMinutes?: number) =>
   new AppError('LOGIN_TEMPORARILY_LOCKED', 429, 'Too many failed attempts. Please try again later.', [
     {
       field: 'retryAfter',
       code: String(Math.max(1, Math.ceil((until.getTime() - now.getTime()) / 1000))),
       message: 'Seconds until the next attempt',
     },
+    { field: 'lockedUntil', code: until.toISOString(), message: 'Sign-in possible again from' },
+    ...(lockMinutes ? [{ field: 'lockMinutes', code: String(lockMinutes), message: 'Length of a lock in minutes' }] : []),
   ]);
 
 /** Records a failed attempt and returns the error to throw: wrong credentials, or the lock it caused. */
@@ -77,10 +80,12 @@ async function failedAttempt(tx: Tx, email: string, userId: string | null, clien
     });
     // The lock also stops passkey sign-in for a known account.
     if (userId) await tx.user.update({ where: { id: userId }, data: { lockedUntil: until } });
-    return temporarilyLocked(until, now);
+    return temporarilyLocked(until, now, lockMinutes);
   }
   return new AppError('INVALID_CREDENTIALS', 422, 'E-mail address or password is not correct.', [
     { field: 'attemptsLeft', code: String(allowed - failures), message: `${allowed - failures} attempts left` },
+    { field: 'maxAttempts', code: String(allowed), message: 'Failed attempts before a lock' },
+    { field: 'lockMinutes', code: String(lockMinutes), message: 'Length of a lock in minutes' },
   ]);
 }
 
@@ -115,7 +120,7 @@ export async function signInWithPassword(input: PasswordSignInInput): Promise<Si
   // and commits, and the error is thrown afterwards.
   const outcome = await authTx(async (tx): Promise<{ error: AppError } | { signedIn: SignedIn }> => {
     const until = await lockedUntil(tx, email, now);
-    if (until && until > now) return { error: temporarilyLocked(until, now) };
+    if (until && until > now) return { error: temporarilyLocked(until, now, await getSetting(tx, AUTH_SETTINGS.loginTempLockMinutes)) };
 
     const user = await tx.user.findUnique({ where: { email }, include: { passwordCredential: true } });
     if (!user?.passwordCredential || user.kind === 'SYSTEM') {

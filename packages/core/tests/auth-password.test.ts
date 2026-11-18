@@ -51,7 +51,7 @@ describe('password sign-in', () => {
         code: 'INVALID_CREDENTIALS',
         status: 422,
         message: 'E-mail address or password is not correct.',
-        details: [{ field: 'attemptsLeft', code: '4' }],
+        details: expect.arrayContaining([expect.objectContaining({ field: 'attemptsLeft', code: '4' })]),
       });
     }
     expect((await events({ emailAttempted: unknown })).map((e) => [e.type, e.userId])).toEqual([['LOGIN_FAILED', null]]);
@@ -65,12 +65,21 @@ describe('password sign-in', () => {
     await expect(signIn(user.email, 'nope', { now: start })).rejects.toMatchObject({
       code: 'LOGIN_TEMPORARILY_LOCKED',
       status: 429,
-      details: [{ field: 'retryAfter', code: '900' }],
+      details: expect.arrayContaining([expect.objectContaining({ field: 'retryAfter', code: '900' })]),
     });
     await expect(signIn(user.email, PASSWORD, { now: minutes(5, start) })).rejects.toMatchObject({
       code: 'LOGIN_TEMPORARILY_LOCKED',
-      details: [{ code: '600' }],
+      details: expect.arrayContaining([expect.objectContaining({ code: '600' })]),
     });
+    const blocked = await signIn(user.email, PASSWORD, { now: minutes(1, start) }).catch(
+      (e: { details: { field: string; code: string }[] }) => e.details,
+    );
+    expect(blocked).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: 'lockedUntil', code: minutes(15, start).toISOString() }),
+        expect.objectContaining({ field: 'lockMinutes', code: '15' }),
+      ]),
+    );
     const lock = await events({ userId: user.id, type: 'ACCOUNT_TEMP_LOCKED' });
     expect(lock.map((e) => e.suspicious)).toEqual([true]);
     // Attempts during the lock are not counted, so hammering cannot extend it.

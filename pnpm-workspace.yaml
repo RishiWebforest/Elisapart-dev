@@ -7,6 +7,10 @@ allowBuilds:
   '@prisma/engines': true
   esbuild: true
   prisma: true
+  # Pulled in by next-intl for its optional text extractor, which the portal does not use; both ship
+  # prebuilt binaries and their scripts are only fallbacks.
+  '@parcel/watcher': false
+  '@swc/core': false
 
 # Security overrides: a patched version forced under a dependency that still asks for the old range.
 # Remove each one once the dependency's own range includes the fix. Listed in AGENT.md §12.

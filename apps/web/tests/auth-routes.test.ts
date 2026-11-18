@@ -64,7 +64,14 @@ describe('POST /api/v1/auth/password', () => {
     const user = await createUserWithPassword(PASSWORD);
     const response = await passwordSignIn(request('POST', '/api/v1/auth/password', { body: { email: user.email, password: 'nope' } }));
     expect(response.status).toBe(422);
-    expect((await response.json()).error).toMatchObject({ code: 'INVALID_CREDENTIALS', details: [{ field: 'attemptsLeft', code: '4' }] });
+    expect((await response.json()).error).toMatchObject({
+      code: 'INVALID_CREDENTIALS',
+      details: [
+        { field: 'attemptsLeft', code: '4' },
+        { field: 'maxAttempts', code: '5' },
+        { field: 'lockMinutes', code: '15' },
+      ],
+    });
     expect(response.headers.getSetCookie()).toEqual([]);
   });
 

@@ -1,8 +1,18 @@
 @import 'tailwindcss';
 @import './tokens.css';
 
-/* Dark mode follows data-theme on <html> (the person's choice) or, without it, the system setting. */
-@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+/* dark: follows data-theme on <html> (the person's choice) or, without it, the system setting,
+   exactly like the colour tokens in tokens.css. */
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme='light']), :root:not([data-theme='light']) *) {
+      @slot;
+    }
+  }
+}
 
 @layer base {
   * {
