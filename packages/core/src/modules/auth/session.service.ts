@@ -165,6 +165,8 @@ export interface SessionState {
   sessionId: string;
   userId: string;
   locked: boolean;
+  /** When the session was locked; null while it is not. */
+  lockedAt: Date | null;
   authMethod: AuthMethod;
   /** An external account that came in by password although a passkey is required: only security setup (A-12). */
   restricted: boolean;
@@ -217,6 +219,7 @@ export async function authenticateSession(
 
     const lockAfterMinutes = await getSetting(tx, AUTH_SETTINGS.sessionLockAfterMinutes);
     let locked = session.lockedAt !== null;
+    let lockedAt = session.lockedAt;
     if (!locked && now.getTime() - session.lastActivityAt.getTime() >= lockAfterMinutes * 60_000) {
       await tx.session.update({ where: { id: session.id }, data: { lockedAt: now } });
       await writeSecurityEvent(tx, {
@@ -228,6 +231,7 @@ export async function authenticateSession(
         at: now,
       });
       locked = true;
+      lockedAt = now;
     }
     if (!locked && !options.background && now.getTime() - session.lastActivityAt.getTime() >= ACTIVITY_WRITE_INTERVAL_MS) {
       await tx.session.update({ where: { id: session.id }, data: { lastActivityAt: now } });
@@ -237,6 +241,7 @@ export async function authenticateSession(
       sessionId: session.id,
       userId: session.userId,
       locked,
+      lockedAt,
       authMethod: session.authMethod,
       restricted: session.user.passkeyRequired && session.authMethod !== 'PASSKEY',
       activeUnitId: session.activeUnitId,

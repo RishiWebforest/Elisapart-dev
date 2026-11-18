@@ -148,3 +148,14 @@ describe('unit rules in the database', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('database times', () => {
+  it('the app reads times written by the database correctly, whatever the server’s time zone', async () => {
+    const rows = await withScope(
+      systemScope('test'),
+      (tx) => tx.$queryRaw<{ now: Date; zone: string }[]>`SELECT now() AS now, current_setting('TimeZone') AS zone`,
+    );
+    expect(rows[0]?.zone).toBe('UTC');
+    expect(Math.abs((rows[0]?.now.getTime() ?? 0) - Date.now())).toBeLessThan(5_000);
+  });
+});

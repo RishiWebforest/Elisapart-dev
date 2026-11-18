@@ -37,6 +37,8 @@ try {
     }
     const dbExists = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [database]);
     if (!dbExists.rowCount) await admin.query(`CREATE DATABASE ${ident(database)} OWNER ${ident(owner.username)}`);
+    // The database itself in UTC as well, as on AWS (RDS parameter group timezone = UTC).
+    await admin.query(`ALTER DATABASE ${ident(database)} SET timezone TO 'UTC'`);
     await admin.query(`REVOKE ALL ON DATABASE ${ident(database)} FROM PUBLIC`);
     await admin.query(`GRANT CONNECT ON DATABASE ${ident(database)} TO ${ident(app.username)}`);
     process.stdout.write(`${file}: database ${database}, owner ${owner.username}, app ${app.username}\n`);

@@ -70,6 +70,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - After writing a migration, check it matches the schema: `pnpm --filter @elisapart/core exec dotenv -e ../../.env.development -- prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script` must print an empty migration.
 - **Schemas:** `public` (app tables), `audit` (logs; both are in the Prisma schema), `audit_parts` (monthly partitions, no rights for the app role), `pgboss` (jobs). Add `@@schema` to every model and enum.
 - **The permission catalogue is code** (`packages/core/src/platform/rights/catalogue/`, from `../docs/plans/architecture-permissions.md`). `pnpm db:migrate` seeds it as the owner into `permissions`, `protected_fields`, the standard `roles` and their `role_permissions`, which the app role can only read. Change the catalogue file and the document together.
+- **Times are UTC on every connection.** The Prisma pg adapter reads `timestamptz` as UTC, so the app client forces `TimeZone=UTC` on its connections, and the local and AWS databases run in UTC. Don't open another Prisma client without that option (`src/db/client.ts`); the test "database times" fails if it is missing.
 - Two database roles: `elisapart_owner` runs migrations, `setupJobs` and the catalogue seed; `elisapart_app` is what web and worker connect as (not owner, no `BYPASSRLS`).
 
 ## 6. Testing

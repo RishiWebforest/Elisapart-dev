@@ -116,7 +116,10 @@ describe('lock and unlock', () => {
     expect((await blocked.json()).error.code).toBe('SESSION_LOCKED');
 
     const lockScreen = await getSession(request('GET', '/api/v1/auth/session', { cookie }));
-    expect((await lockScreen.json()).data).toEqual({ user: { displayName: expect.any(String) }, session: { locked: true } });
+    expect((await lockScreen.json()).data).toEqual({
+      user: { displayName: expect.any(String), firstName: 'Test' },
+      session: { locked: true, lockedAt: expect.any(String), lockAfterMinutes: 15, hasPasskey: false },
+    });
 
     const wrong = await unlock(request('POST', '/api/v1/auth/unlock/password', { cookie, body: { password: 'nope' } }));
     expect(wrong.status).toBe(422);

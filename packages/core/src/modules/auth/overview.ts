@@ -9,9 +9,12 @@ import { getSetting } from '../../platform/settings/settings.service';
 import { authTx, type SessionState } from './session.service';
 
 export interface SessionOverview {
-  user: { id?: string; displayName: string; kind?: string; locale?: string };
+  user: { id?: string; displayName: string; firstName?: string; kind?: string; locale?: string };
   session: {
     locked: boolean;
+    /** Lock screen only: when it locked, after how long, and whether a passkey can unlock it. */
+    lockedAt?: string | null;
+    hasPasskey?: boolean;
     authMethod?: string;
     activeUnitId?: string | null;
     lockAfterMinutes?: number;
@@ -29,7 +32,22 @@ const effectiveKeys = (map: ReadonlyMap<string, { missing: string[] }> | undefin
   [...(map ?? [])].filter(([, info]) => info.missing.length === 0).map(([key]) => key);
 
 export async function sessionOverview(session: SessionState, ctx?: AuthContext): Promise<SessionOverview> {
-  if (session.locked) return { user: { displayName: session.user.displayName }, session: { locked: true } };
+  if (session.locked) {
+    // The lock screen shows who is signed in and how to unlock, nothing more.
+    const { firstName, passkeys } = await authTx(async (tx) => ({
+      firstName: (await tx.user.findUniqueOrThrow({ where: { id: session.userId }, select: { firstName: true } })).firstName,
+      passkeys: await tx.passkeyCredential.count({ where: { userId: session.userId, revokedAt: null } }),
+    }));
+    return {
+      user: { displayName: session.user.displayName, firstName },
+      session: {
+        locked: true,
+        lockedAt: session.lockedAt?.toISOString() ?? null,
+        lockAfterMinutes: session.lockAfterMinutes,
+        hasPasskey: passkeys > 0,
+      },
+    };
+  }
   const context = ctx ?? (await buildAuthContext(session.userId, { sessionId: session.sessionId }));
   const { units, stages } = await withScope(scopeOf(context), async (tx) => ({
     units: await tx.unit.findMany({

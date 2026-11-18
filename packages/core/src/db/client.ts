@@ -8,7 +8,11 @@ export type { Prisma } from '../generated/prisma/client';
 function createClient(): PrismaClient {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error('DATABASE_URL is not set');
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  // Every connection runs in UTC. The pg adapter reads timestamptz values as UTC, so a database session
+  // in another zone (a developer's Mac in Asia/Kolkata, say) would shift every time written by the
+  // database itself (now(), defaults) by the zone's offset. Found 18 Nov 2026 when an idle session
+  // did not lock; the test "database times" guards it.
+  return new PrismaClient({ adapter: new PrismaPg({ connectionString, options: '-c TimeZone=UTC' }) });
 }
 
 const globalForPrisma = globalThis as unknown as { elisapartPrisma?: PrismaClient };
