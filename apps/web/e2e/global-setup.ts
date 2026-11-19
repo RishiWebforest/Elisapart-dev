@@ -20,6 +20,38 @@ export default async function setup(): Promise<void> {
   await testing.assignRole(employee.id, 'EMP', hotel);
   const invited = await core.bootstrap({ admin: { email: 'invited@example.test', firstName: 'Ina', lastName: 'Neu' } });
 
-  writeFileSync(FIXTURES, JSON.stringify({ hotel, admin, employee, invitationLink: invited.admin?.invitationLink }));
+  // The people of slice 1b-3 (group structure, support access, view as user), with names the flows can look for.
+  const person = async (firstName: string, lastName: string, kind: 'INTERNAL' | 'OWNER_INVESTOR' = 'INTERNAL') => {
+    const id = await testing.createUser({ kind });
+    await testing.system((tx) => tx.user.update({ where: { id }, data: { firstName, lastName, displayName: `${firstName} ${lastName}` } }));
+    return id;
+  };
+  await testing.assignRole(await person('Tobias', 'Lenz'), 'LA', hotel);
+  await testing.assignRole(await person('Lea', 'Brandt'), 'EMP', hotel);
+  await person('Mira', 'Vogt');
+  await testing.assignRole(await person('Henrik', 'Falk', 'OWNER_INVESTOR'), 'OWN', hotel);
+  const support = await testing.createUserWithPassword(PASSWORD, { kind: 'SUPPORT' });
+  await testing.system((tx) =>
+    tx.user.update({ where: { id: support.id }, data: { firstName: 'Technischer', lastName: 'Support', displayName: 'Technischer Support' } }),
+  );
+  // Someone to view as: an employee who may also see the hotel settings.
+  const viewed = await person('Jonas', 'Richter');
+  await testing.assignRole(viewed, 'EMP', hotel);
+  await testing.system((tx) =>
+    tx.permissionOverride.create({
+      data: {
+        id: core.newId(),
+        userId: viewed,
+        permissionKey: 'admin.settings_view',
+        effect: 'GRANT',
+        recordScope: 'ALL',
+        scopeType: 'UNIT',
+        scopeUnitId: hotel,
+        grantedById: admin.id,
+      },
+    }),
+  );
+
+  writeFileSync(FIXTURES, JSON.stringify({ hotel, admin, employee, support, invitationLink: invited.admin?.invitationLink }));
   await core.disconnectDb();
 }

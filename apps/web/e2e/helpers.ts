@@ -9,6 +9,7 @@ export interface Fixtures {
   hotel: string;
   admin: { id: string; email: string };
   employee: { id: string; email: string };
+  support: { id: string; email: string };
   invitationLink: string;
 }
 

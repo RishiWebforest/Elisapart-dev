@@ -3,7 +3,7 @@ import { listAccounts, type AccountFilter } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { orNotFound } from '@/server/admin-page';
-import { pageContext, requirePageSession } from '@/server/session';
+import { holdsGroupRight, pageContext, requirePageSession, SUPPORT_RIGHT } from '@/server/session';
 import { UsersList } from './users-list';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -25,8 +25,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     page: Math.max(1, Number.parseInt(one('page') ?? '1', 10) || 1),
     limit: 25,
   };
-  const { session } = await requirePageSession();
+  const { session, overview } = await requirePageSession();
   const ctx = await pageContext(session);
   const list = await orNotFound(() => listAccounts(ctx, query));
-  return <UsersList list={JSON.parse(JSON.stringify(list))} query={query} />;
+  return <UsersList list={JSON.parse(JSON.stringify(list))} query={query} supportTab={holdsGroupRight(overview, SUPPORT_RIGHT)} />;
 }

@@ -11,7 +11,7 @@ import { lastDay, useFieldName, usePermissionName, useRoleName, useRowName } fro
 import { Badge } from '@/components/admin/badge';
 import { PageHeader } from '@/components/admin/page-header';
 import { FieldRow, Panel } from '@/components/admin/panel';
-import { SectionTabs } from '@/components/admin/section-tabs';
+import { UsersTabs } from '@/components/admin/users-tabs';
 import { Sheet } from '@/components/admin/sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -33,7 +33,7 @@ interface Editing {
   keys: string[];
 }
 
-export function RolesList({ list, catalogue }: { list: RoleList; catalogue: CataloguePermission[] }) {
+export function RolesList({ list, catalogue, supportTab }: { list: RoleList; catalogue: CataloguePermission[]; supportTab: boolean }) {
   const t = useTranslations('users');
   const tSystem = useTranslations('system');
   const tNav = useTranslations('nav');
@@ -162,10 +162,6 @@ export function RolesList({ list, catalogue }: { list: RoleList; catalogue: Cata
   const toggle = (current: Editing, key: string) =>
     setEditing({ ...current, keys: current.keys.includes(key) ? current.keys.filter((k) => k !== key) : [...current.keys, key] });
 
-  const tabs = [
-    { href: '/settings/users', label: tNav('users') },
-    { href: '/settings/roles', label: tNav('roles-profiles') },
-  ];
   const openEnded = inUse?.holderList.filter((h) => h.endsAt === null) ?? [];
   const latestEnd = inUse?.holderList
     .map((h) => h.endsAt)
@@ -212,7 +208,7 @@ export function RolesList({ list, catalogue }: { list: RoleList; catalogue: Cata
           ) : null
         }
       />
-      <SectionTabs label={tNav('users-rights')} tabs={tabs} current="/settings/roles" />
+      <UsersTabs current="/settings/roles" support={supportTab} />
       <p className="text-sm text-fg-muted">{tSystem('standard-profiles-set-the-basic')}</p>
       {problem ? <Alert tone="danger" title={problem} /> : null}
 

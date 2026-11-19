@@ -48,3 +48,11 @@ export async function requirePageSession(): Promise<PageSession> {
 export function pageContext(session: SessionState, options: { own?: boolean } = {}): Promise<AuthContext> {
   return contextForSession(session, options);
 }
+
+/** Group-level functions the person holds (support access, view as user), for tabs and links. */
+export function holdsGroupRight(overview: SessionOverview, key: string): boolean {
+  return overview.permissions?.group?.includes(key) ?? false;
+}
+
+export const SUPPORT_RIGHT = 'admin.support_access_manage';
+export const VIEW_AS_RIGHT = 'admin.view_as';

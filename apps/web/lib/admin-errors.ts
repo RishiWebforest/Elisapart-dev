@@ -21,6 +21,8 @@ export function adminErrors(error: unknown, say: Say, example = 'POT'): FormErro
       return { fields: { reason: say('required') } };
     case 'PERIOD_OVERLAP':
       return { form: say('parallel-overlap'), fields: {} };
+    case 'VIEW_AS_READ_ONLY':
+      return { form: say('error-read-only'), fields: {} };
     case 'VALIDATION_ERROR': {
       const fields: Record<string, string> = {};
       for (const detail of error.details) {
@@ -51,6 +53,9 @@ const USER_FORM_ERRORS: Record<string, string> = {
   SENSITIVE_NOT_IN_ROLE: 'error-sensitive-role',
   ROLE_IN_USE: 'error-role-in-use',
   STANDARD_ROLE_LOCKED: 'error-standard-locked',
+  VIEW_AS_READ_ONLY: 'error-read-only',
+  VIEW_AS_TARGET_NOT_ALLOWED: 'error-view-target',
+  VIEW_AS_ALREADY_ACTIVE: 'error-view-active',
 };
 
 /** The same for the user, rights and role screens; `say` looks up a key of the `users` group. */
@@ -67,6 +72,8 @@ export function userErrors(error: unknown, say: Say): FormErrors {
       return { fields: { reason: say('required') } };
     case 'END_DATE_REQUIRED':
       return { fields: { validTo: say('end-date-required') } };
+    case 'SUPPORT_DURATION_TOO_LONG':
+      return { fields: { endsAt: say('support-too-long', { hours: error.detail('endsAt') ?? '72' }) } };
     case 'RESEND_TOO_SOON':
       return { form: say('error-resend', { seconds: error.detail('retryAfter') ?? '60' }), fields: {} };
     case 'VALIDATION_ERROR': {
@@ -79,6 +86,8 @@ export function userErrors(error: unknown, say: Say): FormErrors {
         else if (detail.code === 'before_start') fields[field] = say('end-before-start');
         else if (detail.code === 'group_only') fields.scope = say('error-group-only');
         else if (field === 'assignments') fields.units = say('choose-unit');
+        else if (field === 'unitIds') fields.unitIds = say('group-choose-hotel');
+        else if (field === 'areas') fields.areas = say('support-choose-area');
         else fields[field] = say('required');
       }
       return Object.keys(fields).length > 0 ? { fields } : { form: say('error'), fields: {} };

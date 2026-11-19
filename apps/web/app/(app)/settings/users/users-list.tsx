@@ -12,9 +12,9 @@ import { useRecent, useRoleName } from '@/components/admin/access';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
-import { SectionTabs } from '@/components/admin/section-tabs';
 import { Sheet } from '@/components/admin/sheet';
 import { useStepUp } from '@/components/admin/step-up';
+import { UsersTabs } from '@/components/admin/users-tabs';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -46,7 +46,7 @@ const BADGE: Record<AccountRow['badge'], BadgeTone> = {
 const selectClass = 'h-11 w-full rounded-sm border border-border-control bg-surface px-3 text-sm md:h-[var(--control-height)]';
 const emptyErrors: FormErrors = { fields: {} };
 
-export function UsersList({ list, query }: { list: AccountList; query: Query }) {
+export function UsersList({ list, query, supportTab }: { list: AccountList; query: Query; supportTab: boolean }) {
   const t = useTranslations('users');
   const tSystem = useTranslations('system');
   const tNav = useTranslations('nav');
@@ -182,10 +182,6 @@ export function UsersList({ list, query }: { list: AccountList; query: Query }) 
   }
 
   const toggle = (units: string[], id: string) => (units.includes(id) ? units.filter((u) => u !== id) : [...units, id]);
-  const tabs = [
-    { href: '/settings/users', label: tNav('users') },
-    { href: '/settings/roles', label: tNav('roles-profiles') },
-  ];
   const supportActive = list.accounts.filter((a) => a.badge === 'TIME_LIMITED');
 
   const unitChecks = (chosen: string[], onChange: (units: string[]) => void, error?: string) => (
@@ -216,7 +212,7 @@ export function UsersList({ list, query }: { list: AccountList; query: Query }) 
           central: list.totals.central ? 'yes' : 'no',
         })}
       />
-      <SectionTabs label={tNav('users-rights')} tabs={tabs} current="/settings/users" />
+      <UsersTabs current="/settings/users" support={supportTab} />
 
       {query.filter === 'EXTERNAL' ? (
         <Alert tone="neutral" title={tSystem('external-accounts')}>

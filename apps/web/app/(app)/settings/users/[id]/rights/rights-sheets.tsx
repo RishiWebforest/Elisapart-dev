@@ -4,77 +4,23 @@
 // when it is done; a sensitive grant first asks for the identity check.
 import type { CataloguePermission, UserRightsView } from '@elisapart/core';
 import { useTranslations } from 'next-intl';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useFieldName, usePermissionName, useRoleName, useRowName, useScopeLabel } from '@/components/admin/access';
+import { checkClass, Choices, selectClass, SheetFooter, useSave } from '@/components/admin/form';
 import { Sheet } from '@/components/admin/sheet';
-import { useStepUp } from '@/components/admin/step-up';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
-import { userErrors, type FormErrors, type Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
 import { todayInBerlin } from '@/lib/format';
-
-const selectClass = 'h-11 w-full rounded-sm border border-border-control bg-surface px-3 text-sm md:h-[var(--control-height)]';
-const checkClass = 'size-4 accent-[var(--color-primary)]';
-const noErrors: FormErrors = { fields: {} };
 
 interface SheetProps {
   view: UserRightsView;
   open: boolean;
   onClose: () => void;
   onDone: () => void;
-}
-
-/** Form state shared by every sheet: errors, busy, and saving with the identity check. */
-function useSave(onDone: () => void) {
-  const t = useTranslations('users');
-  const say: Say = (key, values) => t(key as never, values as never);
-  const { guarded, dialog } = useStepUp();
-  const [errors, setErrors] = useState<FormErrors>(noErrors);
-  const [busy, setBusy] = useState(false);
-  const save = (action: () => Promise<void>) => {
-    setBusy(true);
-    setErrors(noErrors);
-    return guarded(
-      async () => {
-        await action();
-        setBusy(false);
-        onDone();
-      },
-      (error) => {
-        setErrors(userErrors(error, say));
-        setBusy(false);
-      },
-    );
-  };
-  return { errors, setErrors, busy, save, stepUpDialog: dialog };
-}
-
-function Footer({ onClose, busy, label }: { onClose: () => void; busy: boolean; label: string }) {
-  const tCommon = useTranslations('common');
-  return (
-    <>
-      <Button variant="outline" onClick={onClose}>
-        {tCommon('cancel')}
-      </Button>
-      <Button type="submit" disabled={busy}>
-        {label}
-      </Button>
-    </>
-  );
-}
-
-function Choices({ legend, children, error }: { legend: string; children: ReactNode; error?: string }) {
-  return (
-    <fieldset className="flex flex-col gap-2">
-      <legend className="mb-1 text-sm font-medium">{legend}</legend>
-      {children}
-      {error ? <p className="text-sm text-status-danger-fg">{error}</p> : null}
-    </fieldset>
-  );
 }
 
 // ── Add right ──────────────────────────────────────────────────────────────
@@ -129,7 +75,7 @@ export function AddRightSheet({ view, open, onClose, onDone, catalogue }: SheetP
         subtitle={firstRole ? `${view.account.displayName} · ${roleName(firstRole)}` : view.account.displayName}
         closeLabel={t('close')}
         onSubmit={submit}
-        footer={<Footer onClose={onClose} busy={busy} label={t('add')} />}
+        footer={<SheetFooter onClose={onClose} busy={busy} label={t('add')} />}
       >
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
         <Field label={`${tSystem('module')} *`} htmlFor="grant-module">
@@ -257,7 +203,7 @@ export function ChangeProfileSheet({ view, open, onClose, onDone }: SheetProps) 
         subtitle={t('change-profile-subtitle', { name: view.account.displayName })}
         closeLabel={t('close')}
         onSubmit={submit}
-        footer={<Footer onClose={onClose} busy={busy || current.length === 0} label={tSystem('change-profile')} />}
+        footer={<SheetFooter onClose={onClose} busy={busy || current.length === 0} label={tSystem('change-profile')} />}
       >
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
         {current.length === 0 ? <p className="text-sm text-fg-muted">{t('no-profile')}</p> : null}
@@ -355,7 +301,7 @@ export function FieldRightSheet({ view, open, onClose, onDone }: SheetProps) {
         subtitle={field ? `${view.account.displayName} · ${fieldName(field.key)}` : view.account.displayName}
         closeLabel={t('close')}
         onSubmit={submit}
-        footer={<Footer onClose={onClose} busy={busy || throughProfile || units.length === 0} label={tCommon('save')} />}
+        footer={<SheetFooter onClose={onClose} busy={busy || throughProfile || units.length === 0} label={tCommon('save')} />}
       >
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
         <Field label={`${t('field-field')} *`} htmlFor="field-key">
@@ -493,7 +439,7 @@ export function AssignHotelsSheet({ view, open, onClose, onDone }: SheetProps) {
         }
         closeLabel={t('close')}
         onSubmit={submit}
-        footer={<Footer onClose={onClose} busy={busy} label={tCommon('save')} />}
+        footer={<SheetFooter onClose={onClose} busy={busy} label={tCommon('save')} />}
       >
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
         <Choices legend={t('field-hotels')}>

@@ -3,11 +3,13 @@
 // navigation the person's rights allow, a top bar with the hotel switcher and the account menu.
 // The full shell (COM-05: new-item menu, search, notifications, bottom bar) comes in step 2.
 import type { SessionOverview } from '@elisapart/core';
-import { Building2, House, LogOut, ShieldCheck, Users } from 'lucide-react';
+import { Building2, History, House, LogOut, ShieldCheck, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
+import { useEndView } from '@/components/admin/use-end-view';
+import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
@@ -25,19 +27,28 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const tAuth = useTranslations('auth');
   const tSystem = useTranslations('system');
   const tCommon = useTranslations('common');
+  const tUsers = useTranslations('users');
+  const tAudit = useTranslations('audit');
   const router = useRouter();
   const pathname = usePathname();
   const [activeUnit, setActiveUnit] = useState(overview.session.activeUnitId ?? '');
   const [menuOpen, setMenuOpen] = useState(false);
+  const { endView, busy: endingView } = useEndView();
   const units = overview.units ?? [];
+  // While the person views as someone else (SA-14), hotels, rights and so the menu are that person's.
+  const view = overview.viewAs;
   const holdsInAnyUnit = (key: string) =>
     Object.entries(overview.permissions ?? {}).some(([scope, keys]) => scope !== 'group' && keys.includes(key));
   const nav = [
     { href: '/', label: tNav('home'), Icon: House },
-    { href: '/account/security', label: tAuth('security'), Icon: ShieldCheck },
+    // One's own security settings are not part of a view of someone else's portal.
+    ...(view ? [] : [{ href: '/account/security', label: tAuth('security'), Icon: ShieldCheck }]),
     // System section (foundation-1b.md row 36): the admin screens that exist, by right.
     ...(holdsInAnyUnit('admin.settings_view') ? [{ href: '/settings/hotels', label: tNav('hotels-central'), Icon: Building2 }] : []),
     ...(holdsInAnyUnit('admin.users_view') ? [{ href: '/settings/users', label: tNav('users-rights'), Icon: Users }] : []),
+    ...(overview.permissions?.group?.includes('admin.view_as')
+      ? [{ href: '/settings/view-as', label: tNav('audit-support'), Icon: History }]
+      : []),
   ];
 
   // An entry stays highlighted on its sub-pages; Rollout & go-live belongs to Hotels & Central,
@@ -48,7 +59,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
       : pathname === href ||
         pathname.startsWith(`${href}/`) ||
         (href === '/settings/hotels' && pathname.startsWith('/settings/rollout')) ||
-        (href === '/settings/users' && pathname.startsWith('/settings/roles'));
+        (href === '/settings/users' && ['/settings/roles', '/settings/group', '/settings/support'].some((p) => pathname.startsWith(p)));
 
   async function switchUnit(unitId: string) {
     setActiveUnit(unitId);
@@ -84,12 +95,26 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
         </nav>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
+        {view ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 bg-status-warning-bg px-4 py-2 text-sm text-status-warning-fg"
+          >
+            <Link href="/settings/view-as" className="hover:underline" title={tUsers('view-overview')}>
+              {tUsers('view-banner', { name: view.targetName })}
+            </Link>
+            <Button variant="outline" size="small" disabled={endingView} onClick={() => void endView()}>
+              {tAudit('end-view')}
+            </Button>
+          </div>
+        ) : null}
         <header className="flex h-14 items-center justify-between gap-3 border-b border-border bg-surface px-4">
           {units.length > 1 ? (
             <label className="flex items-center gap-2 text-sm">
               <span className="sr-only">{t('switch-hotel')}</span>
               <select
                 value={activeUnit}
+                disabled={Boolean(view)}
                 onChange={(e) => switchUnit(e.target.value)}
                 className="h-10 rounded-sm border border-border-control bg-surface px-2 text-sm"
               >
@@ -121,14 +146,16 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                 className="absolute end-0 z-10 mt-2 flex w-60 flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg"
               >
                 <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
-                <Link
-                  href="/account/security"
-                  onClick={() => setMenuOpen(false)}
-                  className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
-                >
-                  <ShieldCheck aria-hidden className="size-4" />
-                  {t('passkeys-password-sessions')}
-                </Link>
+                {view ? null : (
+                  <Link
+                    href="/account/security"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
+                  >
+                    <ShieldCheck aria-hidden className="size-4" />
+                    {t('passkeys-password-sessions')}
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={signOut}
