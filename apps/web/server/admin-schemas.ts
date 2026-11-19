@@ -7,3 +7,23 @@ export const hexColour = z.string().regex(/^#[0-9A-Fa-f]{6}$/, '#RRGGBB');
 export const reason = z.string().trim().min(1).max(500);
 export const stage = z.enum(['OFF', 'TEST', 'PILOT', 'PRODUCTION']);
 export const unitRowParams = z.object({ id: z.uuid(), row: z.string().regex(/^[a-z-]{2,40}$/) });
+
+// Users, rights and roles (slice 1b-2).
+export const optionalReason = z.string().trim().max(500).optional();
+export const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
+export const personName = z.string().trim().min(1).max(80);
+export const accountKind = z.enum(['INTERNAL', 'PAYROLL_OFFICE', 'TAX_OFFICE', 'OWNER_INVESTOR', 'SUPPORT']);
+/** Where a role or right applies. A unit group is not offered (decision D-10). */
+export const scopeType = z.enum(['UNIT', 'ALL_HOTELS', 'GROUP_WIDE']);
+export const scope = { scopeType, scopeUnitId: z.uuid().nullable().optional() };
+export const permissionKey = z.string().regex(/^[a-z]+\.[a-z0-9_]+$/);
+export const recordScope = z.enum(['ALL', 'DEPARTMENT', 'OWN', 'SUMMARY']);
+export const roleAssignment = z.object({
+  roleId: z.uuid(),
+  ...scope,
+  validFrom: day.optional(),
+  validTo: day.nullable().optional(),
+  reason: optionalReason,
+});
+export const assignmentParams = z.object({ id: z.uuid(), aid: z.uuid() });
+export const overrideParams = z.object({ id: z.uuid(), oid: z.uuid() });
