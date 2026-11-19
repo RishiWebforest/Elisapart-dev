@@ -1,4 +1,4 @@
-# auth module (18 Nov 2026: sessions, password, passkeys, e-mail links, own security page, session administration; screens COM-01…04, SA-07)
+# auth module (18 Nov 2026: sessions, password, passkeys, e-mail links, own security page, session administration; 19 Nov 2026: view as user; screens COM-01…04, SA-07, SA-14)
 
 ## Owns
 
@@ -13,8 +13,9 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 - `bootstrap.ts` + `scripts/cli.ts`: `pnpm cli bootstrap` creates Central, a hotel and an invited Super Admin.
 - `overview.ts`: `sessionOverview` (what the app shell needs; for a locked session only the first name, when it locked, the lock minutes and whether a passkey can unlock it), `setActiveUnit` (hotel switcher), `signInSettings` (the setting values the sign-in screens put in their texts; needs no session).
 - Screens (`apps/web/app/`): `login/` (COM-01), `login/reset/` (COM-02, also the invitation landing), `lock/` (COM-03), `(app)/account/security/` (COM-04), `(app)/settings/users/[id]/sessions/` (SA-07). Server pages get the session from `apps/web/server/session.ts` (`requirePageSession`).
+- `view-as.service.ts` (SA-14, rules V-1…V-6): `contextForSession` (the rights context of a request: the person's own, or the viewed person's while a view runs), `activeView`, `viewAsPage`, `listViewLog`, `startViewAs`, `endViewAs`, `endedView`, `timeoutViewAs` (job `view-as.timeout`). `view-as.close.ts`: `closeView`, used by ending a view, the time limit and `endSession`.
 - `events.ts`: `writeSecurityEvent`. `crypto.ts`: random secrets, SHA-256, Argon2id.
-- Routes (`apps/web/app/api/v1/`): `auth/password`, `auth/passkey/{options,verify}`, `auth/logout`, `auth/session`, `auth/unlock/{password,passkey/…}`, `auth/step-up/{password,passkey/…}`, `auth/password-reset/{request,complete}`, `auth/account-tokens/check`, `auth/invitation/{complete,passkey/…}`, `session/active-unit`, `account/{security,password,preferences}`, `account/passkeys[/…]`, `account/sessions/…`, `account/devices/:id`, `admin/users/:id/sessions[/end-all]`, `admin/security-events`, `admin/sessions/:id/end`, `admin/devices/:id/revoke`.
+- Routes (`apps/web/app/api/v1/`): `auth/password`, `auth/passkey/{options,verify}`, `auth/logout`, `auth/session`, `auth/unlock/{password,passkey/…}`, `auth/step-up/{password,passkey/…}`, `auth/password-reset/{request,complete}`, `auth/account-tokens/check`, `auth/invitation/{complete,passkey/…}`, `session/active-unit`, `account/{security,password,preferences}`, `account/passkeys[/…]`, `account/sessions/…`, `account/devices/:id`, `admin/users/:id/sessions[/end-all]`, `admin/security-events`, `admin/sessions/:id/end`, `admin/devices/:id/revoke`, `admin/view-as` (GET log, POST start), `admin/view-as/end` (POST). Screen: `(app)/settings/view-as/` (SA-14); the banner is in `components/app-shell.tsx`.
 
 ## Model
 
@@ -23,6 +24,7 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 - `password_credentials.hash`: Argon2id (19 MiB, 2 passes). Never selected for an API response.
 - `passkey_credentials`: public key, signature counter, name; revoked rows stay. `auth_challenges`: single use, five minutes, bound to a purpose (and a session for unlock and step-up).
 - `account_tokens`: SHA-256 of a link's secret, purpose, expiry, used time.
+- `view_as_sessions`: one row per view (admin, viewed person, the admin's sign-in session, reason, start, end, end reason); one open row per admin (unique index). `sessions.view_as_session_id` points at the open one.
 - `audit.security_events`: append-only; `occurred_at` is the time of the action (pass `at: now`), not the database clock.
 
 ## States and transitions
@@ -34,6 +36,8 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 | LOCKED          | ACTIVE | `reauthenticateWithPassword`, `reauthenticateWithPasskey`                                                                                                                                                                                 | the user              |
 | ACTIVE, LOCKED  | ENDED  | sign-out (LOGOUT), expiry (EXPIRED), too many unlock attempts (UNLOCK_FAILED), account not active (ACCOUNT_DEACTIVATED), reset (PASSWORD_RESET), by the user or an admin (ENDED_BY_USER, ENDED_BY_ADMIN), device removed (DEVICE_REMOVED) | user, admin or System |
 | account INVITED | ACTIVE | first sign-in from the invitation link                                                                                                                                                                                                    | the invited person    |
+
+View as user: – → running (`startViewAs`: `admin.view_as`, a reason, a fresh identity check) → ended by the admin (`endViewAs`, ENDED_BY_ADMIN), by the time limit `viewAs.maxDurationMinutes` (`timeoutViewAs`, TIMEOUT), or with the sign-in session or when the viewed person can no longer sign in (SESSION_ENDED).
 
 ## Rules
 
@@ -52,6 +56,8 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 - Who sees whose sessions: a holder of `admin.sessions_manage` sees accounts whose only role assignments are in the units where they hold that right. Accounts with a wider assignment, or none, and log entries without an account are group level. Hidden accounts answer `NOT_FOUND`.
 - An admin can end sessions and remove devices, never read or set a password; each such action writes an audit entry.
 - A failure that must be recorded returns its error from the transaction and throws after the commit; throwing inside would roll the record back.
+- View as user: only active staff accounts can be viewed, never the admin themselves, a Super Admin or an external account (V-2). During a view the request context is the viewed person's, with only the rights the admin holds too (V-4, `intersectGrants`), and `ctx.viewAs` set. The route wrapper refuses every write with `VIEW_AS_READ_ONLY`, also on the admin's own security settings; `authorize` refuses writes as well. Still allowed: ending the view, signing out, the lock screen. Start and end write a security event (VIEW_AS_STARTED, VIEW_AS_ENDED with the duration) and a row in `audit.sensitive_access`; log lines and sensitive-access rows of the view carry `viewAsSessionId`.
+- `sessionOverview` during a view gives the viewed person's hotels, rights and modules plus `viewAs` (name, start, end); `user` stays the admin.
 
 ## Errors
 
@@ -74,17 +80,21 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 | `CURRENT_PASSWORD_WRONG`                         | 422  | Password change with a wrong current password                                                     |
 | `VALIDATION_ERROR`                               | 400  | New password: `too_short`, `mismatch`; a language that is not switched on                         |
 | `UNIT_OUT_OF_SCOPE`                              | 403  | Switching to, or starting in, a hotel outside the person's area; "All Hotels" with fewer than two |
-| `NOT_FOUND`                                      | 404  | A passkey, session or device that isn't the person's own; an account the admin may not see        |
+| `NOT_FOUND`                                      | 404  | A passkey, session or device that isn't the person's own; an account the admin may not see; ending a view when none runs |
+| `VIEW_AS_TARGET_NOT_ALLOWED`                     | 422  | Viewing oneself, a Super Admin, an external or a deactivated account                              |
+| `VIEW_AS_ALREADY_ACTIVE`                         | 409  | Starting a second view                                                                            |
+| `VIEW_AS_READ_ONLY`                              | 403  | Any change while viewing as another person                                                        |
+| `REASON_REQUIRED`                                | 422  | Starting a view without a reason                                                                  |
 
 ## Callers and side effects
 
-- The route wrapper (`apps/web/server/route.ts`) calls `authenticateSession` and `buildAuthContext` for every non-public route.
-- Jobs: `mail.send` (queued in the transaction that needs it), `auth.cleanup` (nightly).
+- The route wrapper (`apps/web/server/route.ts`) calls `authenticateSession` and `contextForSession` for every non-public route; pages use `pageContext(session)` (`apps/web/server/session.ts`). Never call `buildAuthContext(session.userId)` in a page or route: it would ignore a running view. A route that must work during a view with the admin's own rights sets `duringView: 'own'` (start and end of a view only).
+- Jobs: `mail.send` (queued in the transaction that needs it), `auth.cleanup` (nightly), `view-as.timeout` (every minute).
 - Mail: `platform/mail` (file transport in development, memory in tests, SES with hosting).
 
 ## Tests
 
-`packages/core/tests/auth-password.test.ts`, `auth-passkey.test.ts` (software authenticator in `src/testing/virtual-authenticator.ts`), `auth-links.test.ts`, `auth-account.test.ts`; `apps/web/tests/auth-routes.test.ts`. In the browser: `apps/web/e2e/sign-in.spec.ts` (`pnpm e2e`; passkeys through Chromium's virtual authenticator).
+`packages/core/tests/auth-password.test.ts`, `auth-passkey.test.ts` (software authenticator in `src/testing/virtual-authenticator.ts`), `auth-links.test.ts`, `auth-account.test.ts`; `apps/web/tests/auth-routes.test.ts`; view as user: `packages/core/tests/group-support-view.test.ts`, `apps/web/tests/group-support-view-routes.test.ts`, `apps/web/e2e/view-support-group.spec.ts`. In the browser: `apps/web/e2e/sign-in.spec.ts` (`pnpm e2e`; passkeys through Chromium's virtual authenticator).
 
 ## Pitfalls
 
@@ -92,4 +102,7 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 - Cookie names carry the `__Host-` prefix on HTTPS only (`apps/web/server/cookies.ts`); on `http://localhost` they are `ep_session` and `ep_device`.
 - The relying-party id is the domain: changing `APP_ORIGIN` / `WEBAUTHN_RP_ID` after people have registered invalidates every passkey. Fix production's and staging's before the first registration.
 - Mail in development goes to files in `.mail/` at the repository root. Message bodies are never logged.
+- `can(…, access: 'write')` is false during a view, so screens that hide their buttons by such a flag show no buttons to the viewing admin, even where the viewed person has them (KNOWN-ISSUES).
+- The intersection keeps a right only where both hold it with the same reach: a Super Admin (all records) viewing an employee (own records) loses that right in the view (KNOWN-ISSUES; waiting for a decision).
+- The web tests run one file after another (`fileParallelism: false`): they share one database, and `access-routes.test.ts` resets the identity check of every open session.
 - A context built before a role assignment was created does not see it (`ctx.now` is the request time). In tests, build the context after the fixtures.

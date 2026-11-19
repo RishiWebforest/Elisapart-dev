@@ -1,24 +1,30 @@
-# access module (users, rights and roles administration; slice 1b-2, 19 Nov 2026)
+# access module (users, rights, roles, group structure and support access; slices 1b-2 and 1b-3, 19 Nov 2026)
 
 ## Owns
 
-The screens that decide who can sign in and what they may do: SA-04 Users & accounts, SA-05 Rights editor, SA-06 Roles & profiles. Plans: `../../../../../docs/plans/foundation.md` (B3 rules U-1…U-7, G-1…G-18) and `../../../../../docs/plans/foundation-1b.md` (U-8, U-9, G-19…G-22, decisions D-6…D-8). The tables and the engine belong to `platform/rights` (`../../platform/rights/CLAUDE.md`); sign-in and sessions to `modules/auth`.
+The screens that decide who can sign in and what they may do: SA-04 Users & accounts, SA-05 Rights editor, SA-06 Roles & profiles, SA-22 Group structure, SA-25 Support access. Plans: `../../../../../docs/plans/foundation.md` (B3 rules U-1…U-7, G-1…G-18, P-1…P-5) and `../../../../../docs/plans/foundation-1b.md` (U-8, U-9, G-19…G-22, P-6, decisions D-6…D-11). View as user (SA-14) is in `modules/auth`; `seenRights` here feeds its "what the person sees" list. The tables and the engine belong to `platform/rights` (`../../platform/rights/CLAUDE.md`); sign-in and sessions to `modules/auth`.
 
 - `accounts.service.ts`: `listAccounts` (SA-04, filters in the address), `getAccount`, `createAccount` (with first roles, U-8), `updateAccount`, `deactivateAccount`, `reactivateAccount`, `resendInvitation`, `sendPasswordResetLink`.
 - `granting.service.ts`: `assignRole`, `endRoleAssignment`, `changeProfile` (G-22), `grantRight` and `revokeRight` (individual rights), `restoreDefaultProfile` (G-12), `setFieldVisibility` (G-21). `assignRoleTx` is the one place a role assignment is created; account creation calls it in its own transaction.
 - `rights-view.service.ts`: `userRights` (everything SA-05 shows), `permissionCatalogue` / `listPermissions`.
 - `roles.service.ts`: `listRoles`, `getRole`, `createRole`, `setRolePermissions`, `deactivateRole`, `reactivateRole`; `fieldsOnEditor()` (the protected fields the screens list).
-- `summary.ts`: `summariseRights` (Read / Edit / Approve per module row, pure), `RIGHTS_ROWS` (the 18 module rows plus `platform` and `admin`).
-- Routes (`apps/web/app/api/v1/admin/`): `users` (GET), `users/:id` (GET, PUT create, PATCH), `users/:id/deactivate`, `reactivate`, `invitation`, `password-reset` (POST), `users/:id/rights` (GET), `users/:id/role-assignments/:aid` (PUT) and `…/end` (POST), `users/:id/change-profile` (POST), `users/:id/overrides/:oid` (PUT) and `…/revoke` (POST), `users/:id/restore-default-profile` (POST), `users/:id/field-visibility/:fieldKey` (PUT), `permissions` (GET), `roles` (GET), `roles/:id` (GET, PUT create), `roles/:id/permissions` (PUT), `roles/:id/deactivate`, `reactivate` (POST).
-- Screens: `apps/web/app/(app)/settings/users/` (SA-04; SA-05 under `[id]/rights`, SA-07 under `[id]/sessions`), `settings/roles/` (SA-06); shared parts in `apps/web/components/admin/` (`step-up.tsx`, `access.tsx`, `badge.tsx`).
+- `summary.ts`: `summariseRights` (Read / Edit / Approve per module row, pure), `RIGHTS_ROWS` (the 18 module rows plus `platform` and `admin`), `seenRights(ctx)` (the same summary for a request context, per unit).
+- `group.service.ts`: `groupStructure` (SA-22: owners, group managers, hotel directors per hotel, holders of the central areas), `setGroupManager` ("Add group manager", "Edit hotel set"), `changeHotelDirector` (G-16). All writes go through `assignRoleTx` and `endAssignmentTx`.
+- `support.service.ts`: `supportAreas` (what a grant can cover), `supportAccess` (SA-25), `grantSupportAccess`, `endSupportAccess`, `expireSupportAccess` (job `support.expire`).
+- Routes (`apps/web/app/api/v1/admin/`): `users` (GET), `users/:id` (GET, PUT create, PATCH), `users/:id/deactivate`, `reactivate`, `invitation`, `password-reset` (POST), `users/:id/rights` (GET), `users/:id/role-assignments/:aid` (PUT) and `…/end` (POST), `users/:id/change-profile` (POST), `users/:id/overrides/:oid` (PUT) and `…/revoke` (POST), `users/:id/restore-default-profile` (POST), `users/:id/field-visibility/:fieldKey` (PUT), `permissions` (GET), `roles` (GET), `roles/:id` (GET, PUT create), `roles/:id/permissions` (PUT), `roles/:id/deactivate`, `reactivate` (POST), `group-structure` (GET), `group-structure/group-managers/:userId` (PUT), `group-structure/hotel-directors/:unitId` (PUT), `support-grants` (GET), `support-grants/:id` (PUT create), `support-grants/:id/end` (POST).
+- Screens: `apps/web/app/(app)/settings/users/` (SA-04; SA-05 under `[id]/rights`, SA-07 under `[id]/sessions`), `settings/roles/` (SA-06), `settings/group/` (SA-22), `settings/support/` (SA-25); shared parts in `apps/web/components/admin/` (`step-up.tsx`, `access.tsx`, `badge.tsx`, `form.tsx` with `useSave`, `users-tabs.tsx`).
 
 ## Model
 
-No tables of its own. It writes `users`, `role_assignments`, `permission_overrides`, `roles`, `role_permissions` and reads `support_access_grants`, `field_mask_rules`, `units`.
+No tables of its own. It writes `users`, `role_assignments`, `permission_overrides`, `roles`, `role_permissions`, `support_access_grants` and reads `field_mask_rules`, `units`.
 
 - An account's hotels come only from its role assignments (U-6). Scopes offered: one unit, all hotels ("all current and future hotels"), group-wide. Unit groups are not used (D-10).
 - Days on the screens are Berlin days. "Valid until 27.03." is stored as the start of the 28th in Berlin (`berlinDayEnd`); "from" a later day is that day's start (`berlinDayStart`), today means now.
 - Permission levels (read, edit, approve) are in `platform/rights/catalogue/levels.ts` (D-7). The summary cell of a level is ALL (every ordinary right of that level), PARTIAL, NONE, or DEPARTMENT / OWN / SUMMARY when no right reaches all records. Rights on one's own data (`…_own`) always count as OWN.
+- `role_assignments.acting` (D-9): a label for "acting" (kommissarisch); the rights are the same. Set by `changeHotelDirector`, or by `acting` on a role assignment.
+- Group structure has no data of its own: an owner is a holder of the OWN profile, a group manager a holder of the seeded role GROUP_MANAGER, a hotel director a holder of LA in one hotel, the central areas are held by the group-wide Super Admins. Unit groups stay unused (D-10).
+- A support grant is one `support_access_grants` row plus what it gives: a role assignment (SUP) and one individual right per read permission, all with source SUPPORT_GRANT, `source_id` = the grant, and the grant's start and end. The areas of a grant are not stored; they are read back from those rights. `included_sensitive_keys` holds the sensitive rights that were named.
+- Support areas (`supportAreas`): one per module row with its read-level, non-sensitive, unit-level rights (not `…_own`), and `hr-payroll-data` with the read rights of `hr` and `payroll`, sensitive ones listed apart.
 - Text keys: permission names are `permissions.<key with . and _ as ->`, field names `fields.<key likewise, lower case>`, row names `modules.<row key>`.
 
 ## States and transitions
@@ -33,6 +39,14 @@ Account:
 | DEACTIVATED | ACTIVE or INVITED | `reactivateAccount`, with a reason; INVITED (new invitation) when the account has no passkey and no password | `admin.users_manage` |
 
 Custom role: active → inactive (`deactivateRole`) → active (`reactivateRole`), both `admin.roles_manage`. Individual right: active or planned → revoked (`revokeRight`, `restoreDefaultProfile`) or expired (its end date).
+
+Support access (`admin.support_access_manage`, group level):
+
+| From | To | Where | Who |
+|---|---|---|---|
+| – | PLANNED or ACTIVE | `grantSupportAccess` (start now or later) | holder of the right, after an identity check |
+| PLANNED, ACTIVE | ENDED | `endSupportAccess`: rights closed, the support account signed out | holder of the right |
+| ACTIVE | EXPIRED | the end time passes (rights stop by their dates); `expireSupportAccess` closes the row and ends the sessions within a minute | System |
 
 ## Rules
 
@@ -49,6 +63,11 @@ Custom role: active → inactive (`deactivateRole`) → active (`reactivateRole`
 - U-8: account creation is all or nothing with its first roles. Payroll and tax office accounts need at least one unit and get `passkey_required` from `auth.external.passkeyRequired`.
 - U-4, U-5: deactivate and reactivate need a reason; one's own account can't be deactivated; a second invitation waits `auth.token.resendCooldownSeconds`.
 - An ended individual right stays listed for `admin.rights.expiredVisibleDays` (30).
+- G-16: "Change hotel director" ends every LA assignment in that hotel on the chosen day and starts the new one then. Giving up one's own directorship this way is allowed; naming oneself is not (G-5).
+- Group manager: after `setGroupManager` the person holds GROUP_MANAGER in exactly the chosen hotels. "All current and future hotels" is one ALL_HOTELS assignment (needs `admin.rights_cross_property` and a reason); Central is always chosen separately. To take the role away completely, end the assignments in the rights editor.
+- P-1, P-6: support access is for one unit, needs a reason, an end within `support.maxDurationHours` (72) of the start, at least one area and a fresh identity check. A start in the past means now.
+- P-2: a sensitive right must belong to a ticked area, be named in `includedSensitiveKeys` and again in `confirmations`; the grantor must hold it in that unit.
+- P-4: ending signs the support account out at once, unless another access of theirs is still running. P-5: a support account's context carries `supportAccessGrantId`, so audit entries and log lines name the grant.
 - Every change writes an audit entry under the person (`root` = User); grant tables bump `users.rights_version` by trigger.
 
 ## Errors
@@ -68,17 +87,22 @@ Custom role: active → inactive (`deactivateRole`) → active (`reactivateRole`
 | `SENSITIVE_NOT_IN_ROLE` | 422 | A sensitive right in a custom role |
 | `LAST_SUPER_ADMIN` | 409 | Ending or deactivating the last group-wide Super Admin |
 | `RESEND_TOO_SOON` | 429 | A second invitation within the waiting time |
-| `VALIDATION_ERROR` | 400 | Unknown right or role, a reach the right doesn't allow, a date in the past, an end before the start, an office without units |
+| `VALIDATION_ERROR` | 400 | Unknown right or role, a reach the right doesn't allow, a date in the past, an end before the start, an office without units; no hotel for a group manager; no or an unknown support area, a sensitive right outside the ticked areas |
+| `SUPPORT_DURATION_TOO_LONG` | 422 | Support access longer than `support.maxDurationHours`; `details[0].code` = the hours |
+| `SECOND_CONFIRMATION_REQUIRED` | 422 | A sensitive right in a support grant without its second confirmation; one detail per right |
+| `NOT_AVAILABLE_FOR_UNIT_TYPE` | 422 | A hotel director for Central |
+| `NOT_FOUND` | 404 | A hotel outside the actor's area (hotel director); an unknown support grant |
 
 ## Callers and side effects
 
 - `mail.send` jobs: INVITATION on create, resend and reactivate without credentials; PASSWORD_RESET on "send reset link". Queued in the same transaction.
 - Security events ACCOUNT_DEACTIVATED, ACCOUNT_REACTIVATED, PASSWORD_RESET_REQUESTED.
 - The app shell shows "Users & Rights" to holders of `admin.users_view`.
+- Job `support.expire` (every minute, `apps/worker`). Security events SUPPORT_ACCESS_STARTED and SUPPORT_ACCESS_ENDED on the support account.
 
 ## Tests
 
-`packages/core/tests/access.test.ts` (24: levels and Berlin days, accounts, roles for a person, individual rights, a unit-level rights manager, the editor view and field rights, roles), `apps/web/tests/access-routes.test.ts` (7: routes, validation, the identity check over HTTP), `apps/web/e2e/users.spec.ts` (3 browser flows).
+`packages/core/tests/access.test.ts` (24: levels and Berlin days, accounts, roles for a person, individual rights, a unit-level rights manager, the editor view and field rights, roles), `apps/web/tests/access-routes.test.ts` (7: routes, validation, the identity check over HTTP), `apps/web/e2e/users.spec.ts` (3 browser flows). Slice 1b-3: `packages/core/tests/group-support-view.test.ts` (18: group structure, support access, view as user), `apps/web/tests/group-support-view-routes.test.ts` (5), `apps/web/e2e/view-support-group.spec.ts` (3 browser flows).
 
 ## Pitfalls
 
@@ -86,4 +110,8 @@ Custom role: active → inactive (`deactivateRole`) → active (`reactivateRole`
 - `targetGrants` runs in the reader's scope: it only sees the person's units that the reader may see. Don't use it to decide what the person may do.
 - A hotel director has neither `admin.users_view` nor `admin.rights_manage` by default: without an individual grant these screens are Super Admin only.
 - Field ids starting with `right-` or `left-` trip the logical-CSS check; the sheets use `grant-…`.
+- `changeHotelDirector` reads the hotel before it checks the right, under row-level security, so a hotel outside the actor's area answers 404 and not 403.
+- The group structure shows only accounts the reader may see (`visibleUsersWhere`): someone with rights in one hotel sees that hotel's director, and no owners or group managers.
+- Don't end or change the rights of a support grant one by one: end the grant. The engine ignores rights whose grant is not running.
+- Date-and-time fields on SA-25 hold hotel time (`toFieldValue`, `fromFieldValue` in `apps/web/lib/format.ts`), not the browser's.
 - Not built here: hotel exceptions on roles, unit groups, department scopes and partial masks (step 3), editing the replacement text (it is seeded; a settings screen comes later), notifications to the person (step 2).

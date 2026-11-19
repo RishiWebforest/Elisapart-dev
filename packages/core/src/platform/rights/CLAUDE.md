@@ -11,7 +11,7 @@ Who may do what: the permission catalogue, roles, grants and protected fields. S
 - `engine/`: the authorisation order of the permissions document, §d.
   - `compute.ts`: `computeEffectiveGrants(inputs)`, a pure function: roles with hotel exceptions, individual grants, further sources (representation, from step 3), denies, support limits, prerequisites. `intersectGrants` for view as user.
   - `load.ts`: reads a person's active grant rows in system scope (the request's scope isn't known before) and computes.
-  - `context.ts`: `buildAuthContext(userId)` (refuses unknown, system, deactivated and inactive support accounts), `scopeOf(ctx)` for `withScope`, `actorOf(ctx)` for audit; grants cached 60 s under (user, rights version, Berlin date).
+  - `context.ts`: `buildAuthContext(userId)` (refuses unknown, system, deactivated and inactive support accounts; for a support account it sets `supportAccessGrantId` from the running grant), `buildViewAsContext(admin, view)` (the viewed person's context with `intersectGrants` and `viewAs` set; called by `modules/auth` `contextForSession`), `scopeOf(ctx)` for `withScope`, `actorOf(ctx)` for audit; grants cached 60 s under (user, rights version, Berlin date).
   - `authorize.ts`: `authorize(tx, ctx, key, target)` (unit, module stage, permission, record rule), `can`, `scopeFilter(tx, ctx, key, entityRule)` for lists.
   - `fields.ts`: `protectFields(tx, ctx, rows, protections)` returns the rows without hidden values and the `meta.hiddenFields` list; `canReveal`, `mayEditField`.
 
@@ -19,7 +19,7 @@ Who may do what: the permission catalogue, roles, grants and protected fields. S
 
 - `permissions`, `protected_fields`: seeded, read-only for the app role.
 - `roles` (STANDARD rows locked by trigger), `role_permissions`, `role_unit_permissions` (a hotel's exception; unit-owned, RLS).
-- `role_assignments`, `permission_overrides`, `support_access_grants`: user-level; scope in `scope_type` + `scope_unit_id` / `scope_unit_group_id`; never deleted, ended or revoked instead.
+- `role_assignments` (with `acting`, a label, since 19 Nov 2026), `permission_overrides`, `support_access_grants`: user-level; scope in `scope_type` + `scope_unit_id` / `scope_unit_group_id`; never deleted, ended or revoked instead.
 - `field_mask_rules`: central row (unit null, readable by all, writable at group level) or one per unit.
 - `view_as_sessions`: one active per admin.
 
