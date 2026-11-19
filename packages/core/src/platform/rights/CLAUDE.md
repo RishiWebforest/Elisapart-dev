@@ -5,6 +5,8 @@
 Who may do what: the permission catalogue, roles, grants and protected fields. Source: `../../../../../docs/plans/architecture-permissions.md`; tables: area 01 of the data model; plan: `../../../../../docs/plans/foundation.md` B1 and B2.
 
 - `catalogue/<module>.ts`: the 212 permissions (39 sensitive), one file per module, with flags and default profiles. `catalogue/protected-fields.ts`: 21 maskable fields with their reveal rule. `catalogue/roles.ts`: the nine standard roles and the seeded custom role GROUP_MANAGER.
+- `catalogue/levels.ts`: `levelOf(key)`: READ, EDIT or APPROVE for every permission (decision D-7). Keys not named there are EDIT; the file lists the READ and APPROVE ones per module.
+- `visibility.ts`: which accounts an administrator may see through a right (`managedUnits`, `visibleUsersWhere`, `assertUserVisible`); used by session administration and the access module.
 - `seed.ts`: `seedCatalogue(ownerUrl)`, run by `pnpm db:migrate` as the owner. Idempotent.
 - `engine/`: the authorisation order of the permissions document, §d.
   - `compute.ts`: `computeEffectiveGrants(inputs)`, a pure function: roles with hotel exceptions, individual grants, further sources (representation, from step 3), denies, support limits, prerequisites. `intersectGrants` for view as user.
@@ -30,7 +32,7 @@ Who may do what: the permission catalogue, roles, grants and protected fields. S
 - An individual GRANT of a sensitive permission needs a reason and an end date (`REASON_REQUIRED`, `END_DATE_REQUIRED`); a DENY needs a reason.
 - Every change to a person's grants, and every change to a role they hold, bumps `users.rights_version` (the permission cache key).
 - A protected field's reveal rule may need several permissions together (payroll amounts also need `hr.salary_view`) or a record scope (MAX amounts need `max.view` with ALL).
-- Checked in core, not in the database: who may grant what (cross-property, central-only keys, no self-grant).
+- Checked in core, not in the database: who may grant what (cross-property, central-only keys, no self-grant, no sensitive right the grantor lacks). These checks and every write to the grant tables are in `modules/access` (`../../modules/access/CLAUDE.md`).
 
 ## Errors
 
@@ -47,7 +49,7 @@ These are raised by database triggers as message text; the engine maps them to `
 
 ## Tests
 
-`packages/core/tests/unit/catalogue.test.ts` (catalogue against the document's counts and rules), `tests/unit/engine-compute.test.ts` (grant computation, and 300 random grant sets proving a list and its detail check agree), `tests/rights.test.ts` (database rules, seed, RLS), `tests/engine.test.ts` (scopes over time, dates, module stages, refusals, protected fields).
+`packages/core/tests/unit/catalogue.test.ts` (catalogue against the document's counts and rules), `tests/unit/engine-compute.test.ts` (grant computation, and 300 random grant sets proving a list and its detail check agree), `tests/rights.test.ts` (database rules, seed, RLS), `tests/engine.test.ts` (scopes over time, dates, module stages, refusals, protected fields), `tests/access.test.ts` (levels; granting through the services).
 
 ## Pitfalls
 

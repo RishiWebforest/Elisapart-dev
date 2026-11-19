@@ -1,6 +1,6 @@
 # Elisapart portal — code rules
 
-One repository for the whole portal: the mobile-first web app (PWA) for every role, its API under `/api/v1`, and a background worker. Architecture: `../docs/ARCHITECTURE.md` (approved plan: `../docs/plans/architecture.md`). Built so far (18 Nov 2026): the scaffold, the local part of step 0, and the data layer of step 1a: identity, unit, rights and platform-core tables with their database rules, the permission catalogue in code with its deploy-time seed, and the settings, audit and numbering services. Next in 1a: the rights engine, sign-in, translations and the first screens (`../docs/plans/foundation.md`). Hosting (Docker, AWS, backups, Sentry) waits for the client's AWS account.
+One repository for the whole portal: the mobile-first web app (PWA) for every role, its API under `/api/v1`, and a background worker. Architecture: `../docs/ARCHITECTURE.md` (approved plan: `../docs/plans/architecture.md`). Built so far (19 Nov 2026): the scaffold, the local part of step 0, slice 1a (identity, units, rights and platform core with their database rules, the rights engine, sign-in, texts in German and English, the first screens) and of slice 1b the hotel and rollout screens and the users, rights and roles screens (`../docs/STATUS.md` has the current state; plans: `../docs/plans/foundation.md`, `../docs/plans/foundation-1b.md`). Hosting (Docker, AWS, backups, Sentry) waits for the client's AWS account.
 
 The kit's default is two repositories (Express API + Next.js panel). This project departs from it (`../docs/DECISIONS.md`, 17 Nov 2026): Next.js only, with all domain code in `packages/core` so a separate API stays possible.
 
@@ -131,9 +131,10 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/health` | Liveness and readiness (database, job schema) | `GET /api/v1/health`, `GET /api/v1/health/ready` | – |
 | `platform/job-runs` | Job run log (`job_run_logs`, insert-only), written by the worker | – (SA-16 in step 2) | – |
 | `platform/context` | Request and job context for logs (AsyncLocalStorage) | – | – |
-| `units` | Hotels and Central, branding, groups, module stages, go-live (tables done; services in 1b) | – | `src/modules/units/CLAUDE.md` |
-| `platform/rights` | Permission catalogue (212 keys), protected fields, standard roles, seed, and the engine: `buildAuthContext`, `authorize`, `scopeFilter`, `protectFields` | – | `src/platform/rights/CLAUDE.md` |
+| `units` | Hotels and Central, branding, module stages, go-live, parallel runs (SA-01, SA-03, SA-17) | `admin/units*`, `admin/rollout`, `admin/settings/:key` | `src/modules/units/CLAUDE.md` |
+| `platform/rights` | Permission catalogue (212 keys, each with a level: read, edit, approve), protected fields, standard roles, seed, and the engine: `buildAuthContext`, `authorize`, `scopeFilter`, `protectFields`; who sees which account (`visibility.ts`) | – | `src/platform/rights/CLAUDE.md` |
 | `auth` | Sessions, password and passkey sign-in, lock, unlock, step-up, e-mailed links, own security page, session administration, first-admin command | `auth/*`, `session/active-unit`, `account/*`, `admin/users/:id/sessions`, `admin/security-events`, `admin/sessions/:id/end`, `admin/devices/:id/revoke` | `src/modules/auth/CLAUDE.md` |
+| `access` | Accounts, granting (role assignments, individual rights, change profile, field visibility), custom roles, the rights editor view (SA-04, SA-05, SA-06) | `admin/users*`, `admin/roles*`, `admin/permissions` | `src/modules/access/CLAUDE.md` |
 | `platform/mail` | Mail adapter (file, memory; SES with hosting) and account mail templates | – | `src/modules/auth/CLAUDE.md` |
 | `platform/audit` | `writeAudit`, `diffChanges`, `recordSensitiveAccess`, partition maintenance | – | this file §4 |
 | `platform/settings` | Setting definitions, lookup and change with history | – (`PUT /admin/settings/:key` with the engine) | this file §4 |

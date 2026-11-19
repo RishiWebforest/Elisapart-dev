@@ -9,7 +9,7 @@ Signing in and the session that follows. Plan: `../../../../../docs/plans/founda
 - `passkey.service.ts`: sign-in without a user name, unlock and step-up with the person's own passkeys, registration (`storePasskey` is shared with invitations). `relyingParty()` reads `APP_ORIGIN` / `WEBAUTHN_RP_ID`.
 - `tokens.service.ts`: reset and invitation links (`requestPasswordReset`, `checkAccountToken`, `completePasswordReset`, `completeInvitationWith…`), `sendAccountMail` (the `mail.send` job), `setPassword`, `endSessionsOf`.
 - `account.service.ts`: the own security page (COM-04) and `cleanupAuth` (nightly job).
-- `admin-sessions.service.ts`: other people's sessions, devices and the security log (SA-07).
+- `admin-sessions.service.ts`: other people's sessions, devices and the security log (SA-07). Who sees whom is `platform/rights/visibility.ts`. Creating, deactivating and inviting accounts is in `modules/access` (SA-04); it uses this module's `endSessionsOf`, `requireStepUp` and the `mail.send` job.
 - `bootstrap.ts` + `scripts/cli.ts`: `pnpm cli bootstrap` creates Central, a hotel and an invited Super Admin.
 - `overview.ts`: `sessionOverview` (what the app shell needs; for a locked session only the first name, when it locked, the lock minutes and whether a passkey can unlock it), `setActiveUnit` (hotel switcher), `signInSettings` (the setting values the sign-in screens put in their texts; needs no session).
 - Screens (`apps/web/app/`): `login/` (COM-01), `login/reset/` (COM-02, also the invitation landing), `lock/` (COM-03), `(app)/account/security/` (COM-04), `(app)/settings/users/[id]/sessions/` (SA-07). Server pages get the session from `apps/web/server/session.ts` (`requirePageSession`).
