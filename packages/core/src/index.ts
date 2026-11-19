@@ -19,6 +19,7 @@ export { writeAudit, diffChanges, recordSensitiveAccess } from './platform/audit
 export { ensureAuditPartitions } from './platform/audit/partitions';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
+export { changeSetting, type SettingChange } from './platform/settings/settings.admin';
 export { AUTH_SETTINGS, ADMIN_SETTINGS, ABSENCE_SETTINGS } from './platform/settings/catalogue';
 export { defineSetting } from './platform/settings/definition';
 export type { SettingDefinition, OverridePolicy } from './platform/settings/definition';

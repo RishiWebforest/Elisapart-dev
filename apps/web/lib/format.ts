@@ -39,3 +39,14 @@ export function formatCountdown(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
+
+/** A calendar day stored as YYYY-MM-DD, shown as DD.MM.YYYY in every language (MGMT-23). */
+export function formatDay(day: string): string {
+  const [year, month, date] = day.slice(0, 10).split('-');
+  return `${date}.${month}.${year}`;
+}
+
+/** Today's date in Berlin as YYYY-MM-DD, for date inputs and comparisons with stored days. */
+export function todayInBerlin(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE }).format(now);
+}

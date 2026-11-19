@@ -51,6 +51,7 @@ These are raised by database triggers as message text; the engine maps them to `
 
 ## Pitfalls
 
+- Module stages: `platform` and `admin` are always available. `hr` and `tasks` have stages but are never OFF (decision D-2); a unit without their row counts them as live, so tests that build a context by hand pass `stages: new Map()`.
 - The order of refusals is unit, module, permission, record. A test that expects `PERMISSION_DENIED` on a switchable module gets `MODULE_DISABLED` first unless the module is live in that unit.
 - DEPARTMENT grants pass for nobody until step 3 fills `ctx.headedDepartments`.
 - `loadEffectiveGrants` uses system scope by design. Don't copy that pattern: it reads grant rows and unit ids only.

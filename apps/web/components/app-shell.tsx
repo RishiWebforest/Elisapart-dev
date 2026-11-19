@@ -3,7 +3,7 @@
 // navigation the person's rights allow, a top bar with the hotel switcher and the account menu.
 // The full shell (COM-05: new-item menu, search, notifications, bottom bar) comes in step 2.
 import type { SessionOverview } from '@elisapart/core';
-import { House, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react';
+import { Building2, House, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -30,18 +30,26 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const [activeUnit, setActiveUnit] = useState(overview.session.activeUnitId ?? '');
   const [menuOpen, setMenuOpen] = useState(false);
   const units = overview.units ?? [];
-  const managesSessions = Object.entries(overview.permissions ?? {}).some(
-    ([scope, keys]) => scope !== 'group' && keys.includes('admin.sessions_manage'),
-  );
+  const holdsInAnyUnit = (key: string) =>
+    Object.entries(overview.permissions ?? {}).some(([scope, keys]) => scope !== 'group' && keys.includes(key));
+  const managesSessions = holdsInAnyUnit('admin.sessions_manage');
 
   const nav = [
     { href: '/', label: tNav('home'), Icon: House },
     { href: '/account/security', label: tAuth('security'), Icon: ShieldCheck },
     // Until the user list (SA-04, step 1b) links to each person's sessions, the admin sees their own.
+    // System section (foundation-1b.md row 36): the admin screens that exist, by right.
+    ...(holdsInAnyUnit('admin.settings_view') ? [{ href: '/settings/hotels', label: tNav('hotels-central'), Icon: Building2 }] : []),
     ...(managesSessions && overview.user.id
       ? [{ href: `/settings/users/${overview.user.id}/sessions`, label: tSystem('sessions-devices'), Icon: MonitorSmartphone }]
       : []),
   ];
+
+  // An entry stays highlighted on its sub-pages; Rollout & go-live belongs to Hotels & Central.
+  const isActive = (href: string) =>
+    href === '/'
+      ? pathname === '/'
+      : pathname === href || pathname.startsWith(`${href}/`) || (href === '/settings/hotels' && pathname.startsWith('/settings/rollout'));
 
   async function switchUnit(unitId: string) {
     setActiveUnit(unitId);
@@ -64,10 +72,10 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
             <Link
               key={href}
               href={href}
-              aria-current={pathname === href ? 'page' : undefined}
+              aria-current={isActive(href) ? 'page' : undefined}
               className={cn(
                 'flex items-center gap-3 rounded-sm px-3 py-2 text-sm text-fg-on-sidebar-muted hover:bg-white/10',
-                pathname === href && 'bg-white/10 font-medium text-fg-on-sidebar',
+                isActive(href) && 'bg-white/10 font-medium text-fg-on-sidebar',
               )}
             >
               <Icon aria-hidden className="size-5" />
@@ -139,10 +147,10 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
             <Link
               key={href}
               href={href}
-              aria-current={pathname === href ? 'page' : undefined}
+              aria-current={isActive(href) ? 'page' : undefined}
               className={cn(
                 'whitespace-nowrap px-3 py-3 text-sm text-fg-muted',
-                pathname === href && 'border-b-2 border-primary font-medium text-fg',
+                isActive(href) && 'border-b-2 border-primary font-medium text-fg',
               )}
             >
               {label}
