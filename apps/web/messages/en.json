@@ -4360,6 +4360,7 @@
     "held-by": "Held by: {names}{more, plural, =0 {} other { and # more}}",
     "holders": "{count, plural, one {# user} other {# users}}",
     "holders-mixed": "{active} active, {deactivated} deactivated",
+    "hotel-time-hint": "Times are in the hotel’s time.",
     "hotels-removed": "The assignment to {hotels} ends at once.",
     "hr-payroll-data": "HR and payroll data",
     "in-use-limited": "\"{role}\" is assigned to {names} until {date}. Assign another role first or let the role expire on that date.",

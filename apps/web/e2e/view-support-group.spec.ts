@@ -76,10 +76,10 @@ test('support access is granted for a time, lets the support account in, and end
   await expect(sheet.getByText('Bitte mindestens einen Bereich wählen.')).toBeVisible();
   await sheet.getByLabel('Hotel *').selectOption({ label: 'Test POT' });
   await sheet.getByRole('checkbox', { name: 'Dienstplan & Zeit lesen' }).check();
-  const until = await page.evaluate(() => {
-    const end = new Date(Date.now() + 2 * 3_600_000);
-    return new Date(end.getTime() - end.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-  });
+  // The fields take the hotel's clock time (Berlin), whatever the browser's own time zone is.
+  const until = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' })
+    .format(new Date(Date.now() + 2 * 3_600_000))
+    .replace(' ', 'T');
   await sheet.getByLabel('Bis *').fill(until);
   await sheet.getByLabel('Grund *').fill('Fehler beim Wochenkopieren prüfen');
   await shot(page, 'sa25-grant');

@@ -50,3 +50,22 @@ export function formatDay(day: string): string {
 export function todayInBerlin(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE }).format(now);
 }
+
+/**
+ * The value of a date-and-time field (YYYY-MM-DDTHH:mm) for a moment, as the clock shows it in the
+ * hotel's time zone. The browser's own zone plays no part: someone travelling enters hotel time.
+ */
+export function toFieldValue(date: Date, timeZone = TIME_ZONE): string {
+  const p = parts(date, timeZone);
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+
+/** The moment a date-and-time field value means, read as clock time in the hotel's time zone. */
+export function fromFieldValue(value: string, timeZone = TIME_ZONE): Date {
+  const asUtc = new Date(`${value.slice(0, 16)}:00Z`);
+  // How far the zone's clock is ahead of UTC at a moment (whole minutes).
+  const ahead = (moment: Date) => new Date(`${toFieldValue(moment, timeZone)}:00Z`).getTime() - moment.getTime();
+  const first = new Date(asUtc.getTime() - ahead(asUtc));
+  // Once more with the offset at the result, for values within hours of a clock change.
+  return new Date(asUtc.getTime() - ahead(first));
+}

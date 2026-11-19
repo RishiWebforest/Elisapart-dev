@@ -32,7 +32,10 @@ export default async function setup(): Promise<void> {
   await testing.assignRole(await person('Henrik', 'Falk', 'OWNER_INVESTOR'), 'OWN', hotel);
   const support = await testing.createUserWithPassword(PASSWORD, { kind: 'SUPPORT' });
   await testing.system((tx) =>
-    tx.user.update({ where: { id: support.id }, data: { firstName: 'Technischer', lastName: 'Support', displayName: 'Technischer Support' } }),
+    tx.user.update({
+      where: { id: support.id },
+      data: { firstName: 'Technischer', lastName: 'Support', displayName: 'Technischer Support' },
+    }),
   );
   // Someone to view as: an employee who may also see the hotel settings.
   const viewed = await person('Jonas', 'Richter');

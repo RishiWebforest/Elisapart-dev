@@ -4360,6 +4360,7 @@
     "held-by": "Zugeordnet: {names}{more, plural, =0 {} other { und # weitere}}",
     "holders": "{count} Benutzer",
     "holders-mixed": "{active} aktiv, {deactivated} deaktiviert",
+    "hotel-time-hint": "Uhrzeiten gelten in der Zeit des Hotels.",
     "hotels-removed": "Die Zuordnung zu {hotels} endet sofort.",
     "hr-payroll-data": "Personal- und Lohndaten",
     "in-use-limited": "„{role}“ ist {names} bis {date} zugeordnet. Weisen Sie zuerst eine andere Rolle zu oder lassen Sie die Rolle zu diesem Datum auslaufen.",

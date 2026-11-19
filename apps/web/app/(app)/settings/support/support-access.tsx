@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { userErrors, type Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
-import { formatDate, formatDateTime, formatTime } from '@/lib/format';
+import { formatDate, formatDateTime, formatTime, fromFieldValue, toFieldValue } from '@/lib/format';
 
 const SENSITIVE_AREA = 'hr-payroll-data';
 const DAY = 86_400_000;
@@ -33,9 +33,6 @@ function period(grant: { startsAt: string; endsAt: string; endedAt: string | nul
     ? `${formatDate(from)}, ${formatTime(from)}–${formatTime(until)}`
     : `${formatDateTime(from)} – ${formatDateTime(until)}`;
 }
-
-/** The value of a date-and-time field for a moment, in the browser's time zone. */
-const fieldValue = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
 export function SupportAccess({ view }: { view: SupportAccessView }) {
   const t = useTranslations('users');
@@ -202,7 +199,7 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
   const [unitId, setUnitId] = useState(view.units.length === 1 ? (view.units[0]?.id ?? '') : '');
   const [areas, setAreas] = useState<string[]>([]);
   const [sensitive, setSensitive] = useState<string[]>([]);
-  const [startsAt, setStartsAt] = useState(() => fieldValue(new Date()));
+  const [startsAt, setStartsAt] = useState(() => toFieldValue(new Date()));
   const [endsAt, setEndsAt] = useState('');
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -221,8 +218,8 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
           areas,
           includedSensitiveKeys: sensitive,
           confirmations,
-          startsAt: new Date(startsAt).toISOString(),
-          endsAt: new Date(endsAt).toISOString(),
+          startsAt: fromFieldValue(startsAt).toISOString(),
+          endsAt: fromFieldValue(endsAt).toISOString(),
           reason: reason.trim(),
         },
       }),
@@ -238,7 +235,7 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
     else if (areas.includes(SENSITIVE_AREA) && sensitive.length === 0) fields.areas = t('support-choose-sensitive');
     if (!startsAt) fields.startsAt = t('required');
     if (!endsAt) fields.endsAt = t('required');
-    else if (startsAt && new Date(endsAt) <= new Date(startsAt)) fields.endsAt = t('end-before-start');
+    else if (startsAt && endsAt <= startsAt) fields.endsAt = t('end-before-start');
     if (!reason.trim()) fields.reason = t('required');
     if (Object.keys(fields).length > 0) return setErrors({ fields });
     // P-2: sensitive rights are confirmed a second time, one by one, before anything is sent.
@@ -326,7 +323,7 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
             </>
           ) : null}
         </Choices>
-        <Field label={`${tSystem('from')} *`} htmlFor="support-from" error={errors.fields.startsAt}>
+        <Field label={`${tSystem('from')} *`} htmlFor="support-from" error={errors.fields.startsAt} hint={t('hotel-time-hint')}>
           <Input id="support-from" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
         </Field>
         <Field
@@ -372,7 +369,7 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
         }
       >
         <p className="text-sm text-fg-muted">
-          {t('support-confirm-text', { unit: unit?.name ?? '—', until: endsAt ? formatDateTime(new Date(endsAt)) : '—' })}
+          {t('support-confirm-text', { unit: unit?.name ?? '—', until: endsAt ? formatDateTime(fromFieldValue(endsAt)) : '—' })}
         </p>
         <ul className="list-disc ps-5 text-sm">
           {sensitive.map((key) => (
