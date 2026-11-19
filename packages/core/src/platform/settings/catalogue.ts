@@ -116,9 +116,20 @@ export const ADMIN_SETTINGS = {
   }),
 } as const;
 
+/** Settings of the absence module that SA-03 already shows (stored now, read when the module is built). */
+export const ABSENCE_SETTINGS = {
+  colleagueDisplay: defineSetting({
+    key: 'absence.colleagueDisplay',
+    schema: z.enum(['SICK', 'ABSENT']),
+    default: 'SICK' as 'SICK' | 'ABSENT',
+    overridePolicy: 'UNIT_ANY',
+    source: 'OQ-8 proposed default: the spec shows "sick"; a hotel may show "absent" to colleagues without a leadership role',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
-  [...Object.values(AUTH_SETTINGS), ...Object.values(ADMIN_SETTINGS)].map((definition) => [
+  [...Object.values(AUTH_SETTINGS), ...Object.values(ADMIN_SETTINGS), ...Object.values(ABSENCE_SETTINGS)].map((definition) => [
     definition.key,
     definition as SettingDefinition<unknown>,
   ]),

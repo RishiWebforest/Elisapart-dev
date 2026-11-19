@@ -30,8 +30,13 @@ export const MODULE_KEYS = [
 ] as const;
 export type ModuleKey = (typeof MODULE_KEYS)[number];
 
-/** Shared services that can't be switched off per unit; they have no unit_modules row. */
-export const ALWAYS_ON_MODULES: readonly ModuleKey[] = ['platform', 'admin', 'hr', 'tasks'];
+/** Shared services without a stage: they have no unit_modules row and are always available. */
+export const ALWAYS_ON_MODULES: readonly ModuleKey[] = ['platform', 'admin'];
+/**
+ * Modules with stages (Test, Pilot, Production) that can never be OFF (decision D-2, 19 Nov 2026).
+ * A unit without their row (units from before the decision, test fixtures) counts them as live.
+ */
+export const NEVER_OFF_MODULES: readonly ModuleKey[] = ['hr', 'tasks'];
 
 export const PROFILES = ['SA', 'LA', 'DH', 'EMP', 'AST', 'OWN', 'PO', 'TO', 'SUP'] as const;
 export type Profile = (typeof PROFILES)[number];

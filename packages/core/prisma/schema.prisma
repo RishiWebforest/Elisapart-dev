@@ -561,8 +561,9 @@ model UnitBranding {
   /// FKs to File are added in step 2.
   logoFileId     String?  @map("logo_file_id") @db.Uuid
   logoDarkFileId String?  @map("logo_dark_file_id") @db.Uuid
-  primaryColor   String   @map("primary_color")
-  accentColor    String   @map("accent_color")
+  /// null on both = the group colours.
+  primaryColor   String?  @map("primary_color")
+  accentColor    String?  @map("accent_color")
   /// Unit-specific labels: { labelKey: { de, en } }.
   labels         Json     @default("{}")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -692,7 +693,8 @@ enum ModuleStage {
 }
 
 /// Module flag and stage per unit. PLAT-02, PLAT-03, PLAT-77, MAX-01 · SA-01, SA-03, SA-17, COM-05.
-/// platform, admin, hr and tasks are always on and have no row. Production needs a go-live record.
+/// platform and admin have no row. hr and tasks have stages but are never OFF (D-2; a unit without
+/// their row counts them as live). Production needs a go-live record.
 model UnitModule {
   id              String      @id @db.Uuid
   unitId          String      @map("unit_id") @db.Uuid

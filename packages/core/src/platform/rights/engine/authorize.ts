@@ -3,7 +3,7 @@
 import type { Tx } from '../../../db/scope';
 import { AppError } from '../../errors';
 import { permissionByKey } from '../catalogue';
-import { ALWAYS_ON_MODULES, type ModuleKey, type RecordScope } from '../catalogue/types';
+import { ALWAYS_ON_MODULES, NEVER_OFF_MODULES, type ModuleKey, type RecordScope } from '../catalogue/types';
 import type { AuthContext, Authorization, GrantInfo, RecordFacts, Target } from './types';
 
 const denied = (key: string, missing: readonly string[] = []) =>
@@ -65,7 +65,7 @@ async function stagesOf(tx: Tx, ctx: AuthContext): Promise<NonNullable<AuthConte
 async function checkModule(tx: Tx, ctx: AuthContext, module: ModuleKey, unitId: string, access: Target['access']): Promise<boolean> {
   if (ALWAYS_ON_MODULES.includes(module)) return false;
   const row = (await stagesOf(tx, ctx)).get(unitId)?.get(module);
-  const stage = row?.stage ?? 'OFF';
+  const stage = row?.stage ?? (NEVER_OFF_MODULES.includes(module) ? 'PRODUCTION' : 'OFF');
   const managesModules = effective(ctx.grants.units.get(unitId)?.get('admin.modules_manage'));
   if (stage === 'PRODUCTION') return false;
   if (stage === 'OFF') {

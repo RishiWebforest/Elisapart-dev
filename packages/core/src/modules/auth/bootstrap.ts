@@ -36,6 +36,11 @@ export async function bootstrap(input: BootstrapInput): Promise<BootstrapResult>
       await tx.unit.create({
         data: { id, type, code, name, shortName, status: 'ACTIVE', createdById: SYSTEM_USER_ID, updatedById: SYSTEM_USER_ID },
       });
+      // As createHotel does: branding with the group colours; hr and tasks in Test until their go-live (D-2).
+      await tx.unitBranding.create({ data: { id: newId(), unitId: id, displayName: name, createdById: SYSTEM_USER_ID } });
+      for (const module of ['hr', 'tasks'] as const) {
+        await tx.unitModule.create({ data: { id: newId(), unitId: id, module, stage: 'TEST', createdById: SYSTEM_USER_ID } });
+      }
       await writeAudit(tx, SYSTEM_ACTOR, {
         unitId: id,
         module: 'admin',

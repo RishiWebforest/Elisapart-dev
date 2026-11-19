@@ -241,6 +241,8 @@ describe('list and detail agree (R-14)', () => {
         grants: compute({ overrides }),
         now: new Date(),
         headedDepartments: new Map([[POT, random() < 0.5 ? ['dep-1'] : []]]),
+        // No unit_modules rows: hr counts as live (D-2), and no database is needed.
+        stages: new Map(),
       };
       const where = await scopeFilter(null as never, ctx, KEY, {
         unitField: 'unitId',

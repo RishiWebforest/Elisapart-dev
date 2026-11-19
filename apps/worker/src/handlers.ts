@@ -1,7 +1,7 @@
 // One handler per queue in QUEUES (@elisapart/core/jobs). A handler returns a summary (counts) that
 // goes into the job run log; one that throws is logged as FAILED and retried by pg-boss with the
 // queue's retry settings. Business logic belongs in core; handlers only call it.
-import { cleanupAuth, ensureAuditPartitions, logger, sendAccountMail, type AccountMailJob } from '@elisapart/core';
+import { activateDueGoLives, cleanupAuth, ensureAuditPartitions, logger, sendAccountMail, type AccountMailJob } from '@elisapart/core';
 import { QUEUES, type QueueName } from '@elisapart/core/jobs';
 import type { Job } from 'pg-boss';
 
@@ -16,4 +16,5 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.auditPartitionMaintenance]: async () => ensureAuditPartitions(),
   [QUEUES.authCleanup]: async () => cleanupAuth(),
   [QUEUES.mailSend]: async (job) => sendAccountMail(job.data as AccountMailJob),
+  [QUEUES.modulesActivateGoLive]: async () => activateDueGoLives(),
 };

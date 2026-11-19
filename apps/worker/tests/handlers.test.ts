@@ -16,7 +16,7 @@ describe('worker handlers', () => {
 
   it('the recurring jobs are scheduled: heartbeat, log partitions, sign-in cleanup', () => {
     expect(SCHEDULES.map((schedule) => schedule.queue).sort()).toEqual(
-      [QUEUES.auditPartitionMaintenance, QUEUES.authCleanup, QUEUES.systemHeartbeat].sort(),
+      [QUEUES.auditPartitionMaintenance, QUEUES.authCleanup, QUEUES.modulesActivateGoLive, QUEUES.systemHeartbeat].sort(),
     );
   });
 

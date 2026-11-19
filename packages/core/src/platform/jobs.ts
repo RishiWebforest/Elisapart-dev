@@ -21,6 +21,8 @@ export const QUEUES = {
   authCleanup: 'auth.cleanup',
   /** Creates the next months' partitions of the audit logs. */
   auditPartitionMaintenance: 'audit.partition-maintenance',
+  /** Approved go-lives whose date has come switch to Production (decision D-4). */
+  modulesActivateGoLive: 'modules.activate-go-live',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -32,6 +34,8 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.auditPartitionMaintenance, cron: '10 3 1 * *' },
   // Every night at 03:30.
   { queue: QUEUES.authCleanup, cron: '30 3 * * *' },
+  // Just after midnight, and hourly as a safety net if the worker was down at midnight.
+  { queue: QUEUES.modulesActivateGoLive, cron: '1 * * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

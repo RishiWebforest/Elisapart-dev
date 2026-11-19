@@ -46,14 +46,18 @@ describe('module stages', () => {
     ).rejects.toThrow();
   });
 
-  it('a module has one row per unit, and always-on modules have none', async () => {
+  it('a module has one row per unit; platform and admin have none; hr and tasks are never off', async () => {
     await system((tx) => tx.unitModule.create({ data: { id: newId(), unitId: unitB, module: 'absence', stage: 'TEST' } }));
     await expect(
       system((tx) => tx.unitModule.create({ data: { id: newId(), unitId: unitB, module: 'absence', stage: 'PILOT' } })),
     ).rejects.toThrow();
     await expect(
-      system((tx) => tx.unitModule.create({ data: { id: newId(), unitId: unitB, module: 'hr', stage: 'TEST' } })),
+      system((tx) => tx.unitModule.create({ data: { id: newId(), unitId: unitB, module: 'admin', stage: 'TEST' } })),
     ).rejects.toThrow();
+    await system((tx) => tx.unitModule.create({ data: { id: newId(), unitId: unitB, module: 'hr', stage: 'TEST' } }));
+    await expect(
+      system((tx) => tx.unitModule.updateMany({ where: { unitId: unitB, module: 'hr' }, data: { stage: 'OFF' } })),
+    ).rejects.toThrow(/unit_modules_never_off/);
   });
 
   it('go-live records are append-only for the app role', async () => {

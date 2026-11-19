@@ -8,12 +8,11 @@ import type { Actor } from '../../actor';
 import { AppError } from '../../errors';
 import { loadEffectiveGrants } from './load';
 import type { AuthContext, EffectiveGrants, Principal } from './types';
+import { berlinDate } from '../../dates';
 
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX_ENTRIES = 2_000;
 const cache = new Map<string, { grants: EffectiveGrants; expiresAt: number }>();
-
-const berlinDate = (at: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(at);
 
 export function clearGrantCache(): void {
   cache.clear();

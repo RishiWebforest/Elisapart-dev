@@ -19,11 +19,29 @@ export { writeAudit, diffChanges, recordSensitiveAccess } from './platform/audit
 export { ensureAuditPartitions } from './platform/audit/partitions';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
-export { AUTH_SETTINGS, ADMIN_SETTINGS } from './platform/settings/catalogue';
+export { AUTH_SETTINGS, ADMIN_SETTINGS, ABSENCE_SETTINGS } from './platform/settings/catalogue';
 export { defineSetting } from './platform/settings/definition';
 export type { SettingDefinition, OverridePolicy } from './platform/settings/definition';
 export { allocateProcessNumber, PROCESS_TYPES } from './platform/numbering/numbering.service';
 export type { ProcessType } from './platform/numbering/numbering.service';
 export * from './platform/rights/engine';
 export * from './modules/auth';
-export { listUnitsInScope } from './modules/units/units.service';
+export {
+  activateDueGoLives,
+  approveGoLive,
+  createHotel,
+  endParallelRuns,
+  getUnit,
+  listUnits,
+  listUnitsInScope,
+  rollout,
+  setModuleRowStage,
+  updateUnit,
+  type GoLiveLogEntry,
+  type ModuleRowView,
+  type RolloutView,
+  type UnitDetail,
+  type UnitSummary,
+} from './modules/units/units.service';
+export { MODULE_ROWS, moduleRow, type ModuleRow } from './modules/units/module-rows';
+export { berlinDate } from './platform/dates';
