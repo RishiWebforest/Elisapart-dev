@@ -3,6 +3,7 @@
 // 337:38363 confirm end all sessions). Another person's sessions and security events; IP addresses
 // only for holders of the session right (otherwise hidden and said so).
 import { CircleAlert, CircleCheck, Clock, KeyRound, LogIn, MonitorSmartphone, ShieldAlert, UserRound } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
@@ -15,6 +16,7 @@ import type { Messages } from 'next-intl';
 
 interface View {
   user: { id: string; displayName: string };
+  mayViewUsers?: boolean;
   sessions: {
     id: string;
     device: string;
@@ -112,8 +114,22 @@ export function UserSessions({ view }: { view: View }) {
     <div className="flex max-w-[58rem] flex-col gap-6">
       <div className="flex flex-col gap-1">
         <nav aria-label="Breadcrumb" className="text-sm text-fg-muted">
-          <span>{tNav('users')}</span> <span aria-hidden>›</span> <span>{view.user.displayName}</span> <span aria-hidden>›</span>{' '}
-          <span className="text-fg">{t('sessions')}</span>
+          {view.mayViewUsers ? (
+            <>
+              <Link href="/settings/users" className="hover:text-fg hover:underline">
+                {tNav('users')}
+              </Link>{' '}
+              <span aria-hidden>›</span>{' '}
+              <Link href={`/settings/users/${view.user.id}/rights`} className="hover:text-fg hover:underline">
+                {view.user.displayName}
+              </Link>
+            </>
+          ) : (
+            <>
+              <span>{tNav('users')}</span> <span aria-hidden>›</span> <span>{view.user.displayName}</span>
+            </>
+          )}{' '}
+          <span aria-hidden>›</span> <span className="text-fg">{t('sessions')}</span>
         </nav>
         <h1 className="text-2xl font-semibold">{t('sessions-devices')}</h1>
         <p className="text-sm text-fg-muted">{view.user.displayName}</p>

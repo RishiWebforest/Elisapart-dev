@@ -31,3 +31,17 @@ export async function ownerQuery(sql: string, params: unknown[] = []): Promise<v
     await client.end();
   }
 }
+
+/**
+ * With E2E_SHOTS set to a folder, saves the page at phone width and at desktop width, for comparing a
+ * screen with its design. Does nothing otherwise.
+ */
+export async function shot(page: Page, name: string): Promise<void> {
+  const folder = process.env.E2E_SHOTS;
+  if (!folder) return;
+  const phone = page.viewportSize();
+  await page.screenshot({ path: `${folder}/${name}-mobile.png`, fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1024 });
+  await page.screenshot({ path: `${folder}/${name}-desktop.png`, fullPage: true });
+  if (phone) await page.setViewportSize(phone);
+}

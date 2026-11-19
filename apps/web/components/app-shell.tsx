@@ -3,7 +3,7 @@
 // navigation the person's rights allow, a top bar with the hotel switcher and the account menu.
 // The full shell (COM-05: new-item menu, search, notifications, bottom bar) comes in step 2.
 import type { SessionOverview } from '@elisapart/core';
-import { Building2, House, LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react';
+import { Building2, House, LogOut, ShieldCheck, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -32,24 +32,23 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const units = overview.units ?? [];
   const holdsInAnyUnit = (key: string) =>
     Object.entries(overview.permissions ?? {}).some(([scope, keys]) => scope !== 'group' && keys.includes(key));
-  const managesSessions = holdsInAnyUnit('admin.sessions_manage');
-
   const nav = [
     { href: '/', label: tNav('home'), Icon: House },
     { href: '/account/security', label: tAuth('security'), Icon: ShieldCheck },
-    // Until the user list (SA-04, step 1b) links to each person's sessions, the admin sees their own.
     // System section (foundation-1b.md row 36): the admin screens that exist, by right.
     ...(holdsInAnyUnit('admin.settings_view') ? [{ href: '/settings/hotels', label: tNav('hotels-central'), Icon: Building2 }] : []),
-    ...(managesSessions && overview.user.id
-      ? [{ href: `/settings/users/${overview.user.id}/sessions`, label: tSystem('sessions-devices'), Icon: MonitorSmartphone }]
-      : []),
+    ...(holdsInAnyUnit('admin.users_view') ? [{ href: '/settings/users', label: tNav('users-rights'), Icon: Users }] : []),
   ];
 
-  // An entry stays highlighted on its sub-pages; Rollout & go-live belongs to Hotels & Central.
+  // An entry stays highlighted on its sub-pages; Rollout & go-live belongs to Hotels & Central,
+  // Roles & profiles to Users & Rights.
   const isActive = (href: string) =>
     href === '/'
       ? pathname === '/'
-      : pathname === href || pathname.startsWith(`${href}/`) || (href === '/settings/hotels' && pathname.startsWith('/settings/rollout'));
+      : pathname === href ||
+        pathname.startsWith(`${href}/`) ||
+        (href === '/settings/hotels' && pathname.startsWith('/settings/rollout')) ||
+        (href === '/settings/users' && pathname.startsWith('/settings/roles'));
 
   async function switchUnit(unitId: string) {
     setActiveUnit(unitId);

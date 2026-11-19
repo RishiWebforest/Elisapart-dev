@@ -36,3 +36,54 @@ export function adminErrors(error: unknown, say: Say, example = 'POT'): FormErro
       return { form: say('error'), fields: {} };
   }
 }
+
+const USER_FORM_ERRORS: Record<string, string> = {
+  VERSION_CONFLICT: 'conflict',
+  ROLE_NOT_ALLOWED_FOR_ACCOUNT: 'error-role-kind',
+  GROUP_SCOPE_NOT_ALLOWED: 'error-group-scope',
+  ROLE_INACTIVE: 'error-role-inactive',
+  CROSS_PROPERTY_CENTRAL_ONLY: 'error-central-only',
+  SELF_GRANT_NOT_ALLOWED: 'error-self',
+  PERMISSION_DENIED: 'error-not-allowed',
+  UNIT_OUT_OF_SCOPE: 'error-not-allowed',
+  LAST_SUPER_ADMIN: 'error-last-admin',
+  INVALID_STATE: 'error-state',
+  SENSITIVE_NOT_IN_ROLE: 'error-sensitive-role',
+  ROLE_IN_USE: 'error-role-in-use',
+  STANDARD_ROLE_LOCKED: 'error-standard-locked',
+};
+
+/** The same for the user, rights and role screens; `say` looks up a key of the `users` group. */
+export function userErrors(error: unknown, say: Say): FormErrors {
+  if (!(error instanceof ApiError)) return { form: say('error'), fields: {} };
+  const form = USER_FORM_ERRORS[error.code];
+  if (form) return { form: say(form), fields: {} };
+  switch (error.code) {
+    case 'EMAIL_TAKEN':
+      return { fields: { email: say('email-taken') } };
+    case 'ROLE_NAME_TAKEN':
+      return { fields: { name: say('name-taken') } };
+    case 'REASON_REQUIRED':
+      return { fields: { reason: say('required') } };
+    case 'END_DATE_REQUIRED':
+      return { fields: { validTo: say('end-date-required') } };
+    case 'RESEND_TOO_SOON':
+      return { form: say('error-resend', { seconds: error.detail('retryAfter') ?? '60' }), fields: {} };
+    case 'VALIDATION_ERROR': {
+      const fields: Record<string, string> = {};
+      for (const detail of error.details) {
+        const field = (detail.field ?? '').replace(/^body\./, '').split('.')[0] ?? '';
+        if (!field) continue;
+        if (field === 'email') fields.email = say('email-invalid');
+        else if (detail.code === 'past') fields[field] = say('date-past');
+        else if (detail.code === 'before_start') fields[field] = say('end-before-start');
+        else if (detail.code === 'group_only') fields.scope = say('error-group-only');
+        else if (field === 'assignments') fields.units = say('choose-unit');
+        else fields[field] = say('required');
+      }
+      return Object.keys(fields).length > 0 ? { fields } : { form: say('error'), fields: {} };
+    }
+    default:
+      return { form: say('error'), fields: {} };
+  }
+}

@@ -157,7 +157,15 @@ export interface AccountList {
   pagination: { page: number; limit: number; total: number };
   /** For the subtitle: every account the person may see, and the units in their area. */
   totals: { accounts: number; hotels: number; central: boolean };
-  roles: { id: string; key: string; name: Record<string, string>; kind: string; active: boolean; allowedAccountKinds: string[] }[];
+  roles: {
+    id: string;
+    key: string;
+    name: Record<string, string>;
+    kind: string;
+    active: boolean;
+    allowedAccountKinds: string[];
+    allowsGroupScopes: boolean;
+  }[];
   units: { id: string; code: string; name: string; shortName: string; type: string }[];
   may: { create: boolean; allHotels: boolean };
 }
@@ -208,7 +216,7 @@ export async function listAccounts(ctx: AuthContext, query: AccountQuery = {}): 
         take: limit,
       }),
       tx.role.findMany({
-        select: { id: true, key: true, name: true, kind: true, active: true, allowedAccountKinds: true },
+        select: { id: true, key: true, name: true, kind: true, active: true, allowedAccountKinds: true, allowsGroupScopes: true },
         orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }, { key: 'asc' }],
       }),
       tx.unit.findMany({

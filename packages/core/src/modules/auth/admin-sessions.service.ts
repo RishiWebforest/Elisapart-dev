@@ -5,7 +5,7 @@
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
-import { authorize } from '../../platform/rights/engine/authorize';
+import { authorize, can } from '../../platform/rights/engine/authorize';
 import { assertUserVisible, managedUnits as unitsManaged, visibleUsersWhere } from '../../platform/rights/visibility';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { protectFields, type HiddenField } from '../../platform/rights/engine/fields';
@@ -35,6 +35,8 @@ export interface UserSessionsView {
   devices: Record<string, unknown>[];
   events: Record<string, unknown>[];
   hiddenFields: HiddenField[];
+  /** The reader also has the user list (SA-04): the breadcrumb may link to it. */
+  mayViewUsers: boolean;
 }
 
 /** Open sessions, known devices and the last 50 security events of one account. */
@@ -88,6 +90,7 @@ export async function userSessions(ctx: AuthContext, userId: string): Promise<Us
       devices: d.rows,
       events: e.rows,
       hiddenFields: [...s.hiddenFields, ...d.hiddenFields, ...e.hiddenFields],
+      mayViewUsers: await can(tx, ctx, 'admin.users_view', { unitId: 'ANY', access: 'read' }),
     };
   });
 }
