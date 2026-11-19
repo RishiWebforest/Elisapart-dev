@@ -191,7 +191,14 @@ export function computeEffectiveGrants(inputs: GrantInputs): EffectiveGrants {
   units.forEach(markMissing);
   markMissing(group);
 
-  return { units, group, unitIds: [...covered], groupLevel, unitTypes: new Map(inputs.allUnits.map((u) => [u.id, u.type])) };
+  return {
+    units,
+    group,
+    unitIds: [...covered],
+    groupLevel,
+    unitTypes: new Map(inputs.allUnits.map((u) => [u.id, u.type])),
+    ...(inputs.supportGrants.size > 0 ? { supportGrantIds: [...inputs.supportGrants.keys()] } : {}),
+  };
 }
 
 /** View as user: only what both the admin and the target may see (permissions §d step 0). */

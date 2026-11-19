@@ -1,9 +1,9 @@
 // SA-06 Roles & profiles (/settings/roles): the standard profiles and the custom roles.
-import { buildAuthContext, listRoles, permissionCatalogue } from '@elisapart/core';
+import { listRoles, permissionCatalogue } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { orNotFound } from '@/server/admin-page';
-import { requirePageSession } from '@/server/session';
+import { pageContext, requirePageSession } from '@/server/session';
 import { RolesList } from './roles-list';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -13,7 +13,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function Page() {
   const { session } = await requirePageSession();
-  const ctx = await buildAuthContext(session.userId, { sessionId: session.sessionId });
+  const ctx = await pageContext(session);
   const list = await orNotFound(() => listRoles(ctx));
   return <RolesList list={JSON.parse(JSON.stringify(list))} catalogue={permissionCatalogue()} />;
 }

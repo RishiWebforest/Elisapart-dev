@@ -990,6 +990,8 @@ model RoleAssignment {
   endedAt          DateTime?            @map("ended_at") @db.Timestamptz(6)
   endedById        String?              @map("ended_by_id") @db.Uuid
   createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Held "acting" (kommissarisch), shown on SA-22. A label: the rights are the same.
+  acting           Boolean              @default(false)
 
   user           User       @relation("RoleAssignmentUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_user_id_fkey")
   role           Role       @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_role_id_fkey")

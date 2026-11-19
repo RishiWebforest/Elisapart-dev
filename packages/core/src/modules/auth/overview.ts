@@ -2,11 +2,12 @@
 // (GET /auth/session). A locked session shows only the name for the lock screen.
 import { withScope } from '../../db/scope';
 import { AppError } from '../../platform/errors';
-import { buildAuthContext, scopeOf } from '../../platform/rights/engine/context';
+import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { authTx, type SessionState } from './session.service';
+import { activeView, contextForSession } from './view-as.service';
 
 export interface SessionOverview {
   user: { id?: string; displayName: string; firstName?: string; kind?: string; locale?: string };
@@ -26,6 +27,11 @@ export interface SessionOverview {
   permissions?: Record<string, string[]>;
   /** Stage of each switchable module per unit; a module without an entry is off. */
   modules?: Record<string, Record<string, string>>;
+  /**
+   * Set while the person views as someone else (SA-14): units, permissions and modules above are then
+   * what that person sees, and nothing can be changed.
+   */
+  viewAs?: { id: string; targetName: string; startedAt: string; endsAt: string };
 }
 
 const effectiveKeys = (map: ReadonlyMap<string, { missing: string[] }> | undefined) =>
@@ -48,7 +54,8 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
       },
     };
   }
-  const context = ctx ?? (await buildAuthContext(session.userId, { sessionId: session.sessionId }));
+  const context = ctx ?? (await contextForSession(session));
+  const view = context.viewAs ? await activeView(session) : null;
   const { units, stages } = await withScope(scopeOf(context), async (tx) => ({
     units: await tx.unit.findMany({
       select: { id: true, code: true, shortName: true, type: true },
@@ -67,14 +74,15 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     session: {
       locked: false,
       authMethod: session.authMethod,
-      activeUnitId: session.activeUnitId,
+      activeUnitId: view ? view.activeUnitId : session.activeUnitId,
       lockAfterMinutes: session.lockAfterMinutes,
       restricted: session.restricted,
-      viewAs: session.viewAsSessionId !== null,
+      viewAs: view !== null,
     },
     units,
     permissions,
     modules,
+    ...(view ? { viewAs: { id: view.id, targetName: view.target.displayName, startedAt: view.startedAt, endsAt: view.endsAt } } : {}),
   };
 }
 

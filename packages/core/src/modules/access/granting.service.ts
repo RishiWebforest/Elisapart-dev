@@ -73,7 +73,7 @@ export interface TargetUser {
 }
 
 /** G-5 and visibility: nobody changes their own rights, and only accounts in the actor's area. */
-async function loadTarget(tx: Tx, ctx: AuthContext, userId: string): Promise<TargetUser> {
+export async function loadTarget(tx: Tx, ctx: AuthContext, userId: string): Promise<TargetUser> {
   if (userId === ctx.principal.userId) {
     throw new AppError('SELF_GRANT_NOT_ALLOWED', 403, 'You cannot change your own rights.');
   }
@@ -82,7 +82,7 @@ async function loadTarget(tx: Tx, ctx: AuthContext, userId: string): Promise<Tar
 }
 
 /** A day (YYYY-MM-DD) as the instant a grant starts: now when it is today, else that day's start in Berlin. */
-function startOf(day: string | undefined, now: Date, field: string): Date {
+export function startOf(day: string | undefined, now: Date, field: string): Date {
   if (!day || day === berlinDate(now)) return now;
   if (day < berlinDate(now)) throw invalid(field, 'past', 'Not in the past');
   return berlinDayStart(day);
@@ -106,6 +106,8 @@ export interface AssignRoleInput extends ScopeInput {
   validFrom?: string;
   validTo?: string | null;
   reason?: string;
+  /** Held "acting" (kommissarisch); shown on SA-22 (decision D-9). */
+  acting?: boolean;
 }
 
 export interface AssignmentResult {
@@ -202,6 +204,7 @@ export async function assignRoleTx(
       reason: input.reason?.trim() || null,
       assignedById: ctx.principal.userId,
       source: 'MANUAL',
+      acting: input.acting ?? false,
     },
   });
   await writeAudit(tx, actorOf(ctx), {
@@ -215,6 +218,7 @@ export async function assignRoleTx(
       { field: 'role', old: null, new: `${role.key} (${scopeLabel(scope)})` },
       { field: 'validFrom', old: null, new: validFrom.toISOString() },
       ...(validTo ? [{ field: 'validTo', old: null, new: validTo.toISOString() }] : []),
+      ...(input.acting ? [{ field: 'acting', old: null, new: true }] : []),
     ],
     reason: input.reason?.trim() || undefined,
   });
@@ -250,7 +254,7 @@ async function isLastSuperAdmin(tx: Tx, assignment: { id: string; roleId: string
 
 const lastSuperAdmin = () => new AppError('LAST_SUPER_ADMIN', 409, 'The last Super Admin cannot be removed.');
 
-async function endAssignmentTx(tx: Tx, ctx: AuthContext, userId: string, assignmentId: string, endAt: Date, reason?: string) {
+export async function endAssignmentTx(tx: Tx, ctx: AuthContext, userId: string, assignmentId: string, endAt: Date, reason?: string) {
   const assignment = await tx.roleAssignment.findUnique({ where: { id: assignmentId }, include: { role: { select: { key: true } } } });
   if (!assignment || assignment.userId !== userId) throw notFound();
   await assertScope(tx, ctx, { scopeType: assignment.scopeType as GrantScopeType, scopeUnitId: assignment.scopeUnitId });

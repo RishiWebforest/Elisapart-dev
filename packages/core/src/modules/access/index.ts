@@ -44,5 +44,17 @@ export type {
 } from './rights-view.service';
 export { createRole, deactivateRole, getRole, listRoles, reactivateRole, setRolePermissions } from './roles.service';
 export type { CreateRoleInput, RoleDetail, RoleHolder, RoleList, RoleSummary } from './roles.service';
-export { RIGHTS_ROWS } from './summary';
+export { RIGHTS_ROWS, seenRights } from './summary';
 export type { LevelCell, RightLine, RightsSummaryRow } from './summary';
+export { changeHotelDirector, groupStructure, setGroupManager } from './group.service';
+export type {
+  GroupManagerInput,
+  GroupMember,
+  GroupStructure,
+  HotelDirector,
+  HotelDirectorInput,
+  OwnerMember,
+  Reach,
+} from './group.service';
+export { endSupportAccess, expireSupportAccess, grantSupportAccess, SENSITIVE_AREA, supportAccess, supportAreas } from './support.service';
+export type { GrantSupportInput, SupportAccessView, SupportArea, SupportGrantState, SupportGrantView } from './support.service';

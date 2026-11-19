@@ -35,6 +35,8 @@ export interface EffectiveGrants {
   /** The person holds a GROUP_WIDE grant: central rows and group-level functions. */
   groupLevel: boolean;
   unitTypes: Map<string, 'HOTEL' | 'CENTRAL'>;
+  /** Support accounts: the support access grants running now (rule P-5: their actions carry the grant). */
+  supportGrantIds?: string[];
 }
 
 export interface AuthContext {

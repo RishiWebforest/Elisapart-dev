@@ -2,6 +2,7 @@
 // view (SA-06), from a set of held permissions (decision D-7). Pure; no database access.
 import { CATALOGUE, levelOf, type PermissionLevel } from '../../platform/rights/catalogue';
 import type { ModuleKey, PermissionDef, RecordScope } from '../../platform/rights/catalogue/types';
+import type { AuthContext } from '../../platform/rights/engine/types';
 import { MODULE_ROWS } from '../units/module-rows';
 
 /** The rows of the summary: the two shared areas without a stage, then the module rows of SA-03. */
@@ -92,4 +93,18 @@ export function summariseRights(held: HeldRights, groupScope: boolean): RightsSu
 /** The row a permission belongs to. */
 export function rightsRowOf(module: ModuleKey): string {
   return RIGHTS_ROWS.find((row) => row.modules.includes(module))?.key ?? module;
+}
+
+/**
+ * What a request context may do, per unit: the "What <name> sees" list of a view as user (SA-14).
+ * Only rights that count (prerequisites met); group-level rights are not part of a unit's rows.
+ */
+export function seenRights(ctx: AuthContext): { unitId: string; rows: RightsSummaryRow[] }[] {
+  return ctx.grants.unitIds.map((unitId) => {
+    const held = new Map<string, { scopes: ReadonlySet<RecordScope>; roles: ReadonlySet<string> }>();
+    for (const [key, info] of ctx.grants.units.get(unitId) ?? []) {
+      if (info.missing.length === 0 && info.scopes.length > 0) held.set(key, { scopes: new Set(info.scopes), roles: new Set() });
+    }
+    return { unitId, rows: summariseRights(held, false) };
+  });
 }

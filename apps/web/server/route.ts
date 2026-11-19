@@ -4,7 +4,7 @@
 import {
   AppError,
   authenticateSession,
-  buildAuthContext,
+  contextForSession,
   extendContext,
   isAppError,
   logger,
@@ -40,6 +40,11 @@ export interface RouteOptions<
   body?: B;
   query?: Q;
   params?: P;
+  /**
+   * 'own': the route also works while the person views as someone else (SA-14), and gets their own
+   * rights context: starting and ending a view. Every other write is refused during a view (V-3).
+   */
+  duringView?: 'own';
 }
 
 type Infer<S> = S extends z.ZodType ? z.infer<S> : undefined;
@@ -121,10 +126,13 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
+const readOnlyView = () => new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+
 async function resolveSession(
   auth: Exclude<Auth, 'public'>,
   request: Request,
   client: ClientInfo,
+  ownContext: boolean,
 ): Promise<{ session: SessionState; ctx?: AuthContext }> {
   const session = await authenticateSession(readCookie(request, SESSION_COOKIE()), {
     background: request.headers.get('x-activity') === 'background',
@@ -133,8 +141,18 @@ async function resolveSession(
     client,
   });
   extendContext({ userId: session.userId });
-  if (auth !== 'session') return { session };
-  const ctx = await buildAuthContext(session.userId, { sessionId: session.sessionId });
+  const write = !SAFE_METHODS.has(request.method);
+  if (auth !== 'session') {
+    // The lock screen and sign-out ('session-any') keep working during a view; a person's own
+    // security settings do not change while they look at someone else's portal.
+    if (auth === 'session-restricted' && write && session.viewAsSessionId) throw readOnlyView();
+    return { session };
+  }
+  const ctx = await contextForSession(session, { own: ownContext });
+  if (ctx.viewAs) extendContext({ viewAsSessionId: ctx.viewAs.viewAsSessionId });
+  if (ctx.supportAccessGrantId) extendContext({ supportAccessGrantId: ctx.supportAccessGrantId });
+  // V-3: while viewing as another person nothing can be changed. `authorize` refuses writes too.
+  if (ctx.viewAs && write) throw readOnlyView();
   return { session, ctx };
 }
 
@@ -153,7 +171,7 @@ export function route<
           throw new AppError('ORIGIN_MISMATCH', 403, 'This request did not come from the portal.');
         }
         const client = clientInfo(request);
-        const auth = options.auth === 'public' ? {} : await resolveSession(options.auth, request, client);
+        const auth = options.auth === 'public' ? {} : await resolveSession(options.auth, request, client, options.duringView === 'own');
 
         const params = (await parse(options.params, async () => (await context?.params) ?? {}, 'params')) as Infer<P>;
         const query = (await parse(options.query, () => Object.fromEntries(new URL(request.url).searchParams), 'query')) as Infer<Q>;

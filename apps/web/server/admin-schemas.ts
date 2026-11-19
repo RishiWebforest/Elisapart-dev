@@ -24,6 +24,8 @@ export const roleAssignment = z.object({
   validFrom: day.optional(),
   validTo: day.nullable().optional(),
   reason: optionalReason,
+  /** Held "acting" (decision D-9). */
+  acting: z.boolean().optional(),
 });
 export const assignmentParams = z.object({ id: z.uuid(), aid: z.uuid() });
 export const overrideParams = z.object({ id: z.uuid(), oid: z.uuid() });

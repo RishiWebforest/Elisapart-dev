@@ -7,6 +7,7 @@ import { getSetting } from '../../platform/settings/settings.service';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { hashSecret, newSecret } from './crypto';
 import { writeSecurityEvent, type ClientInfo } from './events';
+import { closeViewsOfSession } from './view-as.close';
 
 /** Sign-in tables belong to no unit. This scope sees none, and still reads the central settings. */
 const AUTH_SCOPE: Scope = { kind: 'units', unitIds: [] };
@@ -158,6 +159,8 @@ export async function endSession(
     client: options.client,
     at: now,
   });
+  // A "view as user" running in this session ends with it (V-5).
+  await closeViewsOfSession(tx, sessionId, now, options.client);
   return true;
 }
 

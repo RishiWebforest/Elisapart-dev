@@ -42,3 +42,14 @@ export {
 } from './account.service';
 export type { AccountSecurity, PreferencesInput } from './account.service';
 export { userSessions, listSecurityEvents, adminEndSession, adminEndAllSessions, adminRevokeDevice } from './admin-sessions.service';
+export {
+  activeView,
+  contextForSession,
+  endedView,
+  endViewAs,
+  listViewLog,
+  startViewAs,
+  timeoutViewAs,
+  viewAsPage,
+} from './view-as.service';
+export type { ActiveView, StartViewInput, ViewAsPage, ViewLogEntry, ViewTarget } from './view-as.service';

@@ -1,9 +1,9 @@
 // SA-04 Users & accounts (/settings/users): the accounts the person may see, filtered by the address.
-import { buildAuthContext, listAccounts, type AccountFilter } from '@elisapart/core';
+import { listAccounts, type AccountFilter } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { orNotFound } from '@/server/admin-page';
-import { requirePageSession } from '@/server/session';
+import { pageContext, requirePageSession } from '@/server/session';
 import { UsersList } from './users-list';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -26,7 +26,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     limit: 25,
   };
   const { session } = await requirePageSession();
-  const ctx = await buildAuthContext(session.userId, { sessionId: session.sessionId });
+  const ctx = await pageContext(session);
   const list = await orNotFound(() => listAccounts(ctx, query));
   return <UsersList list={JSON.parse(JSON.stringify(list))} query={query} />;
 }

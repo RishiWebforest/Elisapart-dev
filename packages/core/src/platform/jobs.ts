@@ -23,6 +23,10 @@ export const QUEUES = {
   auditPartitionMaintenance: 'audit.partition-maintenance',
   /** Approved go-lives whose date has come switch to Production (decision D-4). */
   modulesActivateGoLive: 'modules.activate-go-live',
+  /** Support access whose end has come: closes the grant and signs the support account out (P-4). */
+  supportExpire: 'support.expire',
+  /** "View as user" sessions past their longest duration end (V-5). */
+  viewAsTimeout: 'view-as.timeout',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -36,6 +40,9 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.authCleanup, cron: '30 3 * * *' },
   // Just after midnight, and hourly as a safety net if the worker was down at midnight.
   { queue: QUEUES.modulesActivateGoLive, cron: '1 * * * *' },
+  // Every minute: an access or a view ends within a minute of its time.
+  { queue: QUEUES.supportExpire, cron: '* * * * *' },
+  { queue: QUEUES.viewAsTimeout, cron: '* * * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

@@ -1,6 +1,14 @@
 // The session for server-rendered pages (the API routes use route.ts). A page load is the person's
 // own activity; Next.js prefetches are not.
-import { authenticateSession, isAppError, sessionOverview, type SessionOverview, type SessionState } from '@elisapart/core';
+import {
+  authenticateSession,
+  contextForSession,
+  isAppError,
+  sessionOverview,
+  type AuthContext,
+  type SessionOverview,
+  type SessionState,
+} from '@elisapart/core';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { SESSION_COOKIE } from './cookies';
@@ -31,4 +39,12 @@ export async function requirePageSession(): Promise<PageSession> {
   if (session.locked) redirect(`/lock?next=${encodeURIComponent(path)}`);
   if (session.restricted && !path.startsWith('/account/security')) redirect('/account/security');
   return { session, overview: await sessionOverview(session), path };
+}
+
+/**
+ * The rights context a page reads with. While the person views as someone else (SA-14) it is that
+ * person's context, limited to what both may see; `own` gives the person's own one even then.
+ */
+export function pageContext(session: SessionState, options: { own?: boolean } = {}): Promise<AuthContext> {
+  return contextForSession(session, options);
 }

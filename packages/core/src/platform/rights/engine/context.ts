@@ -6,6 +6,7 @@ import { db } from '../../../db/client';
 import type { Scope } from '../../../db/scope';
 import type { Actor } from '../../actor';
 import { AppError } from '../../errors';
+import { intersectGrants } from './compute';
 import { loadEffectiveGrants } from './load';
 import type { AuthContext, EffectiveGrants, Principal } from './types';
 import { berlinDate } from '../../dates';
@@ -55,7 +56,32 @@ export async function buildAuthContext(userId: string, options: ContextOptions =
     displayName: user.displayName,
     locale: user.locale,
   };
-  return { principal, grants, now, sessionId: options.sessionId, headedDepartments: new Map() };
+  // P-5: everything a support account does carries the access it happens under.
+  const supportAccessGrantId = user.kind === 'SUPPORT' ? grants.supportGrantIds?.[0] : undefined;
+  return {
+    principal,
+    grants,
+    now,
+    sessionId: options.sessionId,
+    ...(supportAccessGrantId ? { supportAccessGrantId } : {}),
+    headedDepartments: new Map(),
+  };
+}
+
+/**
+ * View as user (permissions §d step 0; rules V-3, V-4): the viewed person's context, with only the
+ * rights the admin holds too, and marked so that `authorize` refuses every write.
+ */
+export async function buildViewAsContext(admin: AuthContext, view: { id: string; targetUserId: string }): Promise<AuthContext> {
+  const target = await buildAuthContext(view.targetUserId, { now: admin.now });
+  return {
+    principal: target.principal,
+    grants: intersectGrants(admin.grants, target.grants),
+    now: admin.now,
+    sessionId: admin.sessionId,
+    viewAs: { adminUserId: admin.principal.userId, viewAsSessionId: view.id },
+    headedDepartments: target.headedDepartments,
+  };
 }
 
 /** The database scope of the request: the units the person's grants cover. */
