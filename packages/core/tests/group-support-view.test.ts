@@ -258,7 +258,15 @@ describe('group structure (SA-22)', () => {
 
   it('nobody names themselves; Central has no hotel director; another hotel is not found', async () => {
     const sa = await ctx(superAdmin);
-    expect(await fails(changeHotelDirector(sa, fresh, unitA, { userId: superAdmin, acting: true }))).toBe('SELF_GRANT_NOT_ALLOWED');
+    // A group-wide Super Admin may list themselves as acting director (the role gives them nothing new),
+    // but not as the permanent one; nobody else may name themselves at all.
+    expect(await fails(changeHotelDirector(sa, fresh, unitA, { userId: superAdmin, acting: false }))).toBe('SELF_GRANT_NOT_ALLOWED');
+    const spare = await createUnit('KFF');
+    clearGrantCache();
+    const own = await changeHotelDirector(await ctx(superAdmin), fresh, spare, { userId: superAdmin, acting: true });
+    expect(own.started.scopeUnitId).toBe(spare);
+    const listed = (await groupStructure(await ctx(superAdmin))).hotels.find((h) => h.unit.id === spare)?.directors;
+    expect(listed?.map((d) => [d.user.id, d.acting])).toEqual([[superAdmin, true]]);
     expect(await fails(changeHotelDirector(sa, fresh, central, { userId: employee, acting: false }))).toBe('NOT_AVAILABLE_FOR_UNIT_TYPE');
     const owner = await createUser({ kind: 'OWNER_INVESTOR' });
     expect(await fails(changeHotelDirector(sa, fresh, unitA, { userId: owner, acting: false }))).toBe('ROLE_NOT_ALLOWED_FOR_ACCOUNT');
@@ -268,6 +276,9 @@ describe('group structure (SA-22)', () => {
     await give(local, 'admin.users_view', unitA);
     await give(local, 'admin.rights_manage', unitA);
     expect(await fails(changeHotelDirector(await ctx(local), fresh, unitB, { userId: employee, acting: false }))).toBe('NOT_FOUND');
+    expect(await fails(changeHotelDirector(await ctx(local), fresh, unitA, { userId: local, acting: true }))).toBe(
+      'SELF_GRANT_NOT_ALLOWED',
+    );
     // Handing over one's own directorship is allowed: the actor's assignment ends, the other person's starts.
     const handedOver = await changeHotelDirector(await ctx(local), fresh, unitA, { userId: employee, acting: false });
     expect(handedOver.ended).toBeGreaterThanOrEqual(2);
@@ -492,9 +503,20 @@ describe('view as user (SA-14)', () => {
         code: 'VIEW_AS_READ_ONLY',
       });
     });
+    // A right the admin holds for all records and the person for their own counts with the person's reach.
+    expect(context.grants.units.get(unitA)?.get('hr.employee_view')?.scopes).toEqual(['OWN']);
+    await withScope(scopeOf(context), async (tx) => {
+      // For showing buttons, the check answers for the viewed person; the change itself stays refused.
+      expect(await can(tx, context, 'hr.profile_edit_own', { unitId: unitA, access: 'write' })).toBe(true);
+      expect(await can(tx, context, 'admin.users_manage', { unitId: unitA, access: 'write' })).toBe(false);
+      await expect(authorize(tx, context, 'hr.profile_edit_own', { unitId: unitA, access: 'write' })).rejects.toMatchObject({
+        code: 'VIEW_AS_READ_ONLY',
+      });
+    });
     const seen = seenRights(context);
     expect(seen.map((s) => s.unitId)).toEqual([unitA]);
     expect(seen[0]?.rows.find((row) => row.rowKey === 'admin')?.read).toBe('PARTIAL');
+    expect(seen[0]?.rows.find((row) => row.rowKey === 'hr')?.read).toBe('OWN');
 
     // The shell gets the person's hotels and rights, and knows that a view runs.
     const overview = await sessionOverview(state);

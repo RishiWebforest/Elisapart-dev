@@ -63,7 +63,7 @@ Support access (`admin.support_access_manage`, group level):
 - U-8: account creation is all or nothing with its first roles. Payroll and tax office accounts need at least one unit and get `passkey_required` from `auth.external.passkeyRequired`.
 - U-4, U-5: deactivate and reactivate need a reason; one's own account can't be deactivated; a second invitation waits `auth.token.resendCooldownSeconds`.
 - An ended individual right stays listed for `admin.rights.expiredVisibleDays` (30).
-- G-16: "Change hotel director" ends every LA assignment in that hotel on the chosen day and starts the new one then. Giving up one's own directorship this way is allowed; naming oneself is not (G-5).
+- G-16: "Change hotel director" ends every LA assignment in that hotel on the chosen day and starts the new one then. Giving up one's own directorship this way is allowed; naming oneself is not (G-5), with one exception decided on 19 Nov 2026: a group-wide Super Admin may name themselves acting director (the role gives them nothing new). Permanent, or anyone else: `SELF_GRANT_NOT_ALLOWED`.
 - Group manager: after `setGroupManager` the person holds GROUP_MANAGER in exactly the chosen hotels. "All current and future hotels" is one ALL_HOTELS assignment (needs `admin.rights_cross_property` and a reason); Central is always chosen separately. To take the role away completely, end the assignments in the rights editor.
 - P-1, P-6: support access is for one unit, needs a reason, an end within `support.maxDurationHours` (72) of the start, at least one area and a fresh identity check. A start in the past means now.
 - P-2: a sensitive right must belong to a ticked area, be named in `includedSensitiveKeys` and again in `confirmations`; the grantor must hold it in that unit.

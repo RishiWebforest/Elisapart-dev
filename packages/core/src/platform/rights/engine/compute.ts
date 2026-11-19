@@ -201,7 +201,21 @@ export function computeEffectiveGrants(inputs: GrantInputs): EffectiveGrants {
   };
 }
 
-/** View as user: only what both the admin and the target may see (permissions §d step 0). */
+/**
+ * The reaches two people share for one right. "All records" includes own, department and summary:
+ * who holds a right for all records shares whatever reach the other one has.
+ */
+function sharedScopes(left: readonly RecordScope[], right: readonly RecordScope[]): RecordScope[] {
+  if (left.includes('ALL')) return [...right];
+  if (right.includes('ALL')) return [...left];
+  return left.filter((scope) => right.includes(scope));
+}
+
+/**
+ * View as user: only what both the admin and the viewed person may see (permissions §d step 0).
+ * `a` is the admin, `b` the viewed person, whose context the result is used in: "own" then means
+ * the viewed person's own records.
+ */
 export function intersectGrants(a: EffectiveGrants, b: EffectiveGrants): EffectiveGrants {
   const both = (x: GrantMap | undefined, y: GrantMap | undefined): GrantMap => {
     const result: GrantMap = new Map();
@@ -209,7 +223,7 @@ export function intersectGrants(a: EffectiveGrants, b: EffectiveGrants): Effecti
     for (const [key, left] of x) {
       const right = y.get(key);
       if (!right) continue;
-      const scopes = left.scopes.filter((scope) => right.scopes.includes(scope));
+      const scopes = sharedScopes(left.scopes, right.scopes);
       if (!scopes.length) continue;
       result.set(key, {
         scopes,

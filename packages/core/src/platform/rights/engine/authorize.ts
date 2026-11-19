@@ -103,10 +103,16 @@ export function recordPasses(ctx: AuthContext, info: GrantInfo, target: Pick<Tar
  * the order unit, module, permission, record; returns what was granted.
  */
 export async function authorize(tx: Tx, ctx: AuthContext, key: string, target: Target): Promise<Authorization> {
-  const definition = permissionByKey(key);
-  if (!definition) throw new Error(`permission ${key} is not in the catalogue`);
+  // View as user (V-3): whatever the viewed person may do, the viewing admin changes nothing.
   if (ctx.viewAs && target.access === 'write')
     throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+  return check(tx, ctx, key, target);
+}
+
+/** The order unit, module, permission, record, without the read-only rule of a view. */
+async function check(tx: Tx, ctx: AuthContext, key: string, target: Target): Promise<Authorization> {
+  const definition = permissionByKey(key);
+  if (!definition) throw new Error(`permission ${key} is not in the catalogue`);
 
   const { info, inScope } = grantAt(ctx, key, target.unitId);
   if (!inScope) throw outOfScope(target);
@@ -136,10 +142,14 @@ export async function authorize(tx: Tx, ctx: AuthContext, key: string, target: T
   return { scopes: info.scopes, historical, ...(info.actingFor ? { actingFor: info.actingFor } : {}) };
 }
 
-/** True when authorize would pass; for navigation and optional parts of a screen. */
+/**
+ * True when the person may do it; for navigation and optional parts of a screen, never to decide
+ * whether a change happens (that is `authorize`). During a view as another person it answers for
+ * the viewed person, so the admin sees the buttons that person sees; pressing one is still refused.
+ */
 export async function can(tx: Tx, ctx: AuthContext, key: string, target: Target): Promise<boolean> {
   try {
-    await authorize(tx, ctx, key, target);
+    await check(tx, ctx, key, target);
     return true;
   } catch (error) {
     if (error instanceof AppError) return false;

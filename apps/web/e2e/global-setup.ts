@@ -37,21 +37,24 @@ export default async function setup(): Promise<void> {
       data: { firstName: 'Technischer', lastName: 'Support', displayName: 'Technischer Support' },
     }),
   );
-  // Someone to view as: an employee who may also see the hotel settings.
+  // Someone to view as: an employee who may also see the hotel settings and switch modules.
   const viewed = await person('Jonas', 'Richter');
   await testing.assignRole(viewed, 'EMP', hotel);
   await testing.system((tx) =>
-    tx.permissionOverride.create({
-      data: {
+    tx.permissionOverride.createMany({
+      data: ['admin.settings_view', 'admin.modules_manage'].map((permissionKey) => ({
         id: core.newId(),
         userId: viewed,
-        permissionKey: 'admin.settings_view',
-        effect: 'GRANT',
-        recordScope: 'ALL',
-        scopeType: 'UNIT',
+        permissionKey,
+        effect: 'GRANT' as const,
+        recordScope: 'ALL' as const,
+        scopeType: 'UNIT' as const,
         scopeUnitId: hotel,
+        // Switching modules is a sensitive right: it needs a reason and an end.
+        reason: 'Vertretung',
+        validTo: new Date(Date.now() + 30 * 86_400_000),
         grantedById: admin.id,
-      },
+      })),
     }),
   );
 

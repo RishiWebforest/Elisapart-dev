@@ -9,10 +9,10 @@ Who may do what: the permission catalogue, roles, grants and protected fields. S
 - `visibility.ts`: which accounts an administrator may see through a right (`managedUnits`, `visibleUsersWhere`, `assertUserVisible`); used by session administration and the access module.
 - `seed.ts`: `seedCatalogue(ownerUrl)`, run by `pnpm db:migrate` as the owner. Idempotent.
 - `engine/`: the authorisation order of the permissions document, §d.
-  - `compute.ts`: `computeEffectiveGrants(inputs)`, a pure function: roles with hotel exceptions, individual grants, further sources (representation, from step 3), denies, support limits, prerequisites. `intersectGrants` for view as user.
+  - `compute.ts`: `computeEffectiveGrants(inputs)`, a pure function: roles with hotel exceptions, individual grants, further sources (representation, from step 3), denies, support limits, prerequisites. `intersectGrants(admin, viewed)` for view as user: a right both hold, with the reach they share; "all records" includes own, department and summary, so the result is the viewed person's rights, never more than the admin's.
   - `load.ts`: reads a person's active grant rows in system scope (the request's scope isn't known before) and computes.
   - `context.ts`: `buildAuthContext(userId)` (refuses unknown, system, deactivated and inactive support accounts; for a support account it sets `supportAccessGrantId` from the running grant), `buildViewAsContext(admin, view)` (the viewed person's context with `intersectGrants` and `viewAs` set; called by `modules/auth` `contextForSession`), `scopeOf(ctx)` for `withScope`, `actorOf(ctx)` for audit; grants cached 60 s under (user, rights version, Berlin date).
-  - `authorize.ts`: `authorize(tx, ctx, key, target)` (unit, module stage, permission, record rule), `can`, `scopeFilter(tx, ctx, key, entityRule)` for lists.
+  - `authorize.ts`: `authorize(tx, ctx, key, target)` (unit, module stage, permission, record rule; refuses every write during a view as user), `can` (the same check for showing parts of a screen; during a view it answers for the viewed person and must not decide a change), `scopeFilter(tx, ctx, key, entityRule)` for lists.
   - `fields.ts`: `protectFields(tx, ctx, rows, protections)` returns the rows without hidden values and the `meta.hiddenFields` list; `canReveal`, `mayEditField`.
 
 ## Model

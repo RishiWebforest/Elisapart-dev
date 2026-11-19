@@ -73,8 +73,8 @@ export interface TargetUser {
 }
 
 /** G-5 and visibility: nobody changes their own rights, and only accounts in the actor's area. */
-export async function loadTarget(tx: Tx, ctx: AuthContext, userId: string): Promise<TargetUser> {
-  if (userId === ctx.principal.userId) {
+export async function loadTarget(tx: Tx, ctx: AuthContext, userId: string, options: { allowSelf?: boolean } = {}): Promise<TargetUser> {
+  if (userId === ctx.principal.userId && !options.allowSelf) {
     throw new AppError('SELF_GRANT_NOT_ALLOWED', 403, 'You cannot change your own rights.');
   }
   await assertUserVisible(tx, ctx, RIGHTS_MANAGE, userId, 'write');

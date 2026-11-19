@@ -135,12 +135,20 @@ test('view as a user: their menu, nothing can be changed, and the view is logged
   await page.goto(`/settings/hotels/${hotel}`);
   await expect(page.getByRole('heading', { name: 'Hoteleinstellungen' })).toBeVisible();
   await expect(banner).toBeVisible();
-  // Nothing to change with: the person may only look, and so may the admin while viewing.
+  // The admin sees the buttons the person has (the module switches), not the ones they lack.
   await expect(page.getByRole('button', { name: 'Einstellungen bearbeiten' })).toHaveCount(0);
+  const roster = page.getByRole('listitem').filter({ hasText: 'Dienstplan & Zeit' });
+  await page.getByRole('switch', { name: 'Dienstplan & Zeit eingeschaltet' }).click();
+  // Pressing one changes nothing: the refusal is shown, the banner stays, the module is still off.
+  await expect(page.getByText('In der Ansicht als andere Person lässt sich nichts ändern.')).toBeVisible();
+  await expect(banner).toBeVisible();
+  await shot(page, 'sa14-refused');
+  await page.reload();
+  await expect(roster.getByText('Test', { exact: true })).toHaveCount(0);
   await page.goto('/settings/users');
   await expect(page.getByRole('heading', { name: 'Benutzer & Konten' })).toHaveCount(0);
 
-  // Trying to save anyway is refused by the server, whatever the admin's own rights are.
+  // A change sent past the screen is refused by the server as well, whatever the admin's own rights are.
   await page.goto('/');
   const refusal = await page.evaluate(async (unitId) => {
     const response = await fetch(`/api/v1/admin/units/${unitId}`, {

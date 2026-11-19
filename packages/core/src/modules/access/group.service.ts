@@ -8,7 +8,7 @@ import { newId } from '../../platform/ids';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
-import { visibleUsersWhere } from '../../platform/rights/visibility';
+import { activeAssignment, visibleUsersWhere } from '../../platform/rights/visibility';
 import {
   assignRoleTx,
   CROSS_PROPERTY,
@@ -258,7 +258,8 @@ export interface HotelDirectorInput {
 /**
  * "Change hotel director" (G-16): from the chosen day the person holds the hotel director profile
  * (LA) in this hotel; the assignments of the directors before end on that day and stay in the
- * history. Giving up one's own directorship this way is allowed; naming oneself is not (G-5).
+ * history. Giving up one's own directorship this way is allowed; naming oneself is not (G-5), except
+ * that a group-wide Super Admin may name themselves acting director.
  */
 export async function changeHotelDirector(
   ctx: AuthContext,
@@ -272,7 +273,17 @@ export async function changeHotelDirector(
     if (!unit) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
     await authorize(tx, ctx, RIGHTS_MANAGE, { unitId, access: 'write' });
     if (unit.type !== 'HOTEL') throw new AppError('NOT_AVAILABLE_FOR_UNIT_TYPE', 422, 'This is only available for hotels.');
-    const target = await loadTarget(tx, ctx, input.userId);
+    // G-5 with one exception (decided 19 Nov 2026): a group-wide Super Admin may name themselves
+    // acting hotel director. The role gives them nothing they do not hold already, and with a single
+    // Super Admin nobody else could list them for a new hotel.
+    const self = input.userId === ctx.principal.userId;
+    const groupWideAdmin =
+      self &&
+      input.acting &&
+      (await tx.roleAssignment.count({
+        where: { userId: ctx.principal.userId, scopeType: 'GROUP_WIDE', role: { profile: 'SA' }, ...activeAssignment(ctx.now) },
+      })) > 0;
+    const target = await loadTarget(tx, ctx, input.userId, { allowSelf: groupWideAdmin });
     const role = await tx.role.findUniqueOrThrow({ where: { key: 'LA' }, select: { id: true } });
     const at = startOf(input.effectiveFrom, ctx.now, 'effectiveFrom');
 

@@ -140,10 +140,13 @@ describe('accounts (SA-04)', () => {
     expect(ids).not.toContain(employeeB);
     expect(inA.may.create).toBe(true);
 
-    const directors = await listAccounts(sa, { roleId: role('LA'), unitId: unitA });
-    expect(directors.accounts.map((a) => a.id)).toEqual([director]);
-    expect(directors.accounts[0]).toMatchObject({ status: 'ACTIVE', badge: 'ACTIVE', signIn: 'NONE' });
-    expect(directors.accounts[0]?.roles[0]).toMatchObject({ roleKey: 'LA', scopeType: 'UNIT', unit: { id: unitA } });
+    // Group-wide accounts of other test files count for every hotel; this hotel's own director is one person.
+    const directors = (await listAccounts(sa, { roleId: role('LA'), unitId: unitA, limit: 100 })).accounts.filter((a) =>
+      a.roles.every((r) => r.scopeType === 'UNIT'),
+    );
+    expect(directors.map((a) => a.id)).toEqual([director]);
+    expect(directors[0]).toMatchObject({ status: 'ACTIVE', badge: 'ACTIVE', signIn: 'NONE' });
+    expect(directors[0]?.roles[0]).toMatchObject({ roleKey: 'LA', scopeType: 'UNIT', unit: { id: unitA } });
 
     const one = await listAccounts(sa, { limit: 1, page: 2 });
     expect(one.accounts).toHaveLength(1);

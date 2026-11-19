@@ -189,10 +189,34 @@ describe('view as user', () => {
     const both = intersectGrants(admin, employee);
     expect(both.unitIds).toEqual([POT]);
     expect(both.groupLevel).toBe(false);
-    // The admin holds hr.employee_view for all records, the employee only for their own: nothing in common.
-    expect(both.units.get(POT)?.has('hr.employee_view')).toBe(false);
+    // The admin holds hr.employee_view for all records, the employee for their own: in the view it
+    // counts with the employee's reach ("all records" includes "own").
+    expect(both.units.get(POT)?.get('hr.employee_view')?.scopes).toEqual(['OWN']);
     expect(both.units.get(POT)?.has('roster.view_published')).toBe(true);
+    // What the employee does not hold is not in the view, whatever the admin holds.
     expect(both.units.get(POT)?.has('hr.salary_view')).toBe(false);
+    expect(both.units.get(POT)?.has('admin.users_view')).toBe(false);
+    expect(both.group.size).toBe(0);
+  });
+
+  it('a view of each profile by a Super Admin shows that profile’s rights exactly', () => {
+    const admin = compute({ assignments: [assignment('SA', { scopeType: 'GROUP_WIDE', scopeUnitId: null })] });
+    for (const name of ['LA', 'EMP'] as const) {
+      const person = compute({ assignments: [assignment(name)] });
+      const view = intersectGrants(admin, person).units.get(POT);
+      const own = person.units.get(POT);
+      expect([...(view?.keys() ?? [])].sort()).toEqual([...(own?.keys() ?? [])].sort());
+      for (const [key, info] of own ?? []) expect(view?.get(key)?.scopes).toEqual(info.scopes);
+    }
+  });
+
+  it('never shows more than the admin holds', () => {
+    // An admin with a right for their own records only, viewing someone who holds it for all records.
+    const limited = compute({ assignments: [assignment('EMP')] });
+    const wide = compute({ assignments: [assignment('LA')] });
+    const view = intersectGrants(limited, wide).units.get(POT);
+    expect(view?.get('hr.employee_view')?.scopes).toEqual(['OWN']);
+    expect(view?.has('roster.publish')).toBe(false);
   });
 });
 
