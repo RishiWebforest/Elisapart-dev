@@ -6,6 +6,7 @@ import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
 import { authorize } from '../../platform/rights/engine/authorize';
+import { assertUserVisible, managedUnits as unitsManaged, visibleUsersWhere } from '../../platform/rights/visibility';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { protectFields, type HiddenField } from '../../platform/rights/engine/fields';
 import type { AuthContext } from '../../platform/rights/engine/types';
@@ -17,34 +18,10 @@ import { endSessionsOf } from './tokens.service';
 const KEY = 'admin.sessions_manage';
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
 
-/** Units where the actor manages sessions; `all` when they do so at group level. */
-function managedUnits(ctx: AuthContext): { all: boolean; unitIds: string[] } {
-  const unitIds = [...ctx.grants.units].filter(([, map]) => (map.get(KEY)?.missing.length ?? 1) === 0).map(([unitId]) => unitId);
-  return { all: ctx.grants.groupLevel && unitIds.length > 0, unitIds };
-}
-
-/** The accounts the actor may see, as a Prisma filter on User. */
-function visibleUsers(ctx: AuthContext, now: Date): Record<string, unknown> {
-  const managed = managedUnits(ctx);
-  if (managed.all) return {};
-  const active = {
-    validFrom: { lte: now },
-    AND: [{ OR: [{ validTo: null }, { validTo: { gt: now } }] }, { OR: [{ endedAt: null }, { endedAt: { gt: now } }] }],
-  };
-  return {
-    roleAssignments: { some: { ...active, scopeType: 'UNIT', scopeUnitId: { in: managed.unitIds } } },
-    NOT: { roleAssignments: { some: { ...active, OR: [{ scopeType: { not: 'UNIT' } }, { scopeUnitId: { notIn: managed.unitIds } }] } } },
-  };
-}
-
-async function assertVisible(tx: Tx, ctx: AuthContext, userId: string, access: 'read' | 'write'): Promise<void> {
-  await authorize(tx, ctx, KEY, { unitId: 'ANY', access });
-  const user = await tx.user.findFirst({
-    where: { id: userId, kind: { not: 'SYSTEM' }, ...visibleUsers(ctx, ctx.now) },
-    select: { id: true },
-  });
-  if (!user) throw notFound();
-}
+const managedUnits = (ctx: AuthContext) => unitsManaged(ctx, KEY);
+const visibleUsers = (ctx: AuthContext, now: Date) => visibleUsersWhere(ctx, KEY, now);
+const assertVisible = (tx: Tx, ctx: AuthContext, userId: string, access: 'read' | 'write') =>
+  assertUserVisible(tx, ctx, KEY, userId, access);
 
 const ipProtection = <T extends { userId: string | null }>(paths: readonly (keyof T & string)[]) => ({
   fieldKey: 'identity.security.ip',

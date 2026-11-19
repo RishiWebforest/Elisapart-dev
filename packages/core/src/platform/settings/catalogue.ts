@@ -116,6 +116,17 @@ export const ADMIN_SETTINGS = {
   }),
 } as const;
 
+/** Settings of the rights editor (SA-05). */
+export const RIGHTS_SETTINGS = {
+  expiredVisibleDays: defineSetting({
+    key: 'admin.rights.expiredVisibleDays',
+    schema: z.number().int().min(0).max(365),
+    default: 30,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'SA-05 "expired" frame: an ended additional right stays listed; foundation-1b.md row 25',
+  }),
+} as const;
+
 /** Settings of the absence module that SA-03 already shows (stored now, read when the module is built). */
 export const ABSENCE_SETTINGS = {
   colleagueDisplay: defineSetting({
@@ -129,8 +140,10 @@ export const ABSENCE_SETTINGS = {
 
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
-  [...Object.values(AUTH_SETTINGS), ...Object.values(ADMIN_SETTINGS), ...Object.values(ABSENCE_SETTINGS)].map((definition) => [
-    definition.key,
-    definition as SettingDefinition<unknown>,
-  ]),
+  [
+    ...Object.values(AUTH_SETTINGS),
+    ...Object.values(ADMIN_SETTINGS),
+    ...Object.values(RIGHTS_SETTINGS),
+    ...Object.values(ABSENCE_SETTINGS),
+  ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

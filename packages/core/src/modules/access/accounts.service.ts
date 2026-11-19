@@ -1,0 +1,520 @@
+// Accounts (SA-04; foundation plan U-1…U-7, foundation-1b.md U-8, U-9). An account can sign in; which
+// hotels it belongs to comes from its role assignments only. Accounts are never deleted, only
+// deactivated. Nobody, administrators included, ever sees or sets another person's password.
+import { withScope, type Tx } from '../../db/scope';
+import type { Prisma } from '../../generated/prisma/client';
+import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
+import { AppError } from '../../platform/errors';
+import { enqueue, QUEUES } from '../../platform/jobs';
+import { authorize, can } from '../../platform/rights/engine/authorize';
+import { actorOf, scopeOf } from '../../platform/rights/engine/context';
+import type { AuthContext } from '../../platform/rights/engine/types';
+import { activeAssignment, assertUserVisible, visibleUsersWhere } from '../../platform/rights/visibility';
+import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
+import { getSetting } from '../../platform/settings/settings.service';
+import { writeSecurityEvent, type ClientInfo } from '../auth/events';
+import { endSessionsOf } from '../auth/tokens.service';
+import { assignRoleTx, type AssignRoleInput, type StepUp } from './granting.service';
+
+const VIEW = 'admin.users_view';
+const MANAGE = 'admin.users_manage';
+
+export const ACCOUNT_KINDS = ['INTERNAL', 'PAYROLL_OFFICE', 'TAX_OFFICE', 'OWNER_INVESTOR', 'SUPPORT'] as const;
+export type AccountKind = (typeof ACCOUNT_KINDS)[number];
+const EXTERNAL_KINDS: readonly AccountKind[] = ['PAYROLL_OFFICE', 'TAX_OFFICE', 'OWNER_INVESTOR'];
+/** Offices that must sign in with a passkey when the setting says so (A-12, OQ-40). */
+const OFFICE_KINDS: readonly AccountKind[] = ['PAYROLL_OFFICE', 'TAX_OFFICE'];
+
+const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
+const invalidState = (message: string) => new AppError('INVALID_STATE', 409, message);
+const reasonRequired = () =>
+  new AppError('REASON_REQUIRED', 422, 'Please give a reason.', [{ field: 'reason', code: 'required', message: 'Required' }]);
+const normaliseEmail = (email: string) => email.trim().toLowerCase();
+
+export type SignInMethod = 'PASSKEY' | 'PASSWORD' | 'INVITATION_OPEN' | 'NONE';
+/** TIME_LIMITED = a support account with access running now. */
+export type AccountBadge = 'ACTIVE' | 'INVITED' | 'DEACTIVATED' | 'TIME_LIMITED' | 'NO_ACCESS';
+
+export interface AccountRole {
+  assignmentId: string;
+  roleId: string;
+  roleKey: string;
+  roleName: Record<string, string>;
+  scopeType: string;
+  unit: { id: string; shortName: string; type: string } | null;
+  validTo: string | null;
+}
+
+export interface AccountRow {
+  id: string;
+  displayName: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  kind: AccountKind;
+  organisationName: string | null;
+  locale: string;
+  status: 'INVITED' | 'ACTIVE' | 'DEACTIVATED';
+  badge: AccountBadge;
+  signIn: SignInMethod;
+  passkeyRequired: boolean;
+  roles: AccountRole[];
+  lastLoginAt: string | null;
+  invitedAt: string | null;
+  deactivatedAt: string | null;
+  /** Support accounts: when the running access ends. */
+  supportUntil: string | null;
+  version: number;
+}
+
+const accountInclude = (now: Date) =>
+  ({
+    passwordCredential: { select: { userId: true } },
+    passkeys: { where: { revokedAt: null }, select: { id: true }, take: 1 },
+    roleAssignments: {
+      where: activeAssignment(now),
+      include: {
+        role: { select: { id: true, key: true, name: true } },
+        scopeUnit: { select: { id: true, shortName: true, type: true, sortOrder: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    },
+    supportGrants: {
+      where: { startsAt: { lte: now }, endsAt: { gt: now }, OR: [{ endedAt: null }, { endedAt: { gt: now } }] },
+      select: { endsAt: true },
+      orderBy: { endsAt: 'desc' },
+      take: 1,
+    },
+  }) satisfies Prisma.UserInclude;
+
+type AccountRecord = Awaited<ReturnType<typeof loadAccount>>;
+
+async function loadAccount(tx: Tx, id: string, now: Date) {
+  const user = await tx.user.findFirst({ where: { id, kind: { not: 'SYSTEM' } }, include: accountInclude(now) });
+  if (!user) throw notFound();
+  return user;
+}
+
+const iso = (value: Date | null) => value?.toISOString() ?? null;
+
+function toRow(user: AccountRecord): AccountRow {
+  const support = user.supportGrants[0];
+  const signIn: SignInMethod =
+    user.passkeys.length > 0 ? 'PASSKEY' : user.passwordCredential ? 'PASSWORD' : user.status === 'INVITED' ? 'INVITATION_OPEN' : 'NONE';
+  const badge: AccountBadge =
+    user.status === 'DEACTIVATED'
+      ? 'DEACTIVATED'
+      : user.kind === 'SUPPORT'
+        ? support
+          ? 'TIME_LIMITED'
+          : user.status === 'INVITED'
+            ? 'INVITED'
+            : 'NO_ACCESS'
+        : user.status;
+  return {
+    id: user.id,
+    displayName: user.displayName,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    email: user.email,
+    kind: user.kind as AccountKind,
+    organisationName: user.organisationName,
+    locale: user.locale,
+    status: user.status,
+    badge,
+    signIn,
+    passkeyRequired: user.passkeyRequired,
+    roles: user.roleAssignments.map((a) => ({
+      assignmentId: a.id,
+      roleId: a.role.id,
+      roleKey: a.role.key,
+      roleName: a.role.name as Record<string, string>,
+      scopeType: a.scopeType,
+      unit: a.scopeUnit ? { id: a.scopeUnit.id, shortName: a.scopeUnit.shortName, type: a.scopeUnit.type } : null,
+      validTo: iso([a.endedAt, a.validTo].filter((d): d is Date => d !== null).sort((x, y) => x.getTime() - y.getTime())[0] ?? null),
+    })),
+    lastLoginAt: iso(user.lastLoginAt),
+    invitedAt: iso(user.invitedAt),
+    deactivatedAt: iso(user.deactivatedAt),
+    supportUntil: iso(support?.endsAt ?? null),
+    version: user.version,
+  };
+}
+
+export type AccountFilter = 'ALL' | 'EXTERNAL' | 'DEACTIVATED' | 'SUPPORT';
+
+export interface AccountQuery {
+  filter?: AccountFilter;
+  roleId?: string;
+  unitId?: string;
+  q?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface AccountList {
+  accounts: AccountRow[];
+  pagination: { page: number; limit: number; total: number };
+  /** For the subtitle: every account the person may see, and the units in their area. */
+  totals: { accounts: number; hotels: number; central: boolean };
+  roles: { id: string; key: string; name: Record<string, string>; kind: string; active: boolean; allowedAccountKinds: string[] }[];
+  units: { id: string; code: string; name: string; shortName: string; type: string }[];
+  may: { create: boolean; allHotels: boolean };
+}
+
+/** SA-04: the accounts the person may see, filtered and paged. */
+export async function listAccounts(ctx: AuthContext, query: AccountQuery = {}): Promise<AccountList> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(Math.max(1, query.limit ?? 25), 100);
+    const visible = { kind: { not: 'SYSTEM' as const }, ...visibleUsersWhere(ctx, VIEW, ctx.now) };
+    const active = activeAssignment(ctx.now);
+
+    const conditions: Record<string, unknown>[] = [visible];
+    const filter = query.filter ?? 'ALL';
+    if (filter === 'EXTERNAL') conditions.push({ kind: { in: [...EXTERNAL_KINDS] } });
+    if (filter === 'SUPPORT') conditions.push({ kind: 'SUPPORT' });
+    if (filter === 'DEACTIVATED') conditions.push({ OR: [{ status: 'DEACTIVATED' }, { scheduledDeactivationOn: { not: null } }] });
+    if (query.roleId) conditions.push({ roleAssignments: { some: { ...active, roleId: query.roleId } } });
+    if (query.unitId) {
+      const type = ctx.grants.unitTypes.get(query.unitId);
+      conditions.push({
+        roleAssignments: {
+          some: {
+            ...active,
+            OR: [
+              { scopeType: 'UNIT', scopeUnitId: query.unitId },
+              { scopeType: 'GROUP_WIDE' },
+              ...(type === 'HOTEL' ? [{ scopeType: 'ALL_HOTELS' }] : []),
+            ],
+          },
+        },
+      });
+    }
+    const q = query.q?.trim();
+    if (q)
+      conditions.push({ OR: [{ displayName: { contains: q, mode: 'insensitive' } }, { email: { contains: q, mode: 'insensitive' } }] });
+
+    const where = { AND: conditions };
+    const [total, all, users, roles, units, create, allHotels] = await Promise.all([
+      tx.user.count({ where }),
+      tx.user.count({ where: visible }),
+      tx.user.findMany({
+        where,
+        include: accountInclude(ctx.now),
+        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      tx.role.findMany({
+        select: { id: true, key: true, name: true, kind: true, active: true, allowedAccountKinds: true },
+        orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }, { key: 'asc' }],
+      }),
+      tx.unit.findMany({
+        select: { id: true, code: true, name: true, shortName: true, type: true },
+        orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
+      }),
+      can(tx, ctx, MANAGE, { unitId: 'ANY', access: 'write' }),
+      can(tx, ctx, 'admin.rights_cross_property', { unitId: null, access: 'write' }),
+    ]);
+    return {
+      accounts: users.map(toRow),
+      pagination: { page, limit, total },
+      totals: { accounts: all, hotels: units.filter((u) => u.type === 'HOTEL').length, central: units.some((u) => u.type === 'CENTRAL') },
+      roles: roles.map((r) => ({ ...r, name: r.name as Record<string, string>, allowedAccountKinds: r.allowedAccountKinds as string[] })),
+      units,
+      may: { create, allHotels },
+    };
+  });
+}
+
+/** One account, for the rights editor's header and the account actions. */
+export async function getAccount(ctx: AuthContext, userId: string): Promise<AccountRow> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await assertUserVisible(tx, ctx, VIEW, userId, 'read');
+    return toRow(await loadAccount(tx, userId, ctx.now));
+  });
+}
+
+export interface CreateAccountInput {
+  kind: AccountKind;
+  email: string;
+  firstName: string;
+  lastName: string;
+  organisationName?: string | null;
+  locale?: string;
+  /** First role assignments, made in the same transaction (U-8): all or nothing. */
+  assignments?: (AssignRoleInput & { id: string })[];
+}
+
+/**
+ * Creates an invited account with its first roles and queues the invitation (U-1…U-3, U-8, U-9).
+ * The id comes from the client: sending the same request again returns the same account.
+ */
+export async function createAccount(ctx: AuthContext, stepUp: StepUp, id: string, input: CreateAccountInput): Promise<AccountRow> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, MANAGE, { unitId: 'ANY', access: 'write' });
+    const existing = await tx.user.findUnique({ where: { id }, select: { id: true } });
+    if (existing) {
+      await assertUserVisible(tx, ctx, VIEW, id, 'read');
+      return toRow(await loadAccount(tx, id, ctx.now));
+    }
+    const email = normaliseEmail(input.email);
+    if (await tx.user.findUnique({ where: { email }, select: { id: true } })) {
+      throw new AppError('EMAIL_TAKEN', 409, 'An account with this e-mail address already exists.', [
+        { field: 'email', code: 'taken', message: 'Already in use' },
+      ]);
+    }
+    const assignments = input.assignments ?? [];
+    if (OFFICE_KINDS.includes(input.kind) && assignments.length === 0) {
+      throw new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [
+        { field: 'assignments', code: 'required', message: 'Choose at least one unit' },
+      ]);
+    }
+    const firstName = input.firstName.trim();
+    const lastName = input.lastName.trim();
+    const displayName = `${firstName} ${lastName}`.trim();
+    const passkeyRequired = OFFICE_KINDS.includes(input.kind) && (await getSetting(tx, AUTH_SETTINGS.externalPasskeyRequired));
+    await tx.user.create({
+      data: {
+        id,
+        kind: input.kind,
+        email,
+        firstName,
+        lastName,
+        displayName,
+        organisationName: input.organisationName?.trim() || null,
+        locale: input.locale ?? 'de',
+        status: 'INVITED',
+        passkeyRequired,
+        invitedAt: ctx.now,
+        invitedById: ctx.principal.userId,
+      },
+    });
+    await writeAudit(tx, actorOf(ctx), {
+      unitId: null,
+      module: 'admin',
+      entityType: 'User',
+      entityId: id,
+      action: 'CREATE',
+      changes: [
+        { field: 'kind', old: null, new: input.kind },
+        { field: 'email', old: null, new: email },
+        { field: 'name', old: null, new: displayName },
+      ],
+    });
+    for (const assignment of assignments) {
+      await assignRoleTx(tx, ctx, stepUp, { id, kind: input.kind, displayName }, assignment.id, assignment);
+    }
+    await enqueue(tx, QUEUES.mailSend, { kind: 'INVITATION', userId: id });
+    return toRow(await loadAccount(tx, id, ctx.now));
+  });
+}
+
+export interface UpdateAccountInput {
+  version: number;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  organisationName?: string | null;
+  locale?: string;
+}
+
+/** Corrects a name, address or language. The kind of an account never changes. */
+export async function updateAccount(ctx: AuthContext, userId: string, input: UpdateAccountInput): Promise<AccountRow> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    const user = await loadAccount(tx, userId, ctx.now);
+    if (user.version !== input.version) {
+      throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this account in the meantime. Please reload.');
+    }
+    const email = input.email === undefined ? user.email : normaliseEmail(input.email);
+    if (email !== user.email && (await tx.user.findFirst({ where: { email, id: { not: userId } }, select: { id: true } }))) {
+      throw new AppError('EMAIL_TAKEN', 409, 'An account with this e-mail address already exists.', [
+        { field: 'email', code: 'taken', message: 'Already in use' },
+      ]);
+    }
+    const before = {
+      firstName: user.firstName,
+      lastName: user.lastName,
+      email: user.email,
+      organisationName: user.organisationName,
+      locale: user.locale,
+    };
+    const after = {
+      firstName: input.firstName?.trim() ?? user.firstName,
+      lastName: input.lastName?.trim() ?? user.lastName,
+      email,
+      organisationName: input.organisationName === undefined ? user.organisationName : input.organisationName?.trim() || null,
+      locale: input.locale ?? user.locale,
+    };
+    const changes = diffChanges(before, after);
+    if (changes.length === 0) return toRow(user);
+    await tx.user.update({
+      where: { id: userId },
+      data: { ...after, displayName: `${after.firstName} ${after.lastName}`.trim(), version: { increment: 1 } },
+    });
+    await writeAudit(tx, actorOf(ctx), { unitId: null, module: 'admin', entityType: 'User', entityId: userId, action: 'UPDATE', changes });
+    return toRow(await loadAccount(tx, userId, ctx.now));
+  });
+}
+
+/**
+ * Deactivates an account at once (U-4): every session ends in the same transaction and open links
+ * stop working. The last Super Admin who can sign in can't be deactivated (G-9), nor one's own account.
+ */
+export async function deactivateAccount(
+  ctx: AuthContext,
+  userId: string,
+  input: { reason: string },
+  client?: ClientInfo,
+): Promise<AccountRow> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    const reason = input.reason.trim();
+    if (!reason) throw reasonRequired();
+    if (userId === ctx.principal.userId) throw invalidState('You cannot deactivate your own account.');
+    const user = await loadAccount(tx, userId, ctx.now);
+    if (user.status === 'DEACTIVATED') throw invalidState('This account is already deactivated.');
+
+    const isSuperAdmin = user.roleAssignments.some((a) => a.scopeType === 'GROUP_WIDE' && a.role.key === 'SA');
+    if (isSuperAdmin) {
+      const others = await tx.roleAssignment.count({
+        where: {
+          userId: { not: userId },
+          scopeType: 'GROUP_WIDE',
+          role: { profile: 'SA' },
+          user: { status: { not: 'DEACTIVATED' } },
+          ...activeAssignment(ctx.now),
+        },
+      });
+      if (others === 0) throw new AppError('LAST_SUPER_ADMIN', 409, 'The last Super Admin cannot be deactivated.');
+    }
+    await tx.user.update({
+      where: { id: userId },
+      data: {
+        status: 'DEACTIVATED',
+        deactivatedAt: ctx.now,
+        deactivatedById: ctx.principal.userId,
+        deactivationReason:
+          user.kind === 'SUPPORT'
+            ? 'SUPPORT_ENDED'
+            : EXTERNAL_KINDS.includes(user.kind as AccountKind)
+              ? 'EXTERNAL_ENDED'
+              : 'IMMEDIATE_BY_ADMIN',
+        rightsVersion: { increment: 1 },
+        version: { increment: 1 },
+      },
+    });
+    await tx.accountToken.updateMany({ where: { userId, usedAt: null }, data: { usedAt: ctx.now } });
+    const ended = await endSessionsOf(tx, userId, 'ACCOUNT_DEACTIVATED', { endedById: ctx.principal.userId, client, now: ctx.now });
+    await writeSecurityEvent(tx, { type: 'ACCOUNT_DEACTIVATED', userId, client, at: ctx.now, detail: { by: ctx.principal.userId } });
+    await writeAudit(tx, actorOf(ctx), {
+      unitId: null,
+      module: 'admin',
+      entityType: 'User',
+      entityId: userId,
+      action: 'STATUS_CHANGE',
+      changes: [
+        { field: 'status', old: user.status, new: 'DEACTIVATED' },
+        { field: 'sessionsEnded', old: null, new: ended },
+      ],
+      reason,
+    });
+    return toRow(await loadAccount(tx, userId, ctx.now));
+  });
+}
+
+/** Reactivates an account (U-4): Active again if it can sign in, otherwise invited again with a new link. */
+export async function reactivateAccount(
+  ctx: AuthContext,
+  userId: string,
+  input: { reason: string },
+  client?: ClientInfo,
+): Promise<AccountRow> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    const reason = input.reason.trim();
+    if (!reason) throw reasonRequired();
+    const user = await loadAccount(tx, userId, ctx.now);
+    if (user.status !== 'DEACTIVATED') throw invalidState('This account is not deactivated.');
+    const canSignIn = user.passkeys.length > 0 || user.passwordCredential !== null;
+    const status = canSignIn ? 'ACTIVE' : 'INVITED';
+    await tx.user.update({
+      where: { id: userId },
+      data: {
+        status,
+        deactivatedAt: null,
+        deactivatedById: null,
+        deactivationReason: null,
+        ...(canSignIn ? {} : { invitedAt: ctx.now, invitedById: ctx.principal.userId }),
+        rightsVersion: { increment: 1 },
+        version: { increment: 1 },
+      },
+    });
+    if (!canSignIn) await enqueue(tx, QUEUES.mailSend, { kind: 'INVITATION', userId });
+    await writeSecurityEvent(tx, { type: 'ACCOUNT_REACTIVATED', userId, client, at: ctx.now, detail: { by: ctx.principal.userId } });
+    await writeAudit(tx, actorOf(ctx), {
+      unitId: null,
+      module: 'admin',
+      entityType: 'User',
+      entityId: userId,
+      action: 'STATUS_CHANGE',
+      changes: [{ field: 'status', old: 'DEACTIVATED', new: status }],
+      reason,
+    });
+    return toRow(await loadAccount(tx, userId, ctx.now));
+  });
+}
+
+/** Sends the invitation again; the earlier link stops working when the new one is made (U-5, A-13). */
+export async function resendInvitation(ctx: AuthContext, userId: string): Promise<void> {
+  await withScope(scopeOf(ctx), async (tx) => {
+    await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    const user = await loadAccount(tx, userId, ctx.now);
+    if (user.status !== 'INVITED') throw invalidState('Only an invited account can be invited again.');
+    const cooldownSeconds = await getSetting(tx, AUTH_SETTINGS.tokenResendCooldownSeconds);
+    const wait = user.invitedAt ? Math.ceil((user.invitedAt.getTime() + cooldownSeconds * 1000 - ctx.now.getTime()) / 1000) : 0;
+    if (wait > 0) {
+      throw new AppError('RESEND_TOO_SOON', 429, 'An invitation was just sent. Please wait a moment.', [
+        { field: 'retryAfter', code: String(wait), message: 'Seconds until the next request' },
+      ]);
+    }
+    await tx.user.update({ where: { id: userId }, data: { invitedAt: ctx.now, invitedById: ctx.principal.userId } });
+    await enqueue(tx, QUEUES.mailSend, { kind: 'INVITATION', userId });
+    await writeAudit(tx, actorOf(ctx), {
+      unitId: null,
+      module: 'admin',
+      entityType: 'User',
+      entityId: userId,
+      action: 'SEND',
+      changes: [{ field: 'invitation', old: null, new: 'sent again' }],
+    });
+  });
+}
+
+/** Sends the person a link to set a new password. The admin never sees or sets the password (A-18). */
+export async function sendPasswordResetLink(ctx: AuthContext, userId: string, client?: ClientInfo): Promise<void> {
+  await withScope(scopeOf(ctx), async (tx) => {
+    await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    const user = await loadAccount(tx, userId, ctx.now);
+    if (user.status !== 'ACTIVE') throw invalidState('Only an active account can get a reset link.');
+    await enqueue(tx, QUEUES.mailSend, { kind: 'PASSWORD_RESET', userId, requestedIp: client?.ip ?? null });
+    await writeSecurityEvent(tx, {
+      type: 'PASSWORD_RESET_REQUESTED',
+      userId,
+      client,
+      at: ctx.now,
+      detail: { byAdmin: ctx.principal.userId },
+    });
+    await writeAudit(tx, actorOf(ctx), {
+      unitId: null,
+      module: 'admin',
+      entityType: 'User',
+      entityId: userId,
+      action: 'SEND',
+      changes: [{ field: 'passwordReset', old: null, new: 'link sent' }],
+    });
+  });
+}

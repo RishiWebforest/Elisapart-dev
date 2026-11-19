@@ -68,4 +68,5 @@ export function permissionByKey(key: string): PermissionDef | undefined {
 }
 
 export { PROTECTED_FIELDS } from './protected-fields';
+export { levelOf, PERMISSION_LEVELS, READ_LEVEL_KEYS, APPROVE_LEVEL_KEYS, type PermissionLevel } from './levels';
 export * from './types';

@@ -16,3 +16,48 @@ export function dateOnly(day: string): Date {
 export function dayOf(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
+
+/** Minutes Berlin is ahead of UTC at an instant (60 in winter, 120 in summer). */
+function berlinOffsetMinutes(at: Date): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: BUSINESS_TIME_ZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(at)
+      .map((part) => [part.type, part.value]),
+  );
+  const wall = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+    Number(parts.second),
+  );
+  return Math.round((wall - at.getTime()) / 60_000);
+}
+
+/** The instant a Berlin calendar day (YYYY-MM-DD) begins. */
+export function berlinDayStart(day: string): Date {
+  const midnightUtc = dateOnly(day).getTime();
+  // The offset at local midnight: try the offset of the UTC guess, then correct once (change-over days).
+  const first = new Date(midnightUtc - berlinOffsetMinutes(new Date(midnightUtc)) * 60_000);
+  return new Date(midnightUtc - berlinOffsetMinutes(first) * 60_000);
+}
+
+/** The day after a YYYY-MM-DD day. */
+export function nextDay(day: string): string {
+  return dayOf(new Date(dateOnly(day).getTime() + 86_400_000));
+}
+
+/** The instant a Berlin calendar day ends (the start of the next one): the exclusive end of "valid until <day>". */
+export function berlinDayEnd(day: string): Date {
+  return berlinDayStart(nextDay(day));
+}

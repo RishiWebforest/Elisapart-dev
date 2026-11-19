@@ -20,13 +20,15 @@ export { ensureAuditPartitions } from './platform/audit/partitions';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
 export { changeSetting, type SettingChange } from './platform/settings/settings.admin';
-export { AUTH_SETTINGS, ADMIN_SETTINGS, ABSENCE_SETTINGS } from './platform/settings/catalogue';
+export { AUTH_SETTINGS, ADMIN_SETTINGS, ABSENCE_SETTINGS, RIGHTS_SETTINGS } from './platform/settings/catalogue';
 export { defineSetting } from './platform/settings/definition';
 export type { SettingDefinition, OverridePolicy } from './platform/settings/definition';
 export { allocateProcessNumber, PROCESS_TYPES } from './platform/numbering/numbering.service';
 export type { ProcessType } from './platform/numbering/numbering.service';
 export * from './platform/rights/engine';
 export * from './modules/auth';
+export * from './modules/access';
+export { levelOf, PERMISSION_LEVELS, type PermissionLevel } from './platform/rights/catalogue';
 export {
   activateDueGoLives,
   approveGoLive,
@@ -45,4 +47,4 @@ export {
   type UnitSummary,
 } from './modules/units/units.service';
 export { MODULE_ROWS, moduleRow, type ModuleRow } from './modules/units/module-rows';
-export { berlinDate } from './platform/dates';
+export { berlinDate, berlinDayEnd, berlinDayStart } from './platform/dates';

@@ -51,7 +51,8 @@ describe('catalogue seed', () => {
       permissions: await tx.permission.count(),
       sensitive: await tx.permission.count({ where: { sensitive: true } }),
       fields: await tx.protectedField.count(),
-      roles: await tx.role.count(),
+      // Other test files add custom roles to the shared database; the seed's own are the nine profiles and one custom role.
+      roles: await tx.role.count({ where: { OR: [{ kind: 'STANDARD' }, { key: 'GROUP_MANAGER' }] } }),
     }));
     expect(counts).toEqual({ permissions: 212, sensitive: 39, fields: 21, roles: 10 });
   });
