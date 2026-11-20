@@ -39,9 +39,33 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   } | null;
   if (!response.ok || !payload || payload.error) {
     const error = payload?.error;
+    if (leavesForSignIn(error?.code, path, options)) return new Promise<T>(() => undefined);
     throw new ApiError(error?.code ?? 'INTERNAL_ERROR', response.status, error?.message ?? response.statusText, error?.details ?? []);
   }
   return payload.data as T;
+}
+
+/**
+ * The session locked or ended while the person was working (review 01, F-16): the lock or sign-in
+ * screen opens and comes back to this page afterwards, instead of "that didn't work" on a form that
+ * can't be saved. A change that was being sent is not saved; the screen says so. The call never
+ * settles, because the page is leaving. Sign-in's own calls and background polls are left alone.
+ */
+function leavesForSignIn(
+  code: string | undefined,
+  path: string,
+  options: { method?: string; body?: unknown; background?: boolean },
+): boolean {
+  if (typeof window === 'undefined' || options.background || path.startsWith('/auth/')) return false;
+  if (code !== 'SESSION_LOCKED' && code !== 'UNAUTHENTICATED') return false;
+  const here = `${window.location.pathname}${window.location.search}`;
+  if (here.startsWith('/login') || here.startsWith('/lock')) return false;
+  const changing = (options.method ?? (options.body === undefined ? 'GET' : 'POST')) !== 'GET';
+  const screen = code === 'SESSION_LOCKED' ? '/lock' : '/login';
+  // A full page load on purpose: the session changed, so the server decides again what this browser may see.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign(`${screen}?next=${encodeURIComponent(here)}${changing ? '&unsaved=1' : ''}`);
+  return true;
 }
 
 /** Errors the browser's passkey dialog raises when the person cancels or the device can't do it. */

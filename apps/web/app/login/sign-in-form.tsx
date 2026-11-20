@@ -28,14 +28,17 @@ export function usePasskeySupport(): boolean | null {
   return useSyncExternalStore(noSubscription, browserSupportsWebAuthn, () => null);
 }
 
-export function SignInForm({ next }: { next?: string }) {
+/** `unsaved`: the session ended while a change was being sent; it was not saved (lib/api.ts). */
+export function SignInForm({ next, unsaved = false }: { next?: string; unsaved?: boolean }) {
   const t = useTranslations('auth');
   const tErrors = useTranslations('errors');
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(
+    unsaved ? { tone: 'danger', title: t('not-saved'), text: t('not-saved-ended') } : null,
+  );
   const passkeys = usePasskeySupport();
 
   function explain(error: unknown): Problem {

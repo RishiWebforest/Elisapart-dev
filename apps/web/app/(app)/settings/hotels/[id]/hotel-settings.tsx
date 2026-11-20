@@ -69,7 +69,12 @@ export function HotelSettings({ initial }: { initial: UnitDetail }) {
     } catch (error) {
       if (onError?.(error)) return false;
       if (error instanceof ApiError && error.code === 'VERSION_CONFLICT') {
+        // The message says "the page now shows the latest state": load it, so the next save starts
+        // from the current version (review 01, F-16).
         setNotice(t('conflict'));
+        await api<UnitDetail>(`/admin/units/${unit.id}`)
+          .then(setUnit)
+          .catch(() => undefined);
         router.refresh();
       } else setNotice(adminErrors(error, say).form ?? t('error'));
       return false;
@@ -78,12 +83,14 @@ export function HotelSettings({ initial }: { initial: UnitDetail }) {
     }
   }
 
-  const changeStage = (row: ModuleRowView, to: 'OFF' | 'TEST' | 'PILOT', reason?: string) =>
-    run(() =>
-      api<UnitDetail>(`/admin/units/${unit.id}/modules/${row.key}`, {
-        method: 'PATCH',
-        body: { from: row.stage, to, ...(reason ? { reason } : {}) },
-      }),
+  const changeStage = (row: ModuleRowView, to: 'OFF' | 'TEST' | 'PILOT', reason?: string, onError?: (error: unknown) => boolean) =>
+    run(
+      () =>
+        api<UnitDetail>(`/admin/units/${unit.id}/modules/${row.key}`, {
+          method: 'PATCH',
+          body: { from: row.stage, to, ...(reason ? { reason } : {}) },
+        }),
+      onError,
     );
 
   async function saveEdit() {
@@ -119,7 +126,14 @@ export function HotelSettings({ initial }: { initial: UnitDetail }) {
   async function confirmOff() {
     if (!switchingOff) return;
     if (!offReason.trim()) return setOffError(t('required'));
-    const ok = await changeStage(switchingOff, 'OFF', offReason.trim());
+    setOffError(undefined);
+    // A refusal about the reason belongs under the field, inside the dialog (review 01, F-25).
+    const ok = await changeStage(switchingOff, 'OFF', offReason.trim(), (error) => {
+      const reasonError = adminErrors(error, say).fields.reason;
+      if (!reasonError) return false;
+      setOffError(reasonError);
+      return true;
+    });
     if (ok) setSwitchingOff(null);
   }
 

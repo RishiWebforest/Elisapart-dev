@@ -15,7 +15,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { userErrors, type FormErrors, type Say } from '@/lib/admin-errors';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 
 const BADGE: Record<AccountRow['badge'], BadgeTone> = {
@@ -59,6 +59,9 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
     } catch (error) {
       setErrors(userErrors(error, say));
       setBusy(false);
+      // Someone else changed the account: load the current one, so that opening the form again
+      // starts from it and the next save works without a reload (review 01, F-16).
+      if (error instanceof ApiError && error.code === 'VERSION_CONFLICT') router.refresh();
     }
   }
 
@@ -109,7 +112,14 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
                 {t('send-reset-link')}
               </Button>
             ) : null}
-            <Button variant="outline" size="small" onClick={() => setDialog('edit')}>
+            <Button
+              variant="outline"
+              size="small"
+              onClick={() => {
+                setForm({ firstName: account.firstName, lastName: account.lastName, email: account.email });
+                setDialog('edit');
+              }}
+            >
               {t('edit-account')}
             </Button>
             {account.status === 'DEACTIVATED' ? (

@@ -91,50 +91,34 @@ test('E2: a link shows the pointer cursor (browser default, for comparison)', ()
   expectPointer('sidebar link (for comparison)');
 });
 
-// KNOWN-ISSUE: no pointer cursor on buttons, switches, selects, checkboxes and labels
 test('E2: the sign-in button shows the pointer cursor', () => {
-  test.fail();
   expectPointer('sign-in button (/login)');
 });
 
-// KNOWN-ISSUE: no pointer cursor on buttons, switches, selects, checkboxes and labels
 test('E2: a page action button shows the pointer cursor', () => {
-  test.fail();
   expectPointer('page action button (Neues Hotel anlegen)');
 });
 
-// KNOWN-ISSUE: no pointer cursor on buttons, switches, selects, checkboxes and labels
 test("E2: a sheet's close button shows the pointer cursor", () => {
-  test.fail();
   expectPointer("sheet's close button");
 });
 
-// KNOWN-ISSUE: no pointer cursor on buttons, switches, selects, checkboxes and labels
 test('E2: a module switch shows the pointer cursor', () => {
-  test.fail();
   expectPointer('module switch (hotel settings)');
 });
 
-// KNOWN-ISSUE: no pointer cursor on buttons, switches, selects, checkboxes and labels
 test('E2: the account-menu trigger shows the pointer cursor', () => {
-  test.fail();
   expectPointer('account-menu trigger');
 });
 
-// KNOWN-ISSUE: no pointer cursor on buttons, switches, selects, checkboxes and labels
 test('E2: the hotel switcher shows the pointer cursor', () => {
-  test.fail();
   expectPointer('hotel switcher select');
 });
 
-// KNOWN-ISSUE: no pointer cursor on buttons, switches, selects, checkboxes and labels
 test('E2: a checkbox shows the pointer cursor', () => {
-  test.fail();
   expectPointer('checkbox (user sheet)');
 });
 
-// KNOWN-ISSUE: no pointer cursor on buttons, switches, selects, checkboxes and labels
 test("E2: a checkbox's label shows the pointer cursor", () => {
-  test.fail();
   expectPointer('label of that checkbox');
 });

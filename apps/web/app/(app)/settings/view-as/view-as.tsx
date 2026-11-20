@@ -136,6 +136,7 @@ export function ViewAsStart({ page, ended }: { page: ViewAsPage; ended: ViewLogE
         setErrors(userErrors(error, say));
         setBusy(false);
       },
+      () => setBusy(false),
     );
   }
 

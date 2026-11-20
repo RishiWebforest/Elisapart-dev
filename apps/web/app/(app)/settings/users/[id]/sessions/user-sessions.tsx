@@ -75,10 +75,12 @@ export function UserSessions({ view }: { view: View }) {
   const tNav = useTranslations('nav');
   const tCommon = useTranslations('common');
   const tAuth = useTranslations('auth');
+  const tUnits = useTranslations('units');
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
 
   const suspicious = view.events.filter((event) => event.suspicious);
   const lastSuspicious = suspicious[0];
@@ -93,16 +95,22 @@ export function UserSessions({ view }: { view: View }) {
 
   async function endSession(id: string) {
     setBusy(true);
-    await api(`/admin/sessions/${id}/end`, { body: {} }).catch(() => undefined);
+    setProblem(null);
+    // A refusal is said (review 01, F-25); the list is loaded again either way.
+    await api(`/admin/sessions/${id}/end`, { body: {} }).catch(() => setProblem(tUnits('error')));
     setBusy(false);
     router.refresh();
   }
 
   async function endAll() {
     setBusy(true);
+    setProblem(null);
+    setNotice(null);
     try {
       const { ended } = await api<{ ended: number }>(`/admin/users/${view.user.id}/sessions/end-all`, { body: {} });
       setNotice(t('sessions-ended', { count: ended }));
+    } catch {
+      setProblem(tUnits('error'));
     } finally {
       setBusy(false);
       setConfirming(false);
@@ -144,6 +152,7 @@ export function UserSessions({ view }: { view: View }) {
         </Alert>
       ) : null}
       {notice ? <Alert tone="success" title={notice} /> : null}
+      {problem ? <Alert tone="danger" title={problem} /> : null}
 
       {view.sessions.length ? (
         <Button variant="destructive" onClick={() => setConfirming(true)} disabled={busy} className="self-start">

@@ -12,6 +12,7 @@ import { useEndView } from '@/components/admin/use-end-view';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { Alert } from '@/components/ui/alert';
 
 const initials = (name: string) =>
   name
@@ -33,6 +34,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const pathname = usePathname();
   const [activeUnit, setActiveUnit] = useState(overview.session.activeUnitId ?? '');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [switchProblem, setSwitchProblem] = useState(false);
   const { endView, busy: endingView } = useEndView();
   const units = overview.units ?? [];
   // While the person views as someone else (SA-14), hotels, rights and so the menu are that person's.
@@ -62,9 +64,17 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
         (href === '/settings/users' && ['/settings/roles', '/settings/group', '/settings/support'].some((p) => pathname.startsWith(p)));
 
   async function switchUnit(unitId: string) {
+    const before = activeUnit;
     setActiveUnit(unitId);
-    await api('/session/active-unit', { method: 'PUT', body: { unitId: unitId || null } });
-    router.refresh();
+    setSwitchProblem(false);
+    try {
+      await api('/session/active-unit', { method: 'PUT', body: { unitId: unitId || null } });
+      router.refresh();
+    } catch {
+      // The switch did not happen: show the hotel that is still active, and say so (review 01, F-25).
+      setActiveUnit(before);
+      setSwitchProblem(true);
+    }
   }
 
   async function signOut() {
@@ -183,7 +193,10 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
             </Link>
           ))}
         </nav>
-        <main className="flex-1 p-4 md:p-8">{children}</main>
+        <main className="flex-1 p-4 md:p-8">
+          {switchProblem ? <Alert tone="danger" title={t('hotel-switch-failed')} className="mb-4" /> : null}
+          {children}
+        </main>
       </div>
     </div>
   );

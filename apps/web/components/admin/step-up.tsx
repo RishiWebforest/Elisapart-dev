@@ -17,6 +17,7 @@ type Action = () => Promise<void>;
 interface Pending {
   action: Action;
   onError: (error: unknown) => void;
+  onCancel?: () => void;
 }
 
 const noSubscription = () => () => undefined;
@@ -25,7 +26,10 @@ const noSubscription = () => () => undefined;
  * `guarded(action, onError)` runs the action. A refusal for a missing identity check opens the
  * dialog and repeats the action afterwards; every other failure goes to `onError`.
  */
-export function useStepUp(): { guarded: (action: Action, onError: (error: unknown) => void) => Promise<void>; dialog: ReactNode } {
+export function useStepUp(): {
+  guarded: (action: Action, onError: (error: unknown) => void, onCancel?: () => void) => Promise<void>;
+  dialog: ReactNode;
+} {
   const t = useTranslations('auth');
   const tCommon = useTranslations('common');
   const router = useRouter();
@@ -35,13 +39,21 @@ export function useStepUp(): { guarded: (action: Action, onError: (error: unknow
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function guarded(action: Action, onError: (error: unknown) => void) {
+  /** `onCancel` runs when the person closes the dialog without confirming: the form is usable again. */
+  async function guarded(action: Action, onError: (error: unknown) => void, onCancel?: () => void) {
     try {
       await action();
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'STEP_UP_REQUIRED') setPending({ action, onError });
+      if (error instanceof ApiError && error.code === 'STEP_UP_REQUIRED') setPending({ action, onError, onCancel });
       else onError(error);
     }
+  }
+
+  function cancel() {
+    pending?.onCancel?.();
+    setPending(null);
+    setPassword('');
+    setProblem(null);
   }
 
   async function confirm(method: 'passkey' | 'password', event?: FormEvent) {
@@ -61,7 +73,7 @@ export function useStepUp(): { guarded: (action: Action, onError: (error: unknow
       }
       setPending(null);
       setPassword('');
-      if (retry) await guarded(retry.action, retry.onError);
+      if (retry) await guarded(retry.action, retry.onError, retry.onCancel);
     } catch (error) {
       if (isPasskeyCancel(error)) return;
       if (error instanceof ApiError && error.code === 'UNLOCK_ATTEMPTS_EXHAUSTED') router.replace('/login');
@@ -76,7 +88,7 @@ export function useStepUp(): { guarded: (action: Action, onError: (error: unknow
   }
 
   const dialog = (
-    <Dialog open={pending !== null} onClose={() => setPending(null)} title={t('confirm-identity')} closeLabel={tCommon('cancel')}>
+    <Dialog open={pending !== null} onClose={cancel} title={t('confirm-identity')} closeLabel={tCommon('cancel')}>
       <p className="text-sm text-fg-muted">{t('confirm-identity-text')}</p>
       {problem ? <Alert tone="danger" title={problem} /> : null}
       {canPasskey ? (

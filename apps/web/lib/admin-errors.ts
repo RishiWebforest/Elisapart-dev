@@ -10,6 +10,12 @@ export interface FormErrors {
 /** `say` looks up a key of the `units` group, e.g. `(key, values) => t(key as never, values as never)`. */
 export type Say = (key: string, values?: Record<string, string>) => string;
 
+/** "Too long" with the limit the server names ("… to have <=500 characters"), or without a number. */
+function tooLong(detail: { message: string }, say: Say): string {
+  const max = /<=\s*(\d+)/.exec(detail.message)?.[1];
+  return max ? say('too-long', { max }) : say('too-long-plain');
+}
+
 export function adminErrors(error: unknown, say: Say, example = 'POT'): FormErrors {
   if (!(error instanceof ApiError)) return { form: say('error'), fields: {} };
   switch (error.code) {
@@ -27,7 +33,8 @@ export function adminErrors(error: unknown, say: Say, example = 'POT'): FormErro
       const fields: Record<string, string> = {};
       for (const detail of error.details) {
         const field = (detail.field ?? '').replace(/^body\./, '');
-        if (field === 'code') fields.code = say('code-format', { example });
+        if (detail.code === 'too_big' && field) fields[field.split('.')[0] ?? field] = tooLong(detail, say);
+        else if (field === 'code') fields.code = say('code-format', { example });
         else if (field === 'effectiveDate') fields.effectiveDate = say('date-past');
         else if (field.startsWith('parallelRun.plannedEndOn')) fields.plannedEndOn = say('end-before-start');
         else if (field) fields[field.split('.')[0] ?? field] = say('required');
@@ -81,7 +88,8 @@ export function userErrors(error: unknown, say: Say): FormErrors {
       for (const detail of error.details) {
         const field = (detail.field ?? '').replace(/^body\./, '').split('.')[0] ?? '';
         if (!field) continue;
-        if (field === 'email') fields.email = say('email-invalid');
+        if (detail.code === 'too_big') fields[field] = tooLong(detail, say);
+        else if (field === 'email') fields.email = say('email-invalid');
         else if (detail.code === 'past') fields[field] = say('date-past');
         else if (detail.code === 'before_start') fields[field] = say('end-before-start');
         else if (detail.code === 'group_only') fields.scope = say('error-group-only');

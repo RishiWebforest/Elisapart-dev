@@ -8,6 +8,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: `${t('unlock')} · ELISAPART` };
 }
 
-export default async function LockPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
-  return <LockScreen next={(await searchParams).next} />;
+export default async function LockPage({ searchParams }: { searchParams: Promise<{ next?: string; unsaved?: string }> }) {
+  const { next, unsaved } = await searchParams;
+  return <LockScreen next={next} unsaved={unsaved === '1'} />;
 }

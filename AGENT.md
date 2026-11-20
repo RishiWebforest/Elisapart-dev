@@ -42,6 +42,8 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - **Status codes:** 400 `VALIDATION_ERROR` (one `details` entry per field: `field`, `code`, `message`) · 401 signed out · 403 a right is missing (the code names it) · 404 not found **or not in the actor's scope** (never confirm another hotel's record exists) · 409 state conflict, duplicate, `VERSION_CONFLICT` · 422 a business rule · 423 `SESSION_LOCKED` (show the lock screen, not sign-in) · 429 rate limits.
 - **Hidden fields:** a field the actor may not see is left out of `data` and listed in `meta.hiddenFields` with its replacement text.
 - **Safe retries:** creates are `PUT /api/v1/<things>/:id` with a client-made UUID v7; a retry returns the existing record. The route's schema refuses any other id (`newIdParams`, `newId` in `apps/web/server/auth-schemas.ts`; ids of rows created inside a body the same way). Screens make ids with `newId()` from `apps/web/lib/ids.ts`, never `crypto.randomUUID()` (version 4).
+- **Session lost while working:** `api()` in `apps/web/lib/api.ts` sends the browser to `/lock` or `/login` when a call answers `SESSION_LOCKED` or `UNAUTHENTICATED`, with `next` (come back here) and `unsaved=1` when a change was being sent; those screens then say "not saved". Screens need no handling of their own. Sign-in's own calls (`/auth/…`) and background polls are left alone.
+- **Pages keep real status codes.** A page that calls `notFound()` or redirects must answer 404 or 307, so there is no `loading.tsx` around the pages: with one, Next.js starts sending the frame first and the status is 200. `app/(app)/not-found.tsx` and `error.tsx` are the portal's own pages for both cases (COM-23 in a simple form; the designed ones come with build step 2).
 - **Body size:** a route reads at most `MAX_BODY_BYTES` (256 KiB, `apps/web/server/route.ts`) and answers `413 PAYLOAD_TOO_LARGE` beyond it, before the body is read in full. A route that needs more (file uploads) says so with `maxBodyBytes`.
 - **Concurrent edits:** updates send `version`; stale → `409 VERSION_CONFLICT`.
 - **Long work** (reports, exports, imports): `202` with a job ID; the user is notified when it's ready.
@@ -128,6 +130,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 
 - **Dev servers:** the project lead runs `pnpm dev` (web) and `pnpm dev:worker`. Never start a watcher in the background or kill anything by port. For a live check: `cd apps/web && npx dotenv -e ../../.env.development -- npx next start -p <spare>` (after a build), keep its PID, kill only that.
 - **Commits:** conventional commits (`feat(units): add …`), subject in lower case. Never push or deploy.
+- **Restart `pnpm dev` after a migration.** The dev server keeps its database client across hot reloads; started before a migration it does not know new columns, and pages that read them fail with "This page couldn't load" until it is restarted (review 01, F-26).
 
 ## 11. Module index
 

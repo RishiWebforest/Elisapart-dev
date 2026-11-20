@@ -29,7 +29,8 @@ const initials = (name: string) =>
     .map((part) => part[0]?.toUpperCase())
     .join('');
 
-export function LockScreen({ next }: { next?: string }) {
+/** `unsaved`: the session locked while a change was being sent; it was not saved (lib/api.ts). */
+export function LockScreen({ next, unsaved = false }: { next?: string; unsaved?: boolean }) {
   const t = useTranslations('auth');
   const tErrors = useTranslations('errors');
   const router = useRouter();
@@ -38,7 +39,9 @@ export function LockScreen({ next }: { next?: string }) {
   const [state, setState] = useState<LockState | null>(null);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<{ title: string; text?: string } | null>(null);
+  const [problem, setProblem] = useState<{ title: string; text?: string } | null>(
+    unsaved ? { title: t('not-saved'), text: t('not-saved-locked') } : null,
+  );
 
   useEffect(() => {
     api<LockState>('/auth/session', { background: true })

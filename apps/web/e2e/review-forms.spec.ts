@@ -123,9 +123,7 @@ test('sign-in: empty fields cannot be sent; a malformed address is refused with 
   await expect(page).toHaveURL(/\/login\?next=/);
 });
 
-// KNOWN-ISSUE: cancelling the identity check leaves the sheet's submit button disabled
 test('E3: cancelling the identity check gives the submit button back', async ({ page }) => {
-  test.fail();
   await signIn(page, admin.email);
   await welcome(page);
   await page.goto('/settings/support');
@@ -150,9 +148,7 @@ test('E3: cancelling the identity check gives the submit button back', async ({ 
   await expect(submit).toBeEnabled({ timeout: 3_000 });
 });
 
-// KNOWN-ISSUE: hotel settings keep stale data after a version conflict; every later save conflicts too
 test('E4: after a conflict on the hotel settings the page has the fresh data and the next save succeeds', async ({ page, browser }) => {
-  test.fail();
   await signIn(page, admin.email);
   await welcome(page);
   await page.goto(`/settings/hotels/${hotelA}`);
@@ -185,9 +181,7 @@ test('E4: after a conflict on the hotel settings the page has the fresh data and
   expect(second.status()).toBe(200);
 });
 
-// KNOWN-ISSUE: the account edit keeps stale data after a version conflict; every later save conflicts too
 test('E5: after a conflict on the account edit the next save succeeds without a reload', async ({ page, browser }) => {
-  test.fail();
   await signIn(page, admin.email);
   await welcome(page);
   await page.goto(`/settings/users/${conflictPerson.id}/rights`);
@@ -242,9 +236,7 @@ test('E7: ending a session that was already ended elsewhere just removes it from
   await person.context().close();
 });
 
-// KNOWN-ISSUE: a refused "end session" shows nothing
 test('E7: ending one session that the server refuses shows a message', async ({ page, browser }) => {
-  test.fail();
   const person = await signedIn(browser, sessionPerson);
   await signIn(page, admin.email);
   await welcome(page);
@@ -267,9 +259,7 @@ test('E7: ending one session that the server refuses shows a message', async ({ 
   await person.context().close();
 });
 
-// KNOWN-ISSUE: a refused "end all sessions" shows nothing
 test('E7: "end all sessions" that the server refuses shows a message', async ({ page, browser }) => {
-  test.fail();
   const person = await signedIn(browser, sessionPerson);
   await signIn(page, admin.email);
   await welcome(page);
@@ -293,9 +283,7 @@ test('E7: "end all sessions" that the server refuses shows a message', async ({ 
   await person.context().close();
 });
 
-// KNOWN-ISSUE: the hotel switcher shows the new hotel although the switch failed
 test('E8: a failed hotel switch returns the switcher to the previous hotel and says so', async ({ page }) => {
-  test.fail();
   await signIn(page, twoHotels.email);
   await welcome(page);
   const switcher = page.locator('header select');
@@ -319,9 +307,7 @@ test('E8: a failed hotel switch returns the switcher to the previous hotel and s
   await expect(alerts(page)).toBeVisible();
 });
 
-// KNOWN-ISSUE: a reason over the server's maximum is reported as "required"
 test('E10: a reason longer than allowed is reported as too long, not as required', async ({ page }) => {
-  test.fail();
   await signIn(page, admin.email);
   await welcome(page);
   await page.goto(`/settings/users/${longReason.id}/rights`);
@@ -341,9 +327,7 @@ test('E10: a reason longer than allowed is reported as too long, not as required
   await expect(error).not.toHaveText('Pflichtfeld');
 });
 
-// KNOWN-ISSUE: a too long reason for switching a module off gives only "try again" behind the dialog
 test('E10: a too long reason for switching a module off is reported at the field', async ({ page }) => {
-  test.fail();
   await signIn(page, admin.email);
   await welcome(page);
   await page.goto(`/settings/hotels/${hotelB}`);

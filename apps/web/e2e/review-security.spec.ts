@@ -175,9 +175,7 @@ for (const who of ['a Super Admin', 'a payroll office account'] as const) {
   });
 }
 
-// KNOWN-ISSUE: a locked session while saving shows "try again" instead of the lock screen
 test('E6: the session locks while a sheet is open; saving leads to the lock screen', async ({ page }) => {
-  test.fail();
   await signIn(page, admin.email);
   await welcome(page);
   await page.goto('/settings/hotels');
@@ -194,14 +192,12 @@ test('E6: the session locks while a sheet is open; saving leads to the lock scre
   const response = await answer;
   await expect(alerts(page).or(page.locator('#hotel-code-error')).first()).toBeVisible();
   console.log(
-    `E6 locked observed: status ${response.status()} ${(await response.text()).slice(0, 120)}; url ${page.url()}; shown: ${await alerts(page).allInnerTexts()}`,
+    `E6 locked observed: status ${response.status()} ${(await response.text().catch(() => '(the page has left)')).slice(0, 120)}; url ${page.url()}; shown: ${await alerts(page).allInnerTexts()}`,
   );
   await expect(page).toHaveURL(/\/lock/);
 });
 
-// KNOWN-ISSUE: a session ended while saving shows "try again" instead of the sign-in page
 test('E6: the session ends while a sheet is open; saving leads to sign-in', async ({ page }) => {
-  test.fail();
   await signIn(page, admin.email);
   await welcome(page);
   await page.goto('/settings/hotels');
@@ -218,7 +214,7 @@ test('E6: the session ends while a sheet is open; saving leads to sign-in', asyn
   const response = await answer;
   await expect(alerts(page).first()).toBeVisible();
   console.log(
-    `E6 ended observed: status ${response.status()} ${(await response.text()).slice(0, 120)}; url ${page.url()}; shown: ${await alerts(page).allInnerTexts()}`,
+    `E6 ended observed: status ${response.status()} ${(await response.text().catch(() => '(the page has left)')).slice(0, 120)}; url ${page.url()}; shown: ${await alerts(page).allInnerTexts()}`,
   );
   await expect(page).toHaveURL(/\/login/);
 });
@@ -255,9 +251,7 @@ test('E9: a person without the right sees a not-found page for support access, w
   await welcome(page);
 });
 
-// KNOWN-ISSUE: the not-found page is Next's English default text in the German portal
 test('the not-found page speaks the portal language (German)', async ({ page }) => {
-  test.fail();
   await signIn(page, employee.email);
   await welcome(page);
   const response = await page.goto('/settings/support');

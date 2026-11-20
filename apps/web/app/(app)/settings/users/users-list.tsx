@@ -136,6 +136,7 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
         setErrors(userErrors(error, say));
         setBusy(false);
       },
+      () => setBusy(false),
     );
   }
 
