@@ -57,6 +57,24 @@ async function openToken(tx: Tx, secret: string, now: Date, purpose?: TokenPurpo
   return token;
 }
 
+/**
+ * T-2 (review 01, F-05): a link is used up in one step. Of two completions at the same moment the
+ * second finds it used and fails; everything it did in its transaction is undone.
+ */
+async function useToken(tx: Tx, tokenId: string, now: Date): Promise<void> {
+  const used = await tx.accountToken.updateMany({ where: { id: tokenId, usedAt: null }, data: { usedAt: now } });
+  if (used.count !== 1) throw invalidLink();
+}
+
+/** T-1: open links of an account stop working (its address was corrected, or its password changed). */
+export async function invalidateAccountTokens(tx: Tx, userId: string, now: Date, purpose?: TokenPurpose): Promise<number> {
+  const closed = await tx.accountToken.updateMany({
+    where: { userId, usedAt: null, ...(purpose ? { purpose } : {}) },
+    data: { usedAt: now },
+  });
+  return closed.count;
+}
+
 const maskEmail = (email: string) => email.replace(/^(.)[^@]*/, '$1•••');
 
 /** What the link page needs before showing its form. */
@@ -126,6 +144,8 @@ export async function setPassword(tx: Tx, userId: string, password: string, now:
     create: { userId, hash, changedAt: now },
     update: { hash, changedAt: now, mustChange: false, failedAttempts: 0, lastFailedAt: null },
   });
+  // T-1: a reset link asked for before this change no longer works.
+  await invalidateAccountTokens(tx, userId, now, 'PASSWORD_RESET');
 }
 
 /** Ends every open session of a user, optionally keeping one. Returns how many ended. */
@@ -179,7 +199,7 @@ export async function completePasswordReset(input: LinkInput & { password: strin
     const token = await openToken(tx, input.token, now, 'PASSWORD_RESET');
     if (!token) throw invalidLink();
     await assertNewPassword(tx, input.password, input.passwordRepeat);
-    await tx.accountToken.update({ where: { id: token.id }, data: { usedAt: now } });
+    await useToken(tx, token.id, now);
     await setPassword(tx, token.userId, input.password, now);
     await endSessionsOf(tx, token.userId, 'PASSWORD_RESET', { client: input.client, now });
     await writeSecurityEvent(tx, { type: 'PASSWORD_RESET_COMPLETED', userId: token.userId, client: input.client, at: now });
@@ -205,7 +225,7 @@ export async function completeInvitationWithPassword(input: LinkInput & { passwo
     const token = await openToken(tx, input.token, now, 'INVITATION');
     if (!token) throw invalidLink();
     await assertNewPassword(tx, input.password, input.passwordRepeat);
-    await tx.accountToken.update({ where: { id: token.id }, data: { usedAt: now } });
+    await useToken(tx, token.id, now);
     await setPassword(tx, token.userId, input.password, now);
     const user = await tx.user.update({ where: { id: token.userId }, data: { status: 'ACTIVE' } });
     if (await supportWaits(user, now)) return null;
@@ -234,7 +254,7 @@ export async function completeInvitationWithPasskey(
     if (!token) return { error: invalidLink() };
     const stored = await storePasskey(tx, token.userId, input, input.client, now);
     if ('error' in stored) return stored;
-    await tx.accountToken.update({ where: { id: token.id }, data: { usedAt: now } });
+    await useToken(tx, token.id, now);
     const user = await tx.user.update({ where: { id: token.userId }, data: { status: 'ACTIVE' } });
     if (await supportWaits(user, now)) return { error: savedButInactive() };
     const session = await startSession(tx, { user, method: 'PASSKEY', deviceKey: input.deviceKey, client: input.client, now });

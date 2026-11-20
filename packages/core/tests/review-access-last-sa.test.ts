@@ -170,8 +170,7 @@ describe('the service rule (G-9) for one remaining Super Admin', () => {
 });
 
 describe('AC4: ways around the last Super Admin rule', () => {
-  // KNOWN-ISSUE: a Super Admin whose role ends soon can end the last permanent one
-  it.fails('(a) a Super Admin whose role ends in 5 days cannot end the only open-ended one now', async () => {
+  it('(a) a Super Admin whose role ends in 5 days cannot end the only open-ended one now', async () => {
     const permanent = await superAdmin();
     const leaving = await superAdmin({ validTo: new Date(Date.now() + 5 * DAY) });
     await onlySuperAdmins(permanent.userId, leaving.userId);
@@ -198,16 +197,14 @@ describe('AC4: ways around the last Super Admin rule', () => {
       expect(await openAssignment(second.assignmentId)).toBe(true);
     });
 
-    // KNOWN-ISSUE: the trigger's LAST_SUPER_ADMIN reaches the caller as a raw database error (500), not the AppError
-    it.fails('the refusal is the AppError LAST_SUPER_ADMIN (409), not a server error', async () => {
+    it('the refusal is the AppError LAST_SUPER_ADMIN (409), not a server error', async () => {
       clearGrantCache();
       const result = await fails(endRoleAssignment(await ctx(first.userId), second.userId, second.assignmentId, { reason: 'review' }));
       expect(result).toBe('LAST_SUPER_ADMIN');
     });
   });
 
-  // KNOWN-ISSUE: an invited, never activated Super Admin counts as a remaining one
-  it.fails('(c) an invited Super Admin who never signed in does not count: ending the active one is refused', async () => {
+  it('(c) an invited Super Admin who never signed in does not count: ending the active one is refused', async () => {
     const active = await superAdmin();
     const invited = await superAdmin({ status: 'INVITED' });
     await onlySuperAdmins(active.userId, invited.userId);
@@ -215,16 +212,14 @@ describe('AC4: ways around the last Super Admin rule', () => {
     expect(result).toBe('LAST_SUPER_ADMIN');
   });
 
-  // KNOWN-ISSUE: an invited, never activated Super Admin counts as a remaining one
-  it.fails('(c) an invited Super Admin who never signed in does not count: deactivating the active one is refused', async () => {
+  it('(c) an invited Super Admin who never signed in does not count: deactivating the active one is refused', async () => {
     const active = await superAdmin();
     const invited = await superAdmin({ status: 'INVITED' });
     await onlySuperAdmins(active.userId, invited.userId);
     expect(await fails(deactivateAccount(await ctx(groupManager), active.userId, { reason: 'review' }))).toBe('LAST_SUPER_ADMIN');
   });
 
-  // KNOWN-ISSUE: no database rule keeps the last Super Admin's account active
-  it.fails("(d) the database refuses to deactivate the only remaining Super Admin's account", async () => {
+  it("(d) the database refuses to deactivate the only remaining Super Admin's account", async () => {
     const only = await superAdmin();
     await onlySuperAdmins(only.userId);
     const result = await system((tx) =>
@@ -236,8 +231,7 @@ describe('AC4: ways around the last Super Admin rule', () => {
     expect(result).toBe('refused');
   });
 
-  // KNOWN-ISSUE: two Super Admins ending each other's assignment at the same moment both succeed
-  it.fails("(e) two Super Admins ending each other's assignment at the same moment: one is refused", async () => {
+  it("(e) two Super Admins ending each other's assignment at the same moment: one is refused", async () => {
     const first = await superAdmin();
     const second = await superAdmin();
     await onlySuperAdmins(first.userId, second.userId);
@@ -253,8 +247,7 @@ describe('AC4: ways around the last Super Admin rule', () => {
     expect(await lastingSuperAdmins()).toBe(1);
   });
 
-  // KNOWN-ISSUE: two Super Admins deactivating each other at the same moment both succeed
-  it.fails('(f) two Super Admins deactivating each other at the same moment: one is refused', async () => {
+  it('(f) two Super Admins deactivating each other at the same moment: one is refused', async () => {
     const first = await superAdmin();
     const second = await superAdmin();
     await onlySuperAdmins(first.userId, second.userId);

@@ -55,7 +55,8 @@ Support access (`admin.support_access_manage`, group level):
 - G-3: an individual sensitive right needs a reason, an end date, a grantor who holds it in that scope, and a fresh identity check. A role that contains sensitive rights needs the same two last things (so nobody hands out a profile stronger than their own).
 - G-4: a deny needs a reason; it beats every grant. G-5: nobody changes their own rights (`SELF_GRANT_NOT_ALLOWED`).
 - G-8: a right is granted with reach ALL unless the request names another one the right allows. A group-level right (flag G) can only be granted group-wide.
-- G-9: the last group-wide Super Admin who can sign in keeps the assignment and the account (`LAST_SUPER_ADMIN`; the database trigger is the safety net).
+- G-9 with S-1 (`platform/rights/CLAUDE.md`): the last Super Admin who remains keeps the role and the account (`LAST_SUPER_ADMIN`). A Super Admin whose role has an end date, or whose account is only invited, does not count as remaining. `endRoleAssignment`, `changeProfile` and `deactivateAccount` check it and also turn the database's refusal into the same answer (two changes at the same moment).
+- T-1 (review 01, F-05): correcting an account's address makes its open invitation and reset links invalid; an invited person gets a new invitation at the new address.
 - G-19: a custom role holds no sensitive right (ones it already has, like the seeded GROUP_MANAGER's, may stay). A right's reach in a custom role is the base profile's where the base holds it, otherwise ALL.
 - G-20: a role held by someone without an end date can't be deactivated (`ROLE_IN_USE`). Deactivated, it takes no new people (`ROLE_INACTIVE`); existing assignments keep working until their end.
 - G-21: "Visible" grants the field's reveal rights in one hotel, "Hidden" revokes the hand-given ones; visibility that comes from the profile can't be hidden here (`INVALID_STATE`).

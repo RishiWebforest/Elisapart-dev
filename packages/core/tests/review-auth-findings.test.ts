@@ -113,8 +113,7 @@ async function withHeldLock<T>(
 }
 
 describe('A2: changing the e-mail address and open links', () => {
-  // KNOWN-ISSUE: invitation link sent to the old address still works after the address is changed
-  it.fails('an invitation sent to the old address stops working when an admin changes the address', async () => {
+  it('an invitation sent to the old address stops working when an admin changes the address', async () => {
     const ctx = await superAdminContext();
     const invited = await invitedUser();
     await sendAccountMail({ kind: 'INVITATION', userId: invited.id });
@@ -130,8 +129,7 @@ describe('A2: changing the e-mail address and open links', () => {
     });
   });
 
-  // KNOWN-ISSUE: reset link sent to the old address still works after the address is changed
-  it.fails('a reset link sent to the old address stops working when an admin changes the address', async () => {
+  it('a reset link sent to the old address stops working when an admin changes the address', async () => {
     const ctx = await superAdminContext();
     const user = await createUserWithPassword(PASSWORD);
     const oldLink = await resetLinkFor(user);
@@ -146,8 +144,7 @@ describe('A2: changing the e-mail address and open links', () => {
 });
 
 describe('A3: wrong current password on the security page', () => {
-  // KNOWN-ISSUE: wrong current password on password change is not limited
-  it.fails('after the allowed number of wrong current passwords the session ends, as on the lock screen', async () => {
+  it('after the allowed number of wrong current passwords the session ends, as on the lock screen', async () => {
     const allowed = await setting(AUTH_SETTINGS.unlockMaxFailedAttempts);
     const user = await createUserWithPassword(PASSWORD);
     const { sessionToken } = await signInWithPassword({ email: user.email, password: PASSWORD, client });
@@ -160,8 +157,7 @@ describe('A3: wrong current password on the security page', () => {
     await expect(authenticateSession(sessionToken)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
   });
 
-  // KNOWN-ISSUE: wrong current password on password change is not limited
-  it.fails('many wrong guesses followed by the right one do not change the password', async () => {
+  it('many wrong guesses followed by the right one do not change the password', async () => {
     const allowed = await setting(AUTH_SETTINGS.unlockMaxFailedAttempts);
     const user = await createUserWithPassword(PASSWORD);
     const { sessionToken } = await signInWithPassword({ email: user.email, password: PASSWORD, client });
@@ -174,8 +170,7 @@ describe('A3: wrong current password on the security page', () => {
     await expect(changePassword(state, { currentPassword: PASSWORD, password: NEW, passwordRepeat: NEW }, client)).rejects.toThrow();
   });
 
-  // KNOWN-ISSUE: wrong current password on password change writes no security event
-  it.fails('a wrong current password is recorded in the security log', async () => {
+  it('a wrong current password is recorded in the security log', async () => {
     const user = await createUserWithPassword(PASSWORD);
     const { sessionToken } = await signInWithPassword({ email: user.email, password: PASSWORD, client });
     const state = await authenticateSession(sessionToken);
@@ -188,8 +183,7 @@ describe('A3: wrong current password on the security page', () => {
 });
 
 describe('A4: a burst of parallel wrong passwords', () => {
-  // KNOWN-ISSUE: parallel sign-in attempts all pass the block check before any is counted
-  it.fails('never tests more passwords than auth.login.maxFailedAttempts (forced interleaving)', async () => {
+  it('never tests more passwords than auth.login.maxFailedAttempts (forced interleaving)', async () => {
     const allowed = await setting(AUTH_SETTINGS.loginMaxFailedAttempts);
     const user = await createUserWithPassword(PASSWORD);
     const burst = allowed + 3;
@@ -203,6 +197,26 @@ describe('A4: a burst of parallel wrong passwords', () => {
     const tested = await system((tx) => tx.securityEvent.count({ where: { type: 'LOGIN_FAILED', emailAttempted: user.email } }));
     expect(tested).toBeLessThanOrEqual(allowed);
   });
+});
+
+// Review 01, F-07: what the review reported but did not re-run. No forced order here: 20 sign-ins
+// for one address fired at once, 20 times over, each time for a fresh account.
+describe('A4: a loose burst of parallel wrong passwords', () => {
+  it('never tests more passwords than the limit, in 20 runs of 20 attempts', async () => {
+    const allowed = await setting(AUTH_SETTINGS.loginMaxFailedAttempts);
+    const tested: number[] = [];
+    for (let run = 0; run < 20; run += 1) {
+      const user = await createUserWithPassword(PASSWORD);
+      const results = await Promise.allSettled(
+        Array.from({ length: 20 }, (_, i) => signInWithPassword({ email: user.email, password: `wrong ${run} ${i}`, client })),
+      );
+      expect(results.every((r) => r.status === 'rejected')).toBe(true);
+      tested.push(await system((tx) => tx.securityEvent.count({ where: { type: 'LOGIN_FAILED', emailAttempted: user.email } })));
+    }
+    expect(Math.max(...tested)).toBeLessThanOrEqual(allowed);
+    // Every run reaches the limit: the attempts are not lost, only stopped.
+    expect(Math.min(...tested)).toBe(allowed);
+  }, 120_000);
 });
 
 describe('A5: a support account without running access', () => {
@@ -239,8 +253,7 @@ describe('A5: a support account without running access', () => {
 });
 
 describe('A6: one link completed twice at the same time', () => {
-  // KNOWN-ISSUE: a reset link can be completed twice in parallel
-  it.fails('only one of two parallel completions of a reset link succeeds (forced interleaving)', async () => {
+  it('only one of two parallel completions of a reset link succeeds (forced interleaving)', async () => {
     const user = await createUserWithPassword(PASSWORD);
     const now = new Date();
     const { secret } = await authTx((tx) => issueAccountToken(tx, user.id, 'PASSWORD_RESET', { now }));
@@ -252,8 +265,7 @@ describe('A6: one link completed twice at the same time', () => {
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
   });
 
-  // KNOWN-ISSUE: an invitation link can be completed twice in parallel
-  it.fails('only one of two parallel completions of an invitation succeeds (forced interleaving)', async () => {
+  it('only one of two parallel completions of an invitation succeeds (forced interleaving)', async () => {
     const invited = await invitedUser();
     const now = new Date();
     const { secret } = await authTx((tx) => issueAccountToken(tx, invited.id, 'INVITATION', { now }));
@@ -266,8 +278,7 @@ describe('A6: one link completed twice at the same time', () => {
 });
 
 describe('A7: password change and an open reset link', () => {
-  // KNOWN-ISSUE: password change on the security page leaves open reset links valid
-  it.fails('changing the password on the security page invalidates an open reset link', async () => {
+  it('changing the password on the security page invalidates an open reset link', async () => {
     const user = await createUserWithPassword(PASSWORD);
     const link = await resetLinkFor(user);
     const { sessionToken } = await signInWithPassword({ email: user.email, password: PASSWORD, client });

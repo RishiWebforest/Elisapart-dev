@@ -21,3 +21,19 @@ export function violatedConstraint(error: unknown): string {
   const meta = asError(error).meta;
   return JSON.stringify([meta?.target, meta?.constraint, meta?.driverAdapterError?.cause?.constraint]);
 }
+
+/**
+ * A rule in the database refused the change with this name (`RAISE EXCEPTION '<RULE>'`). The services
+ * check the same rule first; the database is what holds when two requests arrive at the same moment.
+ */
+export function raisedByDatabase(error: unknown, rule: string): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (typeof current === 'object' && current !== null && !seen.has(current)) {
+    seen.add(current);
+    const message = (current as { message?: unknown }).message;
+    if (typeof message === 'string' && message.includes(rule)) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}

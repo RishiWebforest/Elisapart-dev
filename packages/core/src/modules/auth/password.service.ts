@@ -119,6 +119,9 @@ export async function signInWithPassword(input: PasswordSignInInput): Promise<Si
   // A failed attempt must be recorded even though the call fails: the transaction returns the error
   // and commits, and the error is thrown afterwards.
   const outcome = await authTx(async (tx): Promise<{ error: AppError } | { signedIn: SignedIn }> => {
+    // T-4 (review 01, F-07): attempts for one address are handled one after the other, so each one
+    // sees the failures before it and never more than the limit are tested. Held until the commit.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`auth.sign-in:${email}`}, 0))::text AS locked`;
     const until = await lockedUntil(tx, email, now);
     if (until && until > now) return { error: temporarilyLocked(until, now, await getSetting(tx, AUTH_SETTINGS.loginTempLockMinutes)) };
 

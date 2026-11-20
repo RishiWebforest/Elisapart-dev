@@ -28,7 +28,7 @@ Who may do what: the permission catalogue, roles, grants and protected fields. S
 - A standard role's permissions are the catalogue defaults of its profile; they change only by changing the catalogue (and the document) and deploying.
 - A record scope must be in the permission's `allowed_record_scopes` (`RECORD_SCOPE_NOT_ALLOWED`).
 - A role is only for its `allowed_account_kinds` (`ROLE_NOT_ALLOWED_FOR_ACCOUNT`); scopes beyond one unit only for roles with `allows_group_scopes` (`SCOPE_NOT_ALLOWED_FOR_ROLE`) and with a reason.
-- The last active group-wide Super Admin assignment can't be ended (`LAST_SUPER_ADMIN`).
+- S-1 (review 01, F-08; decided 20 Nov 2026): a Super Admin "remains" with a group-wide Super Admin role that runs now, has no end date and is not ended, on an account whose status is ACTIVE (an invited account has never signed in). The last one that remains can't be ended, given an end date or deactivated (`LAST_SUPER_ADMIN`). Triggers `app.keep_last_super_admin` (role assignments) and `app.keep_last_super_admin_account` (users) hold the rule and take one transaction lock, so two changes at the same moment are checked one after the other; `lastingSuperAdmin(now)` in `modules/access/granting.service.ts` is the same filter for the services.
 - An individual GRANT of a sensitive permission needs a reason and an end date (`REASON_REQUIRED`, `END_DATE_REQUIRED`); a DENY needs a reason.
 - Every change to a person's grants, and every change to a role they hold, bumps `users.rights_version` (the permission cache key).
 - A protected field's reveal rule may need several permissions together (payroll amounts also need `hr.salary_view`) or a record scope (MAX amounts need `max.view` with ALL).

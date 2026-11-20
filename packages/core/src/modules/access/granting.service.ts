@@ -2,6 +2,7 @@
 // A role assignment gives a profile in a scope; an individual right (permission override) adds or
 // removes one permission, optionally for a time. Nothing is deleted: assignments end, rights are
 // revoked. Every change writes an audit entry; the database bumps the person's rights version.
+import { raisedByDatabase } from '../../db/conflicts';
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, berlinDayEnd, berlinDayStart } from '../../platform/dates';
@@ -14,7 +15,7 @@ import { computeEffectiveGrants } from '../../platform/rights/engine/compute';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { loadGrantInputs } from '../../platform/rights/engine/load';
 import type { AuthContext, GrantInfo } from '../../platform/rights/engine/types';
-import { activeAssignment, assertUserVisible } from '../../platform/rights/visibility';
+import { assertUserVisible } from '../../platform/rights/visibility';
 import { requireStepUp } from '../auth/session.service';
 
 export const RIGHTS_MANAGE = 'admin.rights_manage';
@@ -244,23 +245,35 @@ export async function assignRole(
 }
 
 /** G-9: is this the last active group-wide Super Admin assignment of an account that can sign in? */
-async function isLastSuperAdmin(tx: Tx, assignment: { id: string; roleId: string; scopeType: string }, at: Date): Promise<boolean> {
-  if (assignment.scopeType !== 'GROUP_WIDE') return false;
-  const role = await tx.role.findUnique({ where: { id: assignment.roleId }, select: { profile: true } });
-  if (role?.profile !== 'SA') return false;
-  const others = await tx.roleAssignment.count({
-    where: {
-      id: { not: assignment.id },
-      scopeType: 'GROUP_WIDE',
-      role: { profile: 'SA' },
-      user: { status: { not: 'DEACTIVATED' } },
-      ...activeAssignment(at),
-    },
-  });
-  return others === 0;
+/**
+ * S-1 (review 01, F-08; decided 20 Nov 2026): the Super Admins who remain. Group-wide, running, with
+ * no end date and not ended, on an account that is active (an invited one has never signed in). The
+ * database counts the same way (trigger app.keep_last_super_admin and its twin on users).
+ */
+export function lastingSuperAdmin(now: Date) {
+  return {
+    scopeType: 'GROUP_WIDE' as const,
+    role: { profile: 'SA' as const },
+    endedAt: null,
+    validTo: null,
+    validFrom: { lte: now },
+    user: { status: 'ACTIVE' as const },
+  };
 }
 
-const lastSuperAdmin = () => new AppError('LAST_SUPER_ADMIN', 409, 'The last Super Admin cannot be removed.');
+async function isLastSuperAdmin(tx: Tx, assignment: { id: string }, now: Date): Promise<boolean> {
+  const lasting = lastingSuperAdmin(now);
+  if ((await tx.roleAssignment.count({ where: { id: assignment.id, ...lasting } })) === 0) return false;
+  return (await tx.roleAssignment.count({ where: { id: { not: assignment.id }, ...lasting } })) === 0;
+}
+
+export const lastSuperAdmin = () => new AppError('LAST_SUPER_ADMIN', 409, 'The last Super Admin cannot be removed.');
+
+/** Two changes at the same moment both pass the check above; the database refuses the second one. */
+export function asLastSuperAdmin(error: unknown): never {
+  if (raisedByDatabase(error, 'LAST_SUPER_ADMIN')) throw lastSuperAdmin();
+  throw error;
+}
 
 export async function endAssignmentTx(tx: Tx, ctx: AuthContext, userId: string, assignmentId: string, endAt: Date, reason?: string) {
   const assignment = await tx.roleAssignment.findUnique({ where: { id: assignmentId }, include: { role: { select: { key: true } } } });
@@ -271,7 +284,7 @@ export async function endAssignmentTx(tx: Tx, ctx: AuthContext, userId: string, 
     .filter((d): d is Date => d !== null)
     .sort((a, b) => a.getTime() - b.getTime())[0];
   if (currentEnd && currentEnd <= endAt) return assignment;
-  if (await isLastSuperAdmin(tx, assignment, endAt)) throw lastSuperAdmin();
+  if (await isLastSuperAdmin(tx, assignment, ctx.now)) throw lastSuperAdmin();
   const updated = await tx.roleAssignment.update({
     where: { id: assignmentId },
     data: { endedAt: endAt, endedById: ctx.principal.userId },
@@ -301,7 +314,7 @@ export async function endRoleAssignment(
     await loadTarget(tx, ctx, userId);
     const endAt = input.endOn ? (endOf(input.endOn, ctx.now, 'endOn') ?? ctx.now) : ctx.now;
     return assignmentResult(await endAssignmentTx(tx, ctx, userId, assignmentId, endAt, input.reason?.trim() || undefined));
-  });
+  }).catch(asLastSuperAdmin);
 }
 
 /**
@@ -339,7 +352,7 @@ export async function changeProfile(
     );
     const ended = await endAssignmentTx(tx, ctx, userId, from.id, at, 'Profile change');
     return { ended: assignmentResult(ended), started };
-  });
+  }).catch(asLastSuperAdmin);
 }
 
 // ── Individual rights ──────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 // Accounts (SA-04; foundation plan U-1…U-7, foundation-1b.md U-8, U-9). An account can sign in; which
 // hotels it belongs to comes from its role assignments only. Accounts are never deleted, only
 // deactivated. Nobody, administrators included, ever sees or sets another person's password.
+import { raisedByDatabase } from '../../db/conflicts';
 import { withScope, type Tx } from '../../db/scope';
 import type { Prisma } from '../../generated/prisma/client';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
@@ -13,8 +14,8 @@ import { activeAssignment, assertUserVisible, visibleUsersWhere } from '../../pl
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
-import { endSessionsOf } from '../auth/tokens.service';
-import { assignRoleTx, type AssignRoleInput, type StepUp } from './granting.service';
+import { endSessionsOf, invalidateAccountTokens } from '../auth/tokens.service';
+import { assignRoleTx, lastingSuperAdmin, type AssignRoleInput, type StepUp } from './granting.service';
 
 const VIEW = 'admin.users_view';
 const MANAGE = 'admin.users_manage';
@@ -364,6 +365,12 @@ export async function updateAccount(ctx: AuthContext, userId: string, input: Upd
       data: { ...after, displayName: `${after.firstName} ${after.lastName}`.trim(), version: { increment: 1 } },
     });
     await writeAudit(tx, actorOf(ctx), { unitId: null, module: 'admin', entityType: 'User', entityId: userId, action: 'UPDATE', changes });
+    if (after.email !== before.email) {
+      // T-1 (review 01, F-05): links sent to the old address stop working. An invited person gets a
+      // new invitation at the corrected address, which is why the address was corrected.
+      await invalidateAccountTokens(tx, userId, ctx.now);
+      if (user.status === 'INVITED') await enqueue(tx, QUEUES.mailSend, { kind: 'INVITATION', userId });
+    }
     return toRow(await loadAccount(tx, userId, ctx.now));
   });
 }
@@ -386,17 +393,10 @@ export async function deactivateAccount(
     const user = await loadAccount(tx, userId, ctx.now);
     if (user.status === 'DEACTIVATED') throw invalidState('This account is already deactivated.');
 
-    const isSuperAdmin = user.roleAssignments.some((a) => a.scopeType === 'GROUP_WIDE' && a.role.key === 'SA');
-    if (isSuperAdmin) {
-      const others = await tx.roleAssignment.count({
-        where: {
-          userId: { not: userId },
-          scopeType: 'GROUP_WIDE',
-          role: { profile: 'SA' },
-          user: { status: { not: 'DEACTIVATED' } },
-          ...activeAssignment(ctx.now),
-        },
-      });
+    // S-1: the last Super Admin who remains keeps the account (the database holds the same rule).
+    const lasting = lastingSuperAdmin(ctx.now);
+    if ((await tx.roleAssignment.count({ where: { ...lasting, userId } })) > 0) {
+      const others = await tx.roleAssignment.count({ where: { ...lasting, userId: { not: userId } } });
       if (others === 0) throw new AppError('LAST_SUPER_ADMIN', 409, 'The last Super Admin cannot be deactivated.');
     }
     await tx.user.update({
@@ -431,6 +431,10 @@ export async function deactivateAccount(
       reason,
     });
     return toRow(await loadAccount(tx, userId, ctx.now));
+  }).catch((error: unknown) => {
+    if (raisedByDatabase(error, 'LAST_SUPER_ADMIN'))
+      throw new AppError('LAST_SUPER_ADMIN', 409, 'The last Super Admin cannot be deactivated.');
+    throw error;
   });
 }
 
