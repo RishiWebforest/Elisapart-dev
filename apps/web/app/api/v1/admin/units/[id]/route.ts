@@ -3,7 +3,7 @@
 import { createHotel, getUnit, updateUnit } from '@elisapart/core';
 import { z } from 'zod';
 import { hexColour, unitCode } from '@/server/admin-schemas';
-import { idParams } from '@/server/auth-schemas';
+import { idParams, newIdParams } from '@/server/auth-schemas';
 import { route } from '@/server/route';
 
 export const dynamic = 'force-dynamic';
@@ -16,7 +16,7 @@ const create = z.object({
   shortName: z.string().trim().min(1).max(40),
 });
 
-export const PUT = route({ auth: 'session', params: idParams, body: create }, async ({ ctx, params, body }) => ({
+export const PUT = route({ auth: 'session', params: newIdParams, body: create }, async ({ ctx, params, body }) => ({
   data: await createHotel(ctx, params.id, body),
   status: 201,
 }));

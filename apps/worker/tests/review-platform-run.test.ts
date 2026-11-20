@@ -52,8 +52,7 @@ describe('withRunLog', () => {
     for (const id of ids) expect(await runsOf(id)).toEqual([{ status: 'SUCCEEDED', summary: { ok: true } }]);
   });
 
-  // KNOWN-ISSUE: a job whose handler succeeded is logged FAILED and retried when its run log write fails
-  it.fails('P6: if writing SUCCEEDED fails after the handler succeeded, the job is not reported failed or run again', async () => {
+  it('P6: if writing SUCCEEDED fails after the handler succeeded, the job is not reported failed or run again', async () => {
     const id = newId();
     const handler = vi.fn(async () => ({ sent: 1 }));
     vi.mocked(recordJobRun).mockImplementationOnce(async () => {

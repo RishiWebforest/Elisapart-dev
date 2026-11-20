@@ -95,7 +95,13 @@ export function senderBoss(): Promise<PgBoss> {
     await boss.start();
     return boss;
   })();
-  return globalForBoss.elisapartSender;
+  // J-1 (review 01, F-14): a start that failed is not kept. The next job tries again, so a short
+  // database outage does not stop every later invitation and reset mail until a restart.
+  const starting = globalForBoss.elisapartSender;
+  starting.catch(() => {
+    if (globalForBoss.elisapartSender === starting) globalForBoss.elisapartSender = undefined;
+  });
+  return starting;
 }
 
 /** The worker's pg-boss: maintenance, cron and handlers. The worker owns its lifecycle. */

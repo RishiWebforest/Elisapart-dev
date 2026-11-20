@@ -9,9 +9,9 @@ export function withRunLog(queue: string, handler: Handler) {
     for (const job of jobs) {
       await runWithContext({ requestId: newId(), jobId: job.id }, async () => {
         const startedAt = new Date();
+        let summary: Awaited<ReturnType<Handler>>;
         try {
-          const summary = await handler(job);
-          await recordJobRun({ jobType: queue, jobId: job.id, startedAt, finishedAt: new Date(), status: 'SUCCEEDED', summary });
+          summary = await handler(job);
         } catch (error) {
           logger.error({ err: error, queue }, 'job failed');
           const message = error instanceof Error ? error.message : String(error);
@@ -25,6 +25,12 @@ export function withRunLog(queue: string, handler: Handler) {
           }).catch((logError: unknown) => logger.error({ err: logError, queue }, 'job run log failed'));
           throw error;
         }
+        // J-2 (review 01, F-14): the work is done. If its log line cannot be written, the job must not
+        // count as failed and run again (a mail would go out twice); the missing line is logged instead.
+        await recordJobRun({ jobType: queue, jobId: job.id, startedAt, finishedAt: new Date(), status: 'SUCCEEDED', summary }).catch(
+          (logError: unknown) =>
+            logger.error({ err: logError, queue, jobId: job.id }, 'job succeeded, but its run log could not be written'),
+        );
       });
     }
   };

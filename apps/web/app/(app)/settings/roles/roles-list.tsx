@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { userErrors, type FormErrors, type Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
+import { newId } from '@/lib/ids';
 
 const selectClass = 'h-11 w-full rounded-sm border border-border-control bg-surface px-3 text-sm md:h-[var(--control-height)]';
 const checkClass = 'size-4 accent-[var(--color-primary)]';
@@ -124,7 +125,7 @@ export function RolesList({ list, catalogue, supportTab }: { list: RoleList; cat
           body: { version: editing.role.version, permissionKeys: editing.keys },
         });
       } else {
-        await api(`/admin/roles/${crypto.randomUUID()}`, {
+        await api(`/admin/roles/${newId()}`, {
           method: 'PUT',
           body: { name: editing.name.trim(), basedOnRoleId: editing.basedOnRoleId, permissionKeys: editing.keys },
         });

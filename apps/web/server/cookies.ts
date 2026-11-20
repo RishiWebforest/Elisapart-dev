@@ -15,7 +15,13 @@ const DEVICE_MAX_AGE_SECONDS = 400 * 86_400; // the longest lifetime browsers ac
 export function readCookie(request: Request, cookieName: string): string | null {
   for (const part of (request.headers.get('cookie') ?? '').split(';')) {
     const [key, ...rest] = part.trim().split('=');
-    if (key === cookieName) return decodeURIComponent(rest.join('='));
+    if (key !== cookieName) continue;
+    try {
+      return decodeURIComponent(rest.join('='));
+    } catch {
+      // A value that is not valid percent-encoding is no cookie of ours: the caller is not signed in (X-1).
+      return null;
+    }
   }
   return null;
 }

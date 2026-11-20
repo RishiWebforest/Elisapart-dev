@@ -21,6 +21,7 @@ import { Field } from '@/components/ui/label';
 import { userErrors, type Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
 import { formatDate, formatDateTime, formatTime, fromFieldValue, toFieldValue } from '@/lib/format';
+import { newId } from '@/lib/ids';
 
 const SENSITIVE_AREA = 'hr-payroll-data';
 const DAY = 86_400_000;
@@ -194,7 +195,7 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
   const permissionName = usePermissionName();
   const { errors, setErrors, busy, save, stepUpDialog } = useSave(onDone);
   // One id for the whole dialog: a repeat after the identity check creates the same grant, not a second one.
-  const [id] = useState(() => crypto.randomUUID());
+  const [id] = useState(() => newId());
   const [supportUserId, setSupportUserId] = useState(view.accounts.length === 1 ? (view.accounts[0]?.id ?? '') : '');
   const [unitId, setUnitId] = useState(view.units.length === 1 ? (view.units[0]?.id ?? '') : '');
   const [areas, setAreas] = useState<string[]>([]);

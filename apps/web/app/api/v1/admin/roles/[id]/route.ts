@@ -3,7 +3,7 @@
 import { createRole, getRole } from '@elisapart/core';
 import { z } from 'zod';
 import { permissionKey } from '@/server/admin-schemas';
-import { idParams } from '@/server/auth-schemas';
+import { idParams, newIdParams } from '@/server/auth-schemas';
 import { route } from '@/server/route';
 
 export const dynamic = 'force-dynamic';
@@ -17,7 +17,7 @@ const create = z.object({
   description: z.string().trim().max(300).nullable().optional(),
 });
 
-export const PUT = route({ auth: 'session', params: idParams, body: create }, async ({ ctx, params, body }) => ({
+export const PUT = route({ auth: 'session', params: newIdParams, body: create }, async ({ ctx, params, body }) => ({
   data: await createRole(ctx, params.id, body),
   status: 201,
 }));

@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { todayInBerlin } from '@/lib/format';
+import { newId } from '@/lib/ids';
 
 interface SheetProps {
   view: UserRightsView;
@@ -63,7 +64,7 @@ export function AddRightSheet({ view, open, onClose, onDone, catalogue }: SheetP
       validTo: validTo || null,
       ...(reason.trim() ? { reason: reason.trim() } : {}),
     };
-    void save(() => api(`/admin/users/${view.account.id}/overrides/${crypto.randomUUID()}`, { method: 'PUT', body }));
+    void save(() => api(`/admin/users/${view.account.id}/overrides/${newId()}`, { method: 'PUT', body }));
   }
 
   return (
@@ -416,13 +417,12 @@ export function AssignHotelsSheet({ view, open, onClose, onDone }: SheetProps) {
     const base = `/admin/users/${view.account.id}/role-assignments`;
     void save(async () => {
       for (const unitId of added) {
-        await api(`${base}/${crypto.randomUUID()}`, {
+        await api(`${base}/${newId()}`, {
           method: 'PUT',
           body: { roleId, scopeType: 'UNIT', scopeUnitId: unitId, validTo: validTo || null },
         });
       }
-      if (addsAll)
-        await api(`${base}/${crypto.randomUUID()}`, { method: 'PUT', body: { roleId, scopeType: 'ALL_HOTELS', reason: reason.trim() } });
+      if (addsAll) await api(`${base}/${newId()}`, { method: 'PUT', body: { roleId, scopeType: 'ALL_HOTELS', reason: reason.trim() } });
       for (const unit of removed) for (const a of inUnit(unit.id)) await api(`${base}/${a.id}/end`, { body: {} });
       if (!allHotels) for (const a of everywhere) await api(`${base}/${a.id}/end`, { body: {} });
     });

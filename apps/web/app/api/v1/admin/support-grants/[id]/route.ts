@@ -3,7 +3,7 @@
 import { grantSupportAccess } from '@elisapart/core';
 import { z } from 'zod';
 import { permissionKey, reason } from '@/server/admin-schemas';
-import { idParams } from '@/server/auth-schemas';
+import { newIdParams } from '@/server/auth-schemas';
 import { route } from '@/server/route';
 
 const body = z.object({
@@ -17,7 +17,7 @@ const body = z.object({
   reason,
 });
 
-export const PUT = route({ auth: 'session', params: idParams, body }, async ({ ctx, session, params, body, client }) => ({
+export const PUT = route({ auth: 'session', params: newIdParams, body }, async ({ ctx, session, params, body, client }) => ({
   status: 201,
   data: await grantSupportAccess(
     ctx,

@@ -322,8 +322,7 @@ describe('audit logs', () => {
     expect(await db().securityEvent.count({ where: { id } })).toBe(0);
   });
 
-  // KNOWN-ISSUE: the audit logs' append-only triggers do not stop TRUNCATE by the owner role
-  it.fails('P7: even the owner role cannot TRUNCATE a log (checked inside a rolled-back transaction)', async () => {
+  it('P7: even the owner role cannot TRUNCATE a log (checked inside a rolled-back transaction)', async () => {
     await system((tx) => writeAudit(tx, admin, entry()));
     const refused: Record<string, boolean> = {};
     for (const table of ['entries', 'sensitive_access', 'security_events']) {

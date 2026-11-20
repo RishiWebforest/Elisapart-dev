@@ -192,15 +192,13 @@ describe('route wrapper: auth modes', () => {
     expect(await codes(cookie)).toEqual(['403 PASSKEY_REQUIRED', 200, 200]);
   });
 
-  // KNOWN-ISSUE: a malformed percent-encoded session cookie answers 500 instead of 401
-  it.fails('P5: a malformed percent-encoded session cookie is 401, not 500', async () => {
+  it('P5: a malformed percent-encoded session cookie is 401, not 500', async () => {
     const response = await getSession(request('GET', '/api/v1/auth/session', { cookie: 'ep_session=%E0%A4%A' }));
     expect(response.status).toBe(401);
     expect((await json(response)).error?.code).toBe('UNAUTHENTICATED');
   });
 
-  // KNOWN-ISSUE: a malformed percent-encoded session cookie answers 500 instead of 401
-  it.fails('P5: the same on a full-session route', async () => {
+  it('P5: the same on a full-session route', async () => {
     expect((await call(full as typeof any, 'ep_session=%E0%A4%A')).status).toBe(401);
   });
 
@@ -213,14 +211,12 @@ describe('route wrapper: auth modes', () => {
 describe('request body size', () => {
   const big = 'x'.repeat(4 * 1024 * 1024);
 
-  // KNOWN-ISSUE: the route wrapper reads a request body of any size
-  it.fails('P4: a sign-in with a body of a few MB is refused for its size (413), not read and then rejected by schema', async () => {
+  it('P4: a sign-in with a body of a few MB is refused for its size (413), not read and then rejected by schema', async () => {
     const response = await passwordSignIn(request('POST', '/api/v1/auth/password', { raw: JSON.stringify({ email: big, password: 'x' }) }));
     expect(response.status).toBe(413);
   });
 
-  // KNOWN-ISSUE: the route wrapper reads a request body of any size
-  it.fails('P4: a write route whose schema has no length limit does not hand a few-MB body to its handler', async () => {
+  it('P4: a write route whose schema has no length limit does not hand a few-MB body to its handler', async () => {
     let reached = 0;
     const note = route({ auth: 'public', body: z.object({ note: z.string() }) }, async ({ body }) => {
       reached = body.note.length;
@@ -247,8 +243,7 @@ describe('PUT /api/v1/admin/settings/:key', () => {
     }
   });
 
-  // KNOWN-ISSUE: settings validation details name the field "value" instead of "body.value"
-  it.fails('P8: a refused setting value names its field body.value, like every other validation error', async () => {
+  it('P8: a refused setting value names its field body.value, like every other validation error', async () => {
     const response = await put('auth.session.lockAfterMinutes', { value: 0 }, admin);
     expect(response.status).toBe(400);
     expect((await json(response)).error?.details.map((d) => d.field)).toEqual(['body.value']);

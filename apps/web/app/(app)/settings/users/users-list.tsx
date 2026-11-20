@@ -22,6 +22,7 @@ import { Field } from '@/components/ui/label';
 import { userErrors, type FormErrors, type Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import { newId } from '@/lib/ids';
 
 interface Query {
   filter: 'ALL' | 'EXTERNAL' | 'DEACTIVATED' | 'SUPPORT';
@@ -125,7 +126,7 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
 
   async function create(body: Record<string, unknown>) {
     setBusy(true);
-    const id = crypto.randomUUID();
+    const id = newId();
     await guarded(
       async () => {
         await api(`/admin/users/${id}`, { method: 'PUT', body });
@@ -151,7 +152,7 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
       firstName: external.firstName.trim(),
       lastName: external.lastName.trim(),
       organisationName: external.office.trim(),
-      assignments: external.units.map((unitId) => ({ id: crypto.randomUUID(), roleId, scopeType: 'UNIT', scopeUnitId: unitId })),
+      assignments: external.units.map((unitId) => ({ id: newId(), roleId, scopeType: 'UNIT', scopeUnitId: unitId })),
     });
   }
 
@@ -170,8 +171,8 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
     const assignments = !needsRole
       ? []
       : user.reach === 'UNITS'
-        ? user.units.map((unitId) => ({ id: crypto.randomUUID(), roleId: user.roleId, scopeType: 'UNIT', scopeUnitId: unitId }))
-        : [{ id: crypto.randomUUID(), roleId: user.roleId, scopeType: user.reach, reason: user.reason.trim() }];
+        ? user.units.map((unitId) => ({ id: newId(), roleId: user.roleId, scopeType: 'UNIT', scopeUnitId: unitId }))
+        : [{ id: newId(), roleId: user.roleId, scopeType: user.reach, reason: user.reason.trim() }];
     void create({
       kind: user.kind,
       email: user.email.trim(),

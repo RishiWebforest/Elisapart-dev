@@ -466,8 +466,7 @@ describe('retries', () => {
     expect(await system((tx) => tx.unit.count({ where: { code: { in: ['LRT', 'LRU'] } } }))).toBe(1);
   });
 
-  // KNOWN-ISSUE: PUT create accepts any UUID, not only a client-made UUID v7 (AGENT.md §3)
-  it.fails('PUT create refuses an id that is not a UUID v7', async () => {
+  it('PUT create refuses an id that is not a UUID v7', async () => {
     const v4 = crypto.randomUUID();
     expect(statusCode(await answer(await call.put(admin, v4, { code: 'LVF', name: 'Test v4', shortName: 'v4' })))).toEqual({
       status: 400,

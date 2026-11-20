@@ -19,8 +19,7 @@ function unreachableUrl(url: string): string {
 }
 
 describe('senderBoss', () => {
-  // KNOWN-ISSUE: a failed pg-boss sender start is cached for the life of the process
-  it.fails('P3: after one failed start (database briefly unreachable), the next enqueue works again', async () => {
+  it('P3: after one failed start (database briefly unreachable), the next enqueue works again', async () => {
     await stopSenderBoss();
     const good = process.env.DATABASE_URL as string;
     process.env.DATABASE_URL = unreachableUrl(good);

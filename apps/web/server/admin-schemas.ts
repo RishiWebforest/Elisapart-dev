@@ -29,3 +29,6 @@ export const roleAssignment = z.object({
 });
 export const assignmentParams = z.object({ id: z.uuid(), aid: z.uuid() });
 export const overrideParams = z.object({ id: z.uuid(), oid: z.uuid() });
+/** The same for PUT, which creates the row: its own id must be a UUID version 7 (X-4). */
+export const newAssignmentParams = z.object({ id: z.uuid(), aid: z.uuidv7() });
+export const newOverrideParams = z.object({ id: z.uuid(), oid: z.uuidv7() });

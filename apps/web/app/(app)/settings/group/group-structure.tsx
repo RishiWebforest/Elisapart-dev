@@ -21,6 +21,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { api, ApiError } from '@/lib/api';
 import { formatDate, todayInBerlin } from '@/lib/format';
+import { newId } from '@/lib/ids';
 
 type Hotel = GroupStructure['hotels'][number];
 type Open =
@@ -308,7 +309,7 @@ function OwnerRightSheet({
     if (!reason.trim()) fields.reason = t('required');
     if (Object.keys(fields).length > 0) return setErrors({ fields });
     // One grant per hotel, each with its own id so that a repeat after the identity check adds nothing twice.
-    const grants = unitIds.map((unitId) => ({ unitId, id: crypto.randomUUID() }));
+    const grants = unitIds.map((unitId) => ({ unitId, id: newId() }));
     let granted = 0;
     void save(
       async () => {

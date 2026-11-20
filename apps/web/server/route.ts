@@ -45,6 +45,8 @@ export interface RouteOptions<
    * rights context: starting and ending a view. Every other write is refused during a view (V-3).
    */
   duringView?: 'own';
+  /** Largest body this route reads, in bytes. Default `MAX_BODY_BYTES`. */
+  maxBodyBytes?: number;
 }
 
 type Infer<S> = S extends z.ZodType ? z.infer<S> : undefined;
@@ -114,8 +116,40 @@ async function parse(schema: z.ZodType | undefined, value: () => Promise<unknown
   return result.data;
 }
 
-async function readJson(request: Request): Promise<unknown> {
-  const text = await request.text();
+/**
+ * X-2 (review 01, F-23): the largest JSON body a route reads. A technical limit, not a business
+ * value; a route that takes more (file uploads, from build step 2) names its own with `maxBodyBytes`.
+ */
+export const MAX_BODY_BYTES = Number(process.env.API_MAX_BODY_BYTES ?? 262_144);
+
+const tooLarge = (limit: number) =>
+  new AppError('PAYLOAD_TOO_LARGE', 413, 'The request is too large.', [
+    { field: 'body', code: String(limit), message: 'Largest size in bytes' },
+  ]);
+
+/** The body as text, refused as soon as it passes the limit: by its announced length, else while reading. */
+async function readText(request: Request, limit: number): Promise<string> {
+  const announced = Number(request.headers.get('content-length') ?? '');
+  if (Number.isFinite(announced) && announced > limit) throw tooLarge(limit);
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge(limit);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(chunks.length === 1 ? chunks[0] : Buffer.concat(chunks));
+}
+
+async function readJson(request: Request, limit: number): Promise<unknown> {
+  const text = await readText(request, limit);
   if (text === '') return undefined;
   try {
     return JSON.parse(text);
@@ -180,7 +214,7 @@ export function route<
 
         const params = (await parse(options.params, async () => (await context?.params) ?? {}, 'params')) as Infer<P>;
         const query = (await parse(options.query, () => Object.fromEntries(new URL(request.url).searchParams), 'query')) as Infer<Q>;
-        const body = (await parse(options.body, () => readJson(request), 'body')) as Infer<B>;
+        const body = (await parse(options.body, () => readJson(request, options.maxBodyBytes ?? MAX_BODY_BYTES), 'body')) as Infer<B>;
 
         const input = { ...auth, request, requestId, client, body, query, params } as RouteInput<A, Infer<B>, Infer<Q>, Infer<P>>;
         const result = await handler(input);

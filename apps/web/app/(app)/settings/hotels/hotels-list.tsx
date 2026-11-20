@@ -21,6 +21,7 @@ import { Field } from '@/components/ui/label';
 import { adminErrors, type FormErrors, type Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
 import { formatDay } from '@/lib/format';
+import { newId } from '@/lib/ids';
 
 type ModuleKey = keyof Messages['modules'];
 
@@ -50,7 +51,7 @@ export function HotelsList({ list, rollout }: { list: { units: UnitSummary[]; ma
     if (!form.shortName.trim()) fields.shortName = t('required');
     if (Object.keys(fields).length > 0) return setErrors({ fields });
     setBusy(true);
-    const id = crypto.randomUUID();
+    const id = newId();
     try {
       await api(`/admin/units/${id}`, { method: 'PUT', body: form });
       router.push(`/settings/hotels/${id}`);
