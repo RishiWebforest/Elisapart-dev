@@ -455,8 +455,7 @@ describe('AC7: deactivating a custom role that someone still holds without an en
     return id;
   };
 
-  // KNOWN-ISSUE: deactivateRole ignores holders whose open-ended assignment starts later
-  it.fails('refused when the only holder starts in the future without an end', async () => {
+  it('refused when the only holder starts in the future without an end', async () => {
     const id = await newRole();
     const person = await userIn('EMP', unitA);
     await grantRole(await ctx(superAdmin), stale, person, newId(), {
@@ -468,8 +467,7 @@ describe('AC7: deactivating a custom role that someone still holds without an en
     expect(await fails(deactivateRole(await ctx(superAdmin), id))).toBe('ROLE_IN_USE');
   });
 
-  // KNOWN-ISSUE: deactivateRole ignores holders whose account is deactivated
-  it.fails('refused when the only open-ended holder is a deactivated account (reactivation brings them back)', async () => {
+  it('refused when the only open-ended holder is a deactivated account (reactivation brings them back)', async () => {
     const id = await newRole();
     const person = await userIn('EMP', unitA);
     await grantRole(await ctx(superAdmin), stale, person, newId(), { roleId: id, scopeType: 'UNIT', scopeUnitId: unitA });
@@ -479,8 +477,7 @@ describe('AC7: deactivating a custom role that someone still holds without an en
 });
 
 describe('AC8: change profile and what the replaced assignment carried', () => {
-  // KNOWN-ISSUE: changeProfile drops the end date of the assignment it replaces
-  it.fails('the new profile keeps the end date of the old one', async () => {
+  it('the new profile keeps the end date of the old one', async () => {
     const person = await userIn('EMP', unitB);
     const sa = await ctx(superAdmin);
     const first = await grantRole(sa, stale, person, newId(), {
@@ -493,8 +490,7 @@ describe('AC8: change profile and what the replaced assignment carried', () => {
     expect(started.validTo?.toISOString()).toBe(first.validTo?.toISOString());
   });
 
-  // KNOWN-ISSUE: changeProfile drops the "acting" label of the assignment it replaces
-  it.fails('the new profile keeps "acting"', async () => {
+  it('the new profile keeps "acting"', async () => {
     const person = await userIn('EMP', unitB);
     const first = await assign(person, 'DH', { unitId: unitA }, { acting: true });
     await changeProfile(await ctx(superAdmin), stale, person, { fromAssignmentId: first, roleId: role('AST') });
@@ -502,8 +498,7 @@ describe('AC8: change profile and what the replaced assignment carried', () => {
     expect(rows[0]?.acting).toBe(true);
   });
 
-  // KNOWN-ISSUE: change profile of a planned assignment starts the new profile today, before the planned start
-  it.fails('changing a planned assignment does not start the new profile before the planned day', async () => {
+  it('changing a planned assignment does not start the new profile before the planned day', async () => {
     const person = await userIn('EMP', unitB);
     const sa = await ctx(superAdmin);
     const planned = await grantRole(sa, stale, person, newId(), {
@@ -631,8 +626,7 @@ describe('AC2: support accounts get rights only through support access (P-1, P-6
 describe('AC9: foreseeable database conflicts come back as AppErrors', () => {
   const internal = (email: string) => ({ kind: 'INTERNAL' as const, email, firstName: 'Par', lastName: 'Allel' });
 
-  // KNOWN-ISSUE: two simultaneous creates with the same id: the second gets a raw unique violation (500)
-  it.fails('two creates of the same account id at the same moment: one creates, the other returns it or a 4xx', async () => {
+  it('two creates of the same account id at the same moment: one creates, the other returns it or a 4xx', async () => {
     const id = newId();
     const email = `same-id-${id}@example.test`;
     const outcomes = await race(
@@ -646,8 +640,7 @@ describe('AC9: foreseeable database conflicts come back as AppErrors', () => {
     expect(outcomes.every(isAppErrorOrOk)).toBe(true);
   });
 
-  // KNOWN-ISSUE: two simultaneous creates with the same address: the second gets a raw unique violation (500)
-  it.fails('two creates with the same address at the same moment: one EMAIL_TAKEN', async () => {
+  it('two creates with the same address at the same moment: one EMAIL_TAKEN', async () => {
     const email = `same-mail-${newId()}@example.test`;
     const outcomes = await race(
       `LOCK TABLE audit.entries IN EXCLUSIVE MODE`,
@@ -670,8 +663,7 @@ describe('AC9: foreseeable database conflicts come back as AppErrors', () => {
     expect(await fails(updateAccount(sa, other, { version: created.version, email: ` case-${id}@EXAMPLE.test` }))).toBe('EMAIL_TAKEN');
   });
 
-  // KNOWN-ISSUE: custom role names are compared case-sensitively
-  it.fails('a custom role name that differs only in case is ROLE_NAME_TAKEN', async () => {
+  it('a custom role name that differs only in case is ROLE_NAME_TAKEN', async () => {
     const sa = await ctx(superAdmin);
     const tag = newId().slice(-6);
     await createRole(sa, newId(), { name: `Nachtdienst ${tag}`, basedOnRoleId: role('AST'), permissionKeys: [] });
@@ -680,16 +672,14 @@ describe('AC9: foreseeable database conflicts come back as AppErrors', () => {
     );
   });
 
-  // KNOWN-ISSUE: a custom role may take another role's English name
-  it.fails("a custom role named like another role's English name is ROLE_NAME_TAKEN", async () => {
+  it("a custom role named like another role's English name is ROLE_NAME_TAKEN", async () => {
     // GROUP_MANAGER is "Gruppenleitung" in German and "Group manager" in English.
     expect(
       await fails(createRole(await ctx(superAdmin), newId(), { name: 'Group manager', basedOnRoleId: role('AST'), permissionKeys: [] })),
     ).toBe('ROLE_NAME_TAKEN');
   });
 
-  // KNOWN-ISSUE: two simultaneous custom roles with the same name: raw unique violation on the key
-  it.fails('two custom roles with the same name at the same moment: one ROLE_NAME_TAKEN', async () => {
+  it('two custom roles with the same name at the same moment: one ROLE_NAME_TAKEN', async () => {
     const name = `Gleichzeitig ${newId().slice(-6)}`;
     const outcomes = await race(
       `SELECT 1 FROM permissions WHERE key = 'technology.ticket_view' FOR UPDATE`,
@@ -704,8 +694,7 @@ describe('AC9: foreseeable database conflicts come back as AppErrors', () => {
     expect(codes(outcomes)).toEqual(['ROLE_NAME_TAKEN', 'ok']);
   });
 
-  // KNOWN-ISSUE: two simultaneous role edits with the same version (same rights): raw unique violation
-  it.fails('two edits of a role from the same version at the same moment (same rights): one VERSION_CONFLICT', async () => {
+  it('two edits of a role from the same version at the same moment (same rights): one VERSION_CONFLICT', async () => {
     const id = newId();
     const created = await createRole(await ctx(superAdmin), id, {
       name: `Version ${id.slice(-6)}`,
@@ -723,8 +712,7 @@ describe('AC9: foreseeable database conflicts come back as AppErrors', () => {
     expect(codes(outcomes)).toEqual(['VERSION_CONFLICT', 'ok']);
   });
 
-  // KNOWN-ISSUE: two simultaneous role edits with the same version (different rights): both accepted, one lost
-  it.fails('two edits of a role from the same version at the same moment (different rights): one VERSION_CONFLICT', async () => {
+  it('two edits of a role from the same version at the same moment (different rights): one VERSION_CONFLICT', async () => {
     const id = newId();
     const created = await createRole(await ctx(superAdmin), id, {
       name: `Version2 ${id.slice(-6)}`,
@@ -743,8 +731,7 @@ describe('AC9: foreseeable database conflicts come back as AppErrors', () => {
     expect(codes(outcomes)).toEqual(['VERSION_CONFLICT', 'ok']);
   });
 
-  // KNOWN-ISSUE: a stale account edit racing a fresh one: both accepted (lost update)
-  it.fails('two edits of an account from the same version at the same moment: one VERSION_CONFLICT', async () => {
+  it('two edits of an account from the same version at the same moment: one VERSION_CONFLICT', async () => {
     const person = await userIn('EMP', unitA);
     const { version } = await system((tx) => tx.user.findUniqueOrThrow({ where: { id: person } }));
     const outcomes = await race(
@@ -771,8 +758,7 @@ describe('AC9: foreseeable database conflicts come back as AppErrors', () => {
 // ── PN5, PN6, PN10 ──────────────────────────────────────────────────────────
 
 describe('PN5, PN6, PN10', () => {
-  // KNOWN-ISSUE: an owner's additional right needs a reason only on the screen
-  it.fails('PN5: an additional right for an owner without a reason is refused', async () => {
+  it('PN5: an additional right for an owner without a reason is refused', async () => {
     const ownerAccount = await createUser({ kind: 'OWNER_INVESTOR' });
     await assign(ownerAccount, 'OWN', 'GROUP_WIDE');
     const result = await fails(
@@ -807,8 +793,7 @@ describe('PN5, PN6, PN10', () => {
     expect(await fails(changeHotelDirector(await ctx(admin), fresh(), hotel, { userId: person, acting: false }))).toBe('PERMISSION_DENIED');
   });
 
-  // KNOWN-ISSUE: grantRight has no duplicate check
-  it.fails('PN10: the same right, person and hotel twice is refused the second time', async () => {
+  it('PN10: the same right, person and hotel twice is refused the second time', async () => {
     const person = await userIn('EMP', unitA);
     const input = { permissionKey: 'roster.view_draft', effect: 'GRANT' as const, scopeType: 'UNIT' as const, scopeUnitId: unitA };
     await grantRight(await ctx(superAdmin), stale, person, newId(), input);
@@ -864,8 +849,7 @@ describe('accounts: happy paths, validation and state', () => {
     expect(await system((tx) => tx.user.findUnique({ where: { id } }))).toBeNull();
   });
 
-  // KNOWN-ISSUE: a hotel-scoped creator's retry of an account created without a role answers 404
-  it.fails('a retry of a create without a first role returns the account to the hotel manager who made it', async () => {
+  it('a retry of a create without a first role returns the account to the hotel manager who made it', async () => {
     const id = newId();
     const input = { kind: 'INTERNAL' as const, email: `norole-${id}@example.test`, firstName: 'Ohne', lastName: 'Rolle' };
     await createAccount(await ctx(managerA), stale, id, input);

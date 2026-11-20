@@ -1,6 +1,7 @@
 // Roles and profiles (SA-06; foundation plan G-10, foundation-1b.md G-19, G-20). The nine standard
 // profiles come from the catalogue and are read-only. A custom role is a named set of ordinary
 // (non-sensitive) permissions that starts from a profile. Roles are never deleted, only deactivated.
+import { isUniqueViolation } from '../../db/conflicts';
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
@@ -17,6 +18,11 @@ const MANAGE = 'admin.roles_manage';
 
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
 const locked = () => new AppError('STANDARD_ROLE_LOCKED', 409, 'Standard profiles cannot be changed.');
+const nameTaken = () =>
+  new AppError('ROLE_NAME_TAKEN', 409, 'A role with this name already exists.', [
+    { field: 'name', code: 'taken', message: 'Already in use' },
+  ]);
+const versionConflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this role in the meantime. Please reload.');
 
 export interface RoleSummary {
   id: string;
@@ -220,12 +226,11 @@ export async function createRole(ctx: AuthContext, id: string, input: CreateRole
         { field: 'basedOnRoleId', code: 'unknown', message: 'Unknown profile' },
       ]);
     }
-    const duplicate = await tx.role.findFirst({ where: { name: { path: ['de'], equals: name } }, select: { id: true } });
-    if (duplicate) {
-      throw new AppError('ROLE_NAME_TAKEN', 409, 'A role with this name already exists.', [
-        { field: 'name', code: 'taken', message: 'Already in use' },
-      ]);
-    }
+    // G-26 (review 01, F-19): compared without upper and lower case, against the German and English
+    // names of every role, so two roles can't be told apart only by spelling or language.
+    const wanted = name.toLocaleLowerCase('de');
+    const names = (await tx.role.findMany({ select: { name: true } })).flatMap((row) => Object.values(row.name as Record<string, string>));
+    if (names.some((existing) => existing.trim().toLocaleLowerCase('de') === wanted)) throw nameTaken();
     const permissions = customPermissions(input.permissionKeys, new Map(base.permissions.map((p) => [p.permissionKey, p.recordScope])));
     const key = await roleKeyFor(tx, name);
     await tx.role.create({
@@ -258,6 +263,10 @@ export async function createRole(ctx: AuthContext, id: string, input: CreateRole
     const [created] = await loadRoles(tx, ctx, id);
     if (!created) throw notFound();
     return detail(created);
+  }).catch((error: unknown) => {
+    // Two roles with the same name at the same moment: the unique key of the second is refused (C-3).
+    if (isUniqueViolation(error)) throw nameTaken();
+    throw error;
   });
 }
 
@@ -269,8 +278,15 @@ async function customRole(tx: Tx, ctx: AuthContext, roleId: string, version?: nu
   });
   if (!role) throw notFound();
   if (role.kind === 'STANDARD') throw locked();
-  if (version !== undefined && role.version !== version) {
-    throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this role in the meantime. Please reload.');
+  if (version !== undefined) {
+    if (role.version !== version) throw versionConflict();
+    // C-1 (review 01, F-13): the edit takes its version in one step. Of two edits from the same
+    // version the second finds it gone, also when both arrive at the same moment.
+    const claimed = await tx.role.updateMany({
+      where: { id: roleId, version },
+      data: { version: { increment: 1 }, updatedById: ctx.principal.userId },
+    });
+    if (claimed.count !== 1) throw versionConflict();
   }
   return role;
 }
@@ -292,7 +308,6 @@ export async function setRolePermissions(
     if (added.length > 0) await tx.rolePermission.createMany({ data: added.map((p) => ({ roleId, ...p })) });
     if (removed.length > 0) await tx.rolePermission.deleteMany({ where: { roleId, permissionKey: { in: removed } } });
     if (added.length > 0 || removed.length > 0) {
-      await tx.role.update({ where: { id: roleId }, data: { version: { increment: 1 }, updatedById: ctx.principal.userId } });
       await writeAudit(tx, actorOf(ctx), {
         unitId: null,
         module: 'admin',
@@ -315,15 +330,20 @@ export async function setRolePermissions(
 export async function deactivateRole(ctx: AuthContext, roleId: string): Promise<RoleDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     const role = await customRole(tx, ctx, roleId);
-    const [current] = await loadRoles(tx, ctx, roleId, true);
-    if (!current) throw notFound();
-    const openEnded = detail(current).holderList.filter((holder) => holder.endsAt === null);
+    // G-24 (review 01, F-19): everyone who holds it without an end counts, also from a future day and
+    // on a deactivated account (reactivating the account would bring the role back).
+    const openEnded = await tx.roleAssignment.findMany({
+      where: { roleId, validTo: null, OR: [{ endedAt: null }, { endedAt: { gt: ctx.now } }] },
+      select: { user: { select: { id: true, displayName: true } } },
+      orderBy: { createdAt: 'asc' },
+      take: 20,
+    });
     if (openEnded.length > 0) {
       throw new AppError(
         'ROLE_IN_USE',
         409,
         'People still hold this role without an end date. Give them another role first.',
-        openEnded.slice(0, 20).map((holder) => ({ field: 'holder', code: holder.userId, message: holder.displayName })),
+        openEnded.map((holder) => ({ field: 'holder', code: holder.user.id, message: holder.user.displayName })),
       );
     }
     if (role.active) {

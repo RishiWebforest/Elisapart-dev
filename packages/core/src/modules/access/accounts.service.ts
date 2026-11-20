@@ -1,7 +1,7 @@
 // Accounts (SA-04; foundation plan U-1…U-7, foundation-1b.md U-8, U-9). An account can sign in; which
 // hotels it belongs to comes from its role assignments only. Accounts are never deleted, only
 // deactivated. Nobody, administrators included, ever sees or sets another person's password.
-import { raisedByDatabase } from '../../db/conflicts';
+import { isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
 import { withScope, type Tx } from '../../db/scope';
 import type { Prisma } from '../../generated/prisma/client';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
@@ -10,7 +10,7 @@ import { enqueue, QUEUES } from '../../platform/jobs';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
-import { activeAssignment, assertUserVisible, visibleUsersWhere } from '../../platform/rights/visibility';
+import { activeAssignment, assertUserVisible, openAssignment, openGrant, visibleUsersWhere } from '../../platform/rights/visibility';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
@@ -264,9 +264,15 @@ export interface CreateAccountInput {
 export async function createAccount(ctx: AuthContext, stepUp: StepUp, id: string, input: CreateAccountInput): Promise<AccountRow> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, MANAGE, { unitId: 'ANY', access: 'write' });
-    const existing = await tx.user.findUnique({ where: { id }, select: { id: true } });
+    const existing = await tx.user.findUnique({ where: { id }, select: { id: true, invitedById: true } });
     if (existing) {
-      await assertUserVisible(tx, ctx, VIEW, id, 'read');
+      // G-28 (review 01, F-19): the person who made an account that holds nothing yet gets it back on
+      // a repeated request, although such an account is otherwise visible at group level only.
+      const stillEmpty =
+        existing.invitedById === ctx.principal.userId &&
+        (await tx.roleAssignment.count({ where: { userId: id, ...openAssignment(ctx.now) } })) === 0 &&
+        (await tx.permissionOverride.count({ where: { userId: id, ...openGrant(ctx.now) } })) === 0;
+      if (!stillEmpty) await assertUserVisible(tx, ctx, VIEW, id, 'read');
       return toRow(await loadAccount(tx, id, ctx.now));
     }
     const email = normaliseEmail(input.email);
@@ -318,6 +324,19 @@ export async function createAccount(ctx: AuthContext, stepUp: StepUp, id: string
     }
     await enqueue(tx, QUEUES.mailSend, { kind: 'INVITATION', userId: id });
     return toRow(await loadAccount(tx, id, ctx.now));
+  }).catch(async (error: unknown) => {
+    // C-3 (review 01, F-13): the same request, or the same address, at the same moment. The unique
+    // index let one through; this one answers what its own check would have said a moment later.
+    if (!isUniqueViolation(error)) throw error;
+    return withScope(scopeOf(ctx), async (tx) => {
+      if (await tx.user.findUnique({ where: { id }, select: { id: true } })) {
+        await assertUserVisible(tx, ctx, VIEW, id, 'read');
+        return toRow(await loadAccount(tx, id, ctx.now));
+      }
+      throw new AppError('EMAIL_TAKEN', 409, 'An account with this e-mail address already exists.', [
+        { field: 'email', code: 'taken', message: 'Already in use' },
+      ]);
+    });
   });
 }
 
@@ -360,10 +379,12 @@ export async function updateAccount(ctx: AuthContext, userId: string, input: Upd
     };
     const changes = diffChanges(before, after);
     if (changes.length === 0) return toRow(user);
-    await tx.user.update({
-      where: { id: userId },
+    // C-1 (review 01, F-13): written only if the version is still the one the edit started from.
+    const saved = await tx.user.updateMany({
+      where: { id: userId, version: input.version },
       data: { ...after, displayName: `${after.firstName} ${after.lastName}`.trim(), version: { increment: 1 } },
     });
+    if (saved.count !== 1) throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this account in the meantime. Please reload.');
     await writeAudit(tx, actorOf(ctx), { unitId: null, module: 'admin', entityType: 'User', entityId: userId, action: 'UPDATE', changes });
     if (after.email !== before.email) {
       // T-1 (review 01, F-05): links sent to the old address stop working. An invited person gets a

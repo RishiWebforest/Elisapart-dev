@@ -710,8 +710,7 @@ describe('review findings at the API', () => {
     expect(response.status).toBeGreaterThanOrEqual(400);
   });
 
-  // KNOWN-ISSUE: an owner's additional right needs a reason only on the screen (PN5)
-  it.fails("PN5: an owner's additional right without a reason is refused with 422", async () => {
+  it("PN5: an owner's additional right without a reason is refused with 422", async () => {
     const ownerAccount = await createUser({ kind: 'OWNER_INVESTOR' });
     await assignRole(ownerAccount, 'OWN');
     const oid = newId();

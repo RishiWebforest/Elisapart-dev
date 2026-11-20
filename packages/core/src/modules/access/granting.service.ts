@@ -80,6 +80,14 @@ const supportOnlyByAccess = () =>
 /** P-8: what a support access gave ends with the access, never on its own. */
 const endsWithAccess = () => new AppError('INVALID_STATE', 409, 'This belongs to a support access; end the access instead.');
 
+/**
+ * C-4 (review 01, F-13): changes to one person's roles and rights happen one after the other, so the
+ * "do they hold this already?" checks see each other's result. Held until the transaction ends.
+ */
+async function lockPerson(tx: Tx, userId: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 AS locked FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+}
+
 /** G-5 and visibility: nobody changes their own rights, and only accounts in the actor's area. */
 export async function loadTarget(tx: Tx, ctx: AuthContext, userId: string, options: { allowSelf?: boolean } = {}): Promise<TargetUser> {
   if (userId === ctx.principal.userId && !options.allowSelf) {
@@ -149,7 +157,8 @@ export async function assignRoleTx(
   target: TargetUser,
   id: string,
   input: AssignRoleInput,
-  options: { from?: Date } = {},
+  /** `from` and `until` are exact instants (change profile carries them over); else the input's days count. */
+  options: { from?: Date; until?: Date | null } = {},
 ): Promise<AssignmentResult> {
   const existing = await tx.roleAssignment.findUnique({ where: { id } });
   if (existing) {
@@ -157,6 +166,7 @@ export async function assignRoleTx(
     return assignmentResult(existing);
   }
   if (target.kind === 'SUPPORT') throw supportOnlyByAccess();
+  await lockPerson(tx, target.id);
   const role = await tx.role.findUnique({ where: { id: input.roleId }, include: { permissions: { select: { permissionKey: true } } } });
   if (!role) throw invalid('roleId', 'unknown', 'Unknown role');
   if (!role.active) throw new AppError('ROLE_INACTIVE', 409, 'This role is no longer assigned to new people.');
@@ -188,7 +198,7 @@ export async function assignRoleTx(
   if (sensitive.length > 0) await requireStepUp(tx, stepUp, ctx.now);
 
   const validFrom = options.from ?? startOf(input.validFrom, ctx.now, 'validFrom');
-  const validTo = endOf(input.validTo, validFrom, 'validTo');
+  const validTo = options.until !== undefined ? options.until : endOf(input.validTo, validFrom, 'validTo');
   const duplicate = await tx.roleAssignment.findFirst({
     where: {
       userId: target.id,
@@ -333,7 +343,10 @@ export async function changeProfile(
     if (!from || from.userId !== userId) throw notFound();
     if (from.source !== 'MANUAL') throw endsWithAccess();
     if (from.roleId === input.roleId) throw new AppError('INVALID_STATE', 409, 'The person already has this profile.');
-    const at = startOf(input.effectiveFrom, ctx.now, 'effectiveFrom');
+    const chosen = startOf(input.effectiveFrom, ctx.now, 'effectiveFrom');
+    // G-25 (review 01, F-19): a planned role is replaced from its planned day, not from today; the
+    // new one keeps the old one's end date and its "acting" label.
+    const at = from.validFrom > chosen ? from.validFrom : chosen;
     const over = [from.endedAt, from.validTo].some((d) => d !== null && d <= at);
     if (over) throw new AppError('INVALID_STATE', 409, 'This assignment has already ended.');
     const started = await assignRoleTx(
@@ -347,8 +360,9 @@ export async function changeProfile(
         scopeType: from.scopeType as GrantScopeType,
         scopeUnitId: from.scopeUnitId,
         reason: from.reason ?? 'Profile change',
+        acting: from.acting,
       },
-      { from: at },
+      { from: at, until: from.validTo },
     );
     const ended = await endAssignmentTx(tx, ctx, userId, from.id, at, 'Profile change');
     return { ended: assignmentResult(ended), started };
@@ -406,6 +420,7 @@ async function grantRightTx(
     return overrideResult(existing);
   }
   if (target.kind === 'SUPPORT') throw supportOnlyByAccess();
+  await lockPerson(tx, target.id);
   if ((input.permissionKey === undefined) === (input.module === undefined)) {
     throw invalid('permissionKey', 'one_of', 'Name one right or one module');
   }
@@ -421,6 +436,8 @@ async function grantRightTx(
   }
   await assertScope(tx, ctx, scope);
   const reason = input.reason?.trim() || null;
+  // G-27 (review 01, F-19): an owner or investor gets an additional right only with a reason.
+  if (target.kind === 'OWNER_INVESTOR' && input.effect === 'GRANT' && !reason) throw reasonRequired();
 
   let recordScope: RecordScope | null = null;
   if (input.effect === 'GRANT') {
@@ -455,6 +472,22 @@ async function grantRightTx(
 
   const validFrom = startOf(input.validFrom, ctx.now, 'validFrom');
   const validTo = endOf(input.validTo, validFrom, 'validTo');
+  // The same right, with the same reach, in the same place, twice at the same time (review 01, F-19).
+  const duplicate = await tx.permissionOverride.findFirst({
+    where: {
+      userId: target.id,
+      source: 'MANUAL',
+      effect: input.effect,
+      permissionKey: input.permissionKey ?? null,
+      module: input.module ?? null,
+      recordScope,
+      scopeType: scope.scopeType,
+      scopeUnitId: scope.scopeUnitId ?? null,
+      AND: [{ OR: [{ validTo: null }, { validTo: { gt: validFrom } }] }, { OR: [{ revokedAt: null }, { revokedAt: { gt: validFrom } }] }],
+    },
+    select: { id: true },
+  });
+  if (duplicate) throw new AppError('INVALID_STATE', 409, 'The person already has this right there.');
   const row = await tx.permissionOverride.create({
     data: {
       id,
