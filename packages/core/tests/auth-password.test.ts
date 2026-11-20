@@ -16,7 +16,8 @@ const PASSWORD = 'correct horse battery';
 const minutes = (n: number, from = new Date()) => new Date(from.getTime() + n * 60_000);
 const signIn = (email: string, password = PASSWORD, extra: { deviceKey?: string; now?: Date } = {}) =>
   signInWithPassword({ email, password, client, ...extra });
-const events = (where: Record<string, unknown>) => system((tx) => tx.securityEvent.findMany({ where, orderBy: { occurredAt: 'asc' } }));
+const events = (where: Record<string, unknown>) =>
+  system((tx) => tx.securityEvent.findMany({ where, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }] }));
 
 describe('password sign-in', () => {
   it('starts a session; the database holds only the hash of the cookie value', async () => {

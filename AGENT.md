@@ -81,6 +81,10 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - Every text key a page uses must exist in `apps/web/messages/de.json`; the typecheck enforces it (`apps/web/global.d.ts`). Build keys from a value only with a `has()` check and a fallback.
 - Every new route and rule gets tests: happy path, validation, permission, **another unit's data**, wrong state, duplicate or retry.
 - The tenancy tests (`packages/core/tests/tenancy.test.ts`) must stay green: they prove the app role can't see another hotel's rows.
+- **All test files of a package share one test database and run one after another, in no fixed order.** So: a file makes its own data and never counts on another file's; hotel codes are unique across all test files (search the tests before choosing one); only one Central exists (look it up first and create it only when there is none); a file leaves no go-live approval waiting (use a date far ahead and cancel it, or let it take effect); assertions on lists filter to the file's own records. After creating a unit call `clearGrantCache()`.
+- **Green alone is not green together.** Before a commit run `pnpm check`, not only the changed file. `pnpm test` and `pnpm lint` run every package even when one fails, and fail at the end.
+- **Expected failures.** A test for a known defect asserts the correct behaviour, is marked `it.fails` (browser: `test.fail()`) and carries `// KNOWN-ISSUE: <finding>` on the line above. A marked test goes green when anything in it throws, a broken setup included: when adding a marker, run the test once without it and read the failing check. When the defect is fixed the suite reports the test as unexpectedly passing; remove the marker and the comment in the same commit. `grep -rn "KNOWN-ISSUE:"` over the test folders lists what is open.
+- Events written in the same instant carry the same time: sort by time, then id (ids are UUID version 7 and rise within a millisecond).
 
 ## 7. Logging
 
@@ -152,6 +156,7 @@ No deprecated, end-of-life or outdated packages (Rishi, 17 Nov 2026). Every pack
 | @types/node | 24 | 26 | Matches the Node version we run (24 LTS) | We move to the next Node LTS |
 | picomatch (accepted advisory) | 4.0.7 | 4.0.7 | GHSA-fc5q-39xc-vjpf (ReDoS, high) has no patched version. Reached only through lint and test tools; patterns come from our own config, never from users. Ignored by ID in `pnpm-workspace.yaml` (`auditConfig`), so every other advisory still fails the audit | A patched picomatch is released; then remove the entry |
 | minimatch (override) | 11.0 | 11.0 | Forced up for GHSA-g3hv-75wg-m249 under typescript-eslint, which still asks for ^10 (`overrides` in `pnpm-workspace.yaml`) | typescript-eslint's range includes 11; then remove the override |
+| effect (override) | 3.22 | 3.22 | Forced up for GHSA-7589-6fvf-x4pw (ReDoS, high) under `@prisma/config`, which pins 3.20 (`overrides` in `pnpm-workspace.yaml`). Reached only by the Prisma command line reading our own config | Prisma's own pin includes the fix; then remove the override |
 
 - **Runtime:** Node 24 LTS (`.nvmrc`, `engines`). pnpm 12, installed with npm: corepack can't run pnpm 12 and leaves Node from version 25.
 - **New releases wait a day:** pnpm 12 refuses versions published less than a day ago (`minimumReleaseAge`), a guard against hijacked releases. If an install stops on it, wait or pick the previous version; don't switch the guard off.

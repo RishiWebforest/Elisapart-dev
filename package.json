@@ -7,9 +7,9 @@
   },
   "scripts": {
     "build": "pnpm -r build",
-    "lint": "pnpm -r lint",
+    "lint": "pnpm -r --no-bail lint",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r --workspace-concurrency=1 test",
+    "test": "pnpm -r --workspace-concurrency=1 --no-bail test",
     "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm lint:css && pnpm i18n:check && pnpm test",
     "dev": "pnpm --filter @elisapart/web dev",
     "dev:worker": "pnpm --filter @elisapart/worker dev",
