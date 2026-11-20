@@ -276,6 +276,9 @@ export interface AccountMailJob {
  */
 export async function sendAccountMail(job: AccountMailJob): Promise<{ sent: boolean }> {
   const message = await authTx(async (tx) => {
+    // The account is locked while its link is made, so a correction of the address either comes
+    // first (the mail goes to the new address) or afterwards (and closes this link); review 02, F-09.
+    await tx.$queryRaw`SELECT 1 AS locked FROM users WHERE id = ${job.userId}::uuid FOR UPDATE`;
     const user = await tx.user.findUnique({ where: { id: job.userId } });
     if (!user || user.kind === 'SYSTEM') return null;
     if (job.kind === 'PASSWORD_CHANGED') return { to: user.email, ...renderAccountMail(job.kind, user.locale, { name: user.displayName }) };

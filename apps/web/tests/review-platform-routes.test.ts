@@ -9,7 +9,7 @@ import { GET as unknownGet, POST as unknownPost } from '../app/api/v1/[...path]/
 import { PUT as putSetting } from '../app/api/v1/admin/settings/[key]/route';
 import { POST as passwordSignIn } from '../app/api/v1/auth/password/route';
 import { GET as getSession } from '../app/api/v1/auth/session/route';
-import { route } from '../server/route';
+import { bodyLimit, route } from '../server/route';
 
 const ORIGIN = 'http://localhost:3000';
 const PASSWORD = 'correct horse battery';
@@ -205,6 +205,16 @@ describe('route wrapper: auth modes', () => {
   it('a malformed cookie of another name next to a valid session does not matter', async () => {
     const { cookie } = await cookieFor('LA', unitA);
     expect((await call(full as typeof any, `other=%ZZ; ${cookie}`)).status).toBe(200);
+  });
+});
+
+describe('the body size limit from the configuration (review 02, F-09)', () => {
+  it('falls back to the default unless the value is a positive number', () => {
+    const fallback = bodyLimit(undefined);
+    expect(fallback).toBe(262_144);
+    for (const value of ['', '   ', 'abc', '0', '-5', 'NaN', 'Infinity']) expect(bodyLimit(value), JSON.stringify(value)).toBe(fallback);
+    expect(bodyLimit('1000')).toBe(1000);
+    expect(bodyLimit('2048.7')).toBe(2048);
   });
 });
 

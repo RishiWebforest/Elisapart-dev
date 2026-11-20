@@ -263,10 +263,13 @@ export async function createRole(ctx: AuthContext, id: string, input: CreateRole
     const [created] = await loadRoles(tx, ctx, id);
     if (!created) throw notFound();
     return detail(created);
-  }).catch((error: unknown) => {
-    // Two roles with the same name at the same moment: the unique key of the second is refused (C-3).
-    if (isUniqueViolation(error)) throw nameTaken();
-    throw error;
+  }).catch(async (error: unknown) => {
+    // The unique key of the second of two requests at the same moment is refused (C-3). If it was the
+    // same request sent twice, the role exists under this id and is returned; else the name is taken.
+    if (!isUniqueViolation(error)) throw error;
+    const existing = await withScope(scopeOf(ctx), async (tx) => (await loadRoles(tx, ctx, id))[0]);
+    if (existing) return detail(existing);
+    throw nameTaken();
   });
 }
 
@@ -331,9 +334,10 @@ export async function deactivateRole(ctx: AuthContext, roleId: string): Promise<
   return withScope(scopeOf(ctx), async (tx) => {
     const role = await customRole(tx, ctx, roleId);
     // G-24 (review 01, F-19): everyone who holds it without an end counts, also from a future day and
-    // on a deactivated account (reactivating the account would bring the role back).
+    // on a deactivated account (reactivating the account would bring the role back). A holder whose
+    // role has an end, given at the start or set later with "ends on", does not (review 02, F-04).
     const openEnded = await tx.roleAssignment.findMany({
-      where: { roleId, validTo: null, OR: [{ endedAt: null }, { endedAt: { gt: ctx.now } }] },
+      where: { roleId, validTo: null, endedAt: null },
       select: { user: { select: { id: true, displayName: true } } },
       orderBy: { createdAt: 'asc' },
       take: 20,

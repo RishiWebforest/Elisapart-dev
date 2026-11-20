@@ -607,8 +607,11 @@ export async function setModuleRowStage(ctx: AuthContext, unitId: string, rowKey
         updatedById: ctx.principal.userId,
         version: { increment: 1 },
       };
-      if (existing) await tx.unitModule.update({ where: { id: existing.id }, data });
-      else {
+      if (existing) {
+        // Written only where the row is still what was read above (plan rule C-2; review 02, F-07).
+        const written = await tx.unitModule.updateMany({ where: { id: existing.id, stage: existing.stage }, data });
+        if (written.count !== 1) throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this module meanwhile.');
+      } else {
         const id = newId();
         entityId ??= id;
         await tx.unitModule.create({
@@ -684,8 +687,27 @@ async function cancelApprovals(tx: Tx, ctx: AuthContext, unitId: string, row: Mo
 async function backToSetupIfNothingWasLive(tx: Tx, ctx: AuthContext, unitId: string): Promise<void> {
   const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { status: true, type: true } });
   if (unit?.status !== 'ACTIVE' || unit.type !== 'HOTEL') return;
+  // Only if an approval made it active: the last status change on record is Setup → Active. A hotel
+  // that was active from the start (the first hotel) has none and stays as it is.
+  const lastChange = await tx.auditEntry.findFirst({
+    where: { unitId, module: AUDIT_MODULE, entityType: 'Unit', entityId: unitId, action: 'STATUS_CHANGE' },
+    orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+    select: { changes: true },
+  });
+  const status = ((lastChange?.changes ?? []) as { field: string; old?: unknown; new?: unknown }[]).find((c) => c.field === 'status');
+  if (status?.old !== 'SETUP' || status.new !== 'ACTIVE') return;
+  // Approvals that were taken back never were live, whatever their date (review 02, F-08).
+  const takenBack = (
+    await tx.auditEntry.findMany({
+      where: { unitId, module: AUDIT_MODULE, entityType: 'GoLiveRecord', action: 'RETURN' },
+      select: { changes: true },
+    })
+  ).flatMap((entry) => {
+    const ids = ((entry.changes ?? []) as { field: string; old?: unknown }[]).find((c) => c.field === 'records')?.old;
+    return Array.isArray(ids) ? ids.map(String) : [];
+  });
   const today = dateOnly(berlinDate(ctx.now));
-  const everLive = await tx.goLiveRecord.count({ where: { unitId, effectiveDate: { lte: today } } });
+  const everLive = await tx.goLiveRecord.count({ where: { unitId, effectiveDate: { lte: today }, id: { notIn: takenBack } } });
   const waiting = await tx.unitModule.count({ where: { unitId, currentGoLiveId: { not: null } } });
   const live = await tx.unitModule.count({ where: { unitId, stage: 'PRODUCTION' } });
   if (everLive > 0 || waiting > 0 || live > 0) return;
@@ -810,6 +832,16 @@ export async function approveGoLive(ctx: AuthContext, unitId: string, input: GoL
         where: { id: unitId },
         data: { status: 'ACTIVE', version: { increment: 1 }, updatedById: ctx.principal.userId },
       });
+      // Recorded, because only a hotel that an approval made active goes back to Setup when that
+      // approval is taken back (L-3; review 02, F-08).
+      await writeAudit(tx, actor, {
+        unitId,
+        module: AUDIT_MODULE,
+        entityType: 'Unit',
+        entityId: unitId,
+        action: 'STATUS_CHANGE',
+        changes: [{ field: 'status', old: 'SETUP', new: 'ACTIVE' }],
+      });
     }
   }).catch((error: unknown) => {
     // The database's own overlap rule, should the check above ever miss a case: never a server error.
@@ -828,9 +860,12 @@ export async function activateDueGoLives(now = new Date()): Promise<{ activated:
       // L-2: never a module that is switched off, whatever it still points to.
       where: { stage: { in: ['TEST', 'PILOT'] }, currentGoLive: { effectiveDate: { lte: today } } },
       select: { id: true, unitId: true, module: true, stage: true, currentGoLiveId: true },
+      orderBy: [{ unitId: 'asc' }, { module: 'asc' }],
     });
     for (const row of due) {
-      // Only if nobody changed the row since it was read (a switch-off or a withdrawn approval wins).
+      // The job takes the hotel's lock like every manual change (review 02, F-07), then writes
+      // only if nobody changed the row since it was read (a switch-off or a withdrawn approval wins).
+      await lockUnit(tx, row.unitId);
       const switched = await tx.unitModule.updateMany({
         where: { id: row.id, stage: row.stage, currentGoLiveId: row.currentGoLiveId },
         data: { stage: 'PRODUCTION', stageSince: now, version: { increment: 1 } },

@@ -10,7 +10,7 @@ import { enqueue, QUEUES } from '../../platform/jobs';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
-import { activeAssignment, assertUserVisible, openAssignment, openGrant, visibleUsersWhere } from '../../platform/rights/visibility';
+import { activeAssignment, assertUserVisible, visibleUsersWhere } from '../../platform/rights/visibility';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
@@ -270,8 +270,10 @@ export async function createAccount(ctx: AuthContext, stepUp: StepUp, id: string
       // a repeated request, although such an account is otherwise visible at group level only.
       const stillEmpty =
         existing.invitedById === ctx.principal.userId &&
-        (await tx.roleAssignment.count({ where: { userId: id, ...openAssignment(ctx.now) } })) === 0 &&
-        (await tx.permissionOverride.count({ where: { userId: id, ...openGrant(ctx.now) } })) === 0;
+        // Never held anything at all: an account that once had a role elsewhere is not handed to
+        // whoever sent its invitation last (review 02, F-09).
+        (await tx.roleAssignment.count({ where: { userId: id } })) === 0 &&
+        (await tx.permissionOverride.count({ where: { userId: id } })) === 0;
       if (!stillEmpty) await assertUserVisible(tx, ctx, VIEW, id, 'read');
       return toRow(await loadAccount(tx, id, ctx.now));
     }
@@ -393,6 +395,12 @@ export async function updateAccount(ctx: AuthContext, userId: string, input: Upd
       if (user.status === 'INVITED') await enqueue(tx, QUEUES.mailSend, { kind: 'INVITATION', userId });
     }
     return toRow(await loadAccount(tx, userId, ctx.now));
+  }).catch((error: unknown) => {
+    // Two accounts corrected to the same address at the same moment (review 02, F-06).
+    if (!isUniqueViolation(error)) throw error;
+    throw new AppError('EMAIL_TAKEN', 409, 'An account with this e-mail address already exists.', [
+      { field: 'email', code: 'taken', message: 'Already in use' },
+    ]);
   });
 }
 

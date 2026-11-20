@@ -324,6 +324,9 @@ export async function endRoleAssignment(
 ): Promise<AssignmentResult> {
   return withScope(scopeOf(ctx), async (tx) => {
     await loadTarget(tx, ctx, userId);
+    // Lock, then read (review 02, F-06): the same order as deactivating the account and changing the
+    // profile, so two of them at once wait for each other instead of ending in a deadlock.
+    await lockPerson(tx, userId);
     const endAt = input.endOn ? (endOf(input.endOn, ctx.now, 'endOn') ?? ctx.now) : ctx.now;
     return assignmentResult(await endAssignmentTx(tx, ctx, userId, assignmentId, endAt, input.reason?.trim() || undefined));
   }).catch(asLastSuperAdmin);
@@ -341,6 +344,8 @@ export async function changeProfile(
 ): Promise<{ ended: AssignmentResult; started: AssignmentResult }> {
   return withScope(scopeOf(ctx), async (tx) => {
     const target = await loadTarget(tx, ctx, userId);
+    // Lock, then read (review 02, F-05): the second of two profile changes at once sees the first.
+    await lockPerson(tx, userId);
     const from = await tx.roleAssignment.findUnique({ where: { id: input.fromAssignmentId } });
     if (!from || from.userId !== userId) throw notFound();
     if (from.source === 'SUPPORT_GRANT') throw endsWithAccess();
@@ -349,7 +354,10 @@ export async function changeProfile(
     // G-25 (review 01, F-19): a planned role is replaced from its planned day, not from today; the
     // new one keeps the old one's end date and its "acting" label.
     const at = from.validFrom > chosen ? from.validFrom : chosen;
-    const over = [from.endedAt, from.validTo].some((d) => d !== null && d <= at);
+    // "Ended" is also measured against the clock: another change may have ended it a moment ago,
+    // later than this request's own time (review 02, F-05).
+    const latest = new Date(Math.max(at.getTime(), Date.now()));
+    const over = [from.endedAt, from.validTo].some((d) => d !== null && d <= latest);
     if (over) throw new AppError('INVALID_STATE', 409, 'This assignment has already ended.');
     const started = await assignRoleTx(
       tx,

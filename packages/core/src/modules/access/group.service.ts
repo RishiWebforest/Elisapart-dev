@@ -276,6 +276,9 @@ export async function changeHotelDirector(
     // Read under row-level security: a hotel outside the actor's area is not found.
     const unit = await tx.unit.findFirst({ where: { id: unitId, status: { not: 'ARCHIVED' } }, select: { id: true, type: true } });
     if (!unit) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+    // One change of a hotel's director at a time: the second sees the first one's director and ends it
+    // (review 02, F-09). The same lock as every change to the hotel itself.
+    await tx.$queryRaw`SELECT 1 AS locked FROM units WHERE id = ${unitId}::uuid FOR NO KEY UPDATE`;
     await authorize(tx, ctx, HIERARCHY, { unitId: null, access: 'write' });
     await authorize(tx, ctx, RIGHTS_MANAGE, { unitId, access: 'write' });
     if (unit.type !== 'HOTEL') throw new AppError('NOT_AVAILABLE_FOR_UNIT_TYPE', 422, 'This is only available for hotels.');

@@ -120,7 +120,17 @@ async function parse(schema: z.ZodType | undefined, value: () => Promise<unknown
  * X-2 (review 01, F-23): the largest JSON body a route reads. A technical limit, not a business
  * value; a route that takes more (file uploads, from build step 2) names its own with `maxBodyBytes`.
  */
-export const MAX_BODY_BYTES = Number(process.env.API_MAX_BODY_BYTES ?? 262_144);
+const DEFAULT_BODY_BYTES = 262_144;
+
+/** The configured limit, or the default when the value is missing, empty or not a positive number (review 02, F-09). */
+export function bodyLimit(configured: string | undefined): number {
+  const value = Number(configured);
+  return configured !== undefined && configured.trim() !== '' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : DEFAULT_BODY_BYTES;
+}
+
+export const MAX_BODY_BYTES = bodyLimit(process.env.API_MAX_BODY_BYTES);
 
 const tooLarge = (limit: number) =>
   new AppError('PAYLOAD_TOO_LARGE', 413, 'The request is too large.', [

@@ -2,7 +2,7 @@
 // hotel), the route side of U1c (a database error answered as 500), and permissions, validation,
 // retries and another hotel's data for every units route. A test marked `it.fails` asserts the
 // correct behaviour and fails today because of the defect named in the line above it.
-import { approveGoLive, buildAuthContext, disconnectDb, endParallelRuns, newId, setModuleRowStage } from '@elisapart/core';
+import { approveGoLive, buildAuthContext, disconnectDb, newId, setModuleRowStage } from '@elisapart/core';
 import { stopSenderBoss } from '@elisapart/core/jobs';
 import { assignRole, createUnit, createUserWithPassword, system } from '@elisapart/core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -211,16 +211,13 @@ describe('U1c through the route', () => {
     const sa = await buildAuthContext(adminId);
     await setModuleRowStage(sa, unitC, 'complaints', { from: 'OFF', to: 'TEST' });
     await setModuleRowStage(sa, unitC, 'complaints', { from: 'TEST', to: 'PILOT' });
-    const approved = await approveGoLive(sa, unitC, {
+    await approveGoLive(sa, unitC, {
       rows: ['complaints'],
       effectiveDate: '2099-05-01',
       parallelRun: { legacySystem: 'Alt', plannedEndOn: '2099-05-31' },
     });
-    const runIds = approved.rows.find((r) => r.key === 'complaints')?.parallelRun?.runIds ?? [];
     await setModuleRowStage(sa, unitC, 'complaints', { from: 'PILOT', to: 'TEST' });
-    // Since the fix (L-1) taking the approval back closes its run on its first day, 2099-05-01; ending
-    // it by hand, which this test did before, is then refused as "already ended".
-    await endParallelRuns(sa, unitC, { runIds, endedOn: '2099-05-01', reason: 'Approval cancelled' }).catch(() => undefined);
+    // Taking the approval back closes its run on its first day, 2099-05-01 (L-1); nothing to end by hand.
     const result = await answer(
       await call.goLive(admin, unitC, {
         rows: ['complaints'],

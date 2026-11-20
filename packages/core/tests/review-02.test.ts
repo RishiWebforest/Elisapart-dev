@@ -2,20 +2,32 @@
 // here was written first and seen to fail on the code review 02 looked at.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  activateDueGoLives,
   AppError,
+  approveGoLive,
+  assignRole as grantRole,
   authenticateSession,
+  berlinDate,
   buildAuthContext,
+  changeHotelDirector,
   changePassword,
   changeProfile,
   clearGrantCache,
+  createHotel,
+  createRole,
+  deactivateAccount,
+  deactivateRole,
   disconnectDb,
   endRoleAssignment,
   grantSupportAccess,
   newId,
   reauthenticateWithPassword,
+  setModuleRowStage,
   signInWithPassword,
+  updateAccount,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
+import { ownerPool } from '../src/testing';
 import { AUTH_SETTINGS } from '../src/platform/settings/catalogue';
 import { getSetting } from '../src/platform/settings/settings.service';
 import { assignRole, createUnit, createUser, createUserWithPassword, system } from './helpers';
@@ -49,7 +61,14 @@ beforeAll(async () => {
 
 beforeEach(() => clearGrantCache());
 
+const owner = ownerPool();
+const DAY = 86_400_000;
+const day = (offset: number, from = new Date()) => berlinDate(new Date(from.getTime() + offset * DAY));
+const stale = { stepUpAt: null };
+const sa = () => buildAuthContext(superAdmin);
+
 afterAll(async () => {
+  await owner.end();
   await stopSenderBoss();
   await disconnectDb();
 });
@@ -173,4 +192,195 @@ describe('F-02: password guesses sent at the same moment inside a session', () =
       expect(confirmed && open !== 'ok', `round ${round}: ${answers.join()}`).toBe(false);
     }
   }, 120_000);
+});
+
+// ── F-04 ─────────────────────────────────────────────────────────────────────
+
+describe('F-04: a custom role is in use only by holders with no end at all', () => {
+  const roleWithHolder = async () => {
+    const id = newId();
+    await createRole(await sa(), id, {
+      name: `R02 Rolle ${id.slice(-8)}`,
+      basedOnRoleId: role('AST'),
+      permissionKeys: ['technology.ticket_view'],
+    });
+    const person = await createUser();
+    await assignRole(person, 'EMP', unitA);
+    const assignment = await grantRole(await sa(), stale, person, newId(), { roleId: id, scopeType: 'UNIT', scopeUnitId: unitA });
+    return { id, person, assignmentId: assignment.id };
+  };
+
+  it('a holder whose role was ended "on" a later day does not block deactivation; a holder without an end does', async () => {
+    const { id, person, assignmentId } = await roleWithHolder();
+    expect(await answer(deactivateRole(await sa(), id))).toBe('ROLE_IN_USE');
+    await endRoleAssignment(await sa(), person, assignmentId, { endOn: day(10) });
+    expect((await deactivateRole(await sa(), id)).active).toBe(false);
+  });
+});
+
+// ── F-05, F-06 ───────────────────────────────────────────────────────────────
+
+describe('F-05, F-06: the same-moment cases review 02 found', () => {
+  const ROUNDS = 6;
+
+  it('F-05: two profile changes for the same role at once leave one new profile, and one caller is told', async () => {
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const person = await createUser();
+      const first = await grantRole(await sa(), stale, person, newId(), { roleId: role('EMP'), scopeType: 'UNIT', scopeUnitId: unitA });
+      const [one, two] = [await sa(), await sa()];
+      const answers = await Promise.all([
+        answer(changeProfile(one, fresh(), person, { fromAssignmentId: first.id, roleId: role('DH') })),
+        answer(changeProfile(two, fresh(), person, { fromAssignmentId: first.id, roleId: role('LA') })),
+      ]);
+      const open = await system((tx) => tx.roleAssignment.count({ where: { userId: person, endedAt: null, validTo: null } }));
+      expect({ ok: count(answers, 'ok'), open }, `round ${round}: ${answers.join()}`).toEqual({ ok: 1, open: 1 });
+      expect(answers.every((a) => !a.startsWith('non-app-error'))).toBe(true);
+    }
+  });
+
+  it('F-06: two accounts corrected to the same address at once: one is told the address is taken', async () => {
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const [a, b] = [await createUser(), await createUser()];
+      const versions = await system((tx) => tx.user.findMany({ where: { id: { in: [a, b] } }, select: { id: true, version: true } }));
+      const versionOf = (id: string) => versions.find((v) => v.id === id)?.version ?? 1;
+      const email = `same-${newId()}@example.test`;
+      const [one, two] = [await sa(), await sa()];
+      const answers = await Promise.all([
+        answer(updateAccount(one, a, { version: versionOf(a), email })),
+        answer(updateAccount(two, b, { version: versionOf(b), email })),
+      ]);
+      expect(answers.sort(), `round ${round}`).toEqual(['EMAIL_TAKEN', 'ok']);
+    }
+  });
+
+  it("F-06: ending a Super Admin's role while the same account is deactivated never ends in a database error", async () => {
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const person = await createUser();
+      await assignRole(person, 'SA');
+      const assignment = await system((tx) => tx.roleAssignment.findFirstOrThrow({ where: { userId: person } }));
+      clearGrantCache();
+      const [one, two] = [await sa(), await sa()];
+      const answers = await Promise.all([
+        answer(endRoleAssignment(one, person, assignment.id, { reason: 'review 02' })),
+        answer(deactivateAccount(two, person, { reason: 'review 02' })),
+      ]);
+      expect(
+        answers.filter((a) => a.startsWith('non-app-error')),
+        `round ${round}: ${answers.join()}`,
+      ).toEqual([]);
+    }
+  });
+
+  it("F-06: ending a Super Admin's role while its profile is changed never ends in a database error", async () => {
+    for (let round = 0; round < 2 * ROUNDS; round += 1) {
+      const person = await createUser();
+      await assignRole(person, 'SA');
+      const assignment = await system((tx) => tx.roleAssignment.findFirstOrThrow({ where: { userId: person } }));
+      clearGrantCache();
+      const [one, two] = [await sa(), await sa()];
+      const answers = await Promise.all([
+        answer(endRoleAssignment(one, person, assignment.id, { reason: 'review 02' })),
+        answer(changeProfile(two, fresh(), person, { fromAssignmentId: assignment.id, roleId: role('GROUP_MANAGER') })),
+      ]);
+      expect(
+        answers.filter((a) => a.startsWith('non-app-error')),
+        `round ${round}: ${answers.join()}`,
+      ).toEqual([]);
+    }
+  });
+
+  it('F-06: the same "create role" request twice at once returns the role to both', async () => {
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const id = newId();
+      const input = { name: `R02 Doppelt ${id.slice(-8)}`, basedOnRoleId: role('AST'), permissionKeys: ['technology.ticket_view'] };
+      const [one, two] = [await sa(), await sa()];
+      const results = await Promise.all([createRole(one, id, input).catch(code), createRole(two, id, input).catch(code)]);
+      expect(
+        results.map((r) => (typeof r === 'string' ? r : r.id)),
+        `round ${round}`,
+      ).toEqual([id, id]);
+    }
+  });
+
+  it('F-09 (reported): two hotel directors named for one hotel at once leave one director', async () => {
+    const hotel = await createUnit('ZRD');
+    clearGrantCache();
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const [a, b] = [await createUser(), await createUser()];
+      const [one, two] = [await sa(), await sa()];
+      await Promise.all([
+        answer(changeHotelDirector(one, fresh(), hotel, { userId: a, acting: false })),
+        answer(changeHotelDirector(two, fresh(), hotel, { userId: b, acting: false })),
+      ]);
+      const directors = await system((tx) =>
+        tx.roleAssignment.count({ where: { roleId: role('LA'), scopeUnitId: hotel, endedAt: null, validTo: null } }),
+      );
+      expect(directors, `round ${round}`).toBe(1);
+    }
+  });
+});
+
+// ── F-07 ─────────────────────────────────────────────────────────────────────
+
+describe('F-07: the go-live job and a manual change of the same hotel', () => {
+  it('the job waits for the hotel like every manual change does', async () => {
+    const hotel = await createUnit('ZRJ');
+    clearGrantCache();
+    await setModuleRowStage(await sa(), hotel, 'max', { from: 'OFF', to: 'TEST' });
+    await approveGoLive(await sa(), hotel, { rows: ['max'], effectiveDate: day(1) });
+    // Someone is in the middle of a change to this hotel: the unit's row is locked.
+    const holder = await owner.connect();
+    let settled = false;
+    try {
+      await holder.query('BEGIN');
+      // Row-level security is forced for the owner too: without a scope the SELECT would lock nothing.
+      await holder.query(`SELECT set_config('app.scope', 'system', true)`);
+      // The same lock a manual change takes (lockUnit). A stronger one would also stop the job's audit
+      // entry and prove nothing about the job's own lock.
+      const locked = await holder.query('SELECT 1 FROM units WHERE id = $1 FOR NO KEY UPDATE', [hotel]);
+      expect(locked.rowCount).toBe(1);
+      const job = activateDueGoLives(new Date(Date.now() + 2 * DAY)).finally(() => {
+        settled = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(settled).toBe(false);
+      await holder.query('COMMIT');
+      await job;
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      holder.release();
+    }
+    const state = await system((tx) => tx.unitModule.findFirstOrThrow({ where: { unitId: hotel, module: 'max' } }));
+    expect(state.stage).toBe('PRODUCTION');
+  });
+});
+
+// ── F-08 ─────────────────────────────────────────────────────────────────────
+
+describe('F-08: "back to setup" only where an approval made the hotel active', () => {
+  it('a hotel that was active without any approval (the first hotel) stays active when its first approval is taken back', async () => {
+    const hotel = await createUnit('ZRF');
+    await system((tx) => tx.unit.update({ where: { id: hotel }, data: { status: 'ACTIVE' } }));
+    clearGrantCache();
+    await setModuleRowStage(await sa(), hotel, 'max', { from: 'OFF', to: 'TEST' });
+    await approveGoLive(await sa(), hotel, { rows: ['max'], effectiveDate: day(5) });
+    await setModuleRowStage(await sa(), hotel, 'max', { from: 'TEST', to: 'PILOT' });
+    expect((await system((tx) => tx.unit.findUniqueOrThrow({ where: { id: hotel } }))).status).toBe('ACTIVE');
+  });
+
+  it('an approval that was taken back never counts as "was live", also after its date has passed', async () => {
+    const hotel = (await createHotel(await sa(), newId(), { code: 'ZRG', name: 'Test ZRG', shortName: 'ZRG' })).id;
+    clearGrantCache();
+    await approveGoLive(await sa(), hotel, { rows: ['hr'], effectiveDate: day(1) });
+    await setModuleRowStage(await sa(), hotel, 'hr', { from: 'TEST', to: 'PILOT' });
+    expect((await system((tx) => tx.unit.findUniqueOrThrow({ where: { id: hotel } }))).status).toBe('SETUP');
+    // Three days later, with the first approval's date in the past: approve again, take it back again.
+    const later = new Date(Date.now() + 3 * DAY);
+    clearGrantCache();
+    const then = () => buildAuthContext(superAdmin, { now: later });
+    await approveGoLive(await then(), hotel, { rows: ['hr'], effectiveDate: day(2, later) });
+    expect((await system((tx) => tx.unit.findUniqueOrThrow({ where: { id: hotel } }))).status).toBe('ACTIVE');
+    await setModuleRowStage(await then(), hotel, 'hr', { from: 'PILOT', to: 'TEST' });
+    expect((await system((tx) => tx.unit.findUniqueOrThrow({ where: { id: hotel } }))).status).toBe('SETUP');
+  });
 });

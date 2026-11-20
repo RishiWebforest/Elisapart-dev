@@ -92,7 +92,13 @@ export function senderBoss(): Promise<PgBoss> {
       max: 2,
     });
     boss.on('error', () => undefined); // surfaced through the failing send() call instead
-    await boss.start();
+    try {
+      await boss.start();
+    } catch (error) {
+      // A start that failed half-way must not keep its connections (review 02, F-09).
+      await boss.stop({ graceful: false }).catch(() => undefined);
+      throw error;
+    }
     return boss;
   })();
   // J-1 (review 01, F-14): a start that failed is not kept. The next job tries again, so a short
