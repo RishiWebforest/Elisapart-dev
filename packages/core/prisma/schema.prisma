@@ -638,6 +638,9 @@ model ModuleParallelRun {
   plannedEndOn DateTime  @map("planned_end_on") @db.Date
   endedOn      DateTime? @map("ended_on") @db.Date
   endedById    String?   @map("ended_by_id") @db.Uuid
+  /// Set when the approval it was planned with is taken back before its date: the run never ran and
+  /// keeps no days (the overlap rule leaves it out).
+  cancelledAt  DateTime? @map("cancelled_at") @db.Timestamptz(6)
   note         String?
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   createdById  String?   @map("created_by_id") @db.Uuid

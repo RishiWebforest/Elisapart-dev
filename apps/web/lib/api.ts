@@ -22,12 +22,22 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The view as another person this page shows (SA-14), set by the app shell. Every call names it, so
+ * the server can refuse a change from a page whose view has ended (V-11).
+ */
+let shownView: string | null = null;
+export function setShownView(viewId: string | null): void {
+  shownView = viewId;
+}
+
 export async function api<T>(path: string, options: { method?: string; body?: unknown; background?: boolean } = {}): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
     headers: {
       ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
       ...(options.background ? { 'x-activity': 'background' } : {}),
+      ...(shownView ? { 'x-view-as': shownView } : {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     credentials: 'same-origin',
@@ -40,6 +50,12 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   if (!response.ok || !payload || payload.error) {
     const error = payload?.error;
     if (leavesForSignIn(error?.code, path, options)) return new Promise<T>(() => undefined);
+    if (error?.code === 'VIEW_AS_ENDED' && typeof window !== 'undefined') {
+      // The view is over and nothing was changed: the overview says so, as the admin's own page.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load: the whole frame changes back
+      window.location.assign(`/settings/view-as${shownView ? `?ended=${shownView}` : ''}`);
+      return new Promise<T>(() => undefined);
+    }
     throw new ApiError(error?.code ?? 'INTERNAL_ERROR', response.status, error?.message ?? response.statusText, error?.details ?? []);
   }
   return payload.data as T;

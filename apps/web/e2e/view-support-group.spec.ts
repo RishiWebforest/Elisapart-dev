@@ -1,7 +1,7 @@
 // Slice 1b-3 in a real browser: the group structure with its dialogs (SA-22), support access from
 // grant to end (SA-25), and a view as another person that cannot change anything (SA-14).
 import { expect, test } from '@playwright/test';
-import { fixtures, shot, signIn } from './helpers';
+import { fixtures, ownerQuery, shot, signIn } from './helpers';
 
 test('group structure: an acting hotel director, a group manager and an extra right for the owner', async ({ page }) => {
   const { admin } = fixtures();
@@ -167,4 +167,35 @@ test('view as a user: their menu, nothing can be changed, and the view is logged
   await expect(page.getByText(/Jonas Richter · .*Grund: Frage zur Anzeige der Hoteleinstellungen · protokolliert\./)).toBeVisible();
   await expect(page.locator('a:visible', { hasText: 'Benutzer & Rechte' })).toBeVisible();
   await shot(page, 'sa14-ended');
+});
+
+// Review 02, rule V-11: a button pressed on a page that still shows a view which has run out must
+// not be carried out with the admin's own rights.
+test('view as a user: a button pressed after the view has run out changes nothing and leads to "view ended"', async ({ page }) => {
+  const { admin, hotel } = fixtures();
+  await signIn(page, admin.email);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  await page.goto('/settings/view-as');
+  await page.getByLabel('Person *').selectOption({ label: 'Jonas Richter · Mitarbeiter · POT' });
+  await page.getByLabel('Grund *').fill('Ablauf der Ansicht');
+  await page.getByRole('button', { name: 'Ansicht starten' }).click();
+  const banner = page.getByText('Sie sehen das Portal als Jonas Richter · nur ansehen · wird protokolliert');
+  await expect(banner).toBeVisible();
+  await page.goto(`/settings/hotels/${hotel}`);
+  const toggle = page.getByRole('switch', { name: 'Dienstplan & Zeit eingeschaltet' });
+  await expect(toggle).toBeVisible();
+  const before = await toggle.getAttribute('aria-checked');
+
+  // The time limit passes while the page stays open.
+  await ownerQuery(`UPDATE view_as_sessions SET started_at = now() - interval '61 minutes' WHERE ended_at IS NULL AND reason = $1`, [
+    'Ablauf der Ansicht',
+  ]);
+  await toggle.click();
+
+  // Not carried out as the admin: the overview opens as the admin's own page and says the view ended.
+  await expect(page).toHaveURL(/\/settings\/view-as\?ended=/);
+  await expect(page.getByText('Ansicht beendet')).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  await page.goto(`/settings/hotels/${hotel}`);
+  await expect(page.getByRole('switch', { name: 'Dienstplan & Zeit eingeschaltet' })).toHaveAttribute('aria-checked', before ?? 'false');
 });

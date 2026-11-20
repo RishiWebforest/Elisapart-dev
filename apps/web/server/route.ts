@@ -171,6 +171,13 @@ async function readJson(request: Request, limit: number): Promise<unknown> {
 }
 
 const readOnlyView = () => new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+/**
+ * V-11 (review 02, decided 20 Nov 2026): nothing pressed on a screen that shows a view ever acts. A
+ * changing request whose view has just run out, or that comes from a page still showing a view that
+ * has ended (the page names its view in `x-view-as`), is refused; it is not carried out with the
+ * admin's own rights.
+ */
+const viewEnded = () => new AppError('VIEW_AS_ENDED', 409, 'The view has ended. Nothing was changed.');
 
 async function resolveSession(
   auth: Exclude<Auth, 'public'>,
@@ -186,10 +193,12 @@ async function resolveSession(
   });
   extendContext({ userId: session.userId });
   const write = !SAFE_METHODS.has(request.method);
+  const claimedView = request.headers.get('x-view-as');
   if (auth !== 'session') {
     // The lock screen and sign-out ('session-any') keep working during a view; a person's own
     // security settings do not change while they look at someone else's portal.
     if (auth === 'session-restricted' && write && session.viewAsSessionId) throw readOnlyView();
+    if (auth === 'session-restricted' && write && claimedView) throw viewEnded();
     return { session };
   }
   const ctx = await contextForSession(session, { own: ownContext });
@@ -202,6 +211,8 @@ async function resolveSession(
   }
   // V-3: while viewing as another person nothing can be changed. `authorize` refuses writes too.
   if (ctx.viewAs && write) throw readOnlyView();
+  // V-11: the session or the page still names a view, and none is running any more.
+  if (write && !ownContext && (session.viewAsSessionId || claimedView)) throw viewEnded();
   return { session, ctx };
 }
 

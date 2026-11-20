@@ -3,7 +3,7 @@
 // packages/core/tests/group-support-view.test.ts.
 import { disconnectDb, newId, type SessionOverview } from '@elisapart/core';
 import { stopSenderBoss } from '@elisapart/core/jobs';
-import { assignRole, createUnit, createUser, createUserWithPassword } from '@elisapart/core/testing';
+import { assignRole, createUnit, createUser, createUserWithPassword, system } from '@elisapart/core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POST as postPassword } from '../app/api/v1/account/password/route';
 import { PUT as putGroupManager } from '../app/api/v1/admin/group-structure/group-managers/[id]/route';
@@ -226,5 +226,68 @@ describe('view as user routes', () => {
     const out = await logout(request('POST', '/api/v1/auth/logout', { cookie: viewer, body: {} }));
     expect(out.status).toBeLessThan(300);
     expect((await getSession(request('GET', '/api/v1/auth/session', { cookie: viewer }))).status).toBe(401);
+  });
+});
+
+// Review 02, decision 3 (rule V-11): nothing pressed on a screen that shows a view ever acts. A
+// changing request whose view has run out, or has ended meanwhile, is refused with VIEW_AS_ENDED.
+describe('a button pressed after the view has ended (V-11)', () => {
+  async function adminInView() {
+    const user = await createUserWithPassword(PASSWORD);
+    await assignRole(user.id, 'SA');
+    const signIn = await passwordSignIn(request('POST', '/api/v1/auth/password', { body: { email: user.email, password: PASSWORD } }));
+    const cookie = signIn.headers
+      .getSetCookie()
+      .map((c) => c.split(';')[0])
+      .join('; ');
+    const started = await startView(request('POST', '/api/v1/admin/view-as', { cookie, body: { targetUserId: employee, reason: 'V-11' } }));
+    expect(started.status).toBe(201);
+    return { id: user.id, cookie, viewId: (await data<{ id: string }>(started)).id };
+  }
+  /** "Deactivate" for a throwaway account, as a page in the given view would send it. */
+  async function deactivateAs(cookie: string, viewId?: string) {
+    const victim = await createUser();
+    await assignRole(victim, 'EMP', unitA);
+    const response = await deactivate(
+      new Request(`${ORIGIN}/api/v1/admin/users/${victim}/deactivate`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json', cookie, ...(viewId ? { 'x-view-as': viewId } : {}) },
+        body: JSON.stringify({ reason: 'V-11' }),
+      }),
+      params({ id: victim }),
+    );
+    const status = (await system((tx) => tx.user.findUniqueOrThrow({ where: { id: victim }, select: { status: true } }))).status;
+    return { http: response.status, code: response.ok ? null : await errorCode(response), status };
+  }
+
+  it('the first changing request after the time limit is refused and changes nothing', async () => {
+    const admin2 = await adminInView();
+    await system((tx) =>
+      tx.viewAsSession.updateMany({ where: { id: admin2.viewId }, data: { startedAt: new Date(Date.now() - 61 * 60_000) } }),
+    );
+    expect(await deactivateAs(admin2.cookie, admin2.viewId)).toEqual({ http: 409, code: 'VIEW_AS_ENDED', status: 'ACTIVE' });
+  });
+
+  it('the same without the page naming its view: the request that finds the view run out is refused', async () => {
+    const admin2 = await adminInView();
+    await system((tx) =>
+      tx.viewAsSession.updateMany({ where: { id: admin2.viewId }, data: { startedAt: new Date(Date.now() - 61 * 60_000) } }),
+    );
+    expect(await deactivateAs(admin2.cookie)).toEqual({ http: 409, code: 'VIEW_AS_ENDED', status: 'ACTIVE' });
+  });
+
+  it('a page that still shows a view which was ended elsewhere cannot change anything; the admin’s own pages can', async () => {
+    const admin2 = await adminInView();
+    const ended = await endView(request('POST', '/api/v1/admin/view-as/end', { cookie: admin2.cookie, body: {} }));
+    expect(ended.status).toBe(200);
+    // The stale page of the view:
+    expect(await deactivateAs(admin2.cookie, admin2.viewId)).toEqual({ http: 409, code: 'VIEW_AS_ENDED', status: 'ACTIVE' });
+    // A page loaded after the view ended names no view and acts as the admin.
+    expect(await deactivateAs(admin2.cookie)).toMatchObject({ http: 200, status: 'DEACTIVATED' });
+  });
+
+  it('during a running view the answer stays "read only"', async () => {
+    const admin2 = await adminInView();
+    expect(await deactivateAs(admin2.cookie, admin2.viewId)).toEqual({ http: 403, code: 'VIEW_AS_READ_ONLY', status: 'ACTIVE' });
   });
 });

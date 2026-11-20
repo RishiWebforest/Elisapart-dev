@@ -647,7 +647,7 @@ export async function setModuleRowStage(ctx: AuthContext, unitId: string, rowKey
 /**
  * Taking back approvals that wait for their date. Go-live records are never changed, so the
  * cancellation is an audit entry that names them (the go-live log reads it). The parallel run that
- * was planned with the approval never started: it is closed on its first day.
+ * was planned with the approval never started: it is marked cancelled.
  */
 async function cancelApprovals(tx: Tx, ctx: AuthContext, unitId: string, row: ModuleRow, recordIds: string[]): Promise<void> {
   const records = await tx.goLiveRecord.findMany({
@@ -661,6 +661,9 @@ async function cancelApprovals(tx: Tx, ctx: AuthContext, unitId: string, row: Mo
     await tx.moduleParallelRun.update({
       where: { id: run.id },
       data: {
+        // Marked cancelled: it never ran and keeps no days. `endedOn` is set too, so nothing offers it
+        // for ending and it is not reported as running.
+        cancelledAt: ctx.now,
         endedOn: run.startsOn,
         endedById: ctx.principal.userId,
         updatedById: ctx.principal.userId,
@@ -761,7 +764,7 @@ export async function approveGoLive(ctx: AuthContext, unitId: string, input: GoL
         // planned end while it runs. The database holds the same rule (review 01, F-12).
         const plannedEnd = dateOnly(input.parallelRun.plannedEndOn);
         const runs = await tx.moduleParallelRun.findMany({
-          where: { unitId, module: { in: [...row.modules] }, startsOn: { lte: plannedEnd } },
+          where: { unitId, module: { in: [...row.modules] }, cancelledAt: null, startsOn: { lte: plannedEnd } },
           select: { endedOn: true, plannedEndOn: true },
         });
         if (runs.some((run) => (run.endedOn ?? run.plannedEndOn) >= effective)) throw overlap();

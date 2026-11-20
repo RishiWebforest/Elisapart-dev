@@ -7,10 +7,10 @@ import { Building2, History, House, LogOut, ShieldCheck, Users } from 'lucide-re
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useEndView } from '@/components/admin/use-end-view';
 import { Button } from '@/components/ui/button';
-import { api } from '@/lib/api';
+import { api, setShownView } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { Alert } from '@/components/ui/alert';
 
@@ -39,6 +39,11 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const units = overview.units ?? [];
   // While the person views as someone else (SA-14), hotels, rights and so the menu are that person's.
   const view = overview.viewAs;
+  // Every call from this page names the view it shows (V-11).
+  useEffect(() => {
+    setShownView(view?.id ?? null);
+    return () => setShownView(null);
+  }, [view?.id]);
   const holdsInAnyUnit = (key: string) =>
     Object.entries(overview.permissions ?? {}).some(([scope, keys]) => scope !== 'group' && keys.includes(key));
   const nav = [

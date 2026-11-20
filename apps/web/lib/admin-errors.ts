@@ -29,6 +29,8 @@ export function adminErrors(error: unknown, say: Say, example = 'POT'): FormErro
       return { form: say('parallel-overlap'), fields: {} };
     case 'VIEW_AS_READ_ONLY':
       return { form: say('error-read-only'), fields: {} };
+    case 'VIEW_AS_ENDED':
+      return { form: say('error-view-ended'), fields: {} };
     case 'VALIDATION_ERROR': {
       const fields: Record<string, string> = {};
       for (const detail of error.details) {
@@ -61,6 +63,7 @@ const USER_FORM_ERRORS: Record<string, string> = {
   ROLE_IN_USE: 'error-role-in-use',
   STANDARD_ROLE_LOCKED: 'error-standard-locked',
   VIEW_AS_READ_ONLY: 'error-read-only',
+  VIEW_AS_ENDED: 'error-view-ended',
   VIEW_AS_TARGET_NOT_ALLOWED: 'error-view-target',
   VIEW_AS_ALREADY_ACTIVE: 'error-view-active',
 };

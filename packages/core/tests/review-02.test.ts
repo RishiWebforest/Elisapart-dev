@@ -384,3 +384,46 @@ describe('F-08: "back to setup" only where an approval made the hotel active', (
     expect((await system((tx) => tx.unit.findUniqueOrThrow({ where: { id: hotel } }))).status).toBe('SETUP');
   });
 });
+
+// ── Review 01, F-12, the point left open: a "cancelled" mark for parallel runs ──
+
+describe('a parallel run of an approval that was taken back', () => {
+  it('does not keep its first day: approving again for the same day with a parallel run works', async () => {
+    const hotel = await createUnit('ZRC');
+    clearGrantCache();
+    const start = day(20);
+    const input = { rows: ['max'], effectiveDate: start, parallelRun: { legacySystem: 'Altsystem', plannedEndOn: day(50) } };
+    await setModuleRowStage(await sa(), hotel, 'max', { from: 'OFF', to: 'TEST' });
+    await approveGoLive(await sa(), hotel, input);
+    await setModuleRowStage(await sa(), hotel, 'max', { from: 'TEST', to: 'PILOT' });
+    const again = await approveGoLive(await sa(), hotel, input);
+    const row = again.rows.find((r) => r.key === 'max');
+    expect(row?.pendingGoLive?.effectiveDate).toBe(start);
+    expect(row?.parallelRun).toMatchObject({ startsOn: start, plannedEndOn: day(50) });
+    // The run of the first approval is marked cancelled and is not offered for ending.
+    const runs = await system((tx) => tx.moduleParallelRun.findMany({ where: { unitId: hotel }, orderBy: { createdAt: 'asc' } }));
+    expect(runs.map((r) => r.cancelledAt !== null)).toEqual([true, false]);
+  });
+
+  it('a run that really ran still keeps its days', async () => {
+    const hotel = await createUnit('ZRK');
+    clearGrantCache();
+    await setModuleRowStage(await sa(), hotel, 'max', { from: 'OFF', to: 'TEST' });
+    const live = await approveGoLive(await sa(), hotel, {
+      rows: ['max'],
+      effectiveDate: day(0),
+      parallelRun: { legacySystem: 'Altsystem', plannedEndOn: day(30) },
+    });
+    expect(live.rows.find((r) => r.key === 'max')?.stage).toBe('PRODUCTION');
+    await setModuleRowStage(await sa(), hotel, 'max', { from: 'PRODUCTION', to: 'PILOT' });
+    expect(
+      await answer(
+        approveGoLive(await sa(), hotel, {
+          rows: ['max'],
+          effectiveDate: day(10),
+          parallelRun: { legacySystem: 'Alt', plannedEndOn: day(40) },
+        }),
+      ),
+    ).toBe('PERIOD_OVERLAP');
+  });
+});
