@@ -175,8 +175,7 @@ describe('R6: two support grants at once', () => {
     expect([grantA, grantB]).toContain(ctx.supportAccessGrantId);
   });
 
-  // KNOWN-ISSUE: with two support grants running, every action carries the same grant id, whatever the hotel
-  it.fails('an action in hotel B carries the grant for B, an action in hotel A the grant for A (P-5)', async () => {
+  it('an action in hotel B carries the grant for B, an action in hotel A the grant for A (P-5)', async () => {
     const support = await createUser({ kind: 'SUPPORT' });
     const sa = await buildAuthContext(superAdmin);
     const [grantA, grantB] = [newId(), newId()];
@@ -194,11 +193,8 @@ describe('R6: two support grants at once', () => {
     }
     clearGrantCache();
     const ctx = await buildAuthContext(support);
-    // The context has no per-unit grant: the actor (audit) and the request context carry one id for every hotel.
-    const carried = (unitId: string) => {
-      void unitId;
-      return actorOf(ctx).supportAccessGrantId;
-    };
+    // Since the fix (R-16): the actor for an action in a hotel carries that hotel's access.
+    const carried = (unitId: string) => actorOf(ctx, unitId).supportAccessGrantId;
     expect([carried(unitA), carried(unitB)]).toEqual([grantA, grantB]);
   });
 });
@@ -306,8 +302,7 @@ describe('validity boundaries', () => {
     expect(await coveredAt(user, end)).toBe(false);
   });
 
-  // KNOWN-ISSUE: the 60-second grant cache keeps a right for up to a minute after its end time
-  it.fails('a right whose end time has passed no longer counts in a new context, even within a minute of the last one', async () => {
+  it('a right whose end time has passed no longer counts in a new context, even within a minute of the last one', async () => {
     const user = await createUser();
     await assignment(user, 'EMP');
     const end = new Date('2027-02-10T13:00:00.000Z');
@@ -410,7 +405,7 @@ describe('accounts that may not act', () => {
 });
 
 describe('list and detail agree for someone with rights in hotel A only', () => {
-  it('list of B is empty, a detail in B is "not found", a change in B is "out of scope"', async () => {
+  it('list of B is empty, a detail in B and a change in B are "not found"', async () => {
     const director = await createUser();
     await assignRole(director, 'LA', unitA);
     const [ruleA, ruleB] = [newId(), newId()];
@@ -440,14 +435,13 @@ describe('list and detail agree for someone with rights in hotel A only', () => 
       status: 404,
     });
     await expect(check(ctx, 'admin.users_manage', { unitId: unitB, access: 'write' })).rejects.toMatchObject({
-      code: 'UNIT_OUT_OF_SCOPE',
-      status: 403,
+      code: 'NOT_FOUND',
+      status: 404,
     });
     await check(ctx, 'admin.settings_view', { unitId: unitA, access: 'read', detail: true });
   });
 
-  // KNOWN-ISSUE: scopeFilter's "nothing" filter ({ OR: [] }) matches every row once it is put inside an AND
-  it.fails('a list for someone without the right stays empty when the filter is combined with another condition', async () => {
+  it('a list for someone without the right stays empty when the filter is combined with another condition', async () => {
     const employee = await createUser();
     await assignRole(employee, 'EMP', unitA);
     const id = newId();
@@ -459,13 +453,76 @@ describe('list and detail agree for someone with rights in hotel A only', () => 
     const ctx = await buildAuthContext(employee);
     // An employee has no admin.settings_view anywhere: the filter is "nothing".
     const filter = await withScope(scopeOf(ctx), (tx) => scopeFilter(tx, ctx, 'admin.settings_view', { unitField: 'unitId' }));
-    expect(filter).toEqual({ OR: [] });
+    // Since the fix (R-15): a condition no row meets, instead of the empty OR that Prisma drops inside an AND.
+    expect(filter).toEqual({ unitId: { in: [] } });
     // On its own it matches nothing …
     expect(await withScope(scopeOf(ctx), (tx) => tx.fieldMaskRule.count({ where: filter }))).toBe(0);
     // … combined with a module's own condition, the way a list query adds a search or a status, it must stay empty.
     // Run in the employee's own database scope: row-level security lets them read hotel A's mask texts.
     const combined = await withScope(scopeOf(ctx), (tx) => tx.fieldMaskRule.count({ where: { AND: [filter, { unitId: unitA }] } }));
     expect(combined).toBe(0);
+  });
+
+  // Review 01, F-04: what the review did not cover.
+  it('the empty filter stays empty nested in AND and OR, and a hotel that contributes nothing adds no rows to another hotel’s part', async () => {
+    const [ruleA, ruleB] = [newId(), newId()];
+    await system(async (tx) => {
+      for (const [id, unitId] of [
+        [ruleA, unitA],
+        [ruleB, unitB],
+      ] as const) {
+        await tx.fieldMaskRule.create({
+          data: { id, fieldKey: 'absence.illness.details', unitId, replacementText: { de: 'x' }, setById: superAdmin },
+        });
+      }
+    });
+    const mine = { id: { in: [ruleA, ruleB] } };
+    const rule = { unitField: 'unitId', departmentField: 'fieldKey' };
+
+    // No right anywhere: nothing, however the list query wraps the filter.
+    const employee = await createUser();
+    await assignRole(employee, 'EMP', unitA);
+    await assignRole(employee, 'EMP', unitB);
+    const none = await buildAuthContext(employee);
+    const empty = await withScope(scopeOf(none), (tx) => scopeFilter(tx, none, 'admin.settings_view', rule));
+    for (const where of [
+      { AND: [empty, mine] },
+      { AND: [{ AND: [empty] }, mine] },
+      { AND: [{ OR: [empty] }, mine] },
+      { AND: [mine, { OR: [empty, { AND: [empty, mine] }] }] },
+      { ...mine, ...empty },
+    ]) {
+      expect(await withScope(scopeOf(none), (tx) => tx.fieldMaskRule.count({ where })), JSON.stringify(where)).toBe(0);
+    }
+
+    // The right for all records in hotel B, and in hotel A only for a department the person does not head:
+    // hotel A contributes nothing, and its part must not turn into "everything".
+    const mixed = await createUser();
+    await assignRole(mixed, 'EMP', unitA);
+    await assignRole(mixed, 'EMP', unitB);
+    await deny(mixed, { permissionKey: 'hr.employee_view' });
+    await override(mixed, { permissionKey: 'hr.employee_view', recordScope: 'ALL', scopeUnitId: unitB });
+    clearGrantCache();
+    const ctx = await buildAuthContext(mixed);
+    expect(ctx.grants.units.get(unitA)?.has('hr.employee_view')).toBe(false);
+    const filter = await withScope(scopeOf(ctx), (tx) => scopeFilter(tx, ctx, 'hr.employee_view', rule));
+    const seen = await withScope(scopeOf(ctx), (tx) => tx.fieldMaskRule.findMany({ where: { AND: [filter, mine] }, select: { id: true } }));
+    expect(seen.map((row) => row.id)).toEqual([ruleB]);
+
+    const department = await createUser();
+    await assignRole(department, 'EMP', unitA);
+    await assignRole(department, 'EMP', unitB);
+    await override(department, { permissionKey: 'hr.employee_view', recordScope: 'DEPARTMENT' });
+    await override(department, { permissionKey: 'hr.employee_view', recordScope: 'ALL', scopeUnitId: unitB });
+    clearGrantCache();
+    const dctx = await buildAuthContext(department);
+    // In hotel A the person holds the right for their own records and their department; this table has
+    // no "own" rule and they head no department, so hotel A contributes no rows.
+    const dfilter = await withScope(scopeOf(dctx), (tx) => scopeFilter(tx, dctx, 'hr.employee_view', rule));
+    const dseen = await withScope(scopeOf(dctx), (tx) =>
+      tx.fieldMaskRule.findMany({ where: { AND: [dfilter, mine] }, select: { id: true } }),
+    );
+    expect(dseen.map((row) => row.id)).toEqual([ruleB]);
   });
 });
 
@@ -483,7 +540,7 @@ describe('the order of refusals: unit, module, permission, record', () => {
 
     // Unit first: another hotel, even with the module not live and the right missing.
     await expect(check(ctx, 'roster.edit', { unitId: unitB, access: 'write', record: other })).rejects.toMatchObject({
-      code: 'UNIT_OUT_OF_SCOPE',
+      code: 'NOT_FOUND',
     });
     // Module next: in the hotel where roster is in Test, the missing right is not mentioned.
     await expect(check(ctx, 'roster.edit', { unitId: testUnit, access: 'write', record: other })).rejects.toMatchObject({

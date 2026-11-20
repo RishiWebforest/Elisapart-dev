@@ -2,6 +2,7 @@
 // the portal as another person does: with that person's menu and data, limited to what the admin may
 // see too, and without being able to change anything. The view lives in the admin's own sign-in
 // session; start and end are logged with admin, person, reason and duration.
+import { isUniqueViolation } from '../../db/conflicts';
 import { withScope, type Tx } from '../../db/scope';
 import { recordSensitiveAccess } from '../../platform/audit/audit.service';
 import { AppError, isAppError } from '../../platform/errors';
@@ -106,6 +107,20 @@ export async function contextForSession(session: SessionRef, options: { now?: Da
     tx.viewAsSession.findUnique({ where: { id: session.viewAsSessionId ?? '' }, select: { ...openViewSelect, endedAt: true } }),
   );
   if (!view || view.endedAt || view.adminUserId !== session.userId) return own;
+  // V-7 (review 01, F-11): every request checks again that the view may still run. The job is only
+  // the tidy-up for views nobody looks at any more.
+  const stop = await authTx(async (tx): Promise<{ reason: 'TIMEOUT' | 'SESSION_ENDED'; cause?: string } | null> => {
+    const maxMinutes = await getSetting(tx, ADMIN_SETTINGS.viewAsMaxDurationMinutes);
+    if (own.now.getTime() >= view.startedAt.getTime() + maxMinutes * 60_000) return { reason: 'TIMEOUT' };
+    const right = own.grants.group.get(VIEW_AS);
+    if (!right || right.missing.length > 0 || right.scopes.length === 0) return { reason: 'SESSION_ENDED', cause: 'RIGHT_LOST' };
+    const allowed = await tx.user.count({ where: { AND: [{ id: view.targetUserId }, targetWhere(view.adminUserId, own.now)] } });
+    return allowed === 0 ? { reason: 'SESSION_ENDED', cause: 'TARGET_NOT_ALLOWED' } : null;
+  });
+  if (stop) {
+    await authTx((tx) => closeView(tx, view, stop.reason, { now: own.now, cause: stop.cause }));
+    return own;
+  }
   try {
     return await buildViewAsContext(own, view);
   } catch (error) {
@@ -199,6 +214,20 @@ export async function startViewAs(
   client?: ClientInfo,
 ): Promise<ViewLogEntry> {
   const now = ctx.now;
+  // V-10: of two starts at the same moment the database lets one through (one open view per admin).
+  return startView(ctx, session, input, client, now).catch((error: unknown) => {
+    if (isUniqueViolation(error)) throw new AppError('VIEW_AS_ALREADY_ACTIVE', 409, 'End the running view first.');
+    throw error;
+  });
+}
+
+function startView(
+  ctx: AuthContext,
+  session: Pick<SessionState, 'sessionId' | 'userId' | 'stepUpAt'>,
+  input: StartViewInput,
+  client: ClientInfo | undefined,
+  now: Date,
+): Promise<ViewLogEntry> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW_AS, { unitId: null, access: 'write' });
     const reason = input.reason.trim();

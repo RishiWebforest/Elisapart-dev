@@ -132,24 +132,21 @@ afterAll(async () => {
 // ── U4: writes on another hotel ──────────────────────────────────────────────
 
 describe("U4: a hotel director of A writing to hotel B (AGENT.md §3: 404 when not in the actor's scope)", () => {
-  // KNOWN-ISSUE: writes on another hotel answer 403 UNIT_OUT_OF_SCOPE instead of 404
-  it.fails('PATCH /admin/units/B/modules/max answers 404 NOT_FOUND', async () => {
+  it('PATCH /admin/units/B/modules/max answers 404 NOT_FOUND', async () => {
     expect(statusCode(await answer(await call.row(director, unitB, 'max', { from: 'OFF', to: 'TEST' })))).toEqual({
       status: 404,
       code: 'NOT_FOUND',
     });
   });
 
-  // KNOWN-ISSUE: writes on another hotel answer 403 UNIT_OUT_OF_SCOPE instead of 404
-  it.fails('POST /admin/units/B/go-live answers 404 NOT_FOUND', async () => {
+  it('POST /admin/units/B/go-live answers 404 NOT_FOUND', async () => {
     expect(statusCode(await answer(await call.goLive(director, unitB, { rows: ['max'], effectiveDate: '2099-01-01' })))).toEqual({
       status: 404,
       code: 'NOT_FOUND',
     });
   });
 
-  // KNOWN-ISSUE: writes on another hotel answer 403 UNIT_OUT_OF_SCOPE instead of 404
-  it.fails('POST /admin/units/B/parallel-runs/end answers 404 NOT_FOUND', async () => {
+  it('POST /admin/units/B/parallel-runs/end answers 404 NOT_FOUND', async () => {
     expect(statusCode(await answer(await call.endRuns(director, unitB, { runIds: [runOfB], endedOn: '2099-05-10', reason: 'x' })))).toEqual(
       {
         status: 404,
@@ -158,15 +155,14 @@ describe("U4: a hotel director of A writing to hotel B (AGENT.md §3: 404 when n
     );
   });
 
-  // KNOWN-ISSUE: writes on another hotel answer 403 UNIT_OUT_OF_SCOPE instead of 404
-  it.fails('PUT /admin/settings/absence.colleagueDisplay with unitId B answers 404 NOT_FOUND', async () => {
+  it('PUT /admin/settings/absence.colleagueDisplay with unitId B answers 404 NOT_FOUND', async () => {
     expect(statusCode(await answer(await call.setting(director, { unitId: unitB, value: 'ABSENT' })))).toEqual({
       status: 404,
       code: 'NOT_FOUND',
     });
   });
 
-  it('what the four writes answer today, and that hotel B and an unknown id answer the same (existence does not leak)', async () => {
+  it('the four writes answer 404 since the fix (R-19), and hotel B and an unknown id answer the same (existence does not leak)', async () => {
     const unknown = newId();
     const pairs: [string, (id: string) => Promise<Response>][] = [
       ['row', (id) => call.row(director, id, 'max', { from: 'OFF', to: 'TEST' })],
@@ -184,10 +180,10 @@ describe("U4: a hotel director of A writing to hotel B (AGENT.md §3: 404 when n
       seen[name] = b;
     }
     expect(seen).toEqual({
-      row: { status: 403, code: 'UNIT_OUT_OF_SCOPE' },
-      'go-live': { status: 403, code: 'UNIT_OUT_OF_SCOPE' },
-      'end runs': { status: 403, code: 'UNIT_OUT_OF_SCOPE' },
-      setting: { status: 403, code: 'UNIT_OUT_OF_SCOPE' },
+      row: { status: 404, code: 'NOT_FOUND' },
+      'go-live': { status: 404, code: 'NOT_FOUND' },
+      'end runs': { status: 404, code: 'NOT_FOUND' },
+      setting: { status: 404, code: 'NOT_FOUND' },
       'patch unit': { status: 404, code: 'NOT_FOUND' },
       'get unit': { status: 404, code: 'NOT_FOUND' },
     });
@@ -195,8 +191,7 @@ describe("U4: a hotel director of A writing to hotel B (AGENT.md §3: 404 when n
     expect((await system((tx) => tx.moduleParallelRun.findUniqueOrThrow({ where: { id: runOfB } }))).endedOn).toBeNull();
   });
 
-  // KNOWN-ISSUE: writes on an unknown unit id answer 403 UNIT_OUT_OF_SCOPE even for a Super Admin
-  it.fails('a Super Admin writing to a unit id that does not exist gets 404 NOT_FOUND', async () => {
+  it('a Super Admin writing to a unit id that does not exist gets 404 NOT_FOUND', async () => {
     const unknown = newId();
     expect(statusCode(await answer(await call.row(admin, unknown, 'max', { from: 'OFF', to: 'TEST' })))).toEqual({
       status: 404,

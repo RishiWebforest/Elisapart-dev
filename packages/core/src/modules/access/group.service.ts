@@ -21,6 +21,8 @@ import {
 } from './granting.service';
 
 const VIEW = 'admin.users_view';
+/** G-23 (review 01, F-17): every change of the group structure needs this right as well. */
+const HIERARCHY = 'admin.group_hierarchy_manage';
 const GROUP_MANAGER = 'GROUP_MANAGER';
 
 interface UnitRef {
@@ -180,7 +182,9 @@ export async function groupStructure(ctx: AuthContext): Promise<GroupStructure> 
       units,
       people,
       may: {
-        manage: await can(tx, ctx, RIGHTS_MANAGE, { unitId: 'ANY', access: 'write' }),
+        manage:
+          (await can(tx, ctx, HIERARCHY, { unitId: null, access: 'write' })) &&
+          (await can(tx, ctx, RIGHTS_MANAGE, { unitId: 'ANY', access: 'write' })),
         crossProperty: await can(tx, ctx, CROSS_PROPERTY, { unitId: null, access: 'write' }),
       },
     };
@@ -208,6 +212,7 @@ export async function setGroupManager(
 ): Promise<{ started: AssignmentResult[]; ended: number }> {
   const now = ctx.now;
   return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, HIERARCHY, { unitId: null, access: 'write' });
     const target = await loadTarget(tx, ctx, userId);
     const role = await tx.role.findUnique({ where: { key: GROUP_MANAGER }, select: { id: true } });
     if (!role) throw new AppError('NOT_FOUND', 404, 'The group manager role does not exist.');
@@ -271,6 +276,7 @@ export async function changeHotelDirector(
     // Read under row-level security: a hotel outside the actor's area is not found.
     const unit = await tx.unit.findFirst({ where: { id: unitId, status: { not: 'ARCHIVED' } }, select: { id: true, type: true } });
     if (!unit) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+    await authorize(tx, ctx, HIERARCHY, { unitId: null, access: 'write' });
     await authorize(tx, ctx, RIGHTS_MANAGE, { unitId, access: 'write' });
     if (unit.type !== 'HOTEL') throw new AppError('NOT_AVAILABLE_FOR_UNIT_TYPE', 422, 'This is only available for hotels.');
     // G-5 with one exception (decided 19 Nov 2026): a group-wide Super Admin may name themselves

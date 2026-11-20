@@ -22,7 +22,9 @@ export function clearGrantCache(): void {
 async function cachedGrants(userId: string, rightsVersion: number, now: Date): Promise<EffectiveGrants> {
   const key = `${userId}:${rightsVersion}:${berlinDate(now)}`;
   const hit = cache.get(key);
-  if (hit && hit.expiresAt > now.getTime()) return hit.grants;
+  // R-18: not past the earliest end among the cached grants, so a right never outlives its end time.
+  if (hit && hit.expiresAt > now.getTime() && (hit.grants.validUntil === undefined || hit.grants.validUntil > now.getTime()))
+    return hit.grants;
   const grants = await loadEffectiveGrants(userId, now);
   if (cache.size >= CACHE_MAX_ENTRIES) cache.clear();
   cache.set(key, { grants, expiresAt: now.getTime() + CACHE_TTL_MS });
@@ -79,7 +81,7 @@ export async function buildViewAsContext(admin: AuthContext, view: { id: string;
     grants: intersectGrants(admin.grants, target.grants),
     now: admin.now,
     sessionId: admin.sessionId,
-    viewAs: { adminUserId: admin.principal.userId, viewAsSessionId: view.id },
+    viewAs: { adminUserId: admin.principal.userId, viewAsSessionId: view.id, admin: { principal: admin.principal, grants: admin.grants } },
     headedDepartments: target.headedDepartments,
   };
 }
@@ -89,13 +91,20 @@ export function scopeOf(ctx: AuthContext): Scope {
   return { kind: 'units', unitIds: ctx.grants.unitIds, groupLevel: ctx.grants.groupLevel };
 }
 
-/** The audit actor of the request. */
-export function actorOf(ctx: AuthContext): Actor {
+/**
+ * The audit actor of the request. For a support account it carries the support access of each
+ * hotel, so an entry names the access of the hotel it belongs to (R-16); `unitId` picks that one
+ * directly.
+ */
+export function actorOf(ctx: AuthContext, unitId?: string | null): Actor {
   const type = ctx.principal.kind === 'SUPPORT' ? 'SUPPORT' : ctx.principal.kind === 'INTERNAL' ? 'USER' : 'EXTERNAL_USER';
+  const byUnit = ctx.grants.supportGrantByUnit;
+  const supportAccessGrantId = (unitId ? byUnit?.get(unitId) : undefined) ?? ctx.supportAccessGrantId;
   return {
     type,
     userId: ctx.principal.userId,
     label: ctx.principal.displayName,
-    ...(ctx.supportAccessGrantId ? { supportAccessGrantId: ctx.supportAccessGrantId } : {}),
+    ...(supportAccessGrantId ? { supportAccessGrantId } : {}),
+    ...(byUnit?.size ? { supportAccessGrants: byUnit } : {}),
   };
 }

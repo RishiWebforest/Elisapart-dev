@@ -58,8 +58,7 @@ afterAll(async () => {
 });
 
 describe('R7: a key that becomes sensitive', () => {
-  // KNOWN-ISSUE: after a key becomes sensitive, existing open-ended individual grants of it keep counting
-  it.fails('an open-ended individual grant does not keep counting once its key is sensitive', async () => {
+  it('an open-ended individual grant does not keep counting once its key is sensitive', async () => {
     expect(definition.sensitive).toBe(false);
     expect((await loadEffectiveGrants(holder)).units.get(unitA)?.has(KEY)).toBe(true);
 

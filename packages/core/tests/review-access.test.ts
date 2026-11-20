@@ -787,8 +787,7 @@ describe('PN5, PN6, PN10', () => {
     expect(result).toBe('REASON_REQUIRED');
   });
 
-  // KNOWN-ISSUE: admin.group_hierarchy_manage is checked nowhere
-  it.fails('PN6: with group_hierarchy_manage denied, adding a group manager is refused', async () => {
+  it('PN6: with group_hierarchy_manage denied, adding a group manager is refused', async () => {
     const admin = await createUser();
     await assignRole(admin, 'SA');
     await give(admin, 'admin.group_hierarchy_manage', 'GROUP_WIDE', { effect: 'DENY', reason: 'No hierarchy changes' });
@@ -798,8 +797,7 @@ describe('PN5, PN6, PN10', () => {
     expect(await fails(setGroupManager(context, fresh(), person, { allHotels: false, unitIds: [unitA] }))).toBe('PERMISSION_DENIED');
   });
 
-  // KNOWN-ISSUE: admin.group_hierarchy_manage is checked nowhere (hotel director; see the report on scope)
-  it.fails('PN6: with group_hierarchy_manage denied, changing a hotel director is refused', async () => {
+  it('PN6: with group_hierarchy_manage denied, changing a hotel director is refused', async () => {
     const admin = await createUser();
     await assignRole(admin, 'SA');
     await give(admin, 'admin.group_hierarchy_manage', 'GROUP_WIDE', { effect: 'DENY', reason: 'No hierarchy changes' });
@@ -862,7 +860,7 @@ describe('accounts: happy paths, validation and state', () => {
         assignments: [{ id: newId(), roleId: role('EMP'), scopeType: 'UNIT', scopeUnitId: unitB }],
       }),
     );
-    expect(result).toBe('UNIT_OUT_OF_SCOPE');
+    expect(result).toBe('NOT_FOUND');
     expect(await system((tx) => tx.user.findUnique({ where: { id } }))).toBeNull();
   });
 
@@ -1065,9 +1063,7 @@ describe('granting: validation, boundaries and wrong ids', () => {
   it('the hotel A manager: hotel B, group-wide, central-only, sensitive not held, self, and roles management', async () => {
     const la = await ctx(managerA);
     const right = { permissionKey: 'roster.view_draft', effect: 'GRANT' as const };
-    expect(await fails(grantRight(la, stale, employeeA, newId(), { ...right, scopeType: 'UNIT', scopeUnitId: unitB }))).toBe(
-      'UNIT_OUT_OF_SCOPE',
-    );
+    expect(await fails(grantRight(la, stale, employeeA, newId(), { ...right, scopeType: 'UNIT', scopeUnitId: unitB }))).toBe('NOT_FOUND');
     expect(await fails(grantRight(la, stale, employeeA, newId(), { ...right, scopeType: 'GROUP_WIDE', reason: 'x' }))).toBe(
       'CROSS_PROPERTY_CENTRAL_ONLY',
     );
@@ -1147,7 +1143,10 @@ describe('granting: validation, boundaries and wrong ids', () => {
     ];
     const results: Record<string, string> = {};
     for (const [name, call] of calls) results[name] = await fails(call());
-    expect(results).toEqual(Object.fromEntries(calls.map(([name]) => [name, 'NOT_FOUND'])));
+    // Changing the group structure needs its own right (G-23), which is asked before the person is looked up.
+    expect(results).toEqual(
+      Object.fromEntries(calls.map(([name]) => [name, name === 'setGroupManager' ? 'PERMISSION_DENIED' : 'NOT_FOUND'])),
+    );
     expect((await system((tx) => tx.user.findUniqueOrThrow({ where: { id: person } }))).status).toBe('ACTIVE');
   });
 });

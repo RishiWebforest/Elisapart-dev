@@ -61,7 +61,7 @@ export async function writeAudit(tx: Tx, actor: Actor, input: AuditInput): Promi
       actorLabel: actor.label,
       interfaceKey: actor.interfaceKey ?? null,
       actingForUserId: actor.actingForUserId ?? null,
-      supportAccessGrantId: actor.supportAccessGrantId ?? null,
+      supportAccessGrantId: (input.unitId ? actor.supportAccessGrants?.get(input.unitId) : undefined) ?? actor.supportAccessGrantId ?? null,
       module: input.module,
       entityType: input.entityType,
       entityId: input.entityId,
@@ -126,7 +126,11 @@ export async function recordSensitiveAccess(tx: Tx, input: SensitiveAccessInput)
       entityType: input.entityType ?? null,
       entityId: input.entityId ?? null,
       viaDelegation: input.viaDelegation ?? false,
-      supportAccessGrantId: input.supportAccessGrantId ?? context?.supportAccessGrantId ?? null,
+      supportAccessGrantId:
+        input.supportAccessGrantId ??
+        (input.unitId ? context?.supportAccessGrants?.[input.unitId] : undefined) ??
+        context?.supportAccessGrantId ??
+        null,
       viewAsSessionId: input.viewAsSessionId ?? context?.viewAsSessionId ?? null,
       requestId: context?.requestId ?? newId(),
     },

@@ -18,6 +18,8 @@ export interface SeedResult {
   protectedFields: number;
   roles: number;
   rolePermissionsChanged: number;
+  /** Hand-given sensitive rights without an end date: they no longer count (R-17) and must be given again. */
+  openEndedSensitiveGrants: number;
 }
 
 function profilePermissions(profile: Profile): Map<string, RecordScope> {
@@ -39,6 +41,7 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
   const client = new pg.Client({ connectionString: ownerUrl });
   await client.connect();
   let rolePermissionsChanged = 0;
+  let openEndedSensitiveGrants = 0;
   try {
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.scope', 'system', true)`);
@@ -174,6 +177,13 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
       [newId(), JSON.stringify({ de: SALARY_MASK_TEXT, en: SALARY_MASK_TEXT }), SYSTEM_USER_ID],
     );
 
+    // A right that became sensitive in this release: grants of it without an end date stop counting.
+    const stranded = await client.query(
+      `SELECT count(*)::int AS n FROM permission_overrides o JOIN permissions p ON p.key = o.permission_key
+       WHERE p.sensitive AND o.effect = 'GRANT' AND o.source = 'MANUAL' AND o.valid_to IS NULL AND o.revoked_at IS NULL`,
+    );
+    openEndedSensitiveGrants = (stranded.rows[0] as { n: number } | undefined)?.n ?? 0;
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -186,5 +196,6 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
     protectedFields: PROTECTED_FIELDS.length,
     roles: STANDARD_ROLES.length + SEEDED_CUSTOM_ROLES.length,
     rolePermissionsChanged,
+    openEndedSensitiveGrants,
   };
 }

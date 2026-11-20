@@ -150,7 +150,12 @@ async function resolveSession(
   }
   const ctx = await contextForSession(session, { own: ownContext });
   if (ctx.viewAs) extendContext({ viewAsSessionId: ctx.viewAs.viewAsSessionId });
-  if (ctx.supportAccessGrantId) extendContext({ supportAccessGrantId: ctx.supportAccessGrantId });
+  if (ctx.supportAccessGrantId) {
+    extendContext({
+      supportAccessGrantId: ctx.supportAccessGrantId,
+      supportAccessGrants: Object.fromEntries(ctx.grants.supportGrantByUnit ?? []),
+    });
+  }
   // V-3: while viewing as another person nothing can be changed. `authorize` refuses writes too.
   if (ctx.viewAs && write) throw readOnlyView();
   return { session, ctx };

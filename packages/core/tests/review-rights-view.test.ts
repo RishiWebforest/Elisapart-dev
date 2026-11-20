@@ -102,8 +102,7 @@ afterAll(async () => {
 });
 
 describe('R3a: the admin loses the right to view while a view runs', () => {
-  // KNOWN-ISSUE: a running view survives the end of the admin's Super Admin role
-  it.fails('a view ends (or stops applying) once the admin no longer holds admin.view_as', async () => {
+  it('a view ends (or stops applying) once the admin no longer holds admin.view_as', async () => {
     const admin = await signedIn('SA');
     const target = await employeeIn(unitA);
     const { state } = await startView(admin, target.id);
@@ -126,8 +125,7 @@ describe('R3a: the admin loses the right to view while a view runs', () => {
 });
 
 describe('A8: the time limit of a view', () => {
-  // KNOWN-ISSUE: the 60-minute view limit is enforced only by the timeout job
-  it.fails('a request after viewAs.maxDurationMinutes no longer runs as the viewed person, even before the job ran', async () => {
+  it('a request after viewAs.maxDurationMinutes no longer runs as the viewed person, even before the job ran', async () => {
     const admin = await signedIn('SA');
     const target = await employeeIn(unitA);
     const started = new Date();
@@ -140,8 +138,7 @@ describe('A8: the time limit of a view', () => {
 });
 
 describe('R3b: "own records" in a view when both people hold a right for their own records only', () => {
-  // KNOWN-ISSUE: own ∩ own in a view becomes the viewed person's own records
-  it.fails('an admin who may read only their own employee record cannot read the viewed person’s record in a view', async () => {
+  it('an admin who may read only their own employee record cannot read the viewed person’s record in a view', async () => {
     // The admin: an employee in hotel A (hr.employee_view for OWN) who was given admin.view_as.
     const admin = await signedIn();
     const adminEmployeeId = newId();
@@ -192,8 +189,7 @@ describe('R3c: protected fields during a view', () => {
     expect(canReveal(await contextForSession(superAdmin.state), salary, subject)).toBe(true);
   });
 
-  // KNOWN-ISSUE: in a view the viewed person's "sees own value" reveals protected fields to an admin who lacks the reveal right
-  it.fails('in a view, an admin without hr.salary_view still does not see the viewed person’s salary', async () => {
+  it('in a view, an admin without hr.salary_view still does not see the viewed person’s salary', async () => {
     const director = await directorWithViewAs();
     const target = await employeeIn(unitA);
     const { state } = await startView(director, target.id);
@@ -212,8 +208,7 @@ describe('R3c: protected fields during a view', () => {
     await endViewAs(state);
   });
 
-  // KNOWN-ISSUE: a reveal during a view is logged under the viewed person's account, not the admin's
-  it.fails('a salary revealed during a view is logged as read by the admin, with the view', async () => {
+  it('a salary revealed during a view is logged as read by the admin, with the view', async () => {
     const superAdmin = await signedIn('SA');
     const target = await employeeIn(unitA);
     const { view, state } = await startView(superAdmin, target.id);
@@ -246,8 +241,7 @@ describe('R3c: protected fields during a view', () => {
 });
 
 describe('A9: two starts at the same moment', () => {
-  // KNOWN-ISSUE: two simultaneous starts of a view: the loser gets an unmapped database error (500), not 409
-  it.fails('the second of two simultaneous starts answers VIEW_AS_ALREADY_ACTIVE', async () => {
+  it('the second of two simultaneous starts answers VIEW_AS_ALREADY_ACTIVE', async () => {
     const admin = await signedIn('SA');
     const first = await employeeIn(unitA);
     const second = await employeeIn(unitA);
@@ -374,8 +368,7 @@ describe('view targets, a second view, ending', () => {
     await expect(authenticateSession(admin.token)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
   });
 
-  // KNOWN-ISSUE: a running view continues after the viewed person becomes a Super Admin
-  it.fails('a view of someone who becomes a Super Admin meanwhile stops on the next request (V-2)', async () => {
+  it('a view of someone who becomes a Super Admin meanwhile stops on the next request (V-2)', async () => {
     const admin = await signedIn('SA');
     const target = await employeeIn(unitA);
     const { state } = await startView(admin, target.id);

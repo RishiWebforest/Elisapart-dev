@@ -512,7 +512,8 @@ describe("another hotel's people and other people's ids", () => {
     ];
     const statuses: Record<string, number> = {};
     for (const [name, call] of calls) statuses[name] = (await call()).status;
-    expect(statuses).toEqual(Object.fromEntries(calls.map(([name]) => [name, 404])));
+    // Changing the group structure needs its own right (G-23): 403 before the person is looked up.
+    expect(statuses).toEqual(Object.fromEntries(calls.map(([name]) => [name, name === 'group manager' ? 403 : 404])));
   });
 
   it('an assignment or right id of another person than the one in the address answers 404', async () => {

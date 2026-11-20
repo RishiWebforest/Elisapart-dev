@@ -39,7 +39,16 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
     tx.user.findUnique({ where: { id: userId }, select: { kind: true } }),
     tx.roleAssignment.findMany({
       where: { userId, ...activeFrom, AND: [notOver, { OR: [{ endedAt: null }, { endedAt: { gt: now } }] }] },
-      select: { roleId: true, scopeType: true, scopeUnitId: true, scopeUnitGroupId: true, source: true, sourceId: true },
+      select: {
+        roleId: true,
+        scopeType: true,
+        scopeUnitId: true,
+        scopeUnitGroupId: true,
+        source: true,
+        sourceId: true,
+        validTo: true,
+        endedAt: true,
+      },
     }),
     tx.permissionOverride.findMany({
       where: { userId, ...activeFrom, AND: [notOver, { OR: [{ revokedAt: null }, { revokedAt: { gt: now } }] }] },
@@ -54,11 +63,13 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
         subjectEmployeeId: true,
         source: true,
         sourceId: true,
+        validTo: true,
+        revokedAt: true,
       },
     }),
     tx.supportAccessGrant.findMany({
       where: { supportUserId: userId, startsAt: { lte: now }, endsAt: { gt: now }, OR: [{ endedAt: null }, { endedAt: { gt: now } }] },
-      select: { id: true, includedSensitiveKeys: true },
+      select: { id: true, includedSensitiveKeys: true, scopeUnitId: true, endsAt: true, endedAt: true },
     }),
     tx.unit.findMany({ select: { id: true, type: true } }),
     loadGroupMembers(tx, now),
@@ -68,7 +79,18 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
   // right that reached such an account any other way gives nothing; a deny still restricts.
   const supportOnly = account?.kind === 'SUPPORT';
   const assignments = supportOnly ? assignmentRows.filter((row) => row.source === 'SUPPORT_GRANT') : assignmentRows;
-  const overrides = supportOnly ? overrideRows.filter((row) => row.effect === 'DENY' || row.source === 'SUPPORT_GRANT') : overrideRows;
+  const overrides = (
+    supportOnly ? overrideRows.filter((row) => row.effect === 'DENY' || row.source === 'SUPPORT_GRANT') : overrideRows
+  ).map((row) => ({ ...row, openEnded: row.validTo === null }));
+  // R-18: the earliest end among everything counted, so a cached result is never used past it.
+  const ends = [
+    ...assignmentRows.flatMap((row) => [row.validTo, row.endedAt]),
+    ...overrideRows.flatMap((row) => [row.validTo, row.revokedAt]),
+    ...supportGrants.flatMap((row) => [row.endsAt, row.endedAt]),
+  ]
+    .filter((end): end is Date => end !== null)
+    .map((end) => end.getTime());
+  const validUntil = ends.length ? Math.min(...ends) : undefined;
 
   const roleIds = [...new Set(assignments.map((a) => a.roleId))];
   const [rolePermissionRows, roleUnitPermissions] = await Promise.all([
@@ -94,10 +116,11 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
       effect: r.effect,
       scope: r.recordScope,
     })),
-    supportGrants: new Map(supportGrants.map((g) => [g.id, { includedSensitiveKeys: g.includedSensitiveKeys }])),
+    supportGrants: new Map(supportGrants.map((g) => [g.id, { includedSensitiveKeys: g.includedSensitiveKeys, unitId: g.scopeUnitId }])),
     allUnits,
     groupMembers,
     extraSources,
+    ...(validUntil !== undefined ? { validUntil } : {}),
   };
 }
 

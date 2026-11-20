@@ -55,13 +55,12 @@ describe('R3b: own ∩ own in a view', () => {
   const viewed = { userId: 'viewed', employeeId: 'emp-viewed' };
   const own = compute({ assignments: [assignment('EMP')] });
 
-  it('what intersectGrants gives today: the right stays, for own records', () => {
+  it('since the fix (V-8): a right both hold for their own records only is not part of the view', () => {
     const both = intersectGrants(own, own);
-    expect(both.units.get(POT)?.get('hr.employee_view')?.scopes).toEqual(['OWN']);
+    expect(both.units.get(POT)?.has('hr.employee_view')).toBe(false);
   });
 
-  // KNOWN-ISSUE: own ∩ own in a view becomes the viewed person's own records
-  it.fails('an admin holding a right for their own records only reads none of the viewed person’s records in a view', () => {
+  it('an admin holding a right for their own records only reads none of the viewed person’s records in a view', () => {
     const adminCtx = context(admin.userId, admin.employeeId, own);
     const viewedRecord = { unitId: POT, record: { ownerEmployeeIds: [viewed.employeeId] } };
     const adminInfo = own.units.get(POT)?.get('hr.employee_view');

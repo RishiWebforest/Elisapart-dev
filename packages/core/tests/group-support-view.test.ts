@@ -197,11 +197,18 @@ describe('group structure (SA-22)', () => {
     await give(local, 'admin.rights_manage', unitA);
     const person = await createUser();
     await assignRole(person, 'EMP', unitA);
+    // Without the right to manage the group structure nothing on this screen can be changed (G-23).
     const actor = await ctx(local);
-    expect(await fails(setGroupManager(actor, fresh, person, { allHotels: true, unitIds: [], reason: 'x' }))).toBe(
+    expect(await fails(setGroupManager(actor, fresh, person, { allHotels: true, unitIds: [], reason: 'x' }))).toBe('PERMISSION_DENIED');
+    expect(await fails(setGroupManager(actor, fresh, person, { allHotels: false, unitIds: [unitA] }))).toBe('PERMISSION_DENIED');
+    // With that right, but rights management in one hotel only: all hotels stays with Central, and nobody names themselves.
+    await give(local, 'admin.group_hierarchy_manage', null);
+    clearGrantCache();
+    const withRight = await ctx(local);
+    expect(await fails(setGroupManager(withRight, fresh, person, { allHotels: true, unitIds: [], reason: 'x' }))).toBe(
       'CROSS_PROPERTY_CENTRAL_ONLY',
     );
-    expect(await fails(setGroupManager(actor, fresh, local, { allHotels: false, unitIds: [unitA] }))).toBe('SELF_GRANT_NOT_ALLOWED');
+    expect(await fails(setGroupManager(withRight, fresh, local, { allHotels: false, unitIds: [unitA] }))).toBe('SELF_GRANT_NOT_ALLOWED');
   });
 
   it('changing the hotel director ends the old assignment and can mark the new one as acting', async () => {
@@ -276,6 +283,10 @@ describe('group structure (SA-22)', () => {
     await give(local, 'admin.users_view', unitA);
     await give(local, 'admin.rights_manage', unitA);
     expect(await fails(changeHotelDirector(await ctx(local), fresh, unitB, { userId: employee, acting: false }))).toBe('NOT_FOUND');
+    // In their own hotel: not without the right to manage the group structure (G-23).
+    expect(await fails(changeHotelDirector(await ctx(local), fresh, unitA, { userId: employee, acting: false }))).toBe('PERMISSION_DENIED');
+    await give(local, 'admin.group_hierarchy_manage', null);
+    clearGrantCache();
     expect(await fails(changeHotelDirector(await ctx(local), fresh, unitA, { userId: local, acting: true }))).toBe(
       'SELF_GRANT_NOT_ALLOWED',
     );

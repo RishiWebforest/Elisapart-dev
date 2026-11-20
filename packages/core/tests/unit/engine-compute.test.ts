@@ -211,11 +211,12 @@ describe('view as user', () => {
   });
 
   it('never shows more than the admin holds', () => {
-    // An admin with a right for their own records only, viewing someone who holds it for all records.
+    // An admin with a right for their own records only, viewing someone who holds it for all records:
+    // "own" would mean the viewed person's records in the view, so the right is not part of it (V-8).
     const limited = compute({ assignments: [assignment('EMP')] });
     const wide = compute({ assignments: [assignment('LA')] });
     const view = intersectGrants(limited, wide).units.get(POT);
-    expect(view?.get('hr.employee_view')?.scopes).toEqual(['OWN']);
+    expect(view?.has('hr.employee_view')).toBe(false);
     expect(view?.has('roster.publish')).toBe(false);
   });
 });

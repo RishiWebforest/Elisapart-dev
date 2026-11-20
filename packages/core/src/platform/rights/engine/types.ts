@@ -41,8 +41,12 @@ export interface EffectiveGrants {
    */
   groupWideKeys?: ReadonlySet<string>;
   unitTypes: Map<string, 'HOTEL' | 'CENTRAL'>;
+  /** The earliest end among the grants counted here (ms since 1970); a cached copy is not used past it (R-18). */
+  validUntil?: number;
   /** Support accounts: the support access grants running now (rule P-5: their actions carry the grant). */
   supportGrantIds?: string[];
+  /** Support accounts: the running access per unit (R-16: an action carries the access of its hotel). */
+  supportGrantByUnit?: ReadonlyMap<string, string>;
 }
 
 export interface AuthContext {
@@ -50,8 +54,12 @@ export interface AuthContext {
   grants: EffectiveGrants;
   now: Date;
   sessionId?: string;
-  /** Set while a Super Admin views as this context's principal: every write is refused. */
-  viewAs?: { adminUserId: string; viewAsSessionId: string };
+  /**
+   * Set while a Super Admin views as this context's principal: every write is refused. `admin` is
+   * the viewing admin's own identity and rights, for the rules that must not follow the viewed
+   * person (V-9: protected fields).
+   */
+  viewAs?: { adminUserId: string; viewAsSessionId: string; admin?: { principal: Principal; grants: EffectiveGrants } };
   supportAccessGrantId?: string;
   /** Departments the person heads, per unit. Filled from step 3; empty until then. */
   headedDepartments: Map<string, string[]>;

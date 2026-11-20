@@ -197,11 +197,11 @@ describe('who may act at all', () => {
 });
 
 describe('authorize', () => {
-  it('another hotel: a detail read says "not found", anything else "out of scope" (R-2)', async () => {
+  it('another hotel: a detail read and a change say "not found", a list "out of scope" (R-2, R-19)', async () => {
     const ctx = await buildAuthContext(await userWith('LA'));
     await expect(check(ctx, 'hr.employee_view', read(unitB, { detail: true }))).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
     await expect(check(ctx, 'hr.employee_view', read(unitB))).rejects.toMatchObject({ code: 'UNIT_OUT_OF_SCOPE', status: 403 });
-    await expect(check(ctx, 'hr.employee_edit', write(unitB))).rejects.toMatchObject({ code: 'UNIT_OUT_OF_SCOPE' });
+    await expect(check(ctx, 'hr.employee_edit', write(unitB))).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
     expect((await check(ctx, 'hr.employee_view', read(unitA))).scopes).toEqual(['ALL']);
   });
 

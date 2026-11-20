@@ -12,8 +12,11 @@ const denied = (key: string, missing: readonly string[] = []) =>
     ...missing.map((required) => ({ field: 'missing', code: required, message: 'This right is needed as well.' })),
   ]);
 
+// R-19 (review 01, F-21): a change for a hotel outside the person's area, or for a hotel that does
+// not exist, answers like one specific record that is not theirs: not found. Only a list asked for
+// another hotel says "not in your area".
 const outOfScope = (target: Target) =>
-  target.access === 'read' && target.detail
+  target.access === 'write' || target.detail
     ? new AppError('NOT_FOUND', 404, 'This record does not exist.')
     : new AppError('UNIT_OUT_OF_SCOPE', 403, 'This hotel is not in your area.');
 
@@ -169,7 +172,12 @@ export interface EntityRule {
   subjectField?: string;
 }
 
-const NOTHING = { OR: [] as Record<string, unknown>[] };
+/**
+ * "May list nothing" (R-15; review 01, F-04): a condition no row meets, and that stays so inside any
+ * AND or OR. Never `{ OR: [] }`: Prisma drops an empty OR when it is combined with another condition,
+ * and the list would show every row.
+ */
+export const nothing = (rule: Pick<EntityRule, 'unitField'>): Record<string, unknown> => ({ [rule.unitField]: { in: [] } });
 
 /**
  * The Prisma `where` for a list: the units where the key counts and the module is readable, and per
@@ -215,5 +223,5 @@ export async function scopeFilter(
     }
     branches.push({ AND: conditions });
   }
-  return branches.length ? { OR: branches } : NOTHING;
+  return branches.length ? { OR: branches } : nothing(rule);
 }

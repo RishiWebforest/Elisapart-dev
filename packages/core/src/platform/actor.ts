@@ -12,6 +12,8 @@ export interface Actor {
   /** Set when a substitute or delegate acts for someone (from step 3). */
   actingForUserId?: string;
   supportAccessGrantId?: string;
+  /** A support account's running access per unit: an entry for a unit names that unit's access. */
+  supportAccessGrants?: ReadonlyMap<string, string>;
   /** e.g. `clock-pms`, for type INTERFACE. */
   interfaceKey?: string;
 }

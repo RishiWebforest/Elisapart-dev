@@ -26,6 +26,8 @@ export interface OverrideRow extends ScopeRef {
   subjectEmployeeId: string | null;
   source: string;
   sourceId: string | null;
+  /** The grant has no end date. A hand-given sensitive right without one does not count (R-17). */
+  openEnded?: boolean;
 }
 
 /** A further source of grants (representation, from step 3): adds to the map after roles and overrides. */
@@ -38,11 +40,13 @@ export interface GrantInputs {
   rolePermissions: ReadonlyMap<string, readonly { key: string; scope: RecordScope }[]>;
   roleUnitPermissions: readonly { roleId: string; unitId: string; key: string; effect: 'GRANT' | 'DENY'; scope: RecordScope | null }[];
   /** Active support grants by id, with the sensitive keys each one names. */
-  supportGrants: ReadonlyMap<string, { includedSensitiveKeys: readonly string[] }>;
+  supportGrants: ReadonlyMap<string, { includedSensitiveKeys: readonly string[]; unitId?: string | null }>;
   allUnits: readonly { id: string; type: 'HOTEL' | 'CENTRAL' }[];
   /** Current members of each unit group, sub-groups included. */
   groupMembers: ReadonlyMap<string, readonly string[]>;
   extraSources?: readonly GrantSource[];
+  /** The earliest moment one of the rows above ends (ms since 1970): the result is good until then. */
+  validUntil?: number;
 }
 
 function add(map: GrantMap, key: string, scope: RecordScope, actingFor?: string): void {
@@ -138,6 +142,9 @@ export function computeEffectiveGrants(inputs: GrantInputs): EffectiveGrants {
       const definition = permissionByKey(key);
       if (!definition || !definition.allowedRecordScopes.includes(override.recordScope)) continue;
       if (supportBlocks(override.source, override.sourceId, key)) continue;
+      // R-17 (review 01, F-20): a sensitive right given by hand always has an end date. A grant
+      // from before its right became sensitive stops counting until it is given again with one.
+      if (definition.sensitive && override.source === 'MANUAL' && override.openEnded) continue;
       if (definition.scopeKind === 'GROUP') {
         if (area.group) add(group, key, override.recordScope);
       } else {
@@ -200,19 +207,29 @@ export function computeEffectiveGrants(inputs: GrantInputs): EffectiveGrants {
     unitIds: [...covered],
     groupLevel,
     groupWideKeys,
+    ...(inputs.validUntil !== undefined ? { validUntil: inputs.validUntil } : {}),
     unitTypes: new Map(inputs.allUnits.map((u) => [u.id, u.type])),
-    ...(inputs.supportGrants.size > 0 ? { supportGrantIds: [...inputs.supportGrants.keys()] } : {}),
+    ...(inputs.supportGrants.size > 0
+      ? {
+          supportGrantIds: [...inputs.supportGrants.keys()],
+          supportGrantByUnit: new Map(
+            [...inputs.supportGrants].flatMap(([id, grant]): [string, string][] => (grant.unitId ? [[grant.unitId, id]] : [])),
+          ),
+        }
+      : {}),
   };
 }
 
 /**
- * The reaches two people share for one right. "All records" includes own, department and summary:
- * who holds a right for all records shares whatever reach the other one has.
+ * The reach a right has in a view. "All records" includes own, department and summary: an admin who
+ * holds the right for all records sees it with whatever reach the viewed person has. An admin who
+ * holds it only for their own records or their department sees nothing of it in the view (V-8;
+ * review 01, F-11): "own" would there mean the viewed person's records, which the admin may not
+ * read. A summary shows the same figures to both, so it is kept when both hold it.
  */
-function sharedScopes(left: readonly RecordScope[], right: readonly RecordScope[]): RecordScope[] {
-  if (left.includes('ALL')) return [...right];
-  if (right.includes('ALL')) return [...left];
-  return left.filter((scope) => right.includes(scope));
+function sharedScopes(admin: readonly RecordScope[], viewed: readonly RecordScope[]): RecordScope[] {
+  if (admin.includes('ALL')) return [...viewed];
+  return admin.includes('SUMMARY') && (viewed.includes('SUMMARY') || viewed.includes('ALL')) ? ['SUMMARY'] : [];
 }
 
 /**

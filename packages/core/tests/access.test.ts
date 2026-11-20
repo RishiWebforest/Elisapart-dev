@@ -479,11 +479,11 @@ describe('individual rights (SA-05)', () => {
     await grantRight(la, stale, employee, newId(), { ...grant, permissionKey: 'roster.view_draft', recordScope: 'ALL' });
     expect(await holds(employee, 'roster.view_draft', unitA)).toBe(true);
 
-    // Another hotel's person does not exist for them; another hotel is out of their area.
+    // Another hotel's person does not exist for them, and neither does another hotel (404 since 20 Nov 2026, R-19).
     expect(await fails(grantRight(la, stale, employeeB, newId(), { ...grant, permissionKey: 'roster.view_draft' }))).toBe('NOT_FOUND');
     expect(
       await fails(grantRight(la, stale, employee, newId(), { ...grant, scopeUnitId: unitB, permissionKey: 'roster.view_draft' })),
-    ).toBe('UNIT_OUT_OF_SCOPE');
+    ).toBe('NOT_FOUND');
     // Central rights and scopes beyond one hotel belong to Central.
     expect(await fails(grantRight(la, stale, employee, newId(), { ...grant, permissionKey: 'time.month_close' }))).toBe(
       'CROSS_PROPERTY_CENTRAL_ONLY',

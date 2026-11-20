@@ -64,6 +64,7 @@ Support access (`admin.support_access_manage`, group level):
 - U-4, U-5: deactivate and reactivate need a reason; one's own account can't be deactivated; a second invitation waits `auth.token.resendCooldownSeconds`.
 - An ended individual right stays listed for `admin.rights.expiredVisibleDays` (30).
 - G-16: "Change hotel director" ends every LA assignment in that hotel on the chosen day and starts the new one then. Giving up one's own directorship this way is allowed; naming oneself is not (G-5), with one exception decided on 19 Nov 2026: a group-wide Super Admin may name themselves acting director (the role gives them nothing new). Permanent, or anyone else: `SELF_GRANT_NOT_ALLOWED`.
+- G-23 (review 01, F-17, decided 20 Nov 2026): `setGroupManager` and `changeHotelDirector` need `admin.group_hierarchy_manage` (group level; by default only the Super Admin) in addition to the granting rules, and `groupStructure().may.manage` says so. A hotel director with rights management in their own hotel can therefore no longer hand over the directorship on this screen; an owner's additional right goes through the rights editor's route and its rules.
 - Group manager: after `setGroupManager` the person holds GROUP_MANAGER in exactly the chosen hotels. "All current and future hotels" is one ALL_HOTELS assignment (needs `admin.rights_cross_property` and a reason); Central is always chosen separately. To take the role away completely, end the assignments in the rights editor.
 - P-1, P-6: support access is for one unit, needs a reason, an end within `support.maxDurationHours` (72) of the start, at least one area and a fresh identity check. A start in the past means now.
 - P-2: a sensitive right must belong to a ticked area, be named in `includedSensitiveKeys` and again in `confirmations`; the grantor must hold it in that unit.
@@ -111,7 +112,7 @@ Support access (`admin.support_access_manage`, group level):
 - `targetGrants` runs in the reader's scope: it only sees the person's units that the reader may see. Don't use it to decide what the person may do.
 - A hotel director has neither `admin.users_view` nor `admin.rights_manage` by default: without an individual grant these screens are Super Admin only.
 - Field ids starting with `right-` or `left-` trip the logical-CSS check; the sheets use `grant-…`.
-- `changeHotelDirector` reads the hotel before it checks the right, under row-level security, so a hotel outside the actor's area answers 404 and not 403.
+- `changeHotelDirector` reads the hotel before it checks the rights, under row-level security, so a hotel outside the actor's area answers 404; inside it, a missing group structure right answers 403.
 - The group structure shows only accounts the reader may see (`visibleUsersWhere`): someone with rights in one hotel sees that hotel's director, and no owners or group managers.
 - Don't end or change the rights of a support grant one by one: end the grant (the services refuse it since review 01). The engine ignores rights whose grant is not running.
 - No database rule stops a hand-written role row for a support account: the services refuse it and the engine ignores it. The review's tests write such a row directly to prove the second barrier.

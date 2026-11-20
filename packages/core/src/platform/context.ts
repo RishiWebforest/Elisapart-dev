@@ -8,6 +8,8 @@ export interface RequestContext {
   unitId?: string;
   viewAsSessionId?: string;
   supportAccessGrantId?: string;
+  /** A support account's running access per unit (unit id → access id). */
+  supportAccessGrants?: Readonly<Record<string, string>>;
   jobId?: string;
 }
 

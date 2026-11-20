@@ -43,12 +43,26 @@ function effectiveAt(ctx: AuthContext, key: string, unitId: string | null): Gran
   return usable(ctx.grants.group.get(key));
 }
 
-/** May this reader see the value? The subject always sees their own where the field says so. */
+/**
+ * May this reader see the value? The subject always sees their own where the field says so. Not in
+ * a view as another person (V-9; review 01, F-11): there the viewed person's own value shows only
+ * if the viewing admin may reveal it with their own rights.
+ */
 export function canReveal(ctx: AuthContext, definition: ProtectedFieldDef, subject: FieldSubject): boolean {
   const isSubject =
     (subject.subjectUserId != null && subject.subjectUserId === ctx.principal.userId) ||
     (subject.subjectEmployeeId != null && subject.subjectEmployeeId === ctx.principal.employeeId);
-  if (definition.selfVisible && isSubject) return true;
+  if (definition.selfVisible && isSubject) {
+    if (!ctx.viewAs) return true;
+    const admin = ctx.viewAs.admin;
+    return admin
+      ? revealedByRights({ ...ctx, principal: admin.principal, grants: admin.grants, viewAs: undefined }, definition, subject)
+      : false;
+  }
+  return revealedByRights(ctx, definition, subject);
+}
+
+function revealedByRights(ctx: AuthContext, definition: ProtectedFieldDef, subject: FieldSubject): boolean {
   if (definition.reveal.kind !== 'PERMISSIONS') return false;
 
   const { allOf, recordScope } = definition.reveal;
@@ -100,7 +114,9 @@ export async function protectFields<T extends Record<string, unknown>>(
         if (definition.logAccess && present.length) {
           await recordSensitiveAccess(tx, {
             unitId: subject.unitId,
-            userId: ctx.principal.userId,
+            // In a view the reader is the admin, not the viewed person (V-9).
+            userId: ctx.viewAs?.adminUserId ?? ctx.principal.userId,
+            ...(ctx.viewAs ? { viewAsSessionId: ctx.viewAs.viewAsSessionId } : {}),
             accessType: 'VIEW_FIELD',
             fieldKey: definition.key,
             subjectEmployeeId: subject.subjectEmployeeId ?? undefined,
