@@ -12,7 +12,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function Page() {
-  const { session } = await requirePageSession();
+  const { session } = await requirePageSession({ restricted: 'allowed' });
   // A person's own security settings are not part of a view of someone else's portal (SA-14).
   if (session.viewAsSessionId) redirect('/settings/view-as');
   const [security, settings] = await Promise.all([accountSecurity(session), signInSettings()]);

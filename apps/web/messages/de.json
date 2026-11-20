@@ -629,6 +629,8 @@
     "sign-in-with-passkey": "Mit Passkey anmelden",
     "sign-in-with-your-password": "Melde dich mit Passwort an. Einen Passkey richtest du später unter Konto › Sicherheit ein.",
     "support-access-inactive": "Der Support-Zugang ist gerade nicht freigeschaltet.",
+    "support-saved": "Gespeichert",
+    "support-saved-text": "Die Anmeldung ist möglich, sobald der Support-Zugang beginnt.",
     "the-name-helps-you-tell": "Der Name hilft dir, Geräte unter Konto › Sicherheit auseinanderzuhalten.",
     "this-device": "Dieses Gerät",
     "this-device-does-not-support": "Dieses Gerät unterstützt keine Passkeys",

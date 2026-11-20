@@ -13,14 +13,21 @@ import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { SESSION_COOKIE } from './cookies';
 
+const SECURITY_PAGE = '/account/security';
+
 export interface PageSession {
   session: SessionState;
   overview: SessionOverview;
   path: string;
 }
 
-/** Signed out → /login, locked → /lock, restricted → only the security page. Returns to `path` afterwards. */
-export async function requirePageSession(): Promise<PageSession> {
+/**
+ * Signed out → /login, locked → /lock; both return to `path` afterwards. A restricted session (an
+ * account that must still add a passkey) is sent to the security page unless the caller is that
+ * page or the frame around all pages: `restricted: 'allowed'`. That decision never reads a request
+ * header: `x-pathname` is only where to come back to (review 01, F-03).
+ */
+export async function requirePageSession(options: { restricted?: 'allowed' } = {}): Promise<PageSession> {
   const head = await headers();
   const path = head.get('x-pathname') ?? '/';
   const token = (await cookies()).get(SESSION_COOKIE())?.value;
@@ -37,7 +44,7 @@ export async function requirePageSession(): Promise<PageSession> {
     throw error;
   }
   if (session.locked) redirect(`/lock?next=${encodeURIComponent(path)}`);
-  if (session.restricted && !path.startsWith('/account/security')) redirect('/account/security');
+  if (session.restricted && options.restricted !== 'allowed') redirect(SECURITY_PAGE);
   return { session, overview: await sessionOverview(session), path };
 }
 
@@ -46,6 +53,8 @@ export async function requirePageSession(): Promise<PageSession> {
  * person's context, limited to what both may see; `own` gives the person's own one even then.
  */
 export function pageContext(session: SessionState, options: { own?: boolean } = {}): Promise<AuthContext> {
+  // Second barrier behind requirePageSession: no page loads data for a restricted session.
+  if (session.restricted) redirect(SECURITY_PAGE);
   return contextForSession(session, options);
 }
 

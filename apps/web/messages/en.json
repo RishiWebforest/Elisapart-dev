@@ -629,6 +629,8 @@
     "sign-in-with-passkey": "Sign in with passkey",
     "sign-in-with-your-password": "Sign in with your password. You can set up a passkey later under Account › Security.",
     "support-access-inactive": "Support access is not active at the moment.",
+    "support-saved": "Saved",
+    "support-saved-text": "You can sign in once support access starts.",
     "the-name-helps-you-tell": "The name helps you tell devices apart under Account › Security.",
     "this-device": "This device",
     "this-device-does-not-support": "This device does not support passkeys",

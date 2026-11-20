@@ -23,6 +23,7 @@ let admin: Account;
 let director: Account;
 let employee: Account;
 let marker: Account;
+let office: Account;
 
 /** Rows as the database owner in system scope (row-level security is forced). */
 async function rows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
@@ -68,6 +69,13 @@ test.beforeAll(async () => {
   await testing.assignRole(director.id, 'LA', hotelA);
   employee = await named(await testing.createUserWithPassword(PASSWORD), 'Emil', 'Ohnerecht');
   await testing.assignRole(employee.id, 'EMP', hotelA);
+  // A payroll office account as the product makes it: a passkey is required, only a password exists yet.
+  office = await named(
+    await testing.createUserWithPassword(PASSWORD, { kind: 'PAYROLL_OFFICE', passkeyRequired: true }),
+    'Petra',
+    'Lohnbuero',
+  );
+  await testing.assignRole(office.id, 'PO', hotelA);
   // Someone whose address must never reach a restricted session.
   marker = await named(await testing.createUserWithPassword(PASSWORD), 'Mara', 'Geheimadresse');
   await testing.assignRole(marker.id, 'EMP', hotelB);
@@ -82,9 +90,7 @@ test.afterAll(async () => {
 const alerts = (page: Page) => page.locator('[role="alert"]:not(#__next-route-announcer__)');
 const welcome = (page: Page) => expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
 
-// KNOWN-ISSUE: a restricted session opens any page with forged prefetch headers
 test('E1: a restricted session stays on the security page, also with prefetch headers sent by hand', async ({ page }) => {
-  test.fail();
   await signIn(page, restricted.email);
   await expect(page).toHaveURL(/\/account\/security$/);
 
@@ -121,6 +127,53 @@ test('E1: a restricted session stays on the security page, also with prefetch he
   expect(forged.status()).toBeLessThan(400);
   expect(forged.headers().location).toContain('/account/security');
 });
+
+// Review 01, F-03: what the review did not cover. Every page address, for both kinds of restricted
+// session, with the two headers that used to open the page.
+for (const who of ['a Super Admin', 'a payroll office account'] as const) {
+  test(`E1: ${who} that still needs a passkey gets no page but the security page, whatever headers are sent`, async ({ page }) => {
+    const account = who === 'a Super Admin' ? restricted : office;
+    await signIn(page, account.email);
+    await expect(page).toHaveURL(/\/account\/security$/);
+    const addresses = [
+      '/',
+      '/settings/hotels',
+      `/settings/hotels/${hotelA}`,
+      '/settings/rollout',
+      '/settings/users',
+      `/settings/users/${marker.id}/rights`,
+      `/settings/users/${marker.id}/sessions`,
+      '/settings/roles',
+      '/settings/group',
+      '/settings/support',
+      '/settings/view-as',
+    ];
+    const forgeries: Record<string, string>[] = [
+      {},
+      { 'next-router-prefetch': '1', 'x-pathname': '/account/security' },
+      { 'next-router-prefetch': '1', 'x-pathname': '/account/security', rsc: '1' },
+      { purpose: 'prefetch', 'x-pathname': '/account/security' },
+    ];
+    for (const address of addresses) {
+      for (const headers of forgeries) {
+        const response = await page.request.get(address, { maxRedirects: 0, headers });
+        const body = await response.text();
+        const label = `${address} ${JSON.stringify(headers)}`;
+        expect(body, label).not.toContain(marker.email);
+        expect(body, label).not.toContain('Mara Geheimadresse');
+        // A page answers with a redirect; a router request carries the redirect inside its payload.
+        if (!headers.rsc) {
+          expect(response.status(), label).toBeGreaterThanOrEqual(300);
+          expect(response.status(), label).toBeLessThan(400);
+          expect(response.headers().location, label).toContain('/account/security');
+        }
+      }
+    }
+    // The security page itself still opens.
+    const own = await page.request.get('/account/security', { maxRedirects: 0 });
+    expect(own.status()).toBe(200);
+  });
+}
 
 // KNOWN-ISSUE: a locked session while saving shows "try again" instead of the lock screen
 test('E6: the session locks while a sheet is open; saving leads to the lock screen', async ({ page }) => {

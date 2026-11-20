@@ -57,6 +57,8 @@ export function ResetFlow({ settings }: { settings: SignInSettings }) {
   );
   const [checked, setChecked] = useState<Checked | null>(null);
   const [saved, setSaved] = useState<SignedIn | null>(null);
+  // A support account's password or passkey is saved, but it signs in only while an access runs (P-10).
+  const [waiting, setWaiting] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
@@ -131,6 +133,7 @@ export function ResetFlow({ settings }: { settings: SignInSettings }) {
       else router.replace(result.next);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'VALIDATION_ERROR') setFieldErrors(passwordErrors(error));
+      else if (error instanceof ApiError && error.code === 'SUPPORT_ACCESS_INACTIVE') setWaiting(true);
       else if (error instanceof ApiError && error.code === 'LINK_INVALID_OR_EXPIRED') setChecked({ expired: true });
       else setProblem(tErrors('something-went-wrong'));
     } finally {
@@ -153,7 +156,8 @@ export function ResetFlow({ settings }: { settings: SignInSettings }) {
       router.replace(result.next);
     } catch (error) {
       if (isPasskeyCancel(error)) return;
-      if (error instanceof ApiError && error.code === 'LINK_INVALID_OR_EXPIRED') setChecked({ expired: true });
+      if (error instanceof ApiError && error.code === 'SUPPORT_ACCESS_INACTIVE') setWaiting(true);
+      else if (error instanceof ApiError && error.code === 'LINK_INVALID_OR_EXPIRED') setChecked({ expired: true });
       else setProblem(t('passkey-failed'));
     } finally {
       setBusy(false);
@@ -161,6 +165,17 @@ export function ResetFlow({ settings }: { settings: SignInSettings }) {
   }
 
   const problemAlert = problem ? <Alert tone="danger" title={problem} /> : null;
+
+  if (waiting) {
+    return (
+      <div className="flex flex-col gap-5">
+        <Heading title={t('support-saved')} text={t('support-saved-text')} />
+        <Button variant="secondary" onClick={() => router.replace('/login')}>
+          {t('sign-in')}
+        </Button>
+      </div>
+    );
+  }
 
   if (saved) {
     return (
