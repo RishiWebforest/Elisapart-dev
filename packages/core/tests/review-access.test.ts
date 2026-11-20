@@ -310,6 +310,21 @@ describe('AC1: a one-hotel user manager who also holds any group-wide grant', ()
     expect(await fails(sendPasswordResetLink(await ctx(ownerManager), victim))).toBe('NOT_FOUND');
   });
 
+  it('the takeover stops at its first step for the second set-up too (one group-level right by hand)', async () => {
+    const victim = await createUser();
+    await assignRole(victim, 'SA');
+    const before = await system((tx) => tx.user.findUniqueOrThrow({ where: { id: victim } }));
+    const actor = await ctx(oneRightManager);
+    expect(await fails(updateAccount(actor, victim, { version: before.version, email: `attacker-${newId()}@example.test` }))).toBe(
+      'NOT_FOUND',
+    );
+    expect(await fails(sendPasswordResetLink(actor, victim))).toBe('NOT_FOUND');
+    expect(await fails(deactivateAccount(actor, victim, { reason: 'review' }))).toBe('NOT_FOUND');
+    const after = await system((tx) => tx.user.findUniqueOrThrow({ where: { id: victim } }));
+    expect(after.email).toBe(before.email);
+    expect(after.status).toBe(before.status);
+  });
+
   it('(c) impact: the reset mail goes to whatever address the account has when the job runs', async () => {
     const victim = await createUser();
     await assignRole(victim, 'SA');
