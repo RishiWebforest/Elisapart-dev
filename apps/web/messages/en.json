@@ -4264,6 +4264,7 @@
     "col-role": "Role",
     "col-valid": "Valid",
     "conflict": "Someone else changed this in the meantime. Please reload the page.",
+    "conflict-form": "Someone else changed this in the meantime. The form now shows the latest state; please make your change again.",
     "create-account": "Create account",
     "create-user-note": "The person gets an invitation by e-mail and sets up a passkey or password themselves. Creating is logged.",
     "custom-based-on": "Custom role · base {base}",

@@ -72,9 +72,14 @@ export function HotelSettings({ initial }: { initial: UnitDetail }) {
         // The message says "the page now shows the latest state": load it, so the next save starts
         // from the current version (review 01, F-16).
         setNotice(t('conflict'));
-        await api<UnitDetail>(`/admin/units/${unit.id}`)
-          .then(setUnit)
-          .catch(() => undefined);
+        // The open form is filled again with what is there now (review 02, F-03): with its old values
+        // and the new version, a second press on Save would overwrite the other person's change.
+        const latest = await api<UnitDetail>(`/admin/units/${unit.id}`).catch(() => null);
+        if (latest) {
+          setUnit(latest);
+          setEdit({ name: latest.name, shortName: latest.shortName, code: latest.code, colours: latest.branding.colours });
+          setEditErrors({ fields: {} });
+        }
         router.refresh();
       } else setNotice(adminErrors(error, say).form ?? t('error'));
       return false;

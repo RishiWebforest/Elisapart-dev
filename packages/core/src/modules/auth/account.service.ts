@@ -7,7 +7,7 @@ import { enqueue, QUEUES } from '../../platform/jobs';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { verifyPassword } from './crypto';
 import { writeSecurityEvent, type ClientInfo } from './events';
-import { authTx, countFailedReauthentication, endSession, requireStepUp, type SessionState } from './session.service';
+import { authTx, countFailedReauthentication, endSession, lockOpenSession, requireStepUp, type SessionState } from './session.service';
 import { assertNewPassword, endSessionsOf, setPassword } from './tokens.service';
 
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
@@ -121,29 +121,28 @@ export async function changePassword(
   const outcome = await authTx(async (tx): Promise<{ error: AppError } | { endedSessions: number }> => {
     const credential = await tx.passwordCredential.findUnique({ where: { userId: session.userId } });
     if (credential) {
+      // T-5 (review 02, F-02): one check at a time per session, and none once it has ended.
+      const over = await lockOpenSession(tx, session.sessionId);
+      if (over) return { error: over };
       const correct = Boolean(input.currentPassword) && (await verifyPassword(credential.hash, input.currentPassword ?? ''));
-      const open = (await tx.session.count({ where: { id: session.sessionId, endedAt: null } })) > 0;
       if (!correct) {
         // T-3 (review 01, F-06): logged, counted against the lock screen's limit, and at the limit
         // the session ends. There is no event type of its own yet; `detail.at` tells it apart.
-        if (open) {
-          await writeSecurityEvent(tx, {
-            type: 'LOGIN_FAILED',
-            userId: session.userId,
-            sessionId: session.sessionId,
-            detail: { at: 'PASSWORD_CHANGE' },
-            client,
-            at: now,
-          });
-          await countFailedReauthentication(tx, session, client, now);
-        }
+        await writeSecurityEvent(tx, {
+          type: 'LOGIN_FAILED',
+          userId: session.userId,
+          sessionId: session.sessionId,
+          detail: { at: 'PASSWORD_CHANGE' },
+          client,
+          at: now,
+        });
+        await countFailedReauthentication(tx, session, client, now);
         return {
           error: new AppError('CURRENT_PASSWORD_WRONG', 422, 'The current password is not correct.', [
             { field: 'currentPassword', code: 'invalid', message: 'Not correct' },
           ]),
         };
       }
-      if (!open) return { error: new AppError('UNAUTHENTICATED', 401, 'Please sign in.') };
       await tx.session.update({ where: { id: session.sessionId }, data: { failedUnlockAttempts: 0 } });
     } else {
       await requireStepUp(tx, session, now);

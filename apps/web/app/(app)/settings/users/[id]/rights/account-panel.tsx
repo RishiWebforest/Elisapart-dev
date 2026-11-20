@@ -35,6 +35,9 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
   const recent = useRecent();
   const say: Say = (key, values) => t(key as never, values as never);
   const [dialog, setDialog] = useState<null | 'edit' | 'deactivate' | 'reactivate'>(null);
+  // The account as last read after a conflict; newer than the page's copy until the page has reloaded.
+  const [latest, setLatest] = useState<AccountRow | null>(null);
+  const current = latest && latest.version > account.version ? latest : account;
   const [form, setForm] = useState({ firstName: account.firstName, lastName: account.lastName, email: account.email });
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<FormErrors>(noErrors);
@@ -57,11 +60,18 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
       if (done) setNotice(done);
       router.refresh();
     } catch (error) {
-      setErrors(userErrors(error, say));
       setBusy(false);
-      // Someone else changed the account: load the current one, so that opening the form again
-      // starts from it and the next save works without a reload (review 01, F-16).
-      if (error instanceof ApiError && error.code === 'VERSION_CONFLICT') router.refresh();
+      if (!(error instanceof ApiError && error.code === 'VERSION_CONFLICT')) return setErrors(userErrors(error, say));
+      // Someone else changed the account. The open form is filled again with what is there now, so
+      // the next save starts from it: with its old values and the new version, a second press on
+      // Save would overwrite the other person's change (review 01, F-16; review 02, F-03).
+      const now = await api<AccountRow>(`/admin/users/${account.id}`).catch(() => null);
+      if (now) {
+        setLatest(now);
+        setForm({ firstName: now.firstName, lastName: now.lastName, email: now.email });
+      }
+      setErrors({ form: t(now ? 'conflict-form' : 'conflict'), fields: {} });
+      router.refresh();
     }
   }
 
@@ -72,7 +82,7 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
     if (!form.lastName.trim()) fields.lastName = t('required');
     if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) fields.email = t('email-invalid');
     if (Object.keys(fields).length > 0) return setErrors({ fields });
-    void run(() => api(`/admin/users/${account.id}`, { method: 'PATCH', body: { version: account.version, ...form } }));
+    void run(() => api(`/admin/users/${account.id}`, { method: 'PATCH', body: { version: current.version, ...form } }));
   }
 
   function saveStatus(event: FormEvent) {
@@ -116,7 +126,7 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
               variant="outline"
               size="small"
               onClick={() => {
-                setForm({ firstName: account.firstName, lastName: account.lastName, email: account.email });
+                setForm({ firstName: current.firstName, lastName: current.lastName, email: current.email });
                 setDialog('edit');
               }}
             >

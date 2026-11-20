@@ -11,6 +11,7 @@ import { writeSecurityEvent, type ClientInfo } from './events';
 import {
   authTx,
   countFailedReauthentication,
+  lockOpenSession,
   markReauthenticated,
   startSession,
   stepUpValidUntil,
@@ -163,6 +164,8 @@ export async function reauthenticateWithPassword(
   now: Date = new Date(),
 ): Promise<{ validUntil: Date }> {
   const outcome = await authTx(async (tx): Promise<{ error: AppError } | { validUntil: Date }> => {
+    const over = await lockOpenSession(tx, session.sessionId);
+    if (over) return { error: over };
     const credential = await tx.passwordCredential.findUnique({ where: { userId: session.userId } });
     const correct = credential ? await verifyPassword(credential.hash, password) : (await burnPasswordCheck(password), false);
     if (!correct) return { error: await countFailedReauthentication(tx, session, client, now) };

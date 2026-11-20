@@ -288,6 +288,20 @@ export async function markReauthenticated(
   }
 }
 
+const signedOut = () => new AppError('UNAUTHENTICATED', 401, 'Please sign in.');
+
+/**
+ * T-5 (review 02, F-02): every password or passkey check inside a session starts here. It locks the
+ * session's row, so checks for one session run one after the other, and refuses when the session has
+ * ended. Lock, then look, then count, then test: of guesses sent at the same moment only as many as
+ * the limit allows are ever tested, and after the end every guess gets this same answer.
+ */
+export async function lockOpenSession(tx: Tx, sessionId: string): Promise<AppError | null> {
+  const rows = await tx.$queryRaw<{ ended: boolean }[]>`
+    SELECT ended_at IS NOT NULL AS ended FROM sessions WHERE id = ${sessionId}::uuid FOR UPDATE`;
+  return rows[0] && !rows[0].ended ? null : signedOut();
+}
+
 /**
  * Counts a wrong attempt on the lock screen or a step-up. After the allowed number the session ends
  * and a full sign-in is needed (A-10). Returns the error to throw once the transaction has committed.

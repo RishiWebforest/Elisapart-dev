@@ -288,7 +288,9 @@ export function asLastSuperAdmin(error: unknown): never {
 export async function endAssignmentTx(tx: Tx, ctx: AuthContext, userId: string, assignmentId: string, endAt: Date, reason?: string) {
   const assignment = await tx.roleAssignment.findUnique({ where: { id: assignmentId }, include: { role: { select: { key: true } } } });
   if (!assignment || assignment.userId !== userId) throw notFound();
-  if (assignment.source !== 'MANUAL') throw endsWithAccess();
+  // P-8: only what a support access gave is tied to it. Roles from the first-admin command, onboarding
+  // or an import are ended like any role (review 02, F-01).
+  if (assignment.source === 'SUPPORT_GRANT') throw endsWithAccess();
   await assertScope(tx, ctx, { scopeType: assignment.scopeType as GrantScopeType, scopeUnitId: assignment.scopeUnitId });
   const currentEnd = [assignment.endedAt, assignment.validTo]
     .filter((d): d is Date => d !== null)
@@ -341,7 +343,7 @@ export async function changeProfile(
     const target = await loadTarget(tx, ctx, userId);
     const from = await tx.roleAssignment.findUnique({ where: { id: input.fromAssignmentId } });
     if (!from || from.userId !== userId) throw notFound();
-    if (from.source !== 'MANUAL') throw endsWithAccess();
+    if (from.source === 'SUPPORT_GRANT') throw endsWithAccess();
     if (from.roleId === input.roleId) throw new AppError('INVALID_STATE', 409, 'The person already has this profile.');
     const chosen = startOf(input.effectiveFrom, ctx.now, 'effectiveFrom');
     // G-25 (review 01, F-19): a planned role is replaced from its planned day, not from today; the

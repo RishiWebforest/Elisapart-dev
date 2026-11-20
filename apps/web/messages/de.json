@@ -4264,6 +4264,7 @@
     "col-role": "Rolle",
     "col-valid": "Gültig",
     "conflict": "Jemand anderes hat das inzwischen geändert. Bitte laden Sie die Seite neu.",
+    "conflict-form": "Jemand anderes hat das inzwischen geändert. Das Formular zeigt jetzt den neuesten Stand; bitte nehmen Sie Ihre Änderung noch einmal vor.",
     "create-account": "Konto anlegen",
     "create-user-note": "Die Person erhält eine Einladung per E-Mail und richtet Passkey oder Passwort selbst ein. Das Anlegen wird protokolliert.",
     "custom-based-on": "Eigene Rolle · Basis {base}",

@@ -162,10 +162,12 @@ describe('A3: wrong current password on the security page', () => {
     const user = await createUserWithPassword(PASSWORD);
     const { sessionToken } = await signInWithPassword({ email: user.email, password: PASSWORD, client });
     const state = await authenticateSession(sessionToken);
+    // Up to the limit a wrong guess is "wrong"; after it the session is over and no guess is tested
+    // any more: every further one is "not signed in" (rule T-5; review 02, F-02).
     for (let attempt = 1; attempt <= allowed + 17; attempt += 1) {
       await expect(
         changePassword(state, { currentPassword: `guess ${attempt}`, password: NEW, passwordRepeat: NEW }, client),
-      ).rejects.toMatchObject({ code: 'CURRENT_PASSWORD_WRONG' });
+      ).rejects.toMatchObject({ code: attempt <= allowed ? 'CURRENT_PASSWORD_WRONG' : 'UNAUTHENTICATED' });
     }
     await expect(changePassword(state, { currentPassword: PASSWORD, password: NEW, passwordRepeat: NEW }, client)).rejects.toThrow();
   });

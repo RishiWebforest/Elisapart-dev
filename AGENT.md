@@ -62,7 +62,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - Status changes write a state-transition row in the same transaction; rights and user changes write an audit row.
 - Money in integer cents (`BigInt`); other quantities `Decimal(12,3)`; dates without time as `date`; moments as `timestamptz`; the unit's time zone (Europe/Berlin) for day boundaries.
 - No business value in code: limits, windows, prices and reminder offsets are `Setting` rows with the spec's defaults.
-- **Two requests at the same moment.** A check that reads first and writes afterwards does not hold alone: back it with a unique index or a conditional write, and turn the database's refusal into the answer the check would have given (`isUniqueViolation` in `packages/core/src/db/conflicts.ts`). A raw database error must never reach the caller as a 500 for something foreseeable.
+- **Two requests at the same moment.** A check that reads first and writes afterwards does not hold alone: back it with a unique index or a conditional write, and turn the database's refusal into the answer the check would have given (`isUniqueViolation` in `packages/core/src/db/conflicts.ts`). A raw database error must never reach the caller as a 500 for something foreseeable. The order is always **lock, then read, then check, then write**: take the row lock that stands for the thing being changed (`lockUnit`, `lockPerson`, `lockOpenSession`) before reading what the check looks at. "Read, check, then lock" lets two requests pass the same check (review 02).
 
 ## 5. Prisma and migrations
 

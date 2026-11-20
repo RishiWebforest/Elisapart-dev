@@ -23,6 +23,7 @@ let statusPerson: Account;
 let longReason: Account;
 let conflictPerson: Account;
 let sessionPerson: Account;
+let overwritePerson: Account;
 
 async function rows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
   const client = new pg.Client({ connectionString: process.env.DATABASE_OWNER_URL });
@@ -71,6 +72,8 @@ test.beforeAll(async () => {
   await testing.assignRole(conflictPerson.id, 'EMP', hotelA);
   sessionPerson = await named(await testing.createUserWithPassword(PASSWORD), 'Sven', 'Sitzung');
   await testing.assignRole(sessionPerson.id, 'EMP', hotelA);
+  overwritePerson = await named(await testing.createUserWithPassword(PASSWORD), 'Olga', 'Vorrang');
+  await testing.assignRole(overwritePerson.id, 'EMP', hotelA);
 });
 
 test.afterAll(async () => {
@@ -202,7 +205,8 @@ test('E5: after a conflict on the account edit the next save succeeds without a 
   await page.locator('#account-last').fill('Konflikt-Neu');
   await page.getByRole('button', { name: 'Speichern', exact: true }).click();
   await expect(
-    page.locator('dialog[open]').getByText('Jemand anderes hat das inzwischen geändert. Bitte laden Sie die Seite neu.'),
+    // Since review 02, F-03, the form is filled again and says so; it no longer asks for a reload.
+    page.locator('dialog[open]').getByText('Jemand anderes hat das inzwischen geändert. Das Formular zeigt jetzt den neuesten Stand'),
   ).toBeVisible();
 
   // Without a reload: close, open again, save.
@@ -487,4 +491,75 @@ test('deactivating a person changes the buttons offered; reactivating needs a re
   await expect(page.getByRole('button', { name: 'Deaktivieren' })).toBeVisible();
   const [account] = await rows<{ status: string }>('SELECT status FROM users WHERE id = $1', [statusPerson.id]);
   expect(account?.status).toBe('ACTIVE');
+});
+
+// Review 02, F-03: after "someone else changed this" the open form must not send its old values with
+// the new version. Both tests press Save a second time without touching the form.
+test('F-03 (review 02): Save pressed again after a conflict on the hotel settings keeps the other person’s change', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page, admin.email);
+  await welcome(page);
+  await page.goto(`/settings/hotels/${hotelB}`);
+  await expect(page.getByRole('heading', { name: 'Hoteleinstellungen' })).toBeVisible();
+
+  const other = await signedIn(browser, admin);
+  await other.goto(`/settings/hotels/${hotelB}`);
+  await other.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
+  await other.locator('#edit-name').fill(`Test ${codeB} Fremd`);
+  await other.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await expect(other.getByText(`Test ${codeB} Fremd · Code ${codeB}`).first()).toBeVisible();
+  await other.context().close();
+
+  await page.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
+  await page.locator('#edit-short').fill(`${codeB}-Zwei`);
+  const patch = () => page.waitForResponse((r) => r.url().endsWith(`/api/v1/admin/units/${hotelB}`) && r.request().method() === 'PATCH');
+  const first = patch();
+  await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+  expect((await first).status()).toBe(409);
+  await expect(page.getByText('Jemand anderes hat das inzwischen geändert. Die Seite zeigt jetzt den neuesten Stand.')).toBeVisible();
+  // The open form now shows the other person's name.
+  await expect(page.locator('#edit-name')).toHaveValue(`Test ${codeB} Fremd`);
+
+  const second = patch();
+  await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await second;
+  const [unit] = await rows<{ name: string }>('SELECT name FROM units WHERE id = $1', [hotelB]);
+  expect(unit?.name).toBe(`Test ${codeB} Fremd`);
+});
+
+test('F-03 (review 02): Save pressed again after a conflict on the account edit keeps the other person’s change', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page, admin.email);
+  await welcome(page);
+  await page.goto(`/settings/users/${overwritePerson.id}/rights`);
+  await expect(page.getByRole('heading', { name: 'Rechte', exact: true })).toBeVisible();
+
+  const patch = (on: Page) =>
+    on.waitForResponse((r) => r.url().endsWith(`/api/v1/admin/users/${overwritePerson.id}`) && r.request().method() === 'PATCH');
+  const other = await signedIn(browser, admin);
+  await other.goto(`/settings/users/${overwritePerson.id}/rights`);
+  await other.getByRole('button', { name: 'Konto bearbeiten' }).click();
+  await other.locator('#account-first').fill('Olga-Maria');
+  const saved = patch(other);
+  await other.getByRole('button', { name: 'Speichern', exact: true }).click();
+  expect((await saved).status()).toBe(200);
+  await other.context().close();
+
+  await page.getByRole('button', { name: 'Konto bearbeiten' }).click();
+  await page.locator('#account-last').fill('Vorrang-Neu');
+  const first = patch(page);
+  await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+  expect((await first).status()).toBe(409);
+  await expect(page.locator('dialog[open]').getByText('Jemand anderes hat das inzwischen geändert.')).toBeVisible();
+  await expect(page.locator('#account-first')).toHaveValue('Olga-Maria');
+
+  const second = patch(page);
+  await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await second;
+  const [account] = await rows<{ first_name: string }>('SELECT first_name FROM users WHERE id = $1', [overwritePerson.id]);
+  expect(account?.first_name).toBe('Olga-Maria');
 });

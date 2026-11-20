@@ -20,6 +20,7 @@ import { assertMaySignIn, type SignedIn } from './password.service';
 import {
   authTx,
   countFailedReauthentication,
+  lockOpenSession,
   markReauthenticated,
   requireStepUp,
   startSession,
@@ -235,6 +236,8 @@ export async function reauthenticateWithPasskey(
   now: Date = new Date(),
 ): Promise<{ validUntil: Date }> {
   const outcome = await authTx(async (tx): Promise<{ error: AppError } | { validUntil: Date }> => {
+    const over = await lockOpenSession(tx, session.sessionId);
+    if (over) return { error: over };
     const challenge = await consumeChallenge(tx, input.challengeId, session.locked ? 'UNLOCK' : 'STEP_UP', now);
     if (!challenge || challenge.sessionId !== session.sessionId) return { error: expired() };
     const passkey = await activePasskey(tx, input.response.id);
