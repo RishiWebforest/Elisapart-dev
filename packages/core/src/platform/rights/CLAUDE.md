@@ -6,11 +6,11 @@ Who may do what: the permission catalogue, roles, grants and protected fields. S
 
 - `catalogue/<module>.ts`: the 212 permissions (39 sensitive), one file per module, with flags and default profiles. `catalogue/protected-fields.ts`: 21 maskable fields with their reveal rule. `catalogue/roles.ts`: the nine standard roles and the seeded custom role GROUP_MANAGER.
 - `catalogue/levels.ts`: `levelOf(key)`: READ, EDIT or APPROVE for every permission (decision D-7). Keys not named there are EDIT; the file lists the READ and APPROVE ones per module.
-- `visibility.ts`: which accounts an administrator may see through a right (`managedUnits`, `visibleUsersWhere`, `assertUserVisible`); used by session administration and the access module.
+- `visibility.ts`: which accounts an administrator may see through a right (`managedUnits`, `visibleUsersWhere`, `assertUserVisible`; `openAssignment`, `openGrant`, `withinUnits` for filters); used by session administration and the access module. Rules V-1 and V-2 under "Rules".
 - `seed.ts`: `seedCatalogue(ownerUrl)`, run by `pnpm db:migrate` as the owner. Idempotent.
 - `engine/`: the authorisation order of the permissions document, §d.
-  - `compute.ts`: `computeEffectiveGrants(inputs)`, a pure function: roles with hotel exceptions, individual grants, further sources (representation, from step 3), denies, support limits, prerequisites. `intersectGrants(admin, viewed)` for view as user: a right both hold, with the reach they share; "all records" includes own, department and summary, so the result is the viewed person's rights, never more than the admin's.
-  - `load.ts`: reads a person's active grant rows in system scope (the request's scope isn't known before) and computes.
+  - `compute.ts`: `computeEffectiveGrants(inputs)`, a pure function: roles with hotel exceptions, individual grants, further sources (representation, from step 3), denies, support limits, prerequisites. It also records `groupWideKeys`: the unit-level rights that come from a group-wide source. `intersectGrants(admin, viewed)` for view as user: a right both hold, with the reach they share; "all records" includes own, department and summary, so the result is the viewed person's rights, never more than the admin's.
+  - `load.ts`: reads a person's active grant rows in system scope (the request's scope isn't known before) and computes. For a support account it keeps only rows that come from a support access (and denies): a role or right that reached the account any other way gives nothing (P-9).
   - `context.ts`: `buildAuthContext(userId)` (refuses unknown, system, deactivated and inactive support accounts; for a support account it sets `supportAccessGrantId` from the running grant), `buildViewAsContext(admin, view)` (the viewed person's context with `intersectGrants` and `viewAs` set; called by `modules/auth` `contextForSession`), `scopeOf(ctx)` for `withScope`, `actorOf(ctx)` for audit; grants cached 60 s under (user, rights version, Berlin date).
   - `authorize.ts`: `authorize(tx, ctx, key, target)` (unit, module stage, permission, record rule; refuses every write during a view as user), `can` (the same check for showing parts of a screen; during a view it answers for the viewed person and must not decide a change), `scopeFilter(tx, ctx, key, entityRule)` for lists.
   - `fields.ts`: `protectFields(tx, ctx, rows, protections)` returns the rows without hidden values and the `meta.hiddenFields` list; `canReveal`, `mayEditField`.
@@ -32,6 +32,8 @@ Who may do what: the permission catalogue, roles, grants and protected fields. S
 - An individual GRANT of a sensitive permission needs a reason and an end date (`REASON_REQUIRED`, `END_DATE_REQUIRED`); a DENY needs a reason.
 - Every change to a person's grants, and every change to a role they hold, bumps `users.rights_version` (the permission cache key).
 - A protected field's reveal rule may need several permissions together (payroll amounts also need `hr.salary_view`) or a record scope (MAX amounts need `max.view` with ALL).
+- V-1 (review 01, F-01): for records without a hotel (accounts, sessions) a right reaches "the whole group" only when the right itself comes from a group-wide grant and counts in every unit (`managedUnits(...).all`). Another group-wide grant, such as the owner profile or one group-level right, does not widen a right held in single hotels. Never use `grants.groupLevel` for this.
+- V-2 (F-09, decided 20 Nov 2026): an account is in a hotel manager's area only if everything it holds lies in the manager's hotels: role assignments and individually granted rights, running or planned (not ended, not run out, not revoked). An account that holds anything wider, or nothing at all, is visible only with `all`.
 - Checked in core, not in the database: who may grant what (cross-property, central-only keys, no self-grant, no sensitive right the grantor lacks). These checks and every write to the grant tables are in `modules/access` (`../../modules/access/CLAUDE.md`).
 
 ## Errors
@@ -49,7 +51,7 @@ These are raised by database triggers as message text; the engine maps them to `
 
 ## Tests
 
-`packages/core/tests/unit/catalogue.test.ts` (catalogue against the document's counts and rules), `tests/unit/engine-compute.test.ts` (grant computation, and 300 random grant sets proving a list and its detail check agree), `tests/rights.test.ts` (database rules, seed, RLS), `tests/engine.test.ts` (scopes over time, dates, module stages, refusals, protected fields), `tests/access.test.ts` (levels; granting through the services).
+`packages/core/tests/unit/catalogue.test.ts` (catalogue against the document's counts and rules), `tests/unit/engine-compute.test.ts` (grant computation, and 300 random grant sets proving a list and its detail check agree), `tests/rights.test.ts` (database rules, seed, RLS), `tests/engine.test.ts` (scopes over time, dates, module stages, refusals, protected fields), `tests/access.test.ts` (levels; granting through the services). From review 01: `tests/review-rights-engine.test.ts`, `review-rights-view.test.ts`, `review-rights-seed.test.ts`, `unit/review-rights-compute.test.ts`; visibility in `review-access.test.ts` (AC1, AC3) and `review-auth-findings.test.ts` (A10).
 
 ## Pitfalls
 

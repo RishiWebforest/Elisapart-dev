@@ -50,7 +50,7 @@ Support access (`admin.support_access_manage`, group level):
 
 ## Rules
 
-- Who sees whom: `platform/rights/visibility.ts`. A holder of the right in some hotels sees the accounts whose only role assignments are in those hotels; everyone else's accounts only at group level.
+- Who sees whom: `platform/rights/visibility.ts` (rules V-1, V-2 in `platform/rights/CLAUDE.md`). A holder of the right in some hotels sees the accounts for which everything they hold, roles and individual rights, running or planned, lies in those hotels; all other accounts only with the right held group-wide. V-3: the roles screen names and counts only holders the reader may see as accounts (`loadRoles`; the `ROLE_IN_USE` rule counts all), and the rights editor lists only the rows that lie in the reader's hotels.
 - G-1, G-2: granting needs `admin.rights_manage` in the unit of the grant; a scope beyond one unit, a central-only right, or a role that contains central-only rights needs `admin.rights_cross_property` (`CROSS_PROPERTY_CENTRAL_ONLY`).
 - G-3: an individual sensitive right needs a reason, an end date, a grantor who holds it in that scope, and a fresh identity check. A role that contains sensitive rights needs the same two last things (so nobody hands out a profile stronger than their own).
 - G-4: a deny needs a reason; it beats every grant. G-5: nobody changes their own rights (`SELF_GRANT_NOT_ALLOWED`).
@@ -67,6 +67,7 @@ Support access (`admin.support_access_manage`, group level):
 - Group manager: after `setGroupManager` the person holds GROUP_MANAGER in exactly the chosen hotels. "All current and future hotels" is one ALL_HOTELS assignment (needs `admin.rights_cross_property` and a reason); Central is always chosen separately. To take the role away completely, end the assignments in the rights editor.
 - P-1, P-6: support access is for one unit, needs a reason, an end within `support.maxDurationHours` (72) of the start, at least one area and a fresh identity check. A start in the past means now.
 - P-2: a sensitive right must belong to a ticked area, be named in `includedSensitiveKeys` and again in `confirmations`; the grantor must hold it in that unit.
+- P-7 (review 01, F-02): a support account holds roles and rights only through a support access. `assignRoleTx`, `grantRightTx` and `setFieldVisibility` refuse a support account (`ROLE_NOT_ALLOWED_FOR_ACCOUNT`), which also covers a first role at creation and "change profile". P-8: a role that belongs to a support access cannot be ended or changed on its own (`INVALID_STATE`); end the access. P-9 is in the engine's loader: whatever else such an account holds counts for nothing.
 - P-4: ending signs the support account out at once, unless another access of theirs is still running. P-5: a support account's context carries `supportAccessGrantId`, so audit entries and log lines name the grant.
 - Every change writes an audit entry under the person (`root` = User); grant tables bump `users.rights_version` by trigger.
 
@@ -82,7 +83,7 @@ Support access (`admin.support_access_manage`, group level):
 | `SELF_GRANT_NOT_ALLOWED` | 403 | Changing one's own rights |
 | `CROSS_PROPERTY_CENTRAL_ONLY` | 403 | Beyond one unit, or a central-only right, without `admin.rights_cross_property` |
 | `PERMISSION_DENIED` | 403 | Missing right; granting a sensitive right the grantor doesn't hold |
-| `ROLE_NOT_ALLOWED_FOR_ACCOUNT`, `GROUP_SCOPE_NOT_ALLOWED` | 422 | A role for the wrong kind of account; all hotels for a role that isn't a group role |
+| `ROLE_NOT_ALLOWED_FOR_ACCOUNT`, `GROUP_SCOPE_NOT_ALLOWED` | 422 | A role for the wrong kind of account; any role or right by hand for a support account; all hotels for a role that isn't a group role |
 | `ROLE_INACTIVE`, `ROLE_IN_USE`, `ROLE_NAME_TAKEN`, `STANDARD_ROLE_LOCKED` | 409 | Assigning a deactivated role; deactivating one held without an end; a second role of the same name; changing a standard profile |
 | `SENSITIVE_NOT_IN_ROLE` | 422 | A sensitive right in a custom role |
 | `LAST_SUPER_ADMIN` | 409 | Ending or deactivating the last group-wide Super Admin |
@@ -112,6 +113,7 @@ Support access (`admin.support_access_manage`, group level):
 - Field ids starting with `right-` or `left-` trip the logical-CSS check; the sheets use `grant-…`.
 - `changeHotelDirector` reads the hotel before it checks the right, under row-level security, so a hotel outside the actor's area answers 404 and not 403.
 - The group structure shows only accounts the reader may see (`visibleUsersWhere`): someone with rights in one hotel sees that hotel's director, and no owners or group managers.
-- Don't end or change the rights of a support grant one by one: end the grant. The engine ignores rights whose grant is not running.
+- Don't end or change the rights of a support grant one by one: end the grant (the services refuse it since review 01). The engine ignores rights whose grant is not running.
+- No database rule stops a hand-written role row for a support account: the services refuse it and the engine ignores it. The review's tests write such a row directly to prove the second barrier.
 - Date-and-time fields on SA-25 hold hotel time (`toFieldValue`, `fromFieldValue` in `apps/web/lib/format.ts`), not the browser's.
 - Not built here: hotel exceptions on roles, unit groups, department scopes and partial masks (step 3), editing the replacement text (it is seeded; a settings screen comes later), notifications to the person (step 2).

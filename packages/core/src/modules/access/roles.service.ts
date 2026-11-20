@@ -9,7 +9,7 @@ import { PROFILES, type RecordScope } from '../../platform/rights/catalogue/type
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
-import { activeAssignment } from '../../platform/rights/visibility';
+import { activeAssignment, visibleUsersWhere } from '../../platform/rights/visibility';
 import { summariseRights, type HeldRights, type RightsSummaryRow } from './summary';
 
 const VIEW = 'admin.users_view';
@@ -58,14 +58,19 @@ export interface RoleList {
 
 type RoleRow = Awaited<ReturnType<typeof loadRoles>>[number];
 
-async function loadRoles(tx: Tx, now: Date, id?: string) {
+/**
+ * Roles with their holders. A reader gets only the holders they may see as accounts (review 01,
+ * F-10); `everyHolder` is for rules that must count all of them (ROLE_IN_USE).
+ */
+async function loadRoles(tx: Tx, ctx: AuthContext, id?: string, everyHolder = false) {
+  const now = ctx.now;
   return tx.role.findMany({
     where: id ? { id } : {},
     include: {
       basedOn: { select: { key: true } },
       permissions: { select: { permissionKey: true, recordScope: true } },
       assignments: {
-        where: activeAssignment(now),
+        where: { ...activeAssignment(now), ...(everyHolder ? {} : { user: visibleUsersWhere(ctx, VIEW, now) }) },
         select: { validTo: true, endedAt: true, user: { select: { id: true, displayName: true, status: true } } },
       },
     },
@@ -136,7 +141,7 @@ function detail(role: RoleRow): RoleDetail {
 export async function listRoles(ctx: AuthContext): Promise<RoleList> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
-    const roles = (await loadRoles(tx, ctx.now)).map(summary);
+    const roles = (await loadRoles(tx, ctx)).map(summary);
     const order = (r: RoleSummary) => PROFILES.indexOf(r.profile as (typeof PROFILES)[number]);
     return {
       standard: roles.filter((r) => r.kind === 'STANDARD').sort((a, b) => order(a) - order(b)),
@@ -150,7 +155,7 @@ export async function listRoles(ctx: AuthContext): Promise<RoleList> {
 export async function getRole(ctx: AuthContext, roleId: string): Promise<RoleDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
-    const [role] = await loadRoles(tx, ctx.now, roleId);
+    const [role] = await loadRoles(tx, ctx, roleId);
     if (!role) throw notFound();
     return detail(role);
   });
@@ -206,7 +211,7 @@ export interface CreateRoleInput {
 export async function createRole(ctx: AuthContext, id: string, input: CreateRoleInput): Promise<RoleDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, MANAGE, { unitId: null, access: 'write' });
-    const [existing] = await loadRoles(tx, ctx.now, id);
+    const [existing] = await loadRoles(tx, ctx, id);
     if (existing) return detail(existing);
     const name = input.name.trim();
     const base = await tx.role.findUnique({ where: { id: input.basedOnRoleId }, include: { permissions: true } });
@@ -250,7 +255,7 @@ export async function createRole(ctx: AuthContext, id: string, input: CreateRole
         { field: 'permissions', old: null, new: permissions.map((p) => p.permissionKey) },
       ],
     });
-    const [created] = await loadRoles(tx, ctx.now, id);
+    const [created] = await loadRoles(tx, ctx, id);
     if (!created) throw notFound();
     return detail(created);
   });
@@ -297,7 +302,7 @@ export async function setRolePermissions(
         changes: [{ field: 'permissions', old: removed, new: added.map((p) => p.permissionKey) }],
       });
     }
-    const [updated] = await loadRoles(tx, ctx.now, roleId);
+    const [updated] = await loadRoles(tx, ctx, roleId);
     if (!updated) throw notFound();
     return detail(updated);
   });
@@ -310,7 +315,7 @@ export async function setRolePermissions(
 export async function deactivateRole(ctx: AuthContext, roleId: string): Promise<RoleDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     const role = await customRole(tx, ctx, roleId);
-    const [current] = await loadRoles(tx, ctx.now, roleId);
+    const [current] = await loadRoles(tx, ctx, roleId, true);
     if (!current) throw notFound();
     const openEnded = detail(current).holderList.filter((holder) => holder.endsAt === null);
     if (openEnded.length > 0) {
@@ -335,7 +340,7 @@ export async function deactivateRole(ctx: AuthContext, roleId: string): Promise<
         changes: [{ field: 'active', old: true, new: false }],
       });
     }
-    const [updated] = await loadRoles(tx, ctx.now, roleId);
+    const [updated] = await loadRoles(tx, ctx, roleId);
     if (!updated) throw notFound();
     return detail(updated);
   });
@@ -356,7 +361,7 @@ export async function reactivateRole(ctx: AuthContext, roleId: string): Promise<
         changes: [{ field: 'active', old: false, new: true }],
       });
     }
-    const [updated] = await loadRoles(tx, ctx.now, roleId);
+    const [updated] = await loadRoles(tx, ctx, roleId);
     if (!updated) throw notFound();
     return detail(updated);
   });

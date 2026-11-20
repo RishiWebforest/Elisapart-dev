@@ -7,7 +7,7 @@ import type { RecordScope } from '../../platform/rights/catalogue/types';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
-import { assertUserVisible, managedUnits } from '../../platform/rights/visibility';
+import { assertUserVisible, managedUnits, withinUnits } from '../../platform/rights/visibility';
 import { RIGHTS_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { getAccount, type AccountRow } from './accounts.service';
@@ -131,11 +131,15 @@ export async function userRights(ctx: AuthContext, userId: string): Promise<User
     const expiredVisibleDays = await getSetting(tx, RIGHTS_SETTINGS.expiredVisibleDays);
     const since = new Date(now.getTime() - expiredVisibleDays * 86_400_000);
     const unitSelect = { id: true, name: true, shortName: true, type: true } as const;
+    // A reader with the right in some hotels sees only the rows that lie in those hotels (F-10).
+    const readerUnits = managedUnits(ctx, VIEW);
+    const inReach = readerUnits.all ? {} : withinUnits(readerUnits.unitIds);
 
     const [assignmentRows, overrideRows, units, roles, maskRules] = await Promise.all([
       tx.roleAssignment.findMany({
         where: {
           userId,
+          ...inReach,
           AND: [{ OR: [{ validTo: null }, { validTo: { gt: now } }] }, { OR: [{ endedAt: null }, { endedAt: { gt: now } }] }],
         },
         include: {
@@ -147,6 +151,7 @@ export async function userRights(ctx: AuthContext, userId: string): Promise<User
       tx.permissionOverride.findMany({
         where: {
           userId,
+          ...inReach,
           AND: [{ OR: [{ validTo: null }, { validTo: { gt: since } }] }, { OR: [{ revokedAt: null }, { revokedAt: { gt: since } }] }],
         },
         include: { scopeUnit: { select: unitSelect }, grantedBy: { select: { displayName: true } } },

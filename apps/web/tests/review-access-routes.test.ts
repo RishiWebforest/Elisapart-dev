@@ -677,8 +677,7 @@ describe('retries and duplicates', () => {
 });
 
 describe('review findings at the API', () => {
-  // KNOWN-ISSUE: a group-wide grant of any key makes a one-hotel user manager see every account (AC1)
-  it.fails("AC1: a hotel A user manager who is also an owner group-wide cannot change a Super Admin's address", async () => {
+  it("AC1: a hotel A user manager who is also an owner group-wide cannot change a Super Admin's address", async () => {
     const { version } = await system((tx) => tx.user.findUniqueOrThrow({ where: { id: superAdminId } }));
     const response = await patchUser(
       request('PATCH', `/api/v1/admin/users/${superAdminId}`, {
@@ -690,16 +689,14 @@ describe('review findings at the API', () => {
     expect(response.status).toBe(404);
   });
 
-  // KNOWN-ISSUE: a group-wide grant of any key makes a one-hotel user manager see every account (AC1)
-  it.fails('AC1: the same person does not get the Super Admin in the user list', async () => {
+  it('AC1: the same person does not get the Super Admin in the user list', async () => {
     const list = await data<{ accounts: { id: string }[] }>(
       await listUsers(request('GET', '/api/v1/admin/users?limit=100', { cookie: ownerManagerCookie })),
     );
     expect(list.accounts.map((a) => a.id)).not.toContain(superAdminId);
   });
 
-  // KNOWN-ISSUE: support role assignable as an ordinary role, without an end date (AC2)
-  it.fails('AC2: PUT role-assignment of the support role to a support account is refused', async () => {
+  it('AC2: PUT role-assignment of the support role to a support account is refused', async () => {
     const support = await createUser({ kind: 'SUPPORT' });
     const aid = newId();
     const response = await putAssignment(

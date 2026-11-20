@@ -99,22 +99,19 @@ afterAll(async () => {
 });
 
 describe('R4: support rights outside a support grant', () => {
-  // KNOWN-ISSUE: a support account with a plain (MANUAL) SUP assignment acts without a running support grant
-  it.fails('a support account with the support role but no running support grant may not act', async () => {
+  it('a support account with the support role but no running support grant may not act', async () => {
     const support = await createUser({ kind: 'SUPPORT' });
     await assignRole(support, 'SUP', unitA);
     await expect(buildAuthContext(support)).rejects.toMatchObject({ code: 'SUPPORT_ACCESS_INACTIVE', status: 403 });
   });
 
-  // KNOWN-ISSUE: a support account with a plain (MANUAL) SUP assignment acts without a running support grant
-  it.fails('… and may not sign in', async () => {
+  it('… and may not sign in', async () => {
     const support = await createUserWithPassword(PASSWORD, { kind: 'SUPPORT' });
     await assignRole(support.id, 'SUP', unitA);
     expect(await fails(signInWithPassword({ email: support.email, password: PASSWORD, client }))).toBe('SUPPORT_ACCESS_INACTIVE');
   });
 
-  // KNOWN-ISSUE: the rights editor hands a support account the support role outside a support grant
-  it.fails('the rights editor does not give the support role to a support account outside a support grant', async () => {
+  it('the rights editor does not give the support role to a support account outside a support grant', async () => {
     const support = await createUser({ kind: 'SUPPORT' });
     const sa = await buildAuthContext(superAdmin);
     const result = await fails(
@@ -123,25 +120,16 @@ describe('R4: support rights outside a support grant', () => {
     expect(result).not.toBe('resolved');
   });
 
-  it('what such an account gets today (facts for the report)', async () => {
-    const support = await createUser({ kind: 'SUPPORT' });
+  it('since the fix (F-02): the service refuses the support role by hand, in one hotel and group-wide', async () => {
     const sa = await buildAuthContext(superAdmin);
-    // The service accepts it, in one hotel and group-wide.
-    await grantRole(sa, fresh(), support, newId(), { roleId: roleId.SUP as string, scopeType: 'UNIT', scopeUnitId: unitA });
-    clearGrantCache();
-    const ctx = await buildAuthContext(support);
-    expect(ctx.grants.unitIds).toEqual([unitA]);
-    expect(ctx.supportAccessGrantId).toBeUndefined();
-    expect(ctx.grants.units.get(unitA)?.has('admin.settings_view')).toBe(true);
-
-    const wide = await createUser({ kind: 'SUPPORT' });
-    await grantRole(sa, fresh(), wide, newId(), { roleId: roleId.SUP as string, scopeType: 'GROUP_WIDE', reason: 'review' });
-    clearGrantCache();
-    const wideCtx = await buildAuthContext(wide);
-    expect(wideCtx.grants.groupLevel).toBe(true);
-    expect(wideCtx.grants.unitIds).toContain(central);
-    // The one group-level key the catalogue says is "effective only during a SupportAccessGrant".
-    expect(wideCtx.grants.group.has('admin.system_status_view')).toBe(true);
+    const support = await createUser({ kind: 'SUPPORT' });
+    expect(
+      await fails(grantRole(sa, fresh(), support, newId(), { roleId: roleId.SUP as string, scopeType: 'UNIT', scopeUnitId: unitA })),
+    ).toBe('ROLE_NOT_ALLOWED_FOR_ACCOUNT');
+    expect(
+      await fails(grantRole(sa, fresh(), support, newId(), { roleId: roleId.SUP as string, scopeType: 'GROUP_WIDE', reason: 'review' })),
+    ).toBe('ROLE_NOT_ALLOWED_FOR_ACCOUNT');
+    await expect(buildAuthContext(support)).rejects.toMatchObject({ code: 'SUPPORT_ACCESS_INACTIVE' });
   });
 
   it('rights tied to a support grant stop with it, even when the account has other rows', async () => {

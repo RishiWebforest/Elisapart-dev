@@ -281,23 +281,20 @@ describe('AC1: a one-hotel user manager who also holds any group-wide grant', ()
     expect(ids).not.toContain(employeeB);
   });
 
-  // KNOWN-ISSUE: a group-wide grant of any key makes a one-hotel user manager see every account
-  it.fails('(a) the owner profile group-wide does not widen the user list to the group', async () => {
+  it('(a) the owner profile group-wide does not widen the user list to the group', async () => {
     const ids = (await listAccounts(await ctx(ownerManager), { limit: 100 })).accounts.map((a) => a.id);
     expect(ids).toContain(employeeA);
     expect(ids).not.toContain(superAdmin);
     expect(ids).not.toContain(employeeB);
   });
 
-  // KNOWN-ISSUE: a group-wide grant of any key makes a one-hotel user manager see every account
-  it.fails('(a) one group-level right given by hand does not widen the user list to the group', async () => {
+  it('(a) one group-level right given by hand does not widen the user list to the group', async () => {
     const ids = (await listAccounts(await ctx(oneRightManager), { limit: 100 })).accounts.map((a) => a.id);
     expect(ids).not.toContain(superAdmin);
     expect(ids).not.toContain(employeeB);
   });
 
-  // KNOWN-ISSUE: a group-wide grant of any key makes a one-hotel user manager see every account
-  it.fails("(b) cannot change a Super Admin's e-mail address", async () => {
+  it("(b) cannot change a Super Admin's e-mail address", async () => {
     const victim = await createUser();
     await assignRole(victim, 'SA');
     const before = await system((tx) => tx.user.findUniqueOrThrow({ where: { id: victim } }));
@@ -307,8 +304,7 @@ describe('AC1: a one-hotel user manager who also holds any group-wide grant', ()
     expect(result).toBe('NOT_FOUND');
   });
 
-  // KNOWN-ISSUE: a group-wide grant of any key makes a one-hotel user manager see every account
-  it.fails('(c) cannot send a Super Admin a password reset link', async () => {
+  it('(c) cannot send a Super Admin a password reset link', async () => {
     const victim = await createUser();
     await assignRole(victim, 'SA');
     expect(await fails(sendPasswordResetLink(await ctx(ownerManager), victim))).toBe('NOT_FOUND');
@@ -324,19 +320,16 @@ describe('AC1: a one-hotel user manager who also holds any group-wide grant', ()
     expect(sentMail.at(-1)?.to).toBe(address);
   });
 
-  // KNOWN-ISSUE: a group-wide grant of any key makes a one-hotel user manager see every account
-  it.fails("(d) cannot deactivate another hotel's employee", async () => {
+  it("(d) cannot deactivate another hotel's employee", async () => {
     const victim = await userIn('EMP', unitB);
     expect(await fails(deactivateAccount(await ctx(ownerManager), victim, { reason: 'review' }))).toBe('NOT_FOUND');
   });
 
-  // KNOWN-ISSUE: a group-wide grant of any key makes a one-hotel user manager see every account
-  it.fails("(e) cannot read a Super Admin's sessions", async () => {
+  it("(e) cannot read a Super Admin's sessions", async () => {
     expect(await fails(userSessions(await ctx(ownerManager), superAdmin))).toBe('NOT_FOUND');
   });
 
-  // KNOWN-ISSUE: a group-wide grant of any key makes a one-hotel user manager see every account
-  it.fails("(e) cannot end a Super Admin's sessions", async () => {
+  it("(e) cannot end a Super Admin's sessions", async () => {
     const victim = await createUser();
     await assignRole(victim, 'SA');
     await openSession(victim);
@@ -353,23 +346,20 @@ describe('AC3: who counts as "hotel A only" ignores individual rights and planne
     expect(await fails(deactivateAccount(await ctx(managerA), person, { reason: 'review' }))).toBe('NOT_FOUND');
   });
 
-  // KNOWN-ISSUE: visibility ignores individual rights outside the manager's hotels
-  it.fails("an employee with an individual right in hotel B: the hotel A manager can't change the address", async () => {
+  it("an employee with an individual right in hotel B: the hotel A manager can't change the address", async () => {
     const person = await userIn('EMP', unitA);
     await give(person, 'roster.view_draft', { unitId: unitB });
     const { version } = await system((tx) => tx.user.findUniqueOrThrow({ where: { id: person } }));
     expect(await fails(updateAccount(await ctx(managerA), person, { version, email: `x-${newId()}@example.test` }))).toBe('NOT_FOUND');
   });
 
-  // KNOWN-ISSUE: visibility ignores individual rights outside the manager's hotels
-  it.fails("an employee with a group-wide individual right: the hotel A manager can't send a reset link", async () => {
+  it("an employee with a group-wide individual right: the hotel A manager can't send a reset link", async () => {
     const person = await userIn('EMP', unitA);
     await give(person, 'admin.system_status_view', 'GROUP_WIDE');
     expect(await fails(sendPasswordResetLink(await ctx(managerA), person))).toBe('NOT_FOUND');
   });
 
-  // KNOWN-ISSUE: visibility ignores planned (future) assignments
-  it.fails("an employee who becomes Super Admin tomorrow: the hotel A manager can't deactivate them", async () => {
+  it("an employee who becomes Super Admin tomorrow: the hotel A manager can't deactivate them", async () => {
     const person = await userIn('EMP', unitA);
     await assign(person, 'SA', 'GROUP_WIDE', { validFrom: new Date(Date.now() + DAY) });
     expect(await fails(deactivateAccount(await ctx(managerA), person, { reason: 'review' }))).toBe('NOT_FOUND');
@@ -396,14 +386,12 @@ describe('AC5: roles screen for someone who sees users in hotel A only', () => {
     await grantRole(await ctx(superAdmin), stale, holderB, newId(), { roleId, scopeType: 'UNIT', scopeUnitId: unitB });
   });
 
-  // KNOWN-ISSUE: getRole lists holders of the whole group
-  it.fails("getRole does not name holders the reader can't see", async () => {
+  it("getRole does not name holders the reader can't see", async () => {
     const detail = await getRole(await ctx(managerA), roleId);
     expect(detail.holderList.map((h) => h.userId)).toEqual([holderA]);
   });
 
-  // KNOWN-ISSUE: listRoles counts holders of the whole group
-  it.fails("listRoles does not count holders the reader can't see", async () => {
+  it("listRoles does not count holders the reader can't see", async () => {
     const list = await listRoles(await ctx(managerA));
     expect(list.custom.find((r) => r.id === roleId)?.holders.active).toBe(1);
   });
@@ -415,8 +403,7 @@ describe('AC5: roles screen for someone who sees users in hotel A only', () => {
 });
 
 describe("AC6: the rights editor shows a person's rights in another hotel", () => {
-  // KNOWN-ISSUE: userRights shows individual rights in other hotels (unit blanked only)
-  it.fails('an individual right in hotel B is not shown to a hotel A reader', async () => {
+  it('an individual right in hotel B is not shown to a hotel A reader', async () => {
     const person = await userIn('EMP', unitA);
     const secret = await give(person, 'roster.view_draft', { unitId: unitB }, { reason: 'Secret project in B' });
     const view = await userRights(await ctx(managerA), person).catch((e: unknown) => code(e));
@@ -425,8 +412,7 @@ describe("AC6: the rights editor shows a person's rights in another hotel", () =
     expect((view as Awaited<ReturnType<typeof userRights>>).individual.map((r) => r.id)).not.toContain(secret);
   });
 
-  // KNOWN-ISSUE: userRights shows planned assignments in other hotels (unit blanked only)
-  it.fails('a planned assignment in hotel B is not shown to a hotel A reader', async () => {
+  it('a planned assignment in hotel B is not shown to a hotel A reader', async () => {
     const person = await userIn('EMP', unitA);
     const planned = await assign(person, 'DH', { unitId: unitB }, { validFrom: new Date(Date.now() + 3 * DAY) });
     const view = await userRights(await ctx(managerA), person).catch((e: unknown) => code(e));
@@ -434,13 +420,10 @@ describe("AC6: the rights editor shows a person's rights in another hotel", () =
     expect((view as Awaited<ReturnType<typeof userRights>>).assignments.map((a) => a.id)).not.toContain(planned);
   });
 
-  it('what it shows today: the right in hotel B with its reason and grantor, unit left empty (evidence)', async () => {
+  it("since the fix (F-09, F-10): a person with a right in hotel B is not hotel A's account at all", async () => {
     const person = await userIn('EMP', unitA);
-    const secret = await give(person, 'roster.view_draft', { unitId: unitB }, { reason: 'Secret project in B' });
-    const view = await userRights(await ctx(managerA), person);
-    const row = view.individual.find((r) => r.id === secret);
-    // Recorded so the report can say exactly what leaks; not the wanted behaviour.
-    expect(row).toMatchObject({ permissionKey: 'roster.view_draft', reason: 'Secret project in B', unit: null });
+    await give(person, 'roster.view_draft', { unitId: unitB }, { reason: 'Secret project in B' });
+    expect(await fails(userRights(await ctx(managerA), person))).toBe('NOT_FOUND');
   });
 });
 
@@ -527,8 +510,7 @@ describe('AC2: support accounts get rights only through support access (P-1, P-6
     return id;
   };
 
-  // KNOWN-ISSUE: support role assignable as an ordinary role, without an end date
-  it.fails('the support role cannot be given in one hotel as an ordinary assignment without an end', async () => {
+  it('the support role cannot be given in one hotel as an ordinary assignment without an end', async () => {
     const support = await supportAccount();
     const result = await fails(
       grantRole(await ctx(superAdmin), fresh(), support, newId(), { roleId: role('SUP'), scopeType: 'UNIT', scopeUnitId: unitA }),
@@ -536,17 +518,15 @@ describe('AC2: support accounts get rights only through support access (P-1, P-6
     expect(result).not.toBe('resolved');
   });
 
-  it('impact: after such an assignment the support account can act with no support access running', async () => {
+  it('since the fix (F-02): a support role that reached the account some other way gives nothing', async () => {
     const support = await supportAccount();
-    await grantRole(await ctx(superAdmin), fresh(), support, newId(), { roleId: role('SUP'), scopeType: 'UNIT', scopeUnitId: unitA });
+    // Written straight into the table, as no service accepts it any more.
+    await assignRole(support, 'SUP', unitA);
     clearGrantCache();
-    const context = await ctx(support, new Date(Date.now() + 400 * DAY));
-    expect(context.grants.unitIds).toContain(unitA);
-    expect(context.supportAccessGrantId).toBeUndefined();
+    expect(await fails(ctx(support, new Date(Date.now() + 400 * DAY)))).toBe('SUPPORT_ACCESS_INACTIVE');
   });
 
-  // KNOWN-ISSUE: support role assignable group-wide
-  it.fails('the support role cannot be given group-wide', async () => {
+  it('the support role cannot be given group-wide', async () => {
     const support = await supportAccount();
     const result = await fails(
       grantRole(await ctx(superAdmin), fresh(), support, newId(), { roleId: role('SUP'), scopeType: 'GROUP_WIDE', reason: 'review' }),
@@ -554,8 +534,7 @@ describe('AC2: support accounts get rights only through support access (P-1, P-6
     expect(result).not.toBe('resolved');
   });
 
-  // KNOWN-ISSUE: individual rights grantable to a support account outside support access
-  it.fails('a support account cannot get an individual edit right', async () => {
+  it('a support account cannot get an individual edit right', async () => {
     const support = await supportAccount();
     const result = await fails(
       grantRight(await ctx(superAdmin), fresh(), support, newId(), {
@@ -568,8 +547,7 @@ describe('AC2: support accounts get rights only through support access (P-1, P-6
     expect(result).not.toBe('resolved');
   });
 
-  // KNOWN-ISSUE: a support account can be created with first roles (permanent support access)
-  it.fails('a support account cannot be created with a first role', async () => {
+  it('a support account cannot be created with a first role', async () => {
     const id = newId();
     const result = await fails(
       createAccount(await ctx(superAdmin), fresh(), id, {
@@ -583,8 +561,7 @@ describe('AC2: support accounts get rights only through support access (P-1, P-6
     expect(result).not.toBe('resolved');
   });
 
-  // KNOWN-ISSUE: change profile turns a support grant's assignment into a permanent one
-  it.fails("a support grant's assignment cannot be changed to another (SUP-based) profile", async () => {
+  it("a support grant's assignment cannot be changed to another (SUP-based) profile", async () => {
     const sa = await ctx(superAdmin);
     const customId = newId();
     await createRole(sa, customId, {
@@ -606,8 +583,7 @@ describe('AC2: support accounts get rights only through support access (P-1, P-6
     expect(result).not.toBe('resolved');
   });
 
-  // KNOWN-ISSUE: a hotel-level user manager can create a support account with a permanent support role
-  it.fails('a hotel A user manager cannot create a support account with the support role in hotel A', async () => {
+  it('a hotel A user manager cannot create a support account with the support role in hotel A', async () => {
     const id = newId();
     const result = await fails(
       createAccount(await ctx(managerA), fresh(), id, {
@@ -621,8 +597,7 @@ describe('AC2: support accounts get rights only through support access (P-1, P-6
     expect(result).not.toBe('resolved');
   });
 
-  // KNOWN-ISSUE: a support grant's role assignment can be ended one by one (revokeRight refuses the same for its rights)
-  it.fails("a support grant's role assignment cannot be ended on its own (end the grant instead)", async () => {
+  it("a support grant's role assignment cannot be ended on its own (end the grant instead)", async () => {
     const support = await supportAccount();
     await grantSupportAccess(await ctx(superAdmin), fresh(), newId(), {
       supportUserId: support,

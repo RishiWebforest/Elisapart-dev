@@ -72,6 +72,13 @@ export interface TargetUser {
   displayName: string;
 }
 
+/** P-7: a support account holds roles and rights only through a support access (review 01, F-02). */
+const supportOnlyByAccess = () =>
+  new AppError('ROLE_NOT_ALLOWED_FOR_ACCOUNT', 422, 'A support account gets its rights only through a support access.');
+
+/** P-8: what a support access gave ends with the access, never on its own. */
+const endsWithAccess = () => new AppError('INVALID_STATE', 409, 'This belongs to a support access; end the access instead.');
+
 /** G-5 and visibility: nobody changes their own rights, and only accounts in the actor's area. */
 export async function loadTarget(tx: Tx, ctx: AuthContext, userId: string, options: { allowSelf?: boolean } = {}): Promise<TargetUser> {
   if (userId === ctx.principal.userId && !options.allowSelf) {
@@ -148,6 +155,7 @@ export async function assignRoleTx(
     if (existing.userId !== target.id) throw notFound();
     return assignmentResult(existing);
   }
+  if (target.kind === 'SUPPORT') throw supportOnlyByAccess();
   const role = await tx.role.findUnique({ where: { id: input.roleId }, include: { permissions: { select: { permissionKey: true } } } });
   if (!role) throw invalid('roleId', 'unknown', 'Unknown role');
   if (!role.active) throw new AppError('ROLE_INACTIVE', 409, 'This role is no longer assigned to new people.');
@@ -257,6 +265,7 @@ const lastSuperAdmin = () => new AppError('LAST_SUPER_ADMIN', 409, 'The last Sup
 export async function endAssignmentTx(tx: Tx, ctx: AuthContext, userId: string, assignmentId: string, endAt: Date, reason?: string) {
   const assignment = await tx.roleAssignment.findUnique({ where: { id: assignmentId }, include: { role: { select: { key: true } } } });
   if (!assignment || assignment.userId !== userId) throw notFound();
+  if (assignment.source !== 'MANUAL') throw endsWithAccess();
   await assertScope(tx, ctx, { scopeType: assignment.scopeType as GrantScopeType, scopeUnitId: assignment.scopeUnitId });
   const currentEnd = [assignment.endedAt, assignment.validTo]
     .filter((d): d is Date => d !== null)
@@ -309,6 +318,7 @@ export async function changeProfile(
     const target = await loadTarget(tx, ctx, userId);
     const from = await tx.roleAssignment.findUnique({ where: { id: input.fromAssignmentId } });
     if (!from || from.userId !== userId) throw notFound();
+    if (from.source !== 'MANUAL') throw endsWithAccess();
     if (from.roleId === input.roleId) throw new AppError('INVALID_STATE', 409, 'The person already has this profile.');
     const at = startOf(input.effectiveFrom, ctx.now, 'effectiveFrom');
     const over = [from.endedAt, from.validTo].some((d) => d !== null && d <= at);
@@ -382,6 +392,7 @@ async function grantRightTx(
     if (existing.userId !== target.id) throw notFound();
     return overrideResult(existing);
   }
+  if (target.kind === 'SUPPORT') throw supportOnlyByAccess();
   if ((input.permissionKey === undefined) === (input.module === undefined)) {
     throw invalid('permissionKey', 'one_of', 'Name one right or one module');
   }
@@ -573,6 +584,7 @@ export async function setFieldVisibility(
   const rule = revealRule(fieldKey);
   return withScope(scopeOf(ctx), async (tx) => {
     const target = await loadTarget(tx, ctx, userId);
+    if (target.kind === 'SUPPORT') throw supportOnlyByAccess();
     const scope: ScopeInput = { scopeType: 'UNIT', scopeUnitId: input.unitId };
     await assertScope(tx, ctx, scope);
     const held = (await targetGrants(tx, userId, ctx.now)).units.get(input.unitId);

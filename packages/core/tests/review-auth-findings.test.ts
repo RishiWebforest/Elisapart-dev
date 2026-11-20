@@ -206,8 +206,7 @@ describe('A4: a burst of parallel wrong passwords', () => {
 });
 
 describe('A5: a support account without running access', () => {
-  // KNOWN-ISSUE: support account without access gets a session from a reset link
-  it.fails('gets no session from a password reset link', async () => {
+  it('gets no session from a password reset link', async () => {
     const user = await createUserWithPassword(PASSWORD, { kind: 'SUPPORT' });
     await expect(signInWithPassword({ email: user.email, password: PASSWORD, client })).rejects.toMatchObject({
       code: 'SUPPORT_ACCESS_INACTIVE',
@@ -220,8 +219,7 @@ describe('A5: a support account without running access', () => {
     expect(await openSessions(user.id)).toBe(0);
   });
 
-  // KNOWN-ISSUE: support account without access gets a session from a reset link
-  it.fails('cannot open its own security page with the session from the reset link', async () => {
+  it('cannot open its own security page with the session from the reset link', async () => {
     const user = await createUserWithPassword(PASSWORD, { kind: 'SUPPORT' });
     const link = await resetLinkFor(user);
     const result = await completePasswordReset({ token: link, password: NEW, passwordRepeat: NEW, client }).catch(() => null);
@@ -231,8 +229,7 @@ describe('A5: a support account without running access', () => {
     }
   });
 
-  // KNOWN-ISSUE: support account without access gets a session from its invitation link
-  it.fails('gets no session from its invitation link either', async () => {
+  it('gets no session from its invitation link either', async () => {
     const invited = await invitedUser('SUPPORT');
     const secret = await authTx(async (tx) => (await issueAccountToken(tx, invited.id, 'INVITATION')).secret);
     await expect(completeInvitationWithPassword({ token: secret, password: NEW, passwordRepeat: NEW, client })).rejects.toMatchObject({
@@ -323,27 +320,23 @@ describe('A10: individual rights and who sees whose sessions', () => {
     expect((await userSessions(await buildAuthContext(director.id), target.id)).user.id).toBe(target.id);
   });
 
-  // KNOWN-ISSUE: visibility ignores individual rights; hotel director sees accounts with group-wide or other-hotel rights
-  it.fails('an account with a group-wide individual right is "not found" for hotel A’s director (read)', async () => {
+  it('an account with a group-wide individual right is "not found" for hotel A’s director (read)', async () => {
     const { target, ctx } = await setup({ key: 'admin.sessions_manage', unit: null });
     await expect(userSessions(ctx, target.id)).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
   });
 
-  // KNOWN-ISSUE: visibility ignores individual rights; hotel director sees accounts with group-wide or other-hotel rights
-  it.fails('an account with a group-wide individual right is "not found" for hotel A’s director (end a session)', async () => {
+  it('an account with a group-wide individual right is "not found" for hotel A’s director (end a session)', async () => {
     const { target, signedIn, ctx } = await setup({ key: 'admin.sessions_manage', unit: null });
     await expect(adminEndSession(ctx, signedIn.sessionId, client)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(await openSessions(target.id)).toBe(1);
   });
 
-  // KNOWN-ISSUE: visibility ignores individual rights; hotel director sees accounts with group-wide or other-hotel rights
-  it.fails('an account with an individual right in hotel B is "not found" for hotel A’s director', async () => {
+  it('an account with an individual right in hotel B is "not found" for hotel A’s director', async () => {
     const { target, ctx } = await setup({ key: 'admin.users_view', unit: 'B' });
     await expect(userSessions(ctx, target.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
-  // KNOWN-ISSUE: visibility ignores individual rights; hotel director sees accounts with group-wide or other-hotel rights
-  it.fails('the security log of hotel A’s director leaves out an account with a group-wide individual right', async () => {
+  it('the security log of hotel A’s director leaves out an account with a group-wide individual right', async () => {
     const { target, ctx } = await setup({ key: 'admin.sessions_manage', unit: null });
     const log = await listSecurityEvents(ctx, { userId: target.id, limit: 200 });
     expect(log.events).toEqual([]);

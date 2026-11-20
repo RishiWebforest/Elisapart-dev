@@ -34,6 +34,12 @@ export interface EffectiveGrants {
   unitIds: string[];
   /** The person holds a GROUP_WIDE grant: central rows and group-level functions. */
   groupLevel: boolean;
+  /**
+   * Unit-level keys that come from a GROUP_WIDE source. Only these reach "the whole group" for
+   * records that belong to no hotel (accounts, sessions): holding some other group-wide grant
+   * does not widen a right held in single hotels (review 01, F-01).
+   */
+  groupWideKeys?: ReadonlySet<string>;
   unitTypes: Map<string, 'HOTEL' | 'CENTRAL'>;
   /** Support accounts: the support access grants running now (rule P-5: their actions carry the grant). */
   supportGrantIds?: string[];

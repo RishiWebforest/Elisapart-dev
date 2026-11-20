@@ -8,6 +8,7 @@ import { newId } from '../../platform/ids';
 import { enqueue, QUEUES } from '../../platform/jobs';
 import { mailTransport } from '../../platform/mail/transport';
 import { renderAccountMail, validity, type AccountMailKind } from '../../platform/mail/templates';
+import { loadEffectiveGrants } from '../../platform/rights/engine/load';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { hashPassword, hashSecret, newSecret } from './crypto';
@@ -159,10 +160,22 @@ const signedIn = (
   restricted: user.passkeyRequired && method !== 'PASSKEY',
 });
 
+/**
+ * P-10: a support account signs in only while a support access runs (review 01, F-02). A link still
+ * saves its password or passkey; the session is what it does not get.
+ */
+async function supportWaits(user: { id: string; kind: string }, now: Date): Promise<boolean> {
+  if (user.kind !== 'SUPPORT') return false;
+  const grants = await loadEffectiveGrants(user.id, now);
+  return grants.unitIds.length === 0 && !grants.groupLevel;
+}
+
+const savedButInactive = () => new AppError('SUPPORT_ACCESS_INACTIVE', 403, 'Saved. Sign in when your support access starts.');
+
 /** Sets the new password, ends every session of the user, sends a notice and signs in fresh (A-16). */
 export async function completePasswordReset(input: LinkInput & { password: string; passwordRepeat: string }): Promise<SignedIn> {
   const now = input.now ?? new Date();
-  return authTx(async (tx) => {
+  const result = await authTx(async (tx): Promise<SignedIn | null> => {
     const token = await openToken(tx, input.token, now, 'PASSWORD_RESET');
     if (!token) throw invalidLink();
     await assertNewPassword(tx, input.password, input.passwordRepeat);
@@ -171,6 +184,7 @@ export async function completePasswordReset(input: LinkInput & { password: strin
     await endSessionsOf(tx, token.userId, 'PASSWORD_RESET', { client: input.client, now });
     await writeSecurityEvent(tx, { type: 'PASSWORD_RESET_COMPLETED', userId: token.userId, client: input.client, at: now });
     await enqueue(tx, QUEUES.mailSend, { kind: 'PASSWORD_CHANGED', userId: token.userId });
+    if (await supportWaits(token.user, now)) return null;
     const session = await startSession(tx, {
       user: token.user,
       method: 'RECOVERY_LINK',
@@ -180,21 +194,26 @@ export async function completePasswordReset(input: LinkInput & { password: strin
     });
     return signedIn(session, token.user, 'RECOVERY_LINK');
   });
+  if (!result) throw savedButInactive();
+  return result;
 }
 
 /** First sign-in from an invitation with a password: the account becomes active (A-23). */
 export async function completeInvitationWithPassword(input: LinkInput & { password: string; passwordRepeat: string }): Promise<SignedIn> {
   const now = input.now ?? new Date();
-  return authTx(async (tx) => {
+  const result = await authTx(async (tx): Promise<SignedIn | null> => {
     const token = await openToken(tx, input.token, now, 'INVITATION');
     if (!token) throw invalidLink();
     await assertNewPassword(tx, input.password, input.passwordRepeat);
     await tx.accountToken.update({ where: { id: token.id }, data: { usedAt: now } });
     await setPassword(tx, token.userId, input.password, now);
     const user = await tx.user.update({ where: { id: token.userId }, data: { status: 'ACTIVE' } });
+    if (await supportWaits(user, now)) return null;
     const session = await startSession(tx, { user, method: 'RECOVERY_LINK', deviceKey: input.deviceKey, client: input.client, now });
     return signedIn(session, user, 'RECOVERY_LINK');
   });
+  if (!result) throw savedButInactive();
+  return result;
 }
 
 /** First sign-in from an invitation with a passkey: registration options for the invited account. */
@@ -217,6 +236,7 @@ export async function completeInvitationWithPasskey(
     if ('error' in stored) return stored;
     await tx.accountToken.update({ where: { id: token.id }, data: { usedAt: now } });
     const user = await tx.user.update({ where: { id: token.userId }, data: { status: 'ACTIVE' } });
+    if (await supportWaits(user, now)) return { error: savedButInactive() };
     const session = await startSession(tx, { user, method: 'PASSKEY', deviceKey: input.deviceKey, client: input.client, now });
     return { signedIn: signedIn(session, user, 'PASSKEY') };
   });

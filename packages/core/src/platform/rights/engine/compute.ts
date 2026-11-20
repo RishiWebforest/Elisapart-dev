@@ -60,6 +60,7 @@ export function computeEffectiveGrants(inputs: GrantInputs): EffectiveGrants {
   const units = new Map<string, GrantMap>();
   const group: GrantMap = new Map();
   const covered = new Set<string>();
+  const groupWideKeys = new Set<string>();
   let groupLevel = false;
 
   const unitMap = (unitId: string): GrantMap => {
@@ -112,6 +113,7 @@ export function computeEffectiveGrants(inputs: GrantInputs): EffectiveGrants {
       for (const [key, scopes] of contribution) {
         if (supportBlocks(assignment.source, assignment.sourceId, key)) continue;
         for (const scope of scopes) add(unitMap(unitId), key, scope);
+        if (area.group) groupWideKeys.add(key);
       }
     }
     if (area.group) {
@@ -140,6 +142,7 @@ export function computeEffectiveGrants(inputs: GrantInputs): EffectiveGrants {
         if (area.group) add(group, key, override.recordScope);
       } else {
         for (const unitId of area.unitIds) add(unitMap(unitId), key, override.recordScope);
+        if (area.group) groupWideKeys.add(key);
       }
     }
   }
@@ -196,6 +199,7 @@ export function computeEffectiveGrants(inputs: GrantInputs): EffectiveGrants {
     group,
     unitIds: [...covered],
     groupLevel,
+    groupWideKeys,
     unitTypes: new Map(inputs.allUnits.map((u) => [u.id, u.type])),
     ...(inputs.supportGrants.size > 0 ? { supportGrantIds: [...inputs.supportGrants.keys()] } : {}),
   };
@@ -239,6 +243,7 @@ export function intersectGrants(a: EffectiveGrants, b: EffectiveGrants): Effecti
     group: both(a.group, b.group),
     unitIds,
     groupLevel: a.groupLevel && b.groupLevel,
+    groupWideKeys: new Set([...(a.groupWideKeys ?? [])].filter((key) => b.groupWideKeys?.has(key))),
     unitTypes: a.unitTypes,
   };
 }

@@ -35,7 +35,8 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
   const activeFrom = { validFrom: { lte: now } };
   const notOver = { OR: [{ validTo: null }, { validTo: { gt: now } }] };
 
-  const [assignments, overrides, supportGrants, allUnits, groupMembers] = await Promise.all([
+  const [account, assignmentRows, overrideRows, supportGrants, allUnits, groupMembers] = await Promise.all([
+    tx.user.findUnique({ where: { id: userId }, select: { kind: true } }),
     tx.roleAssignment.findMany({
       where: { userId, ...activeFrom, AND: [notOver, { OR: [{ endedAt: null }, { endedAt: { gt: now } }] }] },
       select: { roleId: true, scopeType: true, scopeUnitId: true, scopeUnitGroupId: true, source: true, sourceId: true },
@@ -62,6 +63,12 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
     tx.unit.findMany({ select: { id: true, type: true } }),
     loadGroupMembers(tx, now),
   ]);
+
+  // P-9: for a support account only what a support access gave counts (review 01, F-02). A role or
+  // right that reached such an account any other way gives nothing; a deny still restricts.
+  const supportOnly = account?.kind === 'SUPPORT';
+  const assignments = supportOnly ? assignmentRows.filter((row) => row.source === 'SUPPORT_GRANT') : assignmentRows;
+  const overrides = supportOnly ? overrideRows.filter((row) => row.effect === 'DENY' || row.source === 'SUPPORT_GRANT') : overrideRows;
 
   const roleIds = [...new Set(assignments.map((a) => a.roleId))];
   const [rolePermissionRows, roleUnitPermissions] = await Promise.all([
