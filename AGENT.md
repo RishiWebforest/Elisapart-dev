@@ -41,7 +41,8 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - **Errors:** `{ "error": { "code", "message", "details": [] } }`, `details` always present. Throw `AppError(code, status, message, details?)`; anything else is a 500.
 - **Status codes:** 400 `VALIDATION_ERROR` (one `details` entry per field: `field`, `code`, `message`) · 401 signed out · 403 a right is missing (the code names it) · 404 not found **or not in the actor's scope** (never confirm another hotel's record exists) · 409 state conflict, duplicate, `VERSION_CONFLICT` · 422 a business rule · 423 `SESSION_LOCKED` (show the lock screen, not sign-in) · 429 rate limits.
 - **Hidden fields:** a field the actor may not see is left out of `data` and listed in `meta.hiddenFields` with its replacement text.
-- **Safe retries:** creates are `PUT /api/v1/<things>/:id` with a client-made UUID v7 (`isUuidV7`); a retry returns the existing record.
+- **Safe retries:** creates are `PUT /api/v1/<things>/:id` with a client-made UUID v7; a retry returns the existing record. The route's schema refuses any other id (`newIdParams`, `newId` in `apps/web/server/auth-schemas.ts`; ids of rows created inside a body the same way). Screens make ids with `newId()` from `apps/web/lib/ids.ts`, never `crypto.randomUUID()` (version 4).
+- **Body size:** a route reads at most `MAX_BODY_BYTES` (256 KiB, `apps/web/server/route.ts`) and answers `413 PAYLOAD_TOO_LARGE` beyond it, before the body is read in full. A route that needs more (file uploads) says so with `maxBodyBytes`.
 - **Concurrent edits:** updates send `version`; stale → `409 VERSION_CONFLICT`.
 - **Long work** (reports, exports, imports): `202` with a job ID; the user is notified when it's ready.
 - **Writes go through `/api/v1`.** No Server Actions for writes, so every write has one rule set and one error format. Server components may read through `core` with the same actor context.
@@ -49,7 +50,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 
 ## 4. Data integrity
 
-- **Audit:** every audited change calls `writeAudit(tx, actor, …)` in its own transaction. The three logs in schema `audit` (entries, sensitive_access, security_events) are append-only for everyone: the app role has INSERT and SELECT, forced RLS has no update or delete policy, and a trigger refuses the rest. Insert into them with `createMany` (no read-back): a hotel-scoped actor may write a group-level entry but not read one.
+- **Audit:** every audited change calls `writeAudit(tx, actor, …)` in its own transaction. The three logs in schema `audit` (entries, sensitive_access, security_events) are append-only for everyone: the app role has INSERT and SELECT, a trigger refuses UPDATE and DELETE for every role, and another refuses TRUNCATE on the three tables (not on a single monthly partition). `entries` and `sensitive_access` carry `unit_id` and are read under row-level security. `security_events` has no hotel and no row-level security: who sees which events is decided in code (`visibleUsersWhere`); sign-in itself reads the log in a scope without units, which is why a database rule for it needs a scope of its own first (open, review 01 F-22). Insert into them with `createMany` (no read-back): a hotel-scoped actor may write a group-level entry but not read one.
 - **Process numbers:** `allocateProcessNumber(tx, …)` inside the record's transaction; types only from `PROCESS_TYPES`.
 - **Settings:** define with `defineSetting` in `platform/settings/catalogue.ts`, read with `getSetting(tx, DEFINITION, { unitId })`, change with `setSetting` (new row, old rows stay).
 

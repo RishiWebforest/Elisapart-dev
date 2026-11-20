@@ -211,8 +211,7 @@ describe('process numbers', () => {
     expect(await issue(unitB, 'VAC', at)).toBe('YPB-VAC-2043-00002');
   });
 
-  // KNOWN-ISSUE: a process number can carry a hotel code that is replaced while the number is issued
-  it.fails('P2: a number issued while a code change commits carries the code that ends up fixed', async () => {
+  it('P2: a number issued while a code change commits carries the code that ends up fixed', async () => {
     const unit = await createUnit('YPC');
     const t1 = await owner.connect();
     let number: string;
@@ -236,8 +235,7 @@ describe('process numbers', () => {
     expect(number).toBe(`${after.code}-REP-2044-00001`);
   });
 
-  // KNOWN-ISSUE: a code change racing the first process number answers 500 instead of 409 UNIT_CODE_FIXED
-  it.fails('P2: changing the code while the first number commits is 409 UNIT_CODE_FIXED, not an unmapped error', async () => {
+  it('P2: changing the code while the first number commits is 409 UNIT_CODE_FIXED, not an unmapped error', async () => {
     const unit = await createUnit('YPE');
     // The factory creates the unit without bumping rights versions; drop cached grants so the SA sees it.
     clearGrantCache();

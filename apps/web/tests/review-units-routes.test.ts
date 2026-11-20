@@ -207,8 +207,7 @@ describe("U4: a hotel director of A writing to hotel B (AGENT.md §3: 404 when n
 // ── U1c through the route ────────────────────────────────────────────────────
 
 describe('U1c through the route', () => {
-  // KNOWN-ISSUE: an ended run still blocks its dates in the database but the service check ignores it (500)
-  it.fails('an approval whose run overlaps an ended run answers a 4xx error, not 500', async () => {
+  it('an approval whose run overlaps an ended run answers a 4xx error, not 500', async () => {
     const sa = await buildAuthContext(adminId);
     await setModuleRowStage(sa, unitC, 'complaints', { from: 'OFF', to: 'TEST' });
     await setModuleRowStage(sa, unitC, 'complaints', { from: 'TEST', to: 'PILOT' });
@@ -219,7 +218,9 @@ describe('U1c through the route', () => {
     });
     const runIds = approved.rows.find((r) => r.key === 'complaints')?.parallelRun?.runIds ?? [];
     await setModuleRowStage(sa, unitC, 'complaints', { from: 'PILOT', to: 'TEST' });
-    await endParallelRuns(sa, unitC, { runIds, endedOn: '2099-05-01', reason: 'Approval cancelled' });
+    // Since the fix (L-1) taking the approval back closes its run on its first day, 2099-05-01; ending
+    // it by hand, which this test did before, is then refused as "already ended".
+    await endParallelRuns(sa, unitC, { runIds, endedOn: '2099-05-01', reason: 'Approval cancelled' }).catch(() => undefined);
     const result = await answer(
       await call.goLive(admin, unitC, {
         rows: ['complaints'],

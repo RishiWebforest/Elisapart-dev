@@ -36,8 +36,17 @@ function yearIn(timeZone: string, at: Date): number {
 
 export async function allocateProcessNumber(tx: Tx, request: NumberRequest): Promise<string> {
   if (!(request.type in PROCESS_TYPES)) throw new Error(`process type ${String(request.type)} is not registered`);
-  const unit = await tx.unit.findUnique({ where: { id: request.unitId }, select: { code: true, timezone: true } });
+  let unit = await tx.unit.findUnique({ where: { id: request.unitId }, select: { code: true, timezone: true, codeFixedAt: true } });
   if (!unit) throw new Error(`unit ${request.unitId} is not in scope`);
+  if (!unit.codeFixedAt) {
+    // N-1 (review 01, F-15): the first number fixes the code. Until then the code may still change,
+    // so the unit is locked and read again: a code change that commits meanwhile is in the number,
+    // and one that comes after waits and is refused. Once fixed, no lock is needed.
+    const locked = await tx.$queryRaw<{ code: string; timezone: string }[]>`
+      SELECT code, timezone FROM units WHERE id = ${request.unitId}::uuid FOR NO KEY UPDATE`;
+    if (!locked[0]) throw new Error(`unit ${request.unitId} is not in scope`);
+    unit = { ...unit, ...locked[0] };
+  }
   const year = yearIn(unit.timezone, request.at ?? new Date());
 
   // One statement: creates the counter at 1 or moves it on, and holds the row lock until commit.

@@ -115,14 +115,12 @@ describe('U1: cancelling an approval with a parallel run', () => {
     expect(row(unit, 'complaints')).toMatchObject({ stage: 'TEST', pendingGoLive: null });
   });
 
-  // KNOWN-ISSUE: cancelling an approval leaves its parallel run open
-  it.fails('U1a: after back to test, the row no longer reports the parallel run of the cancelled approval', async () => {
+  it('U1a: after back to test, the row no longer reports the parallel run of the cancelled approval', async () => {
     const unit = await getUnit(await ctx(superAdmin), U.U1a);
     expect(row(unit, 'complaints').parallelRun).toBeNull();
   });
 
-  // KNOWN-ISSUE: the overlap check compares only the planned end with the new go-live date
-  it.fails('U1b: a new approval with a run 2099-04-01…2099-04-15 is accepted (no overlap with 2099-05-01…2099-05-31)', async () => {
+  it('U1b: a new approval with a run 2099-04-01…2099-04-15 is accepted (no overlap with 2099-05-01…2099-05-31)', async () => {
     await cancelledApprovalWithRun(U.U1b);
     const unit = await approveGoLive(await ctx(superAdmin), U.U1b, {
       rows: ['complaints'],
@@ -132,64 +130,55 @@ describe('U1: cancelling an approval with a parallel run', () => {
     expect(row(unit, 'complaints')).toMatchObject({ pendingGoLive: { effectiveDate: '2099-04-01' } });
   });
 
-  // KNOWN-ISSUE: an ended run still blocks its dates in the database but the service check ignores it (500)
-  it.fails(
-    'U1c: after ending the old run on 2099-05-01, an approval with a run covering that day answers an AppError or succeeds',
-    async () => {
-      await cancelledApprovalWithRun(U.U1c);
-      const admin = await ctx(superAdmin);
-      const open = await system((tx) => tx.moduleParallelRun.findMany({ where: { unitId: U.U1c, endedOn: null } }));
-      if (open.length > 0) {
-        await endParallelRuns(admin, U.U1c, { runIds: open.map((r) => r.id), endedOn: '2099-05-01', reason: 'Approval cancelled' });
-      }
-      const outcome = await approveGoLive(admin, U.U1c, {
-        rows: ['complaints'],
-        effectiveDate: '2099-04-20',
-        parallelRun: { legacySystem: 'Altsystem', plannedEndOn: '2099-05-10' },
-      }).then(
-        () => 'resolved',
-        (e: unknown) => (isAppError(e) ? 'APP_ERROR' : `NOT_APP_ERROR: ${String(e).slice(0, 200)}`),
-      );
-      expect(['resolved', 'APP_ERROR']).toContain(outcome);
-    },
-  );
+  it('U1c: after ending the old run on 2099-05-01, an approval with a run covering that day answers an AppError or succeeds', async () => {
+    await cancelledApprovalWithRun(U.U1c);
+    const admin = await ctx(superAdmin);
+    const open = await system((tx) => tx.moduleParallelRun.findMany({ where: { unitId: U.U1c, endedOn: null } }));
+    if (open.length > 0) {
+      await endParallelRuns(admin, U.U1c, { runIds: open.map((r) => r.id), endedOn: '2099-05-01', reason: 'Approval cancelled' });
+    }
+    const outcome = await approveGoLive(admin, U.U1c, {
+      rows: ['complaints'],
+      effectiveDate: '2099-04-20',
+      parallelRun: { legacySystem: 'Altsystem', plannedEndOn: '2099-05-10' },
+    }).then(
+      () => 'resolved',
+      (e: unknown) => (isAppError(e) ? 'APP_ERROR' : `NOT_APP_ERROR: ${String(e).slice(0, 200)}`),
+    );
+    expect(['resolved', 'APP_ERROR']).toContain(outcome);
+  });
 
-  // KNOWN-ISSUE: an ended run still blocks its dates in the database but the service check ignores it (500)
-  it.fails(
-    'U1d (same root, no cancellation): a new run overlapping an ended run is refused with PERIOD_OVERLAP, not a database error',
-    async () => {
-      const admin = await ctx(superAdmin);
-      await setModuleRowStage(admin, U.U1d, 'meetings', { from: 'OFF', to: 'TEST' });
-      await approveGoLive(admin, U.U1d, {
-        rows: ['meetings'],
-        effectiveDate: '2099-06-01',
-        parallelRun: { legacySystem: 'Alt', plannedEndOn: '2099-06-30' },
-      });
-      await activateDueGoLives(new Date('2099-06-01T08:00:00Z'));
-      const live = await getUnit(admin, U.U1d);
-      expect(row(live, 'meetings').stage).toBe('PRODUCTION');
-      const runIds = row(live, 'meetings').parallelRun?.runIds ?? [];
-      await endParallelRuns(admin, U.U1d, { runIds, endedOn: '2099-06-20', reason: 'No differences' });
-      await setModuleRowStage(admin, U.U1d, 'meetings', { from: 'PRODUCTION', to: 'PILOT' });
-      // The old run covered 2099-06-01…2099-06-20; the new one 2099-06-10…2099-06-25 overlaps it.
-      expect(
-        await fails(
-          approveGoLive(admin, U.U1d, {
-            rows: ['meetings'],
-            effectiveDate: '2099-06-10',
-            parallelRun: { legacySystem: 'Alt', plannedEndOn: '2099-06-25' },
-          }),
-        ),
-      ).toBe('PERIOD_OVERLAP');
-    },
-  );
+  it('U1d (same root, no cancellation): a new run overlapping an ended run is refused with PERIOD_OVERLAP, not a database error', async () => {
+    const admin = await ctx(superAdmin);
+    await setModuleRowStage(admin, U.U1d, 'meetings', { from: 'OFF', to: 'TEST' });
+    await approveGoLive(admin, U.U1d, {
+      rows: ['meetings'],
+      effectiveDate: '2099-06-01',
+      parallelRun: { legacySystem: 'Alt', plannedEndOn: '2099-06-30' },
+    });
+    await activateDueGoLives(new Date('2099-06-01T08:00:00Z'));
+    const live = await getUnit(admin, U.U1d);
+    expect(row(live, 'meetings').stage).toBe('PRODUCTION');
+    const runIds = row(live, 'meetings').parallelRun?.runIds ?? [];
+    await endParallelRuns(admin, U.U1d, { runIds, endedOn: '2099-06-20', reason: 'No differences' });
+    await setModuleRowStage(admin, U.U1d, 'meetings', { from: 'PRODUCTION', to: 'PILOT' });
+    // The old run covered 2099-06-01…2099-06-20; the new one 2099-06-10…2099-06-25 overlaps it.
+    expect(
+      await fails(
+        approveGoLive(admin, U.U1d, {
+          rows: ['meetings'],
+          effectiveDate: '2099-06-10',
+          parallelRun: { legacySystem: 'Alt', plannedEndOn: '2099-06-25' },
+        }),
+      ),
+    ).toBe('PERIOD_OVERLAP');
+  });
 });
 
 // ── U2: the go-live log and the unit status after a cancellation ─────────────
 
 describe('U2: a cancelled approval', () => {
-  // KNOWN-ISSUE: a cancelled approval still appears in the go-live log as a go-live
-  it.fails('U2a: does not appear in the go-live log as an ordinary go-live', async () => {
+  it('U2a: does not appear in the go-live log as an ordinary go-live', async () => {
     const admin = await ctx(superAdmin);
     await setModuleRowStage(admin, U.U2a, 'contracts', { from: 'OFF', to: 'TEST' });
     await approveGoLive(admin, U.U2a, { rows: ['contracts'], effectiveDate: '2099-05-01' });
@@ -206,8 +195,7 @@ describe('U2: a cancelled approval', () => {
     expect((await system((tx) => tx.unit.findUniqueOrThrow({ where: { id } }))).status).toBe('ACTIVE');
   });
 
-  // KNOWN-ISSUE: cancelling the only approval leaves a new hotel ACTIVE
-  it.fails('U2b-2: cancelling the only (future) approval of a new hotel takes it back to SETUP', async () => {
+  it('U2b-2: cancelling the only (future) approval of a new hotel takes it back to SETUP', async () => {
     const admin = await ctx(superAdmin);
     const id = (await createHotel(admin, newId(), { code: 'FHB', name: 'Test U2b2', shortName: 'U2b2' })).id;
     const fresh = await ctx(superAdmin);
@@ -220,8 +208,7 @@ describe('U2: a cancelled approval', () => {
 // ── U5: withdrawing production ───────────────────────────────────────────────
 
 describe('U5: withdrawing production', () => {
-  // KNOWN-ISSUE: withdrawing production shows in the go-live log as a pilot start
-  it.fails('a withdrawal PRODUCTION → PILOT is not listed as a pilot start', async () => {
+  it('a withdrawal PRODUCTION → PILOT is not listed as a pilot start', async () => {
     const admin = await ctx(superAdmin);
     await setModuleRowStage(admin, U.U5, 'technology', { from: 'OFF', to: 'TEST' });
     await approveGoLive(admin, U.U5, { rows: ['technology'], effectiveDate: today() });
@@ -338,8 +325,7 @@ describe('editing a unit', () => {
     expect((await updateUnit(admin, central, { version: c.version, shortName: 'Zentrale' })).shortName).toBe('Zentrale');
   });
 
-  // KNOWN-ISSUE: a colour-only edit does not change the unit version, so a stale edit overwrites it
-  it.fails('a colour change counts as a change: a second edit with the old version is refused', async () => {
+  it('a colour change counts as a change: a second edit with the old version is refused', async () => {
     const admin = await ctx(superAdmin);
     const before = await getUnit(admin, U.EDIT);
     await updateUnit(admin, U.EDIT, { version: before.version, colours: { primary: '#111111', accent: '#222222' } });
@@ -531,8 +517,7 @@ describe('an archived unit', () => {
     expect((await rollout(admin)).units.map((u) => u.id)).not.toContain(U.ARCH);
   });
 
-  // KNOWN-ISSUE: a parallel run of an archived unit can still be ended
-  it.fails('its parallel run cannot be ended (INVALID_STATE)', async () => {
+  it('its parallel run cannot be ended (INVALID_STATE)', async () => {
     expect(await fails(endParallelRuns(await ctx(superAdmin), U.ARCH, { runIds, endedOn: '2099-10-05', reason: 'x' }))).toBe(
       'INVALID_STATE',
     );

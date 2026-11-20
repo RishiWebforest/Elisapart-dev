@@ -2,7 +2,7 @@
 // SA-17 Rollout & go-live. States: base, parallel run, approve production (confirm), approved.
 // The shadow month (two more states) comes with MAX in step 8 (decision 4 of foundation.md).
 import type { ModuleRowView, RolloutView } from '@elisapart/core';
-import { CircleCheck, FlaskConical } from 'lucide-react';
+import { CircleCheck, FlaskConical, Undo2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations, type Messages } from 'next-intl';
 import { useState } from 'react';
@@ -140,14 +140,21 @@ export function Rollout({ initial }: { initial: RolloutView }) {
               >
                 {entry.kind === 'GO_LIVE' ? (
                   <CircleCheck aria-hidden className="mt-0.5 size-5 text-status-success-fg" />
-                ) : (
+                ) : entry.kind === 'PILOT' ? (
                   <FlaskConical aria-hidden className="mt-0.5 size-5 text-status-active-fg" />
+                ) : (
+                  <Undo2 aria-hidden className="mt-0.5 size-5 text-fg-muted" />
                 )}
                 <div className="min-w-0">
                   <p className="text-sm font-medium">
                     {entry.kind === 'GO_LIVE'
                       ? t('log-golive-title', { modules, unit: unitName(entry.unitId) })
-                      : t('log-pilot-title', { unit: unitName(entry.unitId) })}
+                      : entry.kind === 'PILOT'
+                        ? t('log-pilot-title', { unit: unitName(entry.unitId) })
+                        : t(entry.kind === 'CANCELLED' ? 'log-cancelled-title' : 'log-withdrawn-title', {
+                            modules,
+                            unit: unitName(entry.unitId),
+                          })}
                   </p>
                   <p className="text-xs text-fg-muted">
                     {entry.kind === 'GO_LIVE'
@@ -157,7 +164,11 @@ export function Rollout({ initial }: { initial: RolloutView }) {
                           at: formatDate(new Date(entry.at)),
                           version: entry.releaseVersion ?? '',
                         }) + parallel
-                      : t('log-pilot-meta', { modules, date: formatDay(entry.effectiveDate), by: entry.by })}
+                      : entry.kind === 'PILOT'
+                        ? t('log-pilot-meta', { modules, date: formatDay(entry.effectiveDate), by: entry.by })
+                        : entry.kind === 'CANCELLED'
+                          ? t('log-cancelled-meta', { date: formatDay(entry.effectiveDate), by: entry.by })
+                          : t('log-withdrawn-meta', { date: formatDay(entry.effectiveDate), by: entry.by })}
                   </p>
                 </div>
               </li>

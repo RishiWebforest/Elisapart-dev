@@ -1,5 +1,6 @@
 // Units (hotels and Central): master data, branding, module stages, go-lives and parallel runs
 // (SA-01, SA-03, SA-17). Rules: docs/plans/foundation.md M-1…M-14 and foundation-1b.md M-15…M-21.
+import { raisedByDatabase } from '../../db/conflicts';
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { SYSTEM_ACTOR } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
@@ -23,6 +24,18 @@ export async function listUnitsInScope(tx: Tx) {
 }
 
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
+
+/**
+ * C-1, C-2 (review 01, F-13): changes to one unit happen one after the other. Every changing function
+ * takes this lock before it reads what it is about to check (version, stage, approvals), so the
+ * second of two simultaneous changes sees the first one's result. Held until the transaction ends.
+ * NO KEY: rows that only refer to the unit can still be written meanwhile.
+ */
+async function lockUnit(tx: Tx, unitId: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 AS locked FROM units WHERE id = ${unitId}::uuid FOR NO KEY UPDATE`;
+}
+
+const overlap = () => new AppError('PERIOD_OVERLAP', 409, 'A parallel run for this module already covers these days.');
 const invalidState = (message: string) => new AppError('INVALID_STATE', 409, message);
 const validation = (field: string, code: string, message: string) =>
   new AppError('VALIDATION_ERROR', 400, message, [{ field, code, message }]);
@@ -192,7 +205,8 @@ export interface GoLiveLogEntry {
   unitId: string;
   /** Module rows covered by this approval (or pilot start). */
   rows: string[];
-  kind: 'GO_LIVE' | 'PILOT';
+  /** CANCELLED: an approval taken back before its date. WITHDRAWN: production taken back to pilot or off. */
+  kind: 'GO_LIVE' | 'PILOT' | 'CANCELLED' | 'WITHDRAWN';
   effectiveDate: string;
   by: string;
   at: string;
@@ -203,10 +217,11 @@ export interface GoLiveLogEntry {
 const rowOfModule = (module: string) => MODULE_ROWS.find((r) => r.modules.includes(module as ModuleKey));
 
 async function goLiveLog(tx: Tx, unitIds: string[]): Promise<GoLiveLogEntry[]> {
-  const [records, pilots] = await Promise.all([
+  const [records, pilots, returns] = await Promise.all([
     tx.goLiveRecord.findMany({
       where: { unitId: { in: unitIds } },
       select: {
+        id: true,
         unitId: true,
         module: true,
         effectiveDate: true,
@@ -224,34 +239,50 @@ async function goLiveLog(tx: Tx, unitIds: string[]): Promise<GoLiveLogEntry[]> {
       orderBy: { occurredAt: 'desc' },
       take: 500,
     }),
+    // Approvals taken back before their date (cancelApprovals): the entry names the records.
+    tx.auditEntry.findMany({
+      where: { unitId: { in: unitIds }, module: AUDIT_MODULE, entityType: 'GoLiveRecord', action: 'RETURN' },
+      select: { changes: true },
+      take: 500,
+    }),
   ]);
+  const cancelled = new Set(
+    returns.flatMap((entry) => {
+      const ids = ((entry.changes ?? []) as { field: string; old?: unknown }[]).find((c) => c.field === 'records')?.old;
+      return Array.isArray(ids) ? ids.map(String) : [];
+    }),
+  );
   const entries = new Map<string, GoLiveLogEntry>();
   for (const r of records) {
-    const key = `G:${r.unitId}:${r.approvedAt.toISOString()}:${r.approvedBy.displayName}`;
+    const takenBack = cancelled.has(r.id);
+    const key = `${takenBack ? 'C' : 'G'}:${r.unitId}:${r.approvedAt.toISOString()}:${r.approvedBy.displayName}`;
     const row = rowOfModule(r.module)?.key ?? r.module;
     const entry = entries.get(key) ?? {
       unitId: r.unitId,
       rows: [],
-      kind: 'GO_LIVE' as const,
+      kind: takenBack ? ('CANCELLED' as const) : ('GO_LIVE' as const),
       effectiveDate: dayOf(r.effectiveDate),
       by: r.approvedBy.displayName,
       at: r.approvedAt.toISOString(),
       releaseVersion: r.releaseVersion,
-      parallelRunUntil: r.parallelRun ? dayOf(r.parallelRun.plannedEndOn) : null,
+      parallelRunUntil: r.parallelRun && !takenBack ? dayOf(r.parallelRun.plannedEndOn) : null,
     };
     if (!entry.rows.includes(row)) entry.rows.push(row);
     entries.set(key, entry);
   }
   for (const p of pilots) {
-    const changes = (p.changes ?? []) as { field: string; new: unknown }[];
-    if (changes.find((c) => c.field === 'stage')?.new !== 'PILOT') continue;
+    const changes = (p.changes ?? []) as { field: string; old?: unknown; new: unknown }[];
+    const stage = changes.find((c) => c.field === 'stage');
+    // Production taken back (to pilot or off) is a withdrawal, not a pilot start (review 01, F-12).
+    const withdrawn = stage?.old === 'PRODUCTION';
+    if (!withdrawn && stage?.new !== 'PILOT') continue;
     const row = String(changes.find((c) => c.field === 'row')?.new ?? '');
     const at = p.occurredAt.toISOString();
-    const key = `P:${p.unitId}:${at.slice(0, 16)}:${p.actorLabel}`;
+    const key = `${withdrawn ? 'W' : 'P'}:${p.unitId}:${at.slice(0, 16)}:${p.actorLabel}`;
     const entry = entries.get(key) ?? {
       unitId: p.unitId ?? '',
       rows: [],
-      kind: 'PILOT' as const,
+      kind: withdrawn ? ('WITHDRAWN' as const) : ('PILOT' as const),
       effectiveDate: berlinDate(p.occurredAt),
       by: p.actorLabel,
       at,
@@ -451,6 +482,7 @@ export async function updateUnit(ctx: AuthContext, unitId: string, input: UnitUp
   await withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, 'admin.settings_view', { unitId, access: 'read', detail: true });
     await authorize(tx, ctx, 'admin.units_manage', { unitId: null, access: 'write' });
+    await lockUnit(tx, unitId);
     const unit = await tx.unit.findUnique({ where: { id: unitId }, include: { branding: true } });
     if (!unit) throw notFound();
     if (unit.version !== input.version) throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this hotel meanwhile.');
@@ -476,19 +508,19 @@ export async function updateUnit(ctx: AuthContext, unitId: string, input: UnitUp
         ]);
       }
     }
-    if (Object.keys(data).length > 0) {
+    const primary = input.colours === undefined ? (unit.branding?.primaryColor ?? null) : (input.colours?.primary ?? null);
+    const accent = input.colours === undefined ? (unit.branding?.accentColor ?? null) : (input.colours?.accent ?? null);
+    const coloursChanged =
+      input.colours !== undefined && (primary !== (unit.branding?.primaryColor ?? null) || accent !== (unit.branding?.accentColor ?? null));
+    // The unit's version covers its colours too: a colour change alone makes an older edit stale.
+    if (Object.keys(data).length > 0 || coloursChanged) {
       await tx.unit.update({
         where: { id: unitId },
         data: { ...data, version: { increment: 1 }, updatedById: ctx.principal.userId },
       });
     }
     if (input.colours !== undefined || data.name !== undefined) {
-      const primary = input.colours === undefined ? (unit.branding?.primaryColor ?? null) : (input.colours?.primary ?? null);
-      const accent = input.colours === undefined ? (unit.branding?.accentColor ?? null) : (input.colours?.accent ?? null);
-      if (
-        input.colours !== undefined &&
-        (primary !== (unit.branding?.primaryColor ?? null) || accent !== (unit.branding?.accentColor ?? null))
-      ) {
+      if (coloursChanged) {
         changes.push({
           field: 'colours',
           old: unit.branding?.primaryColor ? [unit.branding.primaryColor, unit.branding.accentColor] : null,
@@ -544,6 +576,7 @@ export async function setModuleRowStage(ctx: AuthContext, unitId: string, rowKey
   if (!row) throw notFound();
   await withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, 'admin.modules_manage', { unitId, access: 'write', detail: true });
+    await lockUnit(tx, unitId);
     const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { status: true } });
     if (!unit) throw notFound();
     if (unit.status === 'ARCHIVED') throw invalidState('An archived unit cannot be changed.');
@@ -558,6 +591,10 @@ export async function setModuleRowStage(ctx: AuthContext, unitId: string, rowKey
     const { states, stage, firstId } = await currentRowStage(tx, unitId, row);
     if (stage !== change.from) throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this module meanwhile.');
     if (!ALLOWED[stage].includes(change.to)) throw invalidState(`A module cannot go from ${stage} to ${change.to}.`);
+
+    // L-1 (review 01, F-12): an approval whose date has not come is taken back by any manual change.
+    const pending = stage === 'PRODUCTION' ? [] : states.flatMap((s) => (s.currentGoLiveId ? [s.currentGoLiveId] : []));
+    if (pending.length > 0) await cancelApprovals(tx, ctx, unitId, row, pending);
 
     let entityId = firstId;
     for (const module of row.modules) {
@@ -599,8 +636,68 @@ export async function setModuleRowStage(ctx: AuthContext, unitId: string, rowKey
       ],
       ...(reason ? { reason } : {}),
     });
+    if (pending.length > 0) await backToSetupIfNothingWasLive(tx, ctx, unitId);
   });
   return getUnit(ctx, unitId);
+}
+
+/**
+ * Taking back approvals that wait for their date. Go-live records are never changed, so the
+ * cancellation is an audit entry that names them (the go-live log reads it). The parallel run that
+ * was planned with the approval never started: it is closed on its first day.
+ */
+async function cancelApprovals(tx: Tx, ctx: AuthContext, unitId: string, row: ModuleRow, recordIds: string[]): Promise<void> {
+  const records = await tx.goLiveRecord.findMany({
+    where: { id: { in: recordIds }, unitId },
+    select: { id: true, effectiveDate: true, parallelRunId: true },
+  });
+  const [first] = records;
+  if (!first) return;
+  const runIds = records.flatMap((r) => (r.parallelRunId ? [r.parallelRunId] : []));
+  for (const run of await tx.moduleParallelRun.findMany({ where: { id: { in: runIds }, unitId, endedOn: null } })) {
+    await tx.moduleParallelRun.update({
+      where: { id: run.id },
+      data: {
+        endedOn: run.startsOn,
+        endedById: ctx.principal.userId,
+        updatedById: ctx.principal.userId,
+        note: 'Approval taken back before its date',
+        version: { increment: 1 },
+      },
+    });
+  }
+  await writeAudit(tx, actorOf(ctx), {
+    unitId,
+    module: AUDIT_MODULE,
+    entityType: 'GoLiveRecord',
+    entityId: first.id,
+    action: 'RETURN',
+    changes: [
+      { field: 'row', old: null, new: row.key },
+      { field: 'records', old: records.map((r) => r.id), new: null },
+      { field: 'effectiveDate', old: dayOf(first.effectiveDate), new: null },
+    ],
+  });
+}
+
+/** L-3 (decided 20 Nov 2026): a hotel in which nothing ever went live and nothing waits is in Setup again. */
+async function backToSetupIfNothingWasLive(tx: Tx, ctx: AuthContext, unitId: string): Promise<void> {
+  const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { status: true, type: true } });
+  if (unit?.status !== 'ACTIVE' || unit.type !== 'HOTEL') return;
+  const today = dateOnly(berlinDate(ctx.now));
+  const everLive = await tx.goLiveRecord.count({ where: { unitId, effectiveDate: { lte: today } } });
+  const waiting = await tx.unitModule.count({ where: { unitId, currentGoLiveId: { not: null } } });
+  const live = await tx.unitModule.count({ where: { unitId, stage: 'PRODUCTION' } });
+  if (everLive > 0 || waiting > 0 || live > 0) return;
+  await tx.unit.update({ where: { id: unitId }, data: { status: 'SETUP', version: { increment: 1 }, updatedById: ctx.principal.userId } });
+  await writeAudit(tx, actorOf(ctx), {
+    unitId,
+    module: AUDIT_MODULE,
+    entityType: 'Unit',
+    entityId: unitId,
+    action: 'STATUS_CHANGE',
+    changes: [{ field: 'status', old: 'ACTIVE', new: 'SETUP' }],
+  });
 }
 
 // ── Go-live and parallel runs ────────────────────────────────────────────────
@@ -625,6 +722,7 @@ export async function approveGoLive(ctx: AuthContext, unitId: string, input: GoL
 
   await withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, 'admin.go_live_approve', { unitId, access: 'write', detail: true });
+    await lockUnit(tx, unitId);
     const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { status: true } });
     if (!unit) throw notFound();
     if (unit.status === 'ARCHIVED') throw invalidState('An archived unit cannot go live.');
@@ -637,11 +735,14 @@ export async function approveGoLive(ctx: AuthContext, unitId: string, input: GoL
       if (stage !== 'TEST' && stage !== 'PILOT') throw invalidState('Only modules in test or pilot can be approved for production.');
       if (states.some((s) => s.currentGoLiveId)) throw invalidState('This module already has an approval waiting for its date.');
       if (input.parallelRun) {
-        const overlapping = await tx.moduleParallelRun.findFirst({
-          where: { unitId, module: { in: [...row.modules] }, endedOn: null, plannedEndOn: { gte: effective } },
-          select: { id: true },
+        // The days a run really covered or is planned to cover: from its start to its end, or to its
+        // planned end while it runs. The database holds the same rule (review 01, F-12).
+        const plannedEnd = dateOnly(input.parallelRun.plannedEndOn);
+        const runs = await tx.moduleParallelRun.findMany({
+          where: { unitId, module: { in: [...row.modules] }, startsOn: { lte: plannedEnd } },
+          select: { endedOn: true, plannedEndOn: true },
         });
-        if (overlapping) throw new AppError('PERIOD_OVERLAP', 409, 'A parallel run for this module is already running.');
+        if (runs.some((run) => (run.endedOn ?? run.plannedEndOn) >= effective)) throw overlap();
       }
       let firstRecordId: string | null = null;
       for (const module of row.modules) {
@@ -710,6 +811,10 @@ export async function approveGoLive(ctx: AuthContext, unitId: string, input: GoL
         data: { status: 'ACTIVE', version: { increment: 1 }, updatedById: ctx.principal.userId },
       });
     }
+  }).catch((error: unknown) => {
+    // The database's own overlap rule, should the check above ever miss a case: never a server error.
+    if (raisedByDatabase(error, 'module_parallel_runs_no_overlap')) throw overlap();
+    throw error;
   });
   return getUnit(ctx, unitId);
 }
@@ -718,12 +823,20 @@ export async function approveGoLive(ctx: AuthContext, unitId: string, input: GoL
 export async function activateDueGoLives(now = new Date()): Promise<{ activated: number }> {
   const today = dateOnly(berlinDate(now));
   return withScope(systemScope('modules.activate-go-live'), async (tx) => {
+    let activated = 0;
     const due = await tx.unitModule.findMany({
-      where: { stage: { not: 'PRODUCTION' }, currentGoLive: { effectiveDate: { lte: today } } },
+      // L-2: never a module that is switched off, whatever it still points to.
+      where: { stage: { in: ['TEST', 'PILOT'] }, currentGoLive: { effectiveDate: { lte: today } } },
       select: { id: true, unitId: true, module: true, stage: true, currentGoLiveId: true },
     });
     for (const row of due) {
-      await tx.unitModule.update({ where: { id: row.id }, data: { stage: 'PRODUCTION', stageSince: now, version: { increment: 1 } } });
+      // Only if nobody changed the row since it was read (a switch-off or a withdrawn approval wins).
+      const switched = await tx.unitModule.updateMany({
+        where: { id: row.id, stage: row.stage, currentGoLiveId: row.currentGoLiveId },
+        data: { stage: 'PRODUCTION', stageSince: now, version: { increment: 1 } },
+      });
+      if (switched.count !== 1) continue;
+      activated += 1;
       await writeAudit(tx, SYSTEM_ACTOR, {
         unitId: row.unitId,
         module: AUDIT_MODULE,
@@ -736,7 +849,7 @@ export async function activateDueGoLives(now = new Date()): Promise<{ activated:
         ],
       });
     }
-    return { activated: due.length };
+    return { activated };
   });
 }
 
@@ -751,6 +864,9 @@ export async function endParallelRuns(
     throw new AppError('REASON_REQUIRED', 422, 'Please give a reason.', [{ field: 'reason', code: 'required', message: 'Required' }]);
   await withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, 'admin.modules_manage', { unitId, access: 'write', detail: true });
+    await lockUnit(tx, unitId);
+    const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { status: true } });
+    if (unit?.status === 'ARCHIVED') throw invalidState('An archived unit cannot be changed.');
     const runs = await tx.moduleParallelRun.findMany({ where: { id: { in: input.runIds }, unitId } });
     const [firstRun] = runs;
     if (!firstRun || runs.length !== input.runIds.length) throw notFound();

@@ -47,7 +47,12 @@ Module row (all modules of a row move together):
 - Production only through an approval (`GO_LIVE_RECORD_REQUIRED` otherwise); a module is in PRODUCTION only with a go-live record of the same unit (check + composite FK). Go-live records are never changed.
 - One approval may cover several rows: one go-live record per module, all with the same approver and time, shown as one log entry. The release comes from `APP_RELEASE` ("dev" without it).
 - A parallel run starts on the go-live date and ends after it; runs of one module in one unit never overlap (exclusion constraint, plus a check before writing). Ending needs a reason (in the audit entry).
-- The go-live log lists approvals and pilot starts (from the audit entries of stage changes).
+- The go-live log lists approvals, pilot starts (from the audit entries of stage changes), approvals taken back before their date (`CANCELLED`) and production taken back (`WITHDRAWN`).
+- One change at a time per unit (review 01, F-13): `updateUnit`, `setModuleRowStage`, `approveGoLive` and `endParallelRuns` call `lockUnit` before they read what they check, so the second of two simultaneous changes sees the first one's result and answers `VERSION_CONFLICT` or `INVALID_STATE`. A new changing function must do the same. The unit's version also covers its colours.
+- Taking an approval back (L-1; any manual stage change while it waits): go-live records are never changed, so `cancelApprovals` writes an audit entry (`GoLiveRecord`, action RETURN) that names them, and closes the planned parallel run on its first day with a note. Known limit: that one day stays taken, so a new approval whose parallel run includes it answers `PERIOD_OVERLAP` (see `docs/KNOWN-ISSUES.md`; a proper "cancelled" mark needs a column).
+- L-3 (decided 20 Nov 2026): taking back the only approval of a hotel in which nothing ever went live and nothing waits sets it back to SETUP.
+- The job `modules.activate-go-live` only switches rows that are still in Test or Pilot and still point to the approval it read.
+- A parallel run of an archived unit can't be ended.
 - Group hierarchy: no cycles (trigger `unit_groups_no_cycle`), names unique among siblings, a unit in a group at most once at any moment (exclusion constraint).
 
 ## Errors
@@ -61,7 +66,7 @@ Module row (all modules of a row move together):
 | `GO_LIVE_RECORD_REQUIRED` | 422  | Setting Production without an approval                                                 |
 | `MODULE_ALWAYS_ON`        | 422  | Switching `hr` or `tasks` off                                                          |
 | `REASON_REQUIRED`         | 422  | Switching off or ending a parallel run without a reason                                |
-| `PERIOD_OVERLAP`          | 409  | A parallel run for the module is still running                                        |
+| `PERIOD_OVERLAP` | 409 | The new parallel run would cover days of another run of the module, running, planned or ended |
 | `VALIDATION_ERROR`        | 400  | Code format; "live from" in the past; parallel run ending before the go-live; no rows  |
 | `UNIT_GROUP_CYCLE`        | 409  | Moving a group below itself; raised by the trigger (no route yet)                      |
 

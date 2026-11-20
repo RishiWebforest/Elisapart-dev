@@ -115,8 +115,7 @@ afterAll(async () => {
 });
 
 describe('U3: concurrent changes', () => {
-  // KNOWN-ISSUE: two stage changes with the same "from" both succeed
-  it.fails('U3a: two TEST → PILOT changes with the same "from": one succeeds, the other answers VERSION_CONFLICT', async () => {
+  it('U3a: two TEST → PILOT changes with the same "from": one succeeds, the other answers VERSION_CONFLICT', async () => {
     await setModuleRowStage(await ctx(superAdmin), unitA, 'max', { from: 'OFF', to: 'TEST' });
     const outcomes = await interleave(lockModule(unitA, 'max'), [
       async () => setModuleRowStage(await ctx(superAdmin), unitA, 'max', { from: 'TEST', to: 'PILOT' }),
@@ -126,8 +125,7 @@ describe('U3: concurrent changes', () => {
     expect(outcomes.find((o) => !o.ok)).toEqual({ ok: false, code: 'VERSION_CONFLICT' });
   });
 
-  // KNOWN-ISSUE: two edits with the same version both succeed; the first is silently overwritten
-  it.fails('U3b: two edits with the same version: one succeeds, the other answers VERSION_CONFLICT', async () => {
+  it('U3b: two edits with the same version: one succeeds, the other answers VERSION_CONFLICT', async () => {
     const { version } = await getUnit(await ctx(superAdmin), unitB);
     const outcomes = await interleave(lockUnit(unitB), [
       async () => updateUnit(await ctx(superAdmin), unitB, { version, name: 'Test QBB first' }),
@@ -140,22 +138,17 @@ describe('U3: concurrent changes', () => {
     expect(outcomes.find((o) => !o.ok)).toEqual({ ok: false, code: 'VERSION_CONFLICT' });
   });
 
-  // KNOWN-ISSUE: two first switch-ons of a row without module rows collide on the unique index (500)
-  it.fails(
-    'U3c: two OFF → TEST on a row without rows: one succeeds, the other answers VERSION_CONFLICT (not a database error)',
-    async () => {
-      // The insert's foreign key check on units waits for the lock on the unit row.
-      const outcomes = await interleave(lockUnit(unitC), [
-        async () => setModuleRowStage(await ctx(superAdmin), unitC, 'media', { from: 'OFF', to: 'TEST' }),
-        async () => setModuleRowStage(await ctx(superAdmin), unitC, 'media', { from: 'OFF', to: 'TEST' }),
-      ]);
-      expect(outcomes.filter((o) => o.ok)).toHaveLength(1);
-      expect(outcomes.find((o) => !o.ok)).toEqual({ ok: false, code: 'VERSION_CONFLICT' });
-    },
-  );
+  it('U3c: two OFF → TEST on a row without rows: one succeeds, the other answers VERSION_CONFLICT (not a database error)', async () => {
+    // The insert's foreign key check on units waits for the lock on the unit row.
+    const outcomes = await interleave(lockUnit(unitC), [
+      async () => setModuleRowStage(await ctx(superAdmin), unitC, 'media', { from: 'OFF', to: 'TEST' }),
+      async () => setModuleRowStage(await ctx(superAdmin), unitC, 'media', { from: 'OFF', to: 'TEST' }),
+    ]);
+    expect(outcomes.filter((o) => o.ok)).toHaveLength(1);
+    expect(outcomes.find((o) => !o.ok)).toEqual({ ok: false, code: 'VERSION_CONFLICT' });
+  });
 
-  // KNOWN-ISSUE: the go-live job switches a module that is OFF but still has an approval to PRODUCTION
-  it.fails('U3d (fixture): the job leaves a module that is OFF in OFF, even if it still points to an approval', async () => {
+  it('U3d (fixture): the job leaves a module that is OFF in OFF, even if it still points to an approval', async () => {
     const admin = await ctx(superAdmin);
     await setModuleRowStage(admin, unitD, 'technology', { from: 'OFF', to: 'TEST' });
     await approveGoLive(admin, unitD, { rows: ['technology'], effectiveDate: '2099-08-01' });
@@ -166,25 +159,19 @@ describe('U3: concurrent changes', () => {
     expect(state.stage).toBe('OFF');
   });
 
-  // KNOWN-ISSUE: switching off and approving at the same time leaves an OFF module with an approval, which the job then puts live
-  it.fails(
-    'U3d (race): switching off and approving at the same time: one is refused, and the module does not go live while off',
-    async () => {
-      const admin = await ctx(superAdmin);
-      await setModuleRowStage(admin, unitE, 'technology', { from: 'OFF', to: 'TEST' });
-      const outcomes = await interleave(lockModule(unitE, 'technology'), [
-        async () => setModuleRowStage(await ctx(superAdmin), unitE, 'technology', { from: 'TEST', to: 'OFF', reason: 'Not now' }),
-        async () => approveGoLive(await ctx(superAdmin), unitE, { rows: ['technology'], effectiveDate: '2099-08-02' }),
-      ]);
-      const switchedOff = outcomes[0]?.ok === true;
-      await activateDueGoLives(new Date('2099-08-02T08:00:00Z'));
-      const state = await system((tx) => tx.unitModule.findFirstOrThrow({ where: { unitId: unitE, module: 'technology' } }));
-      expect({ succeeded: outcomes.filter((o) => o.ok).length, liveWhileSwitchedOff: switchedOff && state.stage === 'PRODUCTION' }).toEqual(
-        {
-          succeeded: 1,
-          liveWhileSwitchedOff: false,
-        },
-      );
-    },
-  );
+  it('U3d (race): switching off and approving at the same time: one is refused, and the module does not go live while off', async () => {
+    const admin = await ctx(superAdmin);
+    await setModuleRowStage(admin, unitE, 'technology', { from: 'OFF', to: 'TEST' });
+    const outcomes = await interleave(lockModule(unitE, 'technology'), [
+      async () => setModuleRowStage(await ctx(superAdmin), unitE, 'technology', { from: 'TEST', to: 'OFF', reason: 'Not now' }),
+      async () => approveGoLive(await ctx(superAdmin), unitE, { rows: ['technology'], effectiveDate: '2099-08-02' }),
+    ]);
+    const switchedOff = outcomes[0]?.ok === true;
+    await activateDueGoLives(new Date('2099-08-02T08:00:00Z'));
+    const state = await system((tx) => tx.unitModule.findFirstOrThrow({ where: { unitId: unitE, module: 'technology' } }));
+    expect({ succeeded: outcomes.filter((o) => o.ok).length, liveWhileSwitchedOff: switchedOff && state.stage === 'PRODUCTION' }).toEqual({
+      succeeded: 1,
+      liveWhileSwitchedOff: false,
+    });
+  });
 });
