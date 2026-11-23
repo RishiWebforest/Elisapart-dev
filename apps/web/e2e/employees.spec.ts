@@ -1,0 +1,105 @@
+// First slice of employees in a real browser (ADM-19, ADM-20): a Super Admin adds departments, creates
+// an employee, changes the department from today, sets and cancels an exit date and links an account.
+// An employee without the right gets "not found" for someone else's record.
+import { expect, test } from '@playwright/test';
+import { fixtures, shot, signIn } from './helpers';
+
+const inDays = (days: number) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date(Date.now() + days * 86_400_000));
+const german = (day: string) => day.split('-').reverse().join('.');
+
+test('departments, a new employee, a change from today, exit date and linked account', async ({ page, browser }) => {
+  const { admin, employee, hotel } = fixtures();
+  await signIn(page, admin.email);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  // Work in one hotel: the departments of a hotel are switched per hotel.
+  const switcher = page.getByLabel('Hotel wechseln');
+  if (await switcher.count()) {
+    const switched = page.waitForResponse((r) => r.url().includes('/session/active-unit') && r.ok());
+    await switcher.selectOption(hotel);
+    await switched;
+  }
+
+  await page.getByRole('link', { name: 'Mitarbeiter' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Mitarbeiter', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Abteilungen' }).click();
+  for (const [code, name] of [
+    ['FO', 'Front Office'],
+    ['HK', 'Housekeeping'],
+  ] as const) {
+    await page.getByRole('button', { name: 'Abteilung anlegen' }).click();
+    const sheet = page.getByRole('dialog');
+    await sheet.getByLabel('Kürzel *').fill(code);
+    await sheet.getByLabel('Name *').fill(name);
+    await sheet.getByRole('button', { name: 'Speichern' }).click();
+    await expect(page.getByRole('switch', { name: `${name} in diesem Hotel` })).toBeChecked();
+  }
+  await shot(page, 'adm19-departments');
+
+  await page.getByRole('link', { name: 'Mitarbeiter', exact: true }).last().click();
+  await page.getByRole('button', { name: 'Neuer Mitarbeiter' }).click();
+  const create = page.getByRole('dialog');
+  await create.getByRole('button', { name: 'Mitarbeiter anlegen' }).click();
+  await expect(create.getByText('Pflichtfeld').first()).toBeVisible();
+  await create.getByLabel('Vorname *').fill('Fatima');
+  await create.getByLabel('Nachname *').fill('Haidari');
+  await create.getByLabel('E-Mail *').fill('fatima.haidari@example.test');
+  await create.getByLabel('Telefon *').fill('+49 331 555 1005');
+  await create.getByLabel('Eintritt *').fill('2025-01-01');
+  await create.getByLabel('Abteilung *').selectOption({ label: 'Front Office' });
+  await create.getByLabel('Funktion *').fill('Rezeption');
+  await shot(page, 'adm19-new');
+  await create.getByRole('button', { name: 'Mitarbeiter anlegen' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Stammdaten' })).toBeVisible();
+  await expect(page.getByText('Front Office · Rezeption')).toBeVisible();
+  await expect(page.getByText('Mitarbeiter angelegt')).toBeVisible();
+  const recordUrl = page.url();
+
+  // The department changes from today: the old value stays in the history.
+  await page.getByRole('button', { name: 'Ändern', exact: true }).click();
+  const change = page.getByRole('dialog');
+  await change.getByLabel('Abteilung *').selectOption({ label: 'Housekeeping' });
+  await change.getByLabel('Funktion *').fill('Zimmerreinigung');
+  await change.getByRole('button', { name: 'Speichern' }).click();
+  await expect(page.getByText('Housekeeping · Zimmerreinigung')).toBeVisible();
+  await expect(page.getByText(/Abteilung: Front Office → Housekeeping/)).toBeVisible();
+
+  // Exit date: set, shown, taken back.
+  const exit = inDays(30);
+  await page.getByRole('button', { name: 'Austrittsdatum setzen' }).click();
+  const exitSheet = page.getByRole('dialog');
+  await exitSheet.getByLabel('Austrittsdatum *').fill(exit);
+  await exitSheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(page.getByRole('status').filter({ hasText: `Austritt geplant zum ${german(exit)}` })).toBeVisible();
+  await expect(page.getByText('Austritt geplant', { exact: true })).toBeVisible();
+  await shot(page, 'adm20-exit');
+  await page.getByRole('button', { name: 'Austritt zurücknehmen' }).click();
+  await expect(page.getByText('Austritt zurückgenommen')).toBeVisible();
+  await expect(page.getByText('Aktiv', { exact: true })).toBeVisible();
+
+  // The account of the person: linked, with a way to its rights.
+  await page.getByRole('button', { name: 'Konto verknüpfen' }).click();
+  const link = page.getByRole('dialog');
+  const account = await link.locator('option', { hasText: 'Lea Brandt' }).getAttribute('value');
+  await link.getByLabel('Konto *').selectOption(account ?? '');
+  await link.getByRole('button', { name: 'Konto verknüpfen' }).click();
+  await expect(page.getByRole('link', { name: 'Rechte öffnen' })).toBeVisible();
+  await expect(page.getByText('Konto verknüpft', { exact: true })).toBeVisible();
+  await shot(page, 'adm20');
+
+  await page.goto('/admin/employees?q=Haidari');
+  await expect(page.locator('a:visible', { hasText: 'Fatima Haidari' })).toBeVisible();
+  await expect(page.locator('a:visible', { hasText: 'Housekeeping · Zimmerreinigung' })).toBeVisible();
+  await shot(page, 'adm19');
+
+  // Someone with only the employee profile: no menu entry, and the record of a colleague does not exist for them.
+  const other = await browser.newContext({ locale: 'de-DE' });
+  const employeePage = await other.newPage();
+  await signIn(employeePage, employee.email);
+  await expect(employeePage.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  await expect(employeePage.getByRole('link', { name: 'Mitarbeiter' })).toHaveCount(0);
+  const response = await employeePage.goto(recordUrl);
+  expect(response?.status()).toBe(404);
+  await other.close();
+});

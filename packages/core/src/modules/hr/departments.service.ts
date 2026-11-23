@@ -1,0 +1,222 @@
+// Departments (first slice of build step 3; docs/plans/demo-employees-tasks.md). The list is central:
+// only holders of the central master-data right add or rename a department. Each hotel switches on
+// the departments it has (unit_departments). Local additions of a hotel come with master data (SA-08).
+import { isUniqueViolation } from '../../db/conflicts';
+import { withScope, type Tx } from '../../db/scope';
+import { writeAudit } from '../../platform/audit/audit.service';
+import { AppError } from '../../platform/errors';
+import { berlinDate, dateOnly } from '../../platform/dates';
+import { newId } from '../../platform/ids';
+import { authorize, can } from '../../platform/rights/engine/authorize';
+import { actorOf, scopeOf } from '../../platform/rights/engine/context';
+import type { AuthContext } from '../../platform/rights/engine/types';
+import { invalidState, lockUnit, notFound, versionConflict } from './shared';
+
+const CENTRAL = 'admin.master_data_central';
+const LOCAL = 'admin.master_data_local';
+const VIEW = 'hr.employee_view';
+
+const codeTaken = () =>
+  new AppError('DEPARTMENT_CODE_TAKEN', 409, 'A department with this code already exists.', [
+    { field: 'code', code: 'taken', message: 'Already in use' },
+  ]);
+const inUse = () => new AppError('DEPARTMENT_IN_USE', 409, 'Employees belong to this department. Move them first.');
+
+export interface DepartmentRow {
+  id: string;
+  code: string;
+  name: string;
+  active: boolean;
+  version: number;
+  /** For the hotel asked for: is the department switched on there, and how many people belong to it today. */
+  inUnit: { unitDepartmentId: string; active: boolean; employees: number } | null;
+}
+
+export interface DepartmentList {
+  unitId: string | null;
+  items: DepartmentRow[];
+  may: { manageCentral: boolean; manageLocal: boolean };
+}
+
+/** Rows of employee_units that count today or later. */
+export const currentOrFuture = (today: string) => ({ OR: [{ effectiveTo: null }, { effectiveTo: { gt: dateOnly(today) } }] });
+
+async function departmentRows(tx: Tx, ctx: AuthContext, unitId: string | null, id?: string): Promise<DepartmentRow[]> {
+  const today = berlinDate(ctx.now);
+  const departments = await tx.department.findMany({
+    where: id ? { id } : {},
+    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    include: {
+      units: {
+        // Row-level security leaves only the reader's hotels; the filter picks the one asked for.
+        where: unitId ? { unitId } : { id: { in: [] } },
+        select: {
+          id: true,
+          active: true,
+          _count: { select: { employees: { where: { effectiveFrom: { lte: dateOnly(today) }, ...currentOrFuture(today) } } } },
+        },
+      },
+    },
+  });
+  return departments.map((department) => {
+    const [row] = department.units;
+    return {
+      id: department.id,
+      code: department.code,
+      name: department.name,
+      active: department.active,
+      version: department.version,
+      inUnit: row ? { unitDepartmentId: row.id, active: row.active, employees: row._count.employees } : null,
+    };
+  });
+}
+
+/** The central list, and for one hotel which departments it has. */
+export async function listDepartments(ctx: AuthContext, unitId: string | null): Promise<DepartmentList> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    // Names of departments are not secret, but the list is for people who work with employees or master data.
+    const reads = await Promise.all([
+      can(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' }),
+      can(tx, ctx, LOCAL, { unitId: unitId ?? 'ANY', access: 'read' }),
+    ]);
+    if (!reads.some(Boolean)) await authorize(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' });
+    return {
+      unitId,
+      items: await departmentRows(tx, ctx, unitId),
+      may: {
+        manageCentral: await can(tx, ctx, CENTRAL, { unitId: null, access: 'write' }),
+        manageLocal: unitId ? await can(tx, ctx, LOCAL, { unitId, access: 'write' }) : false,
+      },
+    };
+  });
+}
+
+export interface CreateDepartmentInput {
+  code: string;
+  name: string;
+  /** Switch it on for this hotel in the same step. */
+  unitId?: string | null;
+}
+
+/** "Add department" to the central list. The same request sent twice returns the department. */
+export async function createDepartment(ctx: AuthContext, id: string, input: CreateDepartmentInput): Promise<DepartmentRow> {
+  const unitId = input.unitId ?? null;
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, CENTRAL, { unitId: null, access: 'write' });
+    if (unitId) await authorize(tx, ctx, LOCAL, { unitId, access: 'write' });
+    const [existing] = await departmentRows(tx, ctx, unitId, id);
+    if (existing) return existing;
+    const code = input.code.trim().toUpperCase();
+    const name = input.name.trim();
+    if (await tx.department.findUnique({ where: { code }, select: { id: true } })) throw codeTaken();
+    const last = await tx.department.aggregate({ _max: { sortOrder: true } });
+    await tx.department.create({
+      data: {
+        id,
+        code,
+        name,
+        sortOrder: (last._max.sortOrder ?? 0) + 10,
+        createdById: ctx.principal.userId,
+        updatedById: ctx.principal.userId,
+      },
+    });
+    await writeAudit(tx, actorOf(ctx), {
+      unitId: null,
+      module: 'hr',
+      entityType: 'Department',
+      entityId: id,
+      action: 'CREATE',
+      changes: [
+        { field: 'code', old: null, new: code },
+        { field: 'name', old: null, new: name },
+      ],
+    });
+    if (unitId) await switchInUnit(tx, ctx, unitId, id, true);
+    const [created] = await departmentRows(tx, ctx, unitId, id);
+    if (!created) throw notFound();
+    return created;
+  }).catch(async (error: unknown) => {
+    if (!isUniqueViolation(error)) throw error;
+    const [existing] = await withScope(scopeOf(ctx), (tx) => departmentRows(tx, ctx, unitId, id));
+    if (existing) return existing;
+    throw codeTaken();
+  });
+}
+
+/**
+ * Renames a department. Taking a department out of the central list comes with master data (SA-08):
+ * it has to count the hotels that use it, also those the person does not manage.
+ */
+export async function renameDepartment(ctx: AuthContext, id: string, input: { version: number; name: string }): Promise<DepartmentRow> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, CENTRAL, { unitId: null, access: 'write' });
+    await tx.$queryRaw`SELECT 1 AS locked FROM departments WHERE id = ${id}::uuid FOR UPDATE`;
+    const department = await tx.department.findUnique({ where: { id } });
+    if (!department) throw notFound();
+    if (department.version !== input.version) throw versionConflict();
+    const name = input.name.trim();
+    if (name !== department.name) {
+      await tx.department.update({ where: { id }, data: { name, version: { increment: 1 }, updatedById: ctx.principal.userId } });
+      await writeAudit(tx, actorOf(ctx), {
+        unitId: null,
+        module: 'hr',
+        entityType: 'Department',
+        entityId: id,
+        action: 'UPDATE',
+        changes: [{ field: 'name', old: department.name, new: name }],
+      });
+    }
+    const [updated] = await departmentRows(tx, ctx, null, id);
+    if (!updated) throw notFound();
+    return updated;
+  });
+}
+
+async function switchInUnit(tx: Tx, ctx: AuthContext, unitId: string, departmentId: string, active: boolean): Promise<void> {
+  await lockUnit(tx, unitId);
+  const department = await tx.department.findUnique({ where: { id: departmentId }, select: { id: true, active: true, name: true } });
+  if (!department) throw notFound();
+  const row = await tx.unitDepartment.findUnique({ where: { unitId_departmentId: { unitId, departmentId } } });
+  if ((row?.active ?? false) === active) return;
+  if (active && !department.active) throw invalidState('This department is no longer in the central list.');
+  if (!active && row) {
+    const today = berlinDate(ctx.now);
+    const members = await tx.employeeUnit.count({ where: { unitId, unitDepartmentId: row.id, ...currentOrFuture(today) } });
+    if (members > 0) throw inUse();
+  }
+  const by = ctx.principal.userId;
+  if (row) {
+    await tx.unitDepartment.update({ where: { id: row.id }, data: { active, version: { increment: 1 }, updatedById: by } });
+  } else {
+    const last = await tx.unitDepartment.aggregate({ where: { unitId }, _max: { sortOrder: true } });
+    await tx.unitDepartment.create({
+      data: { id: newId(), unitId, departmentId, active, sortOrder: (last._max.sortOrder ?? 0) + 10, createdById: by, updatedById: by },
+    });
+  }
+  await writeAudit(tx, actorOf(ctx, unitId), {
+    unitId,
+    module: 'hr',
+    entityType: 'UnitDepartment',
+    entityId: row?.id ?? departmentId,
+    root: { entityType: 'Department', entityId: departmentId },
+    action: 'CONFIG_CHANGE',
+    changes: [{ field: 'active', old: row?.active ?? false, new: active }],
+  });
+}
+
+/** Switches a department on or off for one hotel. Off is refused while employees belong to it (E-7). */
+export async function setUnitDepartment(ctx: AuthContext, unitId: string, departmentId: string, active: boolean): Promise<DepartmentRow> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, LOCAL, { unitId, access: 'write' });
+    await switchInUnit(tx, ctx, unitId, departmentId, active);
+    const [row] = await departmentRows(tx, ctx, unitId, departmentId);
+    if (!row) throw notFound();
+    return row;
+  }).catch(async (error: unknown) => {
+    // Two "switch on" at the same moment: the second finds the row made by the first.
+    if (!isUniqueViolation(error)) throw error;
+    const [row] = await withScope(scopeOf(ctx), (tx) => departmentRows(tx, ctx, unitId, departmentId));
+    if (!row) throw notFound();
+    return row;
+  });
+}

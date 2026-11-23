@@ -36,6 +36,28 @@ export async function createUser(overrides: { kind?: ExternalOrInternal; email?:
   return id;
 }
 
+/**
+ * A bare employee record, for tests that need "this account is an employee": users.employee_id is a
+ * foreign key since the employees migration. It belongs to no hotel, so no list shows it.
+ */
+export async function createEmployeeRecord(): Promise<string> {
+  const id = newId();
+  await system((tx) =>
+    tx.employee.create({
+      data: {
+        id,
+        employeeNumber: `T-${id}`,
+        firstName: 'Test',
+        lastName: 'Employee',
+        email: `employee-${id}@example.test`,
+        phone: '0',
+        entryDate: new Date('2025-01-01T00:00:00.000Z'),
+      },
+    }),
+  );
+  return id;
+}
+
 /** An active account with a password, for sign-in tests. */
 export async function createUserWithPassword(
   password: string,

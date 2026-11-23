@@ -1,0 +1,797 @@
+// Employees (ADM-19, ADM-20; first slice of build step 3, docs/plans/demo-employees-tasks.md).
+// An employee is a group-level record without a hotel of its own: who may see it comes from the
+// person's assignments to hotels (employee_units, unit-owned and under row-level security). Every
+// read of `employees` therefore goes through `visibleAssignments`; there is no other way in (E-1).
+// Salary, bank details, working conditions and the personnel file are not part of this slice.
+import { isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
+import { withScope, type Tx } from '../../db/scope';
+import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
+import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
+import { AppError } from '../../platform/errors';
+import { newId } from '../../platform/ids';
+import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
+import { actorOf, scopeOf } from '../../platform/rights/engine/context';
+import type { AuthContext } from '../../platform/rights/engine/types';
+import { visibleUsersWhere } from '../../platform/rights/visibility';
+import { invalidState, lockEmployee, lockUnit, notFound, recordHistory, validation, versionConflict, type HistoryEntry } from './shared';
+
+const VIEW = 'hr.employee_view';
+const CREATE = 'hr.employee_create';
+const EDIT = 'hr.employee_edit';
+const OFFBOARD = 'hr.offboarding_manage';
+const TRANSFER = 'hr.unit_transfer';
+const USERS_VIEW = 'admin.users_view';
+const USERS_MANAGE = 'admin.users_manage';
+
+/** How assignments are filtered for lists: by hotel, "own" through the linked account, department for step 3. */
+const ASSIGNMENT_RULE: EntityRule = {
+  unitField: 'unitId',
+  ownWhere: (ctx) => ({ employee: { user: { is: { id: ctx.principal.userId } } } }),
+  departmentField: 'unitDepartmentId',
+  subjectField: 'employeeId',
+};
+
+const numberTaken = () =>
+  new AppError('EMPLOYEE_NUMBER_TAKEN', 409, 'This employee number is already in use.', [
+    { field: 'employeeNumber', code: 'taken', message: 'Already in use' },
+  ]);
+const overlap = () => new AppError('PERIOD_OVERLAP', 409, 'The person already belongs to this hotel in that period.');
+const departmentNotInHotel = () =>
+  new AppError('DEPARTMENT_NOT_IN_HOTEL', 422, 'This department is not switched on for the hotel.', [
+    { field: 'unitDepartmentId', code: 'not_in_hotel', message: 'Not a department of this hotel' },
+  ]);
+const outOfArea = () => new AppError('RECORD_OUT_OF_SCOPE', 403, 'This record is outside your area.');
+
+export type EmployeeStatus = 'ONBOARDING' | 'ACTIVE' | 'EXIT_SCHEDULED' | 'DEACTIVATED';
+export const EMPLOYEE_STATUSES: readonly EmployeeStatus[] = ['ONBOARDING', 'ACTIVE', 'EXIT_SCHEDULED', 'DEACTIVATED'];
+
+export interface EmployeeAssignment {
+  id: string;
+  unitId: string;
+  unitName: string;
+  unitShortName: string;
+  unitDepartmentId: string;
+  departmentId: string;
+  departmentName: string;
+  functionTitle: string;
+  isHome: boolean;
+  effectiveFrom: string;
+  /** The first day the assignment no longer counts, or null when it has no end. */
+  effectiveTo: string | null;
+  period: 'CURRENT' | 'FUTURE' | 'ENDED';
+  version: number;
+}
+
+export interface EmployeeRow {
+  id: string;
+  employeeNumber: string;
+  firstName: string;
+  lastName: string;
+  status: EmployeeStatus;
+  exitDate: string | null;
+  departmentName: string | null;
+  functionTitle: string | null;
+  /** The hotels the person belongs to today, as far as the reader may see them. */
+  hotels: { unitId: string; shortName: string }[];
+  hasAccount: boolean;
+}
+
+export interface EmployeeList {
+  items: EmployeeRow[];
+  pagination: { page: number; limit: number; total: number };
+  counts: { active: number; exitScheduled: number; deactivated: number };
+  departments: { id: string; name: string }[];
+  may: { create: boolean };
+  /** The next free number, for the "new employee" form. */
+  suggestedNumber: string | null;
+}
+
+export interface EmployeeDetail {
+  id: string;
+  employeeNumber: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  addressStreet: string | null;
+  addressPostalCode: string | null;
+  addressCity: string | null;
+  addressCountry: string | null;
+  entryDate: string;
+  exitDate: string | null;
+  status: EmployeeStatus;
+  version: number;
+  assignments: EmployeeAssignment[];
+  /** The linked account; `canOpen` when the reader may open it in the rights editor. */
+  account: { userId: string; displayName: string; status: string; canOpen: boolean } | null;
+  history: HistoryEntry[];
+  may: { edit: boolean; exit: boolean; addHotel: boolean; linkAccount: boolean };
+}
+
+const include = {
+  user: { select: { id: true, displayName: true, status: true } },
+  assignments: {
+    orderBy: [{ effectiveFrom: 'asc' as const }, { id: 'asc' as const }],
+    include: {
+      unit: { select: { id: true, name: true, shortName: true } },
+      unitDepartment: { select: { id: true, departmentId: true, department: { select: { name: true } } } },
+    },
+  },
+};
+
+async function loadEmployees(tx: Tx, where: Record<string, unknown>, paging?: { skip: number; take: number }) {
+  return tx.employee.findMany({ where, include, orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }], ...paging });
+}
+type Loaded = Awaited<ReturnType<typeof loadEmployees>>[number];
+type LoadedAssignment = Loaded['assignments'][number];
+
+function periodOf(row: { effectiveFrom: Date; effectiveTo: Date | null }, today: string): EmployeeAssignment['period'] {
+  if (dayOf(row.effectiveFrom) > today) return 'FUTURE';
+  if (row.effectiveTo && dayOf(row.effectiveTo) <= today) return 'ENDED';
+  return 'CURRENT';
+}
+
+function assignmentView(row: LoadedAssignment, today: string): EmployeeAssignment {
+  return {
+    id: row.id,
+    unitId: row.unitId,
+    unitName: row.unit.name,
+    unitShortName: row.unit.shortName,
+    unitDepartmentId: row.unitDepartmentId,
+    departmentId: row.unitDepartment.departmentId,
+    departmentName: row.unitDepartment.department.name,
+    functionTitle: row.functionTitle,
+    isHome: row.isHome,
+    effectiveFrom: dayOf(row.effectiveFrom),
+    effectiveTo: row.effectiveTo ? dayOf(row.effectiveTo) : null,
+    period: periodOf(row, today),
+    version: row.version,
+  };
+}
+
+/** The assignment a list row shows: today's home hotel, else another of today, else the newest. */
+function mainAssignment(rows: readonly LoadedAssignment[], today: string): LoadedAssignment | null {
+  const current = rows.filter((row) => periodOf(row, today) === 'CURRENT');
+  return current.find((row) => row.isHome) ?? current[0] ?? rows[rows.length - 1] ?? null;
+}
+
+/** The home hotel a change to the person's master data is checked against; null when the reader cannot see it. */
+function homeAssignment(rows: readonly LoadedAssignment[], today: string): LoadedAssignment | null {
+  const home = rows.filter((row) => row.isHome);
+  return home.find((row) => periodOf(row, today) === 'CURRENT') ?? home[home.length - 1] ?? null;
+}
+
+function rowOf(employee: Loaded, today: string): EmployeeRow {
+  const main = mainAssignment(employee.assignments, today);
+  const hotels = new Map<string, string>();
+  for (const row of employee.assignments) if (periodOf(row, today) === 'CURRENT') hotels.set(row.unitId, row.unit.shortName);
+  return {
+    id: employee.id,
+    employeeNumber: employee.employeeNumber,
+    firstName: employee.firstName,
+    lastName: employee.lastName,
+    status: employee.lifecycleStatus,
+    exitDate: employee.exitDate ? dayOf(employee.exitDate) : null,
+    departmentName: main?.unitDepartment.department.name ?? null,
+    functionTitle: main?.functionTitle ?? null,
+    hotels: [...hotels].map(([unitId, shortName]) => ({ unitId, shortName })),
+    hasAccount: employee.user !== null,
+  };
+}
+
+// ── Reading ──────────────────────────────────────────────────────────────────
+
+export interface EmployeeQuery {
+  unitId?: string | null;
+  /** A department of the central list. */
+  departmentId?: string | null;
+  status?: EmployeeStatus | null;
+  showDeactivated?: boolean;
+  q?: string | null;
+  page?: number;
+  limit?: number;
+}
+
+/** ADM-19: the employees of the reader's hotels, or of one of them. */
+export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {}): Promise<EmployeeList> {
+  const page = Math.max(1, query.page ?? 1);
+  const limit = Math.min(100, Math.max(1, query.limit ?? 25));
+  const unitId = query.unitId ?? null;
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' });
+    const today = berlinDate(ctx.now);
+    const visible = await scopeFilter(tx, ctx, VIEW, ASSIGNMENT_RULE, unitId ? [unitId] : undefined);
+    const inArea = { assignments: { some: visible } };
+    const conditions: Record<string, unknown>[] = [inArea];
+    if (query.departmentId) {
+      conditions.push({ assignments: { some: { AND: [visible, { unitDepartment: { departmentId: query.departmentId } }] } } });
+    }
+    if (query.status) conditions.push({ lifecycleStatus: query.status });
+    else if (!query.showDeactivated) conditions.push({ lifecycleStatus: { not: 'DEACTIVATED' } });
+    for (const word of (query.q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5)) {
+      conditions.push({
+        OR: [
+          { firstName: { contains: word, mode: 'insensitive' } },
+          { lastName: { contains: word, mode: 'insensitive' } },
+          { employeeNumber: { startsWith: word, mode: 'insensitive' } },
+        ],
+      });
+    }
+    const where = { AND: conditions };
+    const [total, employees, grouped, departments, mayCreate] = await Promise.all([
+      tx.employee.count({ where }),
+      loadEmployees(tx, where, { skip: (page - 1) * limit, take: limit }),
+      tx.employee.groupBy({ by: ['lifecycleStatus'], where: inArea, _count: { _all: true } }),
+      tx.unitDepartment.findMany({
+        where: { ...(unitId ? { unitId } : {}), active: true },
+        select: { department: { select: { id: true, name: true, sortOrder: true } } },
+      }),
+      can(tx, ctx, CREATE, { unitId: unitId ?? 'ANY', access: 'write' }),
+    ]);
+    const countOf = (status: EmployeeStatus) => grouped.find((g) => g.lifecycleStatus === status)?._count._all ?? 0;
+    const distinct = new Map(departments.map(({ department }) => [department.id, department]));
+    let suggestedNumber: string | null = null;
+    if (mayCreate) {
+      // Only the highest number leaves the table: it says nothing about any one person.
+      const highest = await tx.$queryRaw<{ max: number | null }[]>`
+        SELECT max(employee_number::int) AS max FROM employees WHERE employee_number ~ '^[0-9]{1,8}$'`;
+      suggestedNumber = String((highest[0]?.max ?? 1000) + 1);
+    }
+    return {
+      items: employees.map((employee) => rowOf(employee, today)),
+      pagination: { page, limit, total },
+      counts: {
+        active: countOf('ACTIVE') + countOf('ONBOARDING'),
+        exitScheduled: countOf('EXIT_SCHEDULED'),
+        deactivated: countOf('DEACTIVATED'),
+      },
+      departments: [...distinct.values()]
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'de'))
+        .map(({ id, name }) => ({ id, name })),
+      may: { create: mayCreate },
+      suggestedNumber,
+    };
+  });
+}
+
+/** E-1: the employee if the reader may see one of the person's assignments; "not found" otherwise. */
+async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded> {
+  const visible = await scopeFilter(tx, ctx, VIEW, ASSIGNMENT_RULE);
+  const [employee] = await loadEmployees(tx, { id, assignments: { some: visible } });
+  if (!employee) throw notFound();
+  return employee;
+}
+
+async function detailOf(tx: Tx, ctx: AuthContext, employee: Loaded): Promise<EmployeeDetail> {
+  const today = berlinDate(ctx.now);
+  const home = homeAssignment(employee.assignments, today);
+  const mayAt = (key: string) => (home ? can(tx, ctx, key, { unitId: home.unitId, access: 'write' }) : Promise.resolve(false));
+  const [edit, exit, addHotel, manageUsers, openAccount, history] = await Promise.all([
+    mayAt(EDIT),
+    mayAt(OFFBOARD),
+    can(tx, ctx, TRANSFER, { unitId: 'ANY', access: 'write' }),
+    can(tx, ctx, USERS_MANAGE, { unitId: 'ANY', access: 'write' }),
+    employee.user
+      ? tx.user.findFirst({ where: { id: employee.user.id, ...visibleUsersWhere(ctx, USERS_VIEW, ctx.now) }, select: { id: true } })
+      : Promise.resolve(null),
+    recordHistory(tx, 'Employee', employee.id),
+  ]);
+  return {
+    id: employee.id,
+    employeeNumber: employee.employeeNumber,
+    firstName: employee.firstName,
+    lastName: employee.lastName,
+    email: employee.email,
+    phone: employee.phone,
+    addressStreet: employee.addressStreet,
+    addressPostalCode: employee.addressPostalCode,
+    addressCity: employee.addressCity,
+    addressCountry: employee.addressCountry,
+    entryDate: dayOf(employee.entryDate),
+    exitDate: employee.exitDate ? dayOf(employee.exitDate) : null,
+    status: employee.lifecycleStatus,
+    version: employee.version,
+    assignments: employee.assignments.map((row) => assignmentView(row, today)),
+    account: employee.user
+      ? { userId: employee.user.id, displayName: employee.user.displayName, status: employee.user.status, canOpen: openAccount !== null }
+      : null,
+    history,
+    may: { edit, exit, addHotel: addHotel && edit, linkAccount: edit && manageUsers },
+  };
+}
+
+/** ADM-20: one employee with assignments, linked account and history. */
+export async function getEmployee(ctx: AuthContext, id: string): Promise<EmployeeDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+  });
+}
+
+// ── Creating and changing ────────────────────────────────────────────────────
+
+/** E-4: the department must be switched on in the hotel. Call with the hotel locked. */
+async function activeDepartment(tx: Tx, unitId: string, unitDepartmentId: string): Promise<void> {
+  const row = await tx.unitDepartment.findFirst({
+    where: { id: unitDepartmentId, unitId, active: true, department: { active: true } },
+    select: { id: true },
+  });
+  if (!row) throw departmentNotInHotel();
+}
+
+export interface EmployeeMasterData {
+  employeeNumber: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  addressStreet?: string | null;
+  addressPostalCode?: string | null;
+  addressCity?: string | null;
+  addressCountry?: string | null;
+  entryDate: string;
+}
+
+export interface CreateEmployeeInput extends EmployeeMasterData {
+  /** The home hotel, with department and function from the entry date. */
+  unitId: string;
+  unitDepartmentId: string;
+  functionTitle: string;
+}
+
+const clean = (value: string | null | undefined) => value?.trim() || null;
+
+function masterData(input: EmployeeMasterData) {
+  return {
+    employeeNumber: input.employeeNumber.trim(),
+    firstName: input.firstName.trim(),
+    lastName: input.lastName.trim(),
+    email: input.email.trim().toLowerCase(),
+    phone: input.phone.trim(),
+    addressStreet: clean(input.addressStreet),
+    addressPostalCode: clean(input.addressPostalCode),
+    addressCity: clean(input.addressCity),
+    addressCountry: clean(input.addressCountry),
+    entryDate: dateOnly(input.entryDate),
+  };
+}
+
+/** "New employee": the record and its home hotel from the entry date. The same request sent twice returns the record. */
+export async function createEmployee(ctx: AuthContext, id: string, input: CreateEmployeeInput): Promise<EmployeeDetail> {
+  const again = () =>
+    withScope(scopeOf(ctx), async (tx) => {
+      const visible = await scopeFilter(tx, ctx, VIEW, ASSIGNMENT_RULE);
+      const [existing] = await loadEmployees(tx, { id, assignments: { some: visible } });
+      return existing ? detailOf(tx, ctx, existing) : null;
+    });
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, CREATE, { unitId: input.unitId, access: 'write' });
+    if (await tx.employee.findUnique({ where: { id }, select: { id: true } })) {
+      // An id that exists is this request sent again, or someone else's record: never a second write.
+      return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+    }
+    await lockUnit(tx, input.unitId);
+    await activeDepartment(tx, input.unitId, input.unitDepartmentId);
+    const data = masterData(input);
+    if (await tx.employee.findUnique({ where: { employeeNumber: data.employeeNumber }, select: { id: true } })) throw numberTaken();
+    const by = ctx.principal.userId;
+    await tx.employee.create({ data: { id, ...data, lifecycleStatus: 'ACTIVE', createdById: by, updatedById: by } });
+    await tx.employeeUnit.create({
+      data: {
+        id: newId(),
+        unitId: input.unitId,
+        employeeId: id,
+        effectiveFrom: data.entryDate,
+        isHome: true,
+        unitDepartmentId: input.unitDepartmentId,
+        functionTitle: input.functionTitle.trim(),
+        createdById: by,
+        updatedById: by,
+      },
+    });
+    await writeAudit(tx, actorOf(ctx, input.unitId), {
+      unitId: input.unitId,
+      module: 'hr',
+      entityType: 'Employee',
+      entityId: id,
+      action: 'CREATE',
+      changes: [
+        { field: 'employeeNumber', old: null, new: data.employeeNumber },
+        { field: 'name', old: null, new: `${data.firstName} ${data.lastName}` },
+        { field: 'entryDate', old: null, new: input.entryDate },
+      ],
+    });
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+  }).catch(async (error: unknown) => {
+    if (!isUniqueViolation(error)) throw error;
+    const existing = await again();
+    if (existing) return existing;
+    throw numberTaken();
+  });
+}
+
+/**
+ * The start of every change to one employee: lock the record, read it as the actor may see it, and
+ * check the right in the person's home hotel. Master data belongs to the home hotel; someone who
+ * sees the person only through another hotel may not change it.
+ */
+async function forChange(
+  tx: Tx,
+  ctx: AuthContext,
+  id: string,
+  key: string,
+  version?: number,
+): Promise<{ employee: Loaded; home: LoadedAssignment }> {
+  await lockEmployee(tx, id);
+  const employee = await loadVisible(tx, ctx, id);
+  const home = homeAssignment(employee.assignments, berlinDate(ctx.now));
+  if (!home) {
+    // A view never changes anything, whatever the person could do.
+    await authorize(tx, ctx, key, { unitId: 'ANY', access: 'write' });
+    throw outOfArea();
+  }
+  await authorize(tx, ctx, key, { unitId: home.unitId, access: 'write', record: { subjectEmployeeId: id } });
+  if (version !== undefined && employee.version !== version) throw versionConflict();
+  return { employee, home };
+}
+
+/** "Edit master data" (ADM-20). */
+export async function updateEmployee(
+  ctx: AuthContext,
+  id: string,
+  input: EmployeeMasterData & { version: number },
+): Promise<EmployeeDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { employee, home } = await forChange(tx, ctx, id, EDIT, input.version);
+    const data = masterData(input);
+    if (employee.exitDate && data.entryDate > employee.exitDate)
+      throw validation('entryDate', 'after_exit', 'The entry date is after the exit date.');
+    if (data.employeeNumber !== employee.employeeNumber) {
+      if (await tx.employee.findUnique({ where: { employeeNumber: data.employeeNumber }, select: { id: true } })) throw numberTaken();
+    }
+    const before = {
+      employeeNumber: employee.employeeNumber,
+      firstName: employee.firstName,
+      lastName: employee.lastName,
+      email: employee.email,
+      phone: employee.phone,
+      addressStreet: employee.addressStreet,
+      addressPostalCode: employee.addressPostalCode,
+      addressCity: employee.addressCity,
+      addressCountry: employee.addressCountry,
+      entryDate: dayOf(employee.entryDate),
+    };
+    const changes = diffChanges(before, { ...data, entryDate: input.entryDate });
+    if (changes.length > 0) {
+      await tx.employee.update({ where: { id }, data: { ...data, version: { increment: 1 }, updatedById: ctx.principal.userId } });
+      // A corrected entry date moves the first assignment along, while it is still the only one.
+      const [only] = employee.assignments;
+      if (
+        employee.assignments.length === 1 &&
+        only &&
+        dayOf(only.effectiveFrom) === before.entryDate &&
+        before.entryDate !== input.entryDate
+      ) {
+        await tx.employeeUnit.update({ where: { id: only.id }, data: { effectiveFrom: data.entryDate, version: { increment: 1 } } });
+      }
+      await writeAudit(tx, actorOf(ctx, home.unitId), {
+        unitId: home.unitId,
+        module: 'hr',
+        entityType: 'Employee',
+        entityId: id,
+        action: 'UPDATE',
+        changes,
+      });
+    }
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+  }).catch((error: unknown) => {
+    if (isUniqueViolation(error)) throw numberTaken();
+    throw error;
+  });
+}
+
+/** E-5: "Set exit date". The person stays active until the day; deactivation is part of offboarding (step 3). */
+export async function setExitDate(ctx: AuthContext, id: string, input: { version: number; exitDate: string }): Promise<EmployeeDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { employee, home } = await forChange(tx, ctx, id, OFFBOARD, input.version);
+    if (employee.lifecycleStatus !== 'ACTIVE' && employee.lifecycleStatus !== 'EXIT_SCHEDULED') {
+      throw invalidState('An exit date can be set only for an active employee.');
+    }
+    const exitDate = dateOnly(input.exitDate);
+    if (exitDate < employee.entryDate) throw validation('exitDate', 'before_entry', 'The exit date is before the entry date.');
+    await tx.employee.update({
+      where: { id },
+      data: { exitDate, lifecycleStatus: 'EXIT_SCHEDULED', version: { increment: 1 }, updatedById: ctx.principal.userId },
+    });
+    await writeAudit(tx, actorOf(ctx, home.unitId), {
+      unitId: home.unitId,
+      module: 'hr',
+      entityType: 'Employee',
+      entityId: id,
+      action: 'STATUS_CHANGE',
+      changes: [
+        { field: 'status', old: employee.lifecycleStatus, new: 'EXIT_SCHEDULED' },
+        { field: 'exitDate', old: employee.exitDate ? dayOf(employee.exitDate) : null, new: input.exitDate },
+      ],
+    });
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+  });
+}
+
+/** "Cancel exit": back to active, the exit date is removed. */
+export async function cancelExit(ctx: AuthContext, id: string, input: { version: number }): Promise<EmployeeDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { employee, home } = await forChange(tx, ctx, id, OFFBOARD, input.version);
+    if (employee.lifecycleStatus !== 'EXIT_SCHEDULED') throw invalidState('No exit is scheduled for this employee.');
+    await tx.employee.update({
+      where: { id },
+      data: { exitDate: null, lifecycleStatus: 'ACTIVE', version: { increment: 1 }, updatedById: ctx.principal.userId },
+    });
+    await writeAudit(tx, actorOf(ctx, home.unitId), {
+      unitId: home.unitId,
+      module: 'hr',
+      entityType: 'Employee',
+      entityId: id,
+      action: 'STATUS_CHANGE',
+      changes: [
+        { field: 'status', old: 'EXIT_SCHEDULED', new: 'ACTIVE' },
+        { field: 'exitDate', old: employee.exitDate ? dayOf(employee.exitDate) : null, new: null },
+      ],
+    });
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+  });
+}
+
+// ── Assignments to hotels ────────────────────────────────────────────────────
+
+const databaseOverlap = (error: unknown) =>
+  raisedByDatabase(error, 'employee_units_no_overlap') || raisedByDatabase(error, 'employee_units_one_home');
+
+async function auditAssignment(
+  tx: Tx,
+  ctx: AuthContext,
+  employeeId: string,
+  unitId: string,
+  assignmentId: string,
+  action: 'CREATE' | 'UPDATE',
+  changes: { field: string; old: unknown; new: unknown }[],
+): Promise<void> {
+  await writeAudit(tx, actorOf(ctx, unitId), {
+    unitId,
+    module: 'hr',
+    entityType: 'EmployeeUnit',
+    entityId: assignmentId,
+    root: { entityType: 'Employee', entityId: employeeId },
+    action,
+    changes,
+  });
+}
+
+export interface ChangeAssignmentInput {
+  version: number;
+  /** The day the new department or function counts from; the assignment's own first day corrects it in place. */
+  effectiveFrom: string;
+  unitDepartmentId: string;
+  functionTitle: string;
+}
+
+/** "Change department or function from a date": the running row ends on that day and a new one starts. */
+export async function changeAssignment(
+  ctx: AuthContext,
+  employeeId: string,
+  assignmentId: string,
+  input: ChangeAssignmentInput,
+): Promise<EmployeeDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await lockEmployee(tx, employeeId);
+    const employee = await loadVisible(tx, ctx, employeeId);
+    const row = employee.assignments.find((a) => a.id === assignmentId);
+    if (!row) throw notFound();
+    await authorize(tx, ctx, EDIT, { unitId: row.unitId, access: 'write', record: { subjectEmployeeId: employeeId } });
+    if (row.version !== input.version) throw versionConflict();
+    if (row.effectiveTo) throw invalidState('This assignment has an end already; change the one that follows it.');
+    const from = dateOnly(input.effectiveFrom);
+    if (from < row.effectiveFrom) throw validation('effectiveFrom', 'before_start', 'The date is before the start of this assignment.');
+    await lockUnit(tx, row.unitId);
+    await activeDepartment(tx, row.unitId, input.unitDepartmentId);
+    const functionTitle = input.functionTitle.trim();
+    const by = ctx.principal.userId;
+    const changes: { field: string; old: unknown; new: unknown }[] = [
+      ...(input.unitDepartmentId !== row.unitDepartmentId
+        ? [{ field: 'department', old: row.unitDepartment.department.name, new: await departmentName(tx, input.unitDepartmentId) }]
+        : []),
+      ...(functionTitle !== row.functionTitle ? [{ field: 'function', old: row.functionTitle, new: functionTitle }] : []),
+    ];
+    if (changes.length === 0) return detailOf(tx, ctx, employee);
+    changes.push({ field: 'effectiveFrom', old: null, new: input.effectiveFrom });
+    if (from.getTime() === row.effectiveFrom.getTime()) {
+      await tx.employeeUnit.update({
+        where: { id: row.id },
+        data: { unitDepartmentId: input.unitDepartmentId, functionTitle, version: { increment: 1 }, updatedById: by },
+      });
+      await auditAssignment(tx, ctx, employeeId, row.unitId, row.id, 'UPDATE', changes);
+    } else {
+      await tx.employeeUnit.update({ where: { id: row.id }, data: { effectiveTo: from, version: { increment: 1 }, updatedById: by } });
+      const id = newId();
+      await tx.employeeUnit.create({
+        data: {
+          id,
+          unitId: row.unitId,
+          employeeId,
+          effectiveFrom: from,
+          isHome: row.isHome,
+          unitDepartmentId: input.unitDepartmentId,
+          functionTitle,
+          homeOfficeAllowed: row.homeOfficeAllowed,
+          createdById: by,
+          updatedById: by,
+        },
+      });
+      await auditAssignment(tx, ctx, employeeId, row.unitId, id, 'UPDATE', changes);
+    }
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
+  }).catch((error: unknown) => {
+    if (databaseOverlap(error)) throw overlap();
+    throw error;
+  });
+}
+
+async function departmentName(tx: Tx, unitDepartmentId: string): Promise<string | null> {
+  const row = await tx.unitDepartment.findUnique({ where: { id: unitDepartmentId }, select: { department: { select: { name: true } } } });
+  return row?.department.name ?? null;
+}
+
+export interface AddAssignmentInput {
+  unitId: string;
+  unitDepartmentId: string;
+  functionTitle: string;
+  effectiveFrom: string;
+}
+
+/** "Add hotel": a further hotel next to the home hotel, from a date (E-3). */
+export async function addAssignment(
+  ctx: AuthContext,
+  employeeId: string,
+  assignmentId: string,
+  input: AddAssignmentInput,
+): Promise<EmployeeDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await lockEmployee(tx, employeeId);
+    const employee = await loadVisible(tx, ctx, employeeId);
+    await authorize(tx, ctx, TRANSFER, { unitId: input.unitId, access: 'write', record: { subjectEmployeeId: employeeId } });
+    if (employee.assignments.some((a) => a.id === assignmentId)) return detailOf(tx, ctx, employee);
+    if (employee.lifecycleStatus === 'DEACTIVATED') throw invalidState('This employee is deactivated.');
+    const from = dateOnly(input.effectiveFrom);
+    if (from < employee.entryDate) throw validation('effectiveFrom', 'before_entry', 'The date is before the entry date.');
+    await lockUnit(tx, input.unitId);
+    await activeDepartment(tx, input.unitId, input.unitDepartmentId);
+    const taken = await tx.employeeUnit.findFirst({
+      where: { employeeId, unitId: input.unitId, OR: [{ effectiveTo: null }, { effectiveTo: { gt: from } }] },
+      select: { id: true },
+    });
+    if (taken) throw overlap();
+    const by = ctx.principal.userId;
+    await tx.employeeUnit.create({
+      data: {
+        id: assignmentId,
+        unitId: input.unitId,
+        employeeId,
+        effectiveFrom: from,
+        isHome: false,
+        unitDepartmentId: input.unitDepartmentId,
+        functionTitle: input.functionTitle.trim(),
+        createdById: by,
+        updatedById: by,
+      },
+    });
+    await auditAssignment(tx, ctx, employeeId, input.unitId, assignmentId, 'CREATE', [
+      { field: 'hotel', old: null, new: input.unitId },
+      { field: 'department', old: null, new: await departmentName(tx, input.unitDepartmentId) },
+      { field: 'function', old: null, new: input.functionTitle.trim() },
+      { field: 'effectiveFrom', old: null, new: input.effectiveFrom },
+    ]);
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
+  }).catch((error: unknown) => {
+    if (databaseOverlap(error) || isUniqueViolation(error)) throw overlap();
+    throw error;
+  });
+}
+
+/** "End hotel assignment": a further hotel ends on a day. The home hotel ends with the exit or a hotel change (step 3). */
+export async function endAssignment(
+  ctx: AuthContext,
+  employeeId: string,
+  assignmentId: string,
+  input: { version: number; effectiveTo: string },
+): Promise<EmployeeDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await lockEmployee(tx, employeeId);
+    const employee = await loadVisible(tx, ctx, employeeId);
+    const row = employee.assignments.find((a) => a.id === assignmentId);
+    if (!row) throw notFound();
+    await authorize(tx, ctx, EDIT, { unitId: row.unitId, access: 'write', record: { subjectEmployeeId: employeeId } });
+    if (row.version !== input.version) throw versionConflict();
+    if (row.isHome) throw invalidState('The home hotel cannot be ended here.');
+    if (row.effectiveTo) throw invalidState('This assignment has an end already.');
+    const to = dateOnly(input.effectiveTo);
+    if (to <= row.effectiveFrom) throw validation('effectiveTo', 'before_start', 'The end is not after the start of this assignment.');
+    await tx.employeeUnit.update({
+      where: { id: row.id },
+      data: { effectiveTo: to, version: { increment: 1 }, updatedById: ctx.principal.userId },
+    });
+    await auditAssignment(tx, ctx, employeeId, row.unitId, row.id, 'UPDATE', [{ field: 'effectiveTo', old: null, new: input.effectiveTo }]);
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
+  });
+}
+
+// ── The linked account ───────────────────────────────────────────────────────
+
+const alreadyLinked = () => new AppError('ACCOUNT_ALREADY_LINKED', 409, 'This account or this employee is linked already.');
+
+export interface LinkableAccount {
+  userId: string;
+  displayName: string;
+  email: string;
+}
+
+/** Internal accounts the actor may see that belong to no employee yet. */
+export async function listLinkableAccounts(ctx: AuthContext, employeeId: string): Promise<LinkableAccount[]> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
+    await loadVisible(tx, ctx, employeeId);
+    await authorize(tx, ctx, USERS_MANAGE, { unitId: 'ANY', access: 'read' });
+    const users = await tx.user.findMany({
+      where: { kind: 'INTERNAL', employeeId: null, status: { not: 'DEACTIVATED' }, ...visibleUsersWhere(ctx, USERS_MANAGE, ctx.now) },
+      orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
+      take: 200,
+      select: { id: true, displayName: true, email: true },
+    });
+    return users.map((user) => ({ userId: user.id, displayName: user.displayName, email: user.email }));
+  });
+}
+
+/**
+ * E-6: links the employee to an account, or removes the link (`userId` null). From then on the
+ * rights engine knows whose "own" records these are. Only an internal account, and each side once.
+ */
+export async function linkAccount(
+  ctx: AuthContext,
+  employeeId: string,
+  input: { version: number; userId: string | null },
+): Promise<EmployeeDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { employee, home } = await forChange(tx, ctx, employeeId, EDIT, input.version);
+    await authorize(tx, ctx, USERS_MANAGE, { unitId: 'ANY', access: 'write' });
+    const current = employee.user?.id ?? null;
+    if (current === input.userId) return detailOf(tx, ctx, employee);
+    if (input.userId) {
+      if (current) throw alreadyLinked();
+      await tx.$queryRaw`SELECT 1 AS locked FROM users WHERE id = ${input.userId}::uuid FOR UPDATE`;
+      const user = await tx.user.findFirst({
+        where: { id: input.userId, ...visibleUsersWhere(ctx, USERS_MANAGE, ctx.now) },
+        select: { id: true, kind: true, employeeId: true },
+      });
+      if (!user) throw notFound();
+      if (user.kind !== 'INTERNAL') {
+        throw new AppError('ACCOUNT_NOT_INTERNAL', 422, 'Only an internal account can belong to an employee.');
+      }
+      if (user.employeeId) throw alreadyLinked();
+      await tx.user.update({ where: { id: user.id }, data: { employeeId } });
+    } else if (current) {
+      await tx.user.update({ where: { id: current }, data: { employeeId: null } });
+    }
+    await tx.employee.update({ where: { id: employeeId }, data: { version: { increment: 1 }, updatedById: ctx.principal.userId } });
+    await writeAudit(tx, actorOf(ctx, home.unitId), {
+      unitId: home.unitId,
+      module: 'hr',
+      entityType: 'Employee',
+      entityId: employeeId,
+      action: input.userId ? 'LINK' : 'UNLINK',
+      changes: [{ field: 'account', old: current, new: input.userId }],
+    });
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
+  }).catch((error: unknown) => {
+    if (isUniqueViolation(error)) throw alreadyLinked();
+    throw error;
+  });
+}

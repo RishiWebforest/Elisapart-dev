@@ -26,7 +26,7 @@ import {
   type Target,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
-import { assignRole, createUnit, createUser, createUserWithPassword, system } from './helpers';
+import { assignRole, createEmployeeRecord, createUnit, createUser, createUserWithPassword, system } from './helpers';
 
 const PASSWORD = 'correct horse battery';
 const client = { ip: '203.0.113.91', userAgent: 'Mozilla/5.0 (Macintosh) Chrome/140.0' };
@@ -531,7 +531,7 @@ describe('the order of refusals: unit, module, permission, record', () => {
     const testUnit = await createUnit('QET');
     await system((tx) => tx.unitModule.create({ data: { id: newId(), unitId: testUnit, module: 'roster', stage: 'TEST' } }));
     const employee = await createUser();
-    const employeeId = newId();
+    const employeeId = await createEmployeeRecord();
     await system((tx) => tx.user.update({ where: { id: employee }, data: { employeeId } }));
     await assignRole(employee, 'EMP', unitA);
     await assignRole(employee, 'EMP', testUnit);

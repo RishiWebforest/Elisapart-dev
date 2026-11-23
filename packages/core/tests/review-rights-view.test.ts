@@ -28,7 +28,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool } from '../src/testing';
-import { assignRole, createUnit, createUser, createUserWithPassword, system } from './helpers';
+import { assignRole, createEmployeeRecord, createUnit, createUser, createUserWithPassword, system } from './helpers';
 
 const PASSWORD = 'correct horse battery';
 const client = { ip: '203.0.113.90', userAgent: 'Mozilla/5.0 (Macintosh) Chrome/140.0' };
@@ -55,7 +55,7 @@ async function signedIn(role?: string, unit?: string) {
 /** An employee of a hotel with an employee id, so "own records" can be told apart. */
 async function employeeIn(unitId: string) {
   const id = await createUser();
-  const employeeId = newId();
+  const employeeId = await createEmployeeRecord();
   await system((tx) => tx.user.update({ where: { id }, data: { employeeId } }));
   await assignRole(id, 'EMP', unitId);
   return { id, employeeId };
@@ -141,7 +141,7 @@ describe('R3b: "own records" in a view when both people hold a right for their o
   it('an admin who may read only their own employee record cannot read the viewed person’s record in a view', async () => {
     // The admin: an employee in hotel A (hr.employee_view for OWN) who was given admin.view_as.
     const admin = await signedIn();
-    const adminEmployeeId = newId();
+    const adminEmployeeId = await createEmployeeRecord();
     await system((tx) => tx.user.update({ where: { id: admin.id }, data: { employeeId: adminEmployeeId } }));
     await assignRole(admin.id, 'EMP', unitA);
     await giveViewAs(admin.id);

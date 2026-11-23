@@ -14,7 +14,7 @@ import {
   type Target,
 } from '../src';
 import { CATALOGUE } from '../src/platform/rights/catalogue';
-import { createUnit, createUser, system } from './helpers';
+import { createEmployeeRecord, createUnit, createUser, system } from './helpers';
 
 let unitA: string;
 let unitB: string;
@@ -228,7 +228,7 @@ describe('authorize', () => {
 
   it('own records only: an employee reads their own record and no one else’s (R-12)', async () => {
     const user = await userWith('EMP');
-    const employeeId = newId();
+    const employeeId = await createEmployeeRecord();
     await system((tx) => tx.user.update({ where: { id: user }, data: { employeeId } }));
     const ctx = await buildAuthContext(user);
     await check(ctx, 'hr.employee_view', read(unitA, { detail: true, record: { ownerEmployeeIds: [employeeId] } }));
@@ -243,7 +243,7 @@ describe('authorize', () => {
 
   it('nobody decides their own request where the key forbids it (R-13)', async () => {
     const user = await userWith('LA');
-    const employeeId = newId();
+    const employeeId = await createEmployeeRecord();
     await system((tx) => tx.user.update({ where: { id: user }, data: { employeeId } }));
     await goLive(unitA, 'time');
     const ctx = await buildAuthContext(user);

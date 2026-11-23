@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { disconnectDb, newId } from '../src';
 import { db } from '../src/db/client';
 import { ownerPool } from '../src/testing';
-import { createUser, system } from './helpers';
+import { createEmployeeRecord, createUser, system } from './helpers';
 
 const owner = ownerPool();
 afterAll(async () => {
@@ -52,13 +52,15 @@ describe('users', () => {
   });
 
   it('only an internal account can be linked to an employee', async () => {
+    // A real employee, so the refusal is the rule about the kind of account and not a missing record.
+    const employeeId = await createEmployeeRecord();
     await expect(
       system((tx) =>
         tx.user.create({
           data: {
             id: newId(),
             kind: 'PAYROLL_OFFICE',
-            employeeId: newId(),
+            employeeId,
             email: `po-${newId()}@example.test`,
             firstName: 'x',
             lastName: 'x',

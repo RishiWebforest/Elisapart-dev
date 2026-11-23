@@ -1,0 +1,358 @@
+'use client';
+// ADM-19 Employees. States: base, multi-hotel (several hotels in the last column), deactivated
+// ("show deactivated"), exit scheduled, new employee. The filters live in the address, so a filtered
+// list can be linked and reloaded. Left for build step 3: the working-time model column.
+import type { EmployeeList, EmployeeRow } from '@elisapart/core';
+import { ChevronRight, Plus } from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useState, type FormEvent } from 'react';
+import { Badge, type BadgeTone } from '@/components/admin/badge';
+import { checkClass, noErrors, selectClass, SheetFooter } from '@/components/admin/form';
+import { PageHeader } from '@/components/admin/page-header';
+import { Panel } from '@/components/admin/panel';
+import { SectionTabs } from '@/components/admin/section-tabs';
+import { Sheet } from '@/components/admin/sheet';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Field } from '@/components/ui/label';
+import type { FormErrors, Say } from '@/lib/admin-errors';
+import { api } from '@/lib/api';
+import { todayInBerlin } from '@/lib/format';
+import { hrErrors } from '@/lib/hr-errors';
+import { newId } from '@/lib/ids';
+import { useUnitDepartments } from './use-unit-departments';
+
+interface Query {
+  departmentId?: string;
+  status?: EmployeeRow['status'];
+  showDeactivated: boolean;
+  q?: string;
+  page: number;
+  limit: number;
+}
+
+interface Hotel {
+  id: string;
+  shortName: string;
+}
+
+export const STATUS_TONE: Record<EmployeeRow['status'], BadgeTone> = {
+  ACTIVE: 'success',
+  ONBOARDING: 'info',
+  EXIT_SCHEDULED: 'warning',
+  DEACTIVATED: 'neutral',
+};
+
+/** The label of an employee status; shared with the record screen. */
+export function useStatusLabel() {
+  const t = useTranslations('employees');
+  return (status: EmployeeRow['status']) =>
+    status === 'ACTIVE'
+      ? t('status-active')
+      : status === 'ONBOARDING'
+        ? t('status-onboarding')
+        : status === 'EXIT_SCHEDULED'
+          ? t('exit-scheduled')
+          : t('deactivated');
+}
+
+export function EmployeesTabs({ current }: { current: 'employees' | 'departments' }) {
+  const tCommon = useTranslations('common');
+  const tPickers = useTranslations('pickers');
+  const tabs = [
+    { href: '/admin/employees', label: tCommon('employees') },
+    { href: '/admin/employees?tab=departments', label: tPickers('departments') },
+  ];
+  return <SectionTabs label={tCommon('employees')} tabs={tabs} current={tabs[current === 'employees' ? 0 : 1]?.href ?? ''} />;
+}
+
+const blank = (number: string, unitId: string) => ({
+  employeeNumber: number,
+  firstName: '',
+  lastName: '',
+  email: '',
+  phone: '',
+  entryDate: todayInBerlin(),
+  unitId,
+  unitDepartmentId: '',
+  functionTitle: '',
+});
+
+export function EmployeesList({
+  list,
+  query,
+  hotel,
+  units,
+}: {
+  list: EmployeeList;
+  query: Query;
+  hotel: Hotel | null;
+  units: { id: string; shortName: string; type: string }[];
+}) {
+  const t = useTranslations('employees');
+  const tCommon = useTranslations('common');
+  const tUsers = useTranslations('users');
+  const router = useRouter();
+  const statusLabel = useStatusLabel();
+  const say: Say = (key, values) => t(key as never, values as never);
+  const shared: Say = (key, values) => tUsers(key as never, values as never);
+  const [search, setSearch] = useState(query.q ?? '');
+  const [open, setOpen] = useState(false);
+  const [errors, setErrors] = useState<FormErrors>(noErrors);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState(() => blank(list.suggestedNumber ?? '', hotel?.id ?? units[0]?.id ?? ''));
+
+  const { total, page, limit } = list.pagination;
+  const first = total === 0 ? 0 : (page - 1) * limit + 1;
+  const last = Math.min(total, page * limit);
+
+  function go(change: Partial<Query>) {
+    const next = { ...query, page: 1, ...change };
+    const params = new URLSearchParams();
+    if (next.departmentId) params.set('departmentId', next.departmentId);
+    if (next.status) params.set('status', next.status);
+    if (next.showDeactivated) params.set('showDeactivated', 'true');
+    if (next.q) params.set('q', next.q);
+    if (next.page > 1) params.set('page', String(next.page));
+    const suffix = params.toString();
+    router.push(suffix ? `/admin/employees?${suffix}` : '/admin/employees');
+  }
+
+  // The departments the chosen hotel has, for the "new employee" form.
+  const departments = useUnitDepartments(open ? form.unitId : '');
+  const unitDepartmentId = departments?.some((d) => d.id === form.unitDepartmentId) ? form.unitDepartmentId : (departments?.[0]?.id ?? '');
+
+  function close() {
+    setOpen(false);
+    setErrors(noErrors);
+    setBusy(false);
+  }
+
+  async function create(event: FormEvent) {
+    event.preventDefault();
+    const fields: Record<string, string> = {};
+    const values = { ...form, unitDepartmentId };
+    for (const [name, value] of Object.entries(values)) if (!value.trim()) fields[name] = tUsers('required');
+    if (form.email.trim() && !/^\S+@\S+\.\S+$/.test(form.email.trim())) fields.email = tUsers('email-invalid');
+    if (Object.keys(fields).length > 0) return setErrors({ fields });
+    setBusy(true);
+    const id = newId();
+    try {
+      await api(`/admin/employees/${id}`, { method: 'PUT', body: values });
+      router.push(`/admin/employees/${id}`);
+    } catch (error) {
+      setErrors(hrErrors(error, say, shared));
+      setBusy(false);
+    }
+  }
+
+  const hotelsOf = (row: EmployeeRow) => row.hotels.map((h) => h.shortName).join(', ') || '—';
+  const text = (name: keyof typeof form, label: string, type = 'text') => (
+    <Field label={`${label} *`} htmlFor={`emp-${name}`} error={errors.fields[name]}>
+      <Input
+        id={`emp-${name}`}
+        type={type}
+        value={form[name]}
+        invalid={Boolean(errors.fields[name])}
+        onChange={(e) => setForm({ ...form, [name]: e.target.value })}
+      />
+    </Field>
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={tCommon('employees')}
+        subtitle={t('subtitle', {
+          active: list.counts.active,
+          leaving: list.counts.exitScheduled,
+          hotel: hotel?.shortName ?? t('all-hotels'),
+        })}
+        actions={
+          list.may.create ? (
+            <Button onClick={() => setOpen(true)}>
+              <Plus aria-hidden />
+              {t('new-employee')}
+            </Button>
+          ) : null
+        }
+      />
+      <EmployeesTabs current="employees" />
+
+      <form
+        role="search"
+        className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center"
+        onSubmit={(event) => {
+          event.preventDefault();
+          go({ q: search.trim() || undefined });
+        }}
+      >
+        <Input
+          type="search"
+          aria-label={t('search-name-or-number')}
+          placeholder={t('search-name-or-number')}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select
+          aria-label={t('filter-department')}
+          className={selectClass}
+          value={query.departmentId ?? ''}
+          onChange={(e) => go({ departmentId: e.target.value || undefined })}
+        >
+          <option value="">{tCommon('all-departments')}</option>
+          {list.departments.map((department) => (
+            <option key={department.id} value={department.id}>
+              {department.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label={t('filter-status')}
+          className={selectClass}
+          value={query.status ?? ''}
+          onChange={(e) => go({ status: (e.target.value || undefined) as Query['status'] })}
+        >
+          <option value="">{t('all-statuses')}</option>
+          <option value="ACTIVE">{t('status-active')}</option>
+          <option value="EXIT_SCHEDULED">{t('exit-scheduled')}</option>
+          <option value="DEACTIVATED">{t('deactivated')}</option>
+        </select>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className={checkClass}
+            checked={query.showDeactivated}
+            onChange={(e) => go({ showDeactivated: e.target.checked })}
+          />
+          {t('show-deactivated')}
+        </label>
+      </form>
+
+      <Panel>
+        {list.items.length === 0 ? <p className="text-sm text-fg-muted">{t('none-found')}</p> : null}
+        <table className="hidden w-full text-sm md:table">
+          <thead className="bg-muted text-xs text-fg-muted">
+            <tr>
+              <th className="px-3 py-2 text-start font-medium">{t('employee-no')}</th>
+              <th className="px-3 py-2 text-start font-medium">{t('department')}</th>
+              <th className="px-3 py-2 text-start font-medium">{t('function')}</th>
+              <th className="px-3 py-2 text-start font-medium">{tCommon('status')}</th>
+              <th className="px-3 py-2 text-start font-medium">{t('hotels')}</th>
+              <th className="w-8" />
+            </tr>
+          </thead>
+          <tbody>
+            {list.items.map((row) => (
+              <tr key={row.id} className="border-t border-border">
+                <td className="px-3 py-3">
+                  <Link href={`/admin/employees/${row.id}`} className="font-medium text-fg-brand hover:underline">
+                    {row.firstName} {row.lastName}
+                  </Link>
+                  <span className="text-fg-muted"> · {row.employeeNumber}</span>
+                </td>
+                <td className="px-3 py-3 text-fg-muted">{row.departmentName ?? '—'}</td>
+                <td className="px-3 py-3 text-fg-muted">{row.functionTitle ?? '—'}</td>
+                <td className="px-3 py-3">
+                  <Badge tone={STATUS_TONE[row.status]}>{statusLabel(row.status)}</Badge>
+                </td>
+                <td className="px-3 py-3 text-fg-muted">{hotelsOf(row)}</td>
+                <td className="px-1 py-3">
+                  <ChevronRight aria-hidden className="size-4 text-fg-muted rtl:rotate-180" />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <ul className="flex flex-col gap-2 md:hidden">
+          {list.items.map((row) => (
+            <li key={row.id}>
+              <Link href={`/admin/employees/${row.id}`} className="flex items-center gap-3 rounded-md border border-border px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium">
+                    {row.firstName} {row.lastName} <span className="font-normal text-fg-muted">· {row.employeeNumber}</span>
+                  </p>
+                  <p className="truncate text-xs text-fg-muted">
+                    {row.departmentName ?? '—'} · {row.functionTitle ?? '—'}
+                  </p>
+                  <p className="truncate text-xs text-fg-muted">{hotelsOf(row)}</p>
+                </div>
+                <Badge tone={STATUS_TONE[row.status]}>{statusLabel(row.status)}</Badge>
+                <ChevronRight aria-hidden className="size-4 text-fg-muted rtl:rotate-180" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-fg-muted">{tUsers('range-of', { first, last, total })}</p>
+          <div className="flex gap-2">
+            <Button variant="outline" size="small" disabled={page <= 1} onClick={() => go({ page: page - 1 })}>
+              {tCommon('back')}
+            </Button>
+            <Button variant="outline" size="small" disabled={last >= total} onClick={() => go({ page: page + 1 })}>
+              {tCommon('next')}
+            </Button>
+          </div>
+        </div>
+      </Panel>
+      <p className="text-xs text-fg-muted">{t('one-account-per-person-for')}</p>
+
+      <Sheet
+        open={open}
+        onClose={close}
+        title={t('new-employee')}
+        subtitle={t('new-subtitle')}
+        closeLabel={tUsers('close')}
+        onSubmit={create}
+        footer={<SheetFooter onClose={close} busy={busy || departments?.length === 0} label={t('create')} />}
+      >
+        {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
+        {text('firstName', t('first-name'))}
+        {text('lastName', t('last-name'))}
+        {text('employeeNumber', t('number'))}
+        {text('email', t('email'), 'email')}
+        {text('phone', t('phone'), 'tel')}
+        {text('entryDate', t('entry-date'), 'date')}
+        {units.length > 1 ? (
+          <Field label={`${t('home-hotel')} *`} htmlFor="emp-unitId" error={errors.fields.unitId}>
+            <select
+              id="emp-unitId"
+              className={selectClass}
+              value={form.unitId}
+              onChange={(e) => setForm({ ...form, unitId: e.target.value })}
+            >
+              {units.map((unit) => (
+                <option key={unit.id} value={unit.id}>
+                  {unit.shortName}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
+        {departments?.length === 0 ? (
+          <Alert tone="warning" title={t('no-departments-in-hotel')} />
+        ) : (
+          <Field label={`${t('department')} *`} htmlFor="emp-unitDepartmentId" error={errors.fields.unitDepartmentId}>
+            <select
+              id="emp-unitDepartmentId"
+              className={selectClass}
+              value={unitDepartmentId}
+              disabled={departments === null}
+              onChange={(e) => setForm({ ...form, unitDepartmentId: e.target.value })}
+            >
+              {(departments ?? []).map((department) => (
+                <option key={department.id} value={department.id}>
+                  {department.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {text('functionTitle', t('function'))}
+      </Sheet>
+    </div>
+  );
+}
