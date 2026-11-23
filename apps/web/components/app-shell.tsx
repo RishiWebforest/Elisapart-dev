@@ -3,7 +3,7 @@
 // navigation the person's rights allow, a top bar with the hotel switcher and the account menu.
 // The full shell (COM-05: new-item menu, search, notifications, bottom bar) comes in step 2.
 import type { SessionOverview } from '@elisapart/core';
-import { Building2, Check, Contact, History, House, Languages, LogOut, ShieldCheck, Users } from 'lucide-react';
+import { Building2, Check, Contact, History, House, Languages, LogOut, Monitor, Moon, ShieldCheck, Sun, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -14,6 +14,19 @@ import { LOCALES, type AppLocale } from '@/i18n/locales';
 import { api, setShownView } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { Alert } from '@/components/ui/alert';
+
+type Theme = 'SYSTEM' | 'LIGHT' | 'DARK';
+const THEMES = [
+  { value: 'LIGHT', Icon: Sun, label: 'theme-light' },
+  { value: 'DARK', Icon: Moon, label: 'theme-dark' },
+  { value: 'SYSTEM', Icon: Monitor, label: 'theme-system' },
+] as const;
+
+/** The tokens follow data-theme on <html>; without it, the system setting (app/tokens.css). */
+function applyTheme(theme: Theme): void {
+  if (theme === 'SYSTEM') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme.toLowerCase();
+}
 
 const initials = (name: string) =>
   name
@@ -39,6 +52,8 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const [menuOpen, setMenuOpen] = useState(false);
   const [switchProblem, setSwitchProblem] = useState(false);
   const [languageProblem, setLanguageProblem] = useState(false);
+  const [themeProblem, setThemeProblem] = useState(false);
+  const [theme, setTheme] = useState(overview.user.theme ?? 'SYSTEM');
   const { endView, busy: endingView } = useEndView();
   const units = overview.units ?? [];
   // While the person views as someone else (SA-14), hotels, rights and so the menu are that person's.
@@ -86,6 +101,25 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
       // The switch did not happen: show the hotel that is still active, and say so (review 01, F-25).
       setActiveUnit(before);
       setSwitchProblem(true);
+    }
+  }
+
+  // The saved appearance on a device that has no theme cookie yet (first sign-in there).
+  useEffect(() => applyTheme(overview.user.theme ?? 'SYSTEM'), [overview.user.theme]);
+
+  /** Light, dark or the system's: shown at once, saved with the account and as a cookie for the next page. */
+  async function switchTheme(next: Theme) {
+    const before = theme;
+    setTheme(next);
+    applyTheme(next);
+    setThemeProblem(false);
+    try {
+      await api('/account/preferences', { method: 'PATCH', body: { theme: next } });
+    } catch {
+      setTheme(before);
+      applyTheme(before);
+      setMenuOpen(false);
+      setThemeProblem(true);
     }
   }
 
@@ -213,6 +247,25 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                     ))}
                   </div>
                 )}
+                {view ? null : (
+                  <div role="group" aria-label={tAccount('appearance')} className="flex items-center gap-1 px-3 py-2">
+                    {THEMES.map(({ value, Icon, label }) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={theme === value}
+                        onClick={() => void switchTheme(value)}
+                        className={cn(
+                          'flex items-center gap-1 rounded-sm px-2 py-1 text-sm hover:bg-muted',
+                          theme === value ? 'bg-muted font-medium text-fg' : 'text-fg-muted',
+                        )}
+                      >
+                        <Icon aria-hidden className="size-4" />
+                        {t(label)}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={signOut}
@@ -243,6 +296,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
         <main className="flex-1 p-4 md:p-8">
           {switchProblem ? <Alert tone="danger" title={t('hotel-switch-failed')} className="mb-4" /> : null}
           {languageProblem ? <Alert tone="danger" title={t('language-switch-failed')} className="mb-4" /> : null}
+          {themeProblem ? <Alert tone="danger" title={t('theme-switch-failed')} className="mb-4" /> : null}
           {children}
         </main>
       </div>

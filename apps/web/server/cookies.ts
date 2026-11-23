@@ -52,6 +52,15 @@ export function localeCookie(locale: string): string {
   return serialise('ep_locale', locale, DEVICE_MAX_AGE_SECONDS);
 }
 
+/**
+ * The appearance the person chose (light, dark, or the system's), so the very first paint of every page,
+ * the sign-in screen included, is already in it. Read by app/layout.tsx.
+ */
+export const THEME_COOKIE = 'ep_theme';
+export function themeCookie(theme: string): string {
+  return serialise(THEME_COOKIE, theme.toLowerCase(), DEVICE_MAX_AGE_SECONDS);
+}
+
 export function clearSessionCookie(): string[] {
   return [serialise(SESSION_COOKIE(), '', 0)];
 }

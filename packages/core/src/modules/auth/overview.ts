@@ -10,7 +10,7 @@ import { authTx, type SessionState } from './session.service';
 import { activeView, contextForSession } from './view-as.service';
 
 export interface SessionOverview {
-  user: { id?: string; displayName: string; firstName?: string; kind?: string; locale?: string };
+  user: { id?: string; displayName: string; firstName?: string; kind?: string; locale?: string; theme?: 'SYSTEM' | 'LIGHT' | 'DARK' };
   session: {
     locked: boolean;
     /** Lock screen only: when it locked, after how long, and whether a passkey can unlock it. */
@@ -63,6 +63,8 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     }),
     stages: await tx.unitModule.findMany({ select: { unitId: true, module: true, stage: true } }),
   }));
+  // The person's own appearance (light, dark or the system's); user-level, so read without a hotel scope.
+  const preference = await authTx((tx) => tx.userPreference.findUnique({ where: { userId: session.userId }, select: { theme: true } }));
 
   const permissions: Record<string, string[]> = { group: effectiveKeys(context.grants.group) };
   for (const unit of units) permissions[unit.id] = effectiveKeys(context.grants.units.get(unit.id));
@@ -70,7 +72,13 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
   for (const row of stages) (modules[row.unitId] ??= {})[row.module] = row.stage;
 
   return {
-    user: { id: session.userId, displayName: session.user.displayName, kind: session.user.kind, locale: session.user.locale },
+    user: {
+      id: session.userId,
+      displayName: session.user.displayName,
+      kind: session.user.kind,
+      locale: session.user.locale,
+      theme: preference?.theme ?? 'SYSTEM',
+    },
     session: {
       locked: false,
       authMethod: session.authMethod,

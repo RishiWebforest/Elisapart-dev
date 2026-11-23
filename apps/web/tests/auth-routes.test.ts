@@ -212,13 +212,15 @@ describe('passkey routes', () => {
 });
 
 describe('PATCH /api/v1/account/preferences', () => {
-  it('changing the language sets the language cookie', async () => {
+  it('changing the language or the appearance sets its cookie', async () => {
     const { PATCH } = await import('../app/api/v1/account/preferences/route');
     const { cookie } = await signedIn();
     const response = await PATCH(request('PATCH', '/api/v1/account/preferences', { cookie, body: { locale: 'en' } }));
     expect((await response.json()).data.locale).toBe('en');
     expect(response.headers.getSetCookie()).toEqual([expect.stringMatching(/^ep_locale=en;/)]);
     const theme = await PATCH(request('PATCH', '/api/v1/account/preferences', { cookie, body: { theme: 'DARK' } }));
-    expect(theme.headers.getSetCookie()).toEqual([]);
+    expect(theme.headers.getSetCookie()).toEqual([expect.stringMatching(/^ep_theme=dark;/)]);
+    const both = await PATCH(request('PATCH', '/api/v1/account/preferences', { cookie, body: { locale: 'de', theme: 'SYSTEM' } }));
+    expect(both.headers.getSetCookie()).toEqual([expect.stringMatching(/^ep_locale=de;/), expect.stringMatching(/^ep_theme=system;/)]);
   });
 });
