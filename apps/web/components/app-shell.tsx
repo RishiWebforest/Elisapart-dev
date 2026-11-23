@@ -3,13 +3,14 @@
 // navigation the person's rights allow, a top bar with the hotel switcher and the account menu.
 // The full shell (COM-05: new-item menu, search, notifications, bottom bar) comes in step 2.
 import type { SessionOverview } from '@elisapart/core';
-import { Building2, Check, Contact, History, House, LogOut, ShieldCheck, Users } from 'lucide-react';
+import { Building2, Check, Contact, History, House, Languages, LogOut, ShieldCheck, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useEndView } from '@/components/admin/use-end-view';
 import { Button } from '@/components/ui/button';
+import { LOCALES, type AppLocale } from '@/i18n/locales';
 import { api, setShownView } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { Alert } from '@/components/ui/alert';
@@ -30,11 +31,14 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const tCommon = useTranslations('common');
   const tUsers = useTranslations('users');
   const tAudit = useTranslations('audit');
+  const tAccount = useTranslations('account');
+  const locale = useLocale();
   const router = useRouter();
   const pathname = usePathname();
   const [activeUnit, setActiveUnit] = useState(overview.session.activeUnitId ?? '');
   const [menuOpen, setMenuOpen] = useState(false);
   const [switchProblem, setSwitchProblem] = useState(false);
+  const [languageProblem, setLanguageProblem] = useState(false);
   const { endView, busy: endingView } = useEndView();
   const units = overview.units ?? [];
   // While the person views as someone else (SA-14), hotels, rights and so the menu are that person's.
@@ -82,6 +86,19 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
       // The switch did not happen: show the hotel that is still active, and say so (review 01, F-25).
       setActiveUnit(before);
       setSwitchProblem(true);
+    }
+  }
+
+  /** The person's own language (X-9): saved with the account, so it also applies on the next device. */
+  async function switchLanguage(next: AppLocale) {
+    setLanguageProblem(false);
+    try {
+      await api('/account/preferences', { method: 'PATCH', body: { locale: next } });
+      // A full load: every text of the page, the frame included, comes in the new language.
+      window.location.reload();
+    } catch {
+      setMenuOpen(false);
+      setLanguageProblem(true);
     }
   }
 
@@ -174,6 +191,28 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                     {t('passkeys-password-sessions')}
                   </Link>
                 )}
+                {/* Each language under its own name. Not in a view: the language belongs to the person's own account. */}
+                {view ? null : (
+                  <div role="group" aria-label={tAccount('language')} className="flex items-center gap-1 px-3 py-2">
+                    <Languages aria-hidden className="size-4 shrink-0 text-fg-muted" />
+                    <span className="sr-only">{tAccount('language')}</span>
+                    {LOCALES.map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        lang={code}
+                        aria-pressed={locale === code}
+                        onClick={() => void switchLanguage(code)}
+                        className={cn(
+                          'rounded-sm px-2 py-1 text-sm hover:bg-muted',
+                          locale === code ? 'bg-muted font-medium text-fg' : 'text-fg-muted',
+                        )}
+                      >
+                        {new Intl.DisplayNames([code], { type: 'language' }).of(code)}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={signOut}
@@ -203,6 +242,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
         </nav>
         <main className="flex-1 p-4 md:p-8">
           {switchProblem ? <Alert tone="danger" title={t('hotel-switch-failed')} className="mb-4" /> : null}
+          {languageProblem ? <Alert tone="danger" title={t('language-switch-failed')} className="mb-4" /> : null}
           {children}
         </main>
       </div>

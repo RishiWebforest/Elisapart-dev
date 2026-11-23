@@ -3,6 +3,9 @@ import type { NextConfig } from 'next';
 import createNextIntlPlugin from 'next-intl/plugin';
 
 const nextConfig: NextConfig = {
+  // The demo (pnpm demo) builds into its own folder, so a test run or another build never replaces
+  // the files a running demo is serving.
+  distDir: process.env.NEXT_DIST_DIR ?? '.next',
   // Self-contained server build for the Docker image (step 0).
   output: 'standalone',
   outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),

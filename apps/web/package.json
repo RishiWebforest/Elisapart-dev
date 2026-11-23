@@ -11,7 +11,7 @@
     "test": "dotenv run -q -f ../../.env.test -- vitest run",
     "i18n:check": "node scripts/i18n/check.ts",
     "e2e": "next build && node scripts/e2e.mjs",
-    "demo": "next build && dotenv run -q -f ../../.env.demo -- next start -p 3200"
+    "demo": "NEXT_DIST_DIR=.next-demo next build && NEXT_DIST_DIR=.next-demo dotenv run -q -f ../../.env.demo -- next start -p 3200"
   },
   "dependencies": {
     "@elisapart/core": "workspace:*",
