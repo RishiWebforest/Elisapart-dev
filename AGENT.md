@@ -127,7 +127,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | Right-to-left safe classes | `pnpm lint:css` (no `ml-`, `pr-`, `left-`, `text-right`…; use `ms-`, `pe-`, `start-`, `text-end`) |
 | Build | `pnpm build` |
 | Outdated, deprecated or vulnerable packages | `pnpm deps:check` |
-| Demo database with invented hotels, people and tasks | `pnpm demo:setup` (creates and rebuilds `elisapart_demo`, writes `.env.demo`, prints the accounts and their password), then `pnpm demo` (port 3002) and `pnpm demo:worker`. The dev database is not touched |
+| Demo database with invented hotels, people and tasks | `pnpm demo:setup` (creates and rebuilds `elisapart_demo`, writes `.env.demo`, prints the accounts and their password), then `pnpm demo` (builds the app and serves it on port 3200; a built app, so it runs next to `pnpm dev`) and `pnpm demo:worker`. The dev database is not touched |
 
 - **Dev servers:** the project lead runs `pnpm dev` (web) and `pnpm dev:worker`. Never start a watcher in the background or kill anything by port. For a live check: `cd apps/web && npx dotenv -e ../../.env.development -- npx next start -p <spare>` (after a build), keep its PID, kill only that.
 - **Commits:** conventional commits (`feat(units): add …`), subject in lower case. Never push or deploy.

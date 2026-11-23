@@ -4,13 +4,13 @@
 // Destroys what the demo database held; refuses any database whose name does not contain "demo".
 // Needs the local PostgreSQL superuser like db:setup-local (PG_SUPERUSER_URL to override).
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'dotenv';
 import pg from 'pg';
 
 const DATABASE = 'elisapart_demo';
-const ORIGIN = 'http://localhost:3002';
+const ORIGIN = 'http://localhost:3200';
 const root = resolve(import.meta.dirname, '../../..');
 const envFile = resolve(root, '.env.demo');
 
@@ -23,7 +23,8 @@ const withDatabase = (url: string | undefined) => {
 };
 const appUrl = withDatabase(dev.DATABASE_URL);
 const ownerUrl = withDatabase(dev.DATABASE_OWNER_URL);
-if (!existsSync(envFile)) {
+// Written anew each time: everything in it is derived from .env.development.
+{
   writeFileSync(
     envFile,
     [
@@ -32,6 +33,8 @@ if (!existsSync(envFile)) {
       `DATABASE_OWNER_URL=${ownerUrl}`,
       `APP_ORIGIN=${ORIGIN}`,
       `LOG_LEVEL=${dev.LOG_LEVEL ?? 'info'}`,
+      // E-mails (invitations, reset links) are written to the folder .mail/ instead of being sent.
+      'MAIL_TRANSPORT=file',
       '',
     ].join('\n'),
     { mode: 0o600 },
