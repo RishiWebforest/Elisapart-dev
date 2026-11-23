@@ -1,0 +1,147 @@
+'use client';
+// COM-09 My tasks. Tabs today / upcoming / overdue / in progress / for review / history, each a link
+// with its own address; cards on every width. States: overdue flag, for review waiting on someone
+// else, returned from review. Left for slice 2e: department tasks, checklist progress, sources.
+import type { TaskList, TaskRow, TaskTab } from '@elisapart/core';
+import { Plus } from 'lucide-react';
+import Link from 'next/link';
+import { useTranslations } from 'next-intl';
+import { PageHeader } from '@/components/admin/page-header';
+import { buttonVariants } from '@/components/ui/button';
+import { cn } from '@/lib/cn';
+import { DuePill, TaskStatus } from './task-bits';
+
+const TABS: TaskTab[] = ['today', 'upcoming', 'overdue', 'in-progress', 'for-review', 'history'];
+
+export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: string | null; userId: string }) {
+  const t = useTranslations('tasks');
+  const tabLabel: Record<TaskTab, string> = {
+    today: t('tab-today'),
+    upcoming: t('upcoming'),
+    overdue: t('overdue'),
+    'in-progress': t('tab-in-progress'),
+    'for-review': t('for-review'),
+    history: t('tab-history'),
+  };
+  const href = (tab: TaskTab, scope = list.scope, page = 1) => {
+    const params = new URLSearchParams();
+    if (tab !== 'today') params.set('tab', tab);
+    if (scope === 'all') params.set('scope', 'all');
+    if (page > 1) params.set('page', String(page));
+    const suffix = params.toString();
+    return suffix ? `/tasks?${suffix}` : '/tasks';
+  };
+  const openCount = list.counts.today + list.counts.upcoming + list.counts.overdue;
+  const { page, limit, total } = list.pagination;
+
+  const meta = (task: TaskRow) => {
+    if (task.status === 'FOR_REVIEW') return task.assignee.userId === userId ? t('review-pending') : t('waiting-for-your-review');
+    return list.scope === 'all' || task.assignee.userId !== userId ? task.assignee.displayName : task.createdBy.displayName;
+  };
+
+  return (
+    <div className="flex max-w-3xl flex-col gap-6">
+      <PageHeader
+        title={list.scope === 'all' ? t('all-tasks') : t('my-tasks')}
+        subtitle={t('subtitle', { hotel: hotel ?? t('all-hotels'), open: openCount, overdue: list.counts.overdue })}
+        actions={
+          list.may.seeAll ? (
+            <div
+              role="group"
+              aria-label={t('scope-label')}
+              className="flex rounded-sm border border-border-control bg-surface p-0.5 text-sm"
+            >
+              {(['mine', 'all'] as const).map((scope) => (
+                <Link
+                  key={scope}
+                  href={href(list.tab, scope)}
+                  aria-current={list.scope === scope ? 'true' : undefined}
+                  className={cn(
+                    'rounded-sm px-3 py-1.5',
+                    list.scope === scope ? 'bg-secondary text-fg-on-brand' : 'text-fg-muted hover:text-fg',
+                  )}
+                >
+                  {t(scope === 'mine' ? 'scope-mine' : 'scope-all')}
+                </Link>
+              ))}
+            </div>
+          ) : null
+        }
+      />
+
+      <nav aria-label={t('my-tasks')} className="overflow-x-auto border-b border-border">
+        <ul className="flex gap-1">
+          {TABS.map((tab) => (
+            <li key={tab}>
+              <Link
+                href={href(tab)}
+                aria-current={tab === list.tab ? 'page' : undefined}
+                className={cn(
+                  'inline-flex h-11 items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-3 text-sm text-fg-muted hover:text-fg',
+                  tab === list.tab && 'border-secondary font-medium text-fg-brand',
+                )}
+              >
+                {tabLabel[tab]}
+                {tab !== 'history' && list.counts[tab] > 0 ? (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 text-xs',
+                      tab === 'overdue' ? 'bg-status-danger-bg text-status-danger-fg' : 'bg-muted text-fg-muted',
+                    )}
+                  >
+                    {list.counts[tab]}
+                  </span>
+                ) : null}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      {list.items.length === 0 ? <p className="text-sm text-fg-muted">{t(list.tab === 'history' ? 'empty-history' : 'empty')}</p> : null}
+      <ul className="flex flex-col gap-2">
+        {list.items.map((task) => (
+          <li key={task.id}>
+            <Link
+              href={`/tasks/${task.id}`}
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-surface px-4 py-3 hover:border-border-control"
+            >
+              <div className="min-w-0 flex-1 basis-48">
+                <p className="line-clamp-2 font-medium">{task.title}</p>
+                <p className="truncate text-xs text-fg-muted">
+                  {task.number} · {meta(task)}
+                  {hotel ? '' : ` · ${task.unitShortName}`}
+                </p>
+              </div>
+              {list.tab === 'history' || task.status === 'FOR_REVIEW' || task.returned ? <TaskStatus task={task} /> : null}
+              <DuePill task={task} />
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {total > limit ? (
+        <div className="flex gap-2">
+          {page > 1 ? (
+            <Link href={href(list.tab, list.scope, page - 1)} className={buttonVariants({ variant: 'outline', size: 'small' })}>
+              ←
+            </Link>
+          ) : null}
+          {page * limit < total ? (
+            <Link href={href(list.tab, list.scope, page + 1)} className={buttonVariants({ variant: 'outline', size: 'small' })}>
+              →
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
+
+      {list.may.create ? (
+        <div>
+          <Link href="/tasks/new" className={buttonVariants({ variant: 'outline' })}>
+            <Plus aria-hidden />
+            {t('new-task')}
+          </Link>
+        </div>
+      ) : null}
+    </div>
+  );
+}

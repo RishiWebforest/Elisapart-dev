@@ -19,7 +19,8 @@
     "db:reset": "dotenv run -q -f ../../.env.development -- tsx scripts/db-reset.ts",
     "test:unit": "vitest run --config vitest.unit.config.ts",
     "cli": "dotenv run -q -f ../../.env.development -- tsx scripts/cli.ts",
-    "cli:env": "tsx scripts/cli.ts"
+    "cli:env": "tsx scripts/cli.ts",
+    "demo:setup": "dotenv run -q -f ../../.env.development -- tsx scripts/demo-setup.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",

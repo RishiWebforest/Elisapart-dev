@@ -22,7 +22,10 @@
     "lint:css": "node scripts/check-logical-css.mjs",
     "cli": "pnpm --filter @elisapart/core cli",
     "i18n:check": "pnpm --filter @elisapart/web i18n:check",
-    "e2e": "pnpm --filter @elisapart/web e2e"
+    "e2e": "pnpm --filter @elisapart/web e2e",
+    "demo:setup": "pnpm --filter @elisapart/core demo:setup",
+    "demo": "pnpm --filter @elisapart/web demo",
+    "demo:worker": "pnpm --filter @elisapart/worker demo"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

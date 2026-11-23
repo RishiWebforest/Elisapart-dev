@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "test": "dotenv run -q -f ../../.env.test -- vitest run",
     "i18n:check": "node scripts/i18n/check.ts",
-    "e2e": "next build && node scripts/e2e.mjs"
+    "e2e": "next build && node scripts/e2e.mjs",
+    "demo": "dotenv run -q -f ../../.env.demo -- next dev -p 3002"
   },
   "dependencies": {
     "@elisapart/core": "workspace:*",

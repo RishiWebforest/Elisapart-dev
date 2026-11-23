@@ -1,0 +1,290 @@
+'use client';
+// COM-10 Task detail. States: open, in progress, returned with comment, for review, completed,
+// cancelled, reopened; actions by state and by who the person is for this task. Left for slice 2e:
+// checklist, comments, proof file, recurrence, source record, department tasks.
+import type { HistoryEntry, TaskDetail } from '@elisapart/core';
+import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useState, type FormEvent } from 'react';
+import { noErrors, selectClass, SheetFooter, textareaClass } from '@/components/admin/form';
+import { PageHeader } from '@/components/admin/page-header';
+import { FieldRow, Panel } from '@/components/admin/panel';
+import { Sheet } from '@/components/admin/sheet';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Field } from '@/components/ui/label';
+import type { FormErrors, Say } from '@/lib/admin-errors';
+import { api } from '@/lib/api';
+import { formatDateTime, formatDay } from '@/lib/format';
+import { taskErrors } from '@/lib/task-errors';
+import { useAssignees } from '../new/new-task';
+import { TaskStatus, useDueLabel } from '../task-bits';
+
+type SheetKind = 'return' | 'reopen' | 'cancel' | 'edit';
+
+export function TaskView({ task, userId }: { task: TaskDetail; userId: string }) {
+  const t = useTranslations('tasks');
+  const tCommon = useTranslations('common');
+  const router = useRouter();
+  const say: Say = (key, values) => t(key as never, values as never);
+  const dueLabel = useDueLabel();
+  const [sheet, setSheet] = useState<SheetKind | null>(null);
+  const [errors, setErrors] = useState<FormErrors>(noErrors);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState('');
+  const [edit, setEdit] = useState({
+    title: task.title,
+    description: task.description ?? '',
+    dueOn: task.dueOn ?? '',
+    assigneeUserId: task.assignee.userId,
+  });
+  const people = useAssignees(sheet === 'edit' ? task.unitId : '');
+
+  function open(kind: SheetKind) {
+    setErrors(noErrors);
+    setProblem(null);
+    setText('');
+    setEdit({ title: task.title, description: task.description ?? '', dueOn: task.dueOn ?? '', assigneeUserId: task.assignee.userId });
+    setSheet(kind);
+  }
+  function close() {
+    setSheet(null);
+    setErrors(noErrors);
+    setBusy(false);
+  }
+
+  async function send(path: string, body: Record<string, unknown>, method = 'POST', inSheet = false) {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api(`/tasks/${task.id}${path}`, { method, body: { version: task.version, ...body } });
+      close();
+      router.refresh();
+    } catch (error) {
+      const mapped = taskErrors(error, say);
+      if (inSheet) setErrors(mapped);
+      else setProblem(mapped.form ?? t('error'));
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (sheet === 'edit') {
+      const fields: Record<string, string> = {};
+      if (!edit.title.trim()) fields.title = t('required');
+      if (Object.keys(fields).length > 0) return setErrors({ fields });
+      void send(
+        '',
+        {
+          title: edit.title.trim(),
+          description: edit.description.trim() || null,
+          dueOn: edit.dueOn || null,
+          assigneeUserId: edit.assigneeUserId,
+        },
+        'PATCH',
+        true,
+      );
+      return;
+    }
+    if (!text.trim()) return setErrors({ fields: { text: t('required') } });
+    if (sheet === 'return') void send('/review', { decision: 'RETURN', comment: text.trim() }, 'POST', true);
+    else if (sheet) void send(`/${sheet}`, { reason: text.trim() }, 'POST', true);
+  }
+
+  const fieldLabel = (field: string) => {
+    const key = `field-${field.toLowerCase()}`;
+    return t.has(key as never) ? t(key as never) : field;
+  };
+  function historyText(entry: HistoryEntry): string {
+    const to = entry.changes.find((c) => c.field === 'status')?.new;
+    switch (entry.action) {
+      case 'CREATE':
+        return t('history-created');
+      case 'UPDATE':
+        return t('history-updated', { fields: entry.changes.map((c) => fieldLabel(c.field)).join(', ') });
+      case 'APPROVE':
+        return t('reviewed-and-completed');
+      case 'RETURN':
+        return t('returned-from-review');
+      case 'REOPEN':
+        return t('reopened');
+      default:
+        return to === 'IN_PROGRESS'
+          ? t('history-started')
+          : to === 'FOR_REVIEW'
+            ? t('submitted-for-review')
+            : to === 'CANCELLED'
+              ? t('cancelled-2')
+              : t('history-done');
+    }
+  }
+
+  const sheetTexts: Record<SheetKind, [string, string | undefined, string, string]> = {
+    return: [t('send-back'), t('send-back-subtitle', { name: task.assignee.displayName }), t('what-is-missing'), t('send-back')],
+    reopen: [t('reopen'), t('reopen-subtitle'), t('reason'), t('reopen')],
+    cancel: [t('cancel-task'), t('cancel-subtitle'), t('reason'), t('cancel-task')],
+    edit: [t('edit-task'), undefined, '', tCommon('save')],
+  };
+  const [sheetTitle, sheetSubtitle, textLabel, sheetAction] = sheet ? sheetTexts[sheet] : ['', undefined, '', ''];
+  const due = dueLabel(task);
+  const waiting =
+    task.status === 'FOR_REVIEW' && task.reviewer
+      ? task.reviewer.userId === userId
+        ? t('waiting-for-your-review')
+        : t('waiting-for-review-by', { name: task.reviewer.displayName })
+      : null;
+
+  return (
+    <div className="flex max-w-3xl flex-col gap-6">
+      <PageHeader
+        crumbs={[{ label: t('my-tasks'), href: '/tasks' }, { label: task.number }]}
+        crumbsLabel={t('my-tasks')}
+        title={task.title}
+        subtitle={`${task.number} · ${task.unitName}`}
+        actions={<TaskStatus task={task} />}
+      />
+      {problem ? <Alert tone="danger" title={problem} /> : null}
+      {waiting ? <Alert tone={task.may.approve ? 'warning' : 'neutral'} title={waiting} /> : null}
+      {task.returned ? (
+        <Alert tone="warning" title={t('returned-from-review')}>
+          {task.history.find((h) => h.action === 'RETURN')?.reason}
+        </Alert>
+      ) : null}
+      {task.status === 'CANCELLED' && task.cancelReason ? (
+        <Alert tone="neutral" title={t('cancelled-because', { reason: task.cancelReason })} />
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
+        {task.may.start ? (
+          <Button variant="outline" disabled={busy} onClick={() => void send('/start', {})}>
+            {t('start')}
+          </Button>
+        ) : null}
+        {task.may.complete ? (
+          <Button disabled={busy} onClick={() => void send('/complete', {})}>
+            {task.reviewRequired ? t('submit-for-review') : t('done')}
+          </Button>
+        ) : null}
+        {task.may.approve ? (
+          <Button disabled={busy} onClick={() => void send('/review', { decision: 'APPROVE' })}>
+            {t('approve')}
+          </Button>
+        ) : null}
+        {task.may.sendBack ? (
+          <Button variant="outline" disabled={busy} onClick={() => open('return')}>
+            {t('send-back')}
+          </Button>
+        ) : null}
+        {task.may.reopen ? (
+          <Button variant="outline" disabled={busy} onClick={() => open('reopen')}>
+            {t('reopen')}
+          </Button>
+        ) : null}
+        {task.may.edit ? (
+          <Button variant="outline" disabled={busy} onClick={() => open('edit')}>
+            {t('edit')}
+          </Button>
+        ) : null}
+        {task.may.cancel ? (
+          <Button variant="ghost" disabled={busy} onClick={() => open('cancel')}>
+            {t('cancel-task')}
+          </Button>
+        ) : null}
+      </div>
+
+      <Panel>
+        {task.description ? <p className="whitespace-pre-line text-sm">{task.description}</p> : null}
+        <dl className="divide-y divide-border">
+          <FieldRow label={t('hotel')}>{task.unitName}</FieldRow>
+          <FieldRow label={t('responsible')}>{task.assignee.displayName}</FieldRow>
+          <FieldRow label={t('due')}>{due ?? (task.dueOn ? formatDay(task.dueOn) : '—')}</FieldRow>
+          <FieldRow label={t('review')}>{task.reviewer ? t('review-by', { name: task.reviewer.displayName }) : t('review-none')}</FieldRow>
+          <FieldRow label={t('created-by')}>
+            {t('created-by-on', { name: task.createdBy.displayName, date: formatDateTime(new Date(task.createdAt)) })}
+          </FieldRow>
+        </dl>
+      </Panel>
+
+      <Panel title={tCommon('history')}>
+        <ul className="flex flex-col divide-y divide-border">
+          {task.history.map((entry) => (
+            <li key={entry.id} className="flex flex-col gap-0.5 py-2.5">
+              <p className="text-xs text-fg-muted">
+                {entry.actor} · {formatDateTime(new Date(entry.at))}
+              </p>
+              <p className="text-sm">{historyText(entry)}</p>
+              {entry.reason ? <p className="text-sm text-fg-muted">{t('history-reason', { reason: entry.reason })}</p> : null}
+            </li>
+          ))}
+        </ul>
+      </Panel>
+
+      <Sheet
+        open={sheet !== null}
+        onClose={close}
+        title={sheetTitle}
+        subtitle={sheetSubtitle}
+        closeLabel={t('close')}
+        onSubmit={submit}
+        footer={<SheetFooter onClose={close} busy={busy} label={sheetAction} />}
+      >
+        {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
+        {sheet === 'edit' ? (
+          <>
+            <Field label={`${t('title')} *`} htmlFor="edit-title" error={errors.fields.title}>
+              <Input
+                id="edit-title"
+                value={edit.title}
+                maxLength={160}
+                invalid={Boolean(errors.fields.title)}
+                onChange={(e) => setEdit({ ...edit, title: e.target.value })}
+              />
+            </Field>
+            <Field label={t('description')} htmlFor="edit-description">
+              <textarea
+                id="edit-description"
+                rows={4}
+                className={textareaClass}
+                value={edit.description}
+                maxLength={2000}
+                onChange={(e) => setEdit({ ...edit, description: e.target.value })}
+              />
+            </Field>
+            <Field label={t('responsible')} htmlFor="edit-assignee" error={errors.fields.assigneeUserId}>
+              <select
+                id="edit-assignee"
+                className={selectClass}
+                value={edit.assigneeUserId}
+                disabled={people === null}
+                onChange={(e) => setEdit({ ...edit, assigneeUserId: e.target.value })}
+              >
+                {(people ?? [{ userId: task.assignee.userId, displayName: task.assignee.displayName, departmentName: null }]).map((p) => (
+                  <option key={p.userId} value={p.userId}>
+                    {p.departmentName ? t('person-department', { name: p.displayName, department: p.departmentName }) : p.displayName}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t('due-on')} htmlFor="edit-due" error={errors.fields.dueOn}>
+              <Input id="edit-due" type="date" value={edit.dueOn} onChange={(e) => setEdit({ ...edit, dueOn: e.target.value })} />
+            </Field>
+          </>
+        ) : sheet ? (
+          <Field label={`${textLabel} *`} htmlFor="task-text" error={errors.fields.text ?? errors.fields.comment ?? errors.fields.reason}>
+            <textarea
+              id="task-text"
+              rows={4}
+              className={textareaClass}
+              value={text}
+              maxLength={500}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </Field>
+        ) : null}
+      </Sheet>
+    </div>
+  );
+}

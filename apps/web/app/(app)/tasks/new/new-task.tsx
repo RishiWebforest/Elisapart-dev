@@ -1,0 +1,205 @@
+'use client';
+// COM-11 New task: title, description, responsible person, hotel, due date, review. Left for slice
+// 2e: templates, recurrence, department tasks, proof file, linked record.
+import type { Assignee } from '@elisapart/core';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useEffect, useState, type FormEvent } from 'react';
+import { noErrors, selectClass, textareaClass } from '@/components/admin/form';
+import { PageHeader } from '@/components/admin/page-header';
+import { Switch } from '@/components/admin/switch';
+import { Alert } from '@/components/ui/alert';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Field } from '@/components/ui/label';
+import type { FormErrors, Say } from '@/lib/admin-errors';
+import { api } from '@/lib/api';
+import { todayInBerlin } from '@/lib/format';
+import { newId } from '@/lib/ids';
+import { taskErrors } from '@/lib/task-errors';
+
+/** The people a task of one hotel can be given to; `null` while loading. */
+export function useAssignees(unitId: string): Assignee[] | null {
+  const [loaded, setLoaded] = useState<{ unitId: string; people: Assignee[] } | null>(null);
+  useEffect(() => {
+    if (!unitId) return;
+    let current = true;
+    const done = (people: Assignee[]) => {
+      if (current) setLoaded({ unitId, people });
+    };
+    api<Assignee[]>(`/task-assignees?unitId=${unitId}`)
+      .then(done)
+      .catch(() => done([]));
+    return () => {
+      current = false;
+    };
+  }, [unitId]);
+  return loaded?.unitId === unitId ? loaded.people : null;
+}
+
+export function NewTask({
+  units,
+  unitId,
+  me,
+}: {
+  units: { id: string; shortName: string }[];
+  unitId: string;
+  me: { userId: string; displayName: string };
+}) {
+  const t = useTranslations('tasks');
+  const tCommon = useTranslations('common');
+  const router = useRouter();
+  const say: Say = (key, values) => t(key as never, values as never);
+  const [form, setForm] = useState({
+    unitId,
+    title: '',
+    description: '',
+    assigneeUserId: '',
+    dueOn: todayInBerlin(),
+    reviewRequired: false,
+    reviewerUserId: '',
+  });
+  const [errors, setErrors] = useState<FormErrors>(noErrors);
+  const [busy, setBusy] = useState(false);
+  const people = useAssignees(form.unitId);
+  /** A change to a field takes its message away. */
+  const change = (patch: Partial<typeof form>) => {
+    setForm({ ...form, ...patch });
+    setErrors((current) => ({ fields: Object.fromEntries(Object.entries(current.fields).filter(([field]) => !(field in patch))) }));
+  };
+  const assigneeUserId = people?.some((p) => p.userId === form.assigneeUserId) ? form.assigneeUserId : '';
+  // The reviewer: the creator, unless they do the task themselves; then the person they choose.
+  const reviewers = (people ?? []).filter((p) => p.userId !== assigneeUserId);
+  const reviewerUserId = reviewers.some((p) => p.userId === form.reviewerUserId)
+    ? form.reviewerUserId
+    : assigneeUserId !== me.userId && reviewers.some((p) => p.userId === me.userId)
+      ? me.userId
+      : '';
+  const label = (p: Assignee) => {
+    const name = p.userId === me.userId ? t('reviewer-me', { name: p.displayName }) : p.displayName;
+    return p.departmentName ? t('person-department', { name, department: p.departmentName }) : name;
+  };
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const fields: Record<string, string> = {};
+    if (!form.title.trim()) fields.title = t('required');
+    if (!assigneeUserId) fields.assigneeUserId = t('required');
+    if (!form.dueOn) fields.dueOn = t('required');
+    if (form.reviewRequired && !reviewerUserId) fields.reviewerUserId = t('required');
+    if (Object.keys(fields).length > 0) return setErrors({ fields });
+    setBusy(true);
+    setErrors(noErrors);
+    const id = newId();
+    try {
+      await api(`/tasks/${id}`, {
+        method: 'PUT',
+        body: {
+          unitId: form.unitId,
+          title: form.title.trim(),
+          description: form.description.trim() || null,
+          assigneeUserId,
+          dueOn: form.dueOn,
+          reviewRequired: form.reviewRequired,
+          reviewerUserId: form.reviewRequired ? reviewerUserId : null,
+        },
+      });
+      router.push(`/tasks/${id}`);
+    } catch (error) {
+      setErrors(taskErrors(error, say));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} noValidate className="flex max-w-2xl flex-col gap-5">
+      <PageHeader title={t('new-task')} subtitle={t('new-subtitle')} />
+      {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
+      <Field label={`${t('title')} *`} htmlFor="task-title" error={errors.fields.title}>
+        <Input
+          id="task-title"
+          value={form.title}
+          maxLength={160}
+          invalid={Boolean(errors.fields.title)}
+          onChange={(e) => change({ title: e.target.value })}
+        />
+      </Field>
+      <Field label={t('description')} htmlFor="task-description" error={errors.fields.description}>
+        <textarea
+          id="task-description"
+          rows={4}
+          className={textareaClass}
+          value={form.description}
+          maxLength={2000}
+          onChange={(e) => change({ description: e.target.value })}
+        />
+      </Field>
+      {units.length > 1 ? (
+        <Field label={`${t('hotel')} *`} htmlFor="task-unit">
+          <select id="task-unit" className={selectClass} value={form.unitId} onChange={(e) => change({ unitId: e.target.value })}>
+            {units.map((unit) => (
+              <option key={unit.id} value={unit.id}>
+                {unit.shortName}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
+      <Field label={`${t('responsible')} *`} htmlFor="task-assignee" error={errors.fields.assigneeUserId}>
+        <select
+          id="task-assignee"
+          className={selectClass}
+          value={assigneeUserId}
+          disabled={people === null}
+          onChange={(e) => change({ assigneeUserId: e.target.value })}
+        >
+          <option value="">—</option>
+          {(people ?? []).map((p) => (
+            <option key={p.userId} value={p.userId}>
+              {label(p)}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label={`${t('due-on')} *`} htmlFor="task-due" error={errors.fields.dueOn}>
+        <Input
+          id="task-due"
+          type="date"
+          value={form.dueOn}
+          invalid={Boolean(errors.fields.dueOn)}
+          onChange={(e) => change({ dueOn: e.target.value })}
+        />
+      </Field>
+      <label className="flex items-center gap-3 text-sm">
+        <Switch checked={form.reviewRequired} label={t('review-required')} onChange={(next) => change({ reviewRequired: next })} />
+        {t('review-required')}
+      </label>
+      {form.reviewRequired ? (
+        <Field label={`${t('reviewer')} *`} htmlFor="task-reviewer" error={errors.fields.reviewerUserId}>
+          <select
+            id="task-reviewer"
+            className={selectClass}
+            value={reviewerUserId}
+            onChange={(e) => change({ reviewerUserId: e.target.value })}
+          >
+            <option value="">—</option>
+            {reviewers.map((p) => (
+              <option key={p.userId} value={p.userId}>
+                {label(p)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy}>
+          {t('create-task')}
+        </Button>
+        <Link href="/tasks" className={buttonVariants({ variant: 'ghost' })}>
+          {tCommon('cancel')}
+        </Link>
+      </div>
+    </form>
+  );
+}

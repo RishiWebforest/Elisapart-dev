@@ -127,6 +127,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | Right-to-left safe classes | `pnpm lint:css` (no `ml-`, `pr-`, `left-`, `text-right`…; use `ms-`, `pe-`, `start-`, `text-end`) |
 | Build | `pnpm build` |
 | Outdated, deprecated or vulnerable packages | `pnpm deps:check` |
+| Demo database with invented hotels, people and tasks | `pnpm demo:setup` (creates and rebuilds `elisapart_demo`, writes `.env.demo`, prints the accounts and their password), then `pnpm demo` (port 3002) and `pnpm demo:worker`. The dev database is not touched |
 
 - **Dev servers:** the project lead runs `pnpm dev` (web) and `pnpm dev:worker`. Never start a watcher in the background or kill anything by port. For a live check: `cd apps/web && npx dotenv -e ../../.env.development -- npx next start -p <spare>` (after a build), keep its PID, kill only that.
 - **Commits:** conventional commits (`feat(units): add …`), subject in lower case. Never push or deploy.
@@ -145,6 +146,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `auth` | Sessions, password and passkey sign-in, lock, unlock, step-up, e-mailed links, own security page, session administration, view as user (SA-14), first-admin command | `auth/*`, `session/active-unit`, `account/*`, `admin/users/:id/sessions`, `admin/security-events`, `admin/sessions/:id/end`, `admin/devices/:id/revoke`, `admin/view-as*` | `src/modules/auth/CLAUDE.md` |
 | `access` | Accounts, granting (role assignments, individual rights, change profile, field visibility), custom roles, the rights editor view, group structure, support access (SA-04, SA-05, SA-06, SA-22, SA-25) | `admin/users*`, `admin/roles*`, `admin/permissions`, `admin/group-structure*`, `admin/support-grants*` | `src/modules/access/CLAUDE.md` |
 | `hr` | Departments (central list, switched on per hotel), employees and their assignment to hotels (ADM-19, ADM-20, first slice) | `admin/employees*`, `admin/departments*`, `admin/units/:id/departments/:did` | `src/modules/hr/CLAUDE.md` |
+| `tasks` | Tasks for people: create, start, done, review, reopen, cancel, "My tasks" (COM-09, COM-10, COM-11, first slice) | `tasks*`, `task-assignees` | `src/modules/tasks/CLAUDE.md` |
 | `platform/mail` | Mail adapter (file, memory; SES with hosting) and account mail templates | – | `src/modules/auth/CLAUDE.md` |
 | `platform/audit` | `writeAudit`, `diffChanges`, `recordSensitiveAccess`, partition maintenance | – | this file §4 |
 | `platform/settings` | Setting definitions, lookup and change with history | – (`PUT /admin/settings/:key` with the engine) | this file §4 |

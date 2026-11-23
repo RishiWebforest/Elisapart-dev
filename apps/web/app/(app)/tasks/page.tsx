@@ -1,0 +1,31 @@
+// COM-09 My tasks (/tasks): the person's tasks by tab; for those who manage tasks also all of the hotel.
+import { listTasks, TASK_TABS } from '@elisapart/core';
+import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
+import { orNotFound } from '@/server/admin-page';
+import { pageContext, requirePageSession } from '@/server/session';
+import { TasksList } from './tasks-list';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('tasks');
+  return { title: `${t('my-tasks')} · ELISAPART` };
+}
+
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const raw = await searchParams;
+  const one = (name: string) => (typeof raw[name] === 'string' ? raw[name] : undefined);
+  const { session, overview } = await requirePageSession();
+  const ctx = await pageContext(session);
+  const units = overview.units ?? [];
+  const unit = units.length === 1 ? units[0] : units.find((u) => u.id === overview.session.activeUnitId);
+  const list = await orNotFound(() =>
+    listTasks(ctx, {
+      tab: TASK_TABS.find((tab) => tab === one('tab')) ?? 'today',
+      scope: one('scope') === 'all' ? 'all' : 'mine',
+      unitId: unit?.id ?? null,
+      page: Math.max(1, Number.parseInt(one('page') ?? '1', 10) || 1),
+      limit: 50,
+    }),
+  );
+  return <TasksList list={JSON.parse(JSON.stringify(list))} hotel={unit?.shortName ?? null} userId={overview.user.id ?? ''} />;
+}

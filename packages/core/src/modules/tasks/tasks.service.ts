@@ -1,0 +1,557 @@
+// Tasks (COM-09, COM-10, COM-11; first slice of 2e, docs/plans/demo-employees-tasks.md). A task
+// belongs to one hotel and one responsible person. Its history is the audit trail of the record.
+// Department tasks, recurrence, checklists, proof files, comments and notifications come with step 2.
+import { isUniqueViolation } from '../../db/conflicts';
+import { withScope, type Tx } from '../../db/scope';
+import { writeAudit } from '../../platform/audit/audit.service';
+import { berlinDate, berlinDayEnd, berlinDayStart } from '../../platform/dates';
+import { AppError } from '../../platform/errors';
+import { allocateProcessNumber } from '../../platform/numbering/numbering.service';
+import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
+import { actorOf, scopeOf } from '../../platform/rights/engine/context';
+import type { AuthContext } from '../../platform/rights/engine/types';
+import { activeAssignment } from '../../platform/rights/visibility';
+import { recordHistory, type HistoryEntry } from '../hr/shared';
+
+const VIEW = 'tasks.view';
+const CREATE = 'tasks.create_assign';
+const WORK = 'tasks.work';
+const MANAGE = 'tasks.manage';
+
+const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
+const versionConflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this task in the meantime. Please reload.');
+const invalidState = (message: string) => new AppError('INVALID_STATE', 409, message);
+const notYours = () => new AppError('RECORD_OUT_OF_SCOPE', 403, 'This record is outside your area.');
+const validation = (field: string, code: string, message: string) =>
+  new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
+const assigneeNotInHotel = (field: string) =>
+  new AppError('ASSIGNEE_NOT_IN_HOTEL', 422, 'This person has no access to the hotel of the task.', [
+    { field, code: 'not_in_hotel', message: 'No access to this hotel' },
+  ]);
+
+/** "Own" tasks (K-1): I am responsible, I created it, or I review it. */
+const TASK_RULE: EntityRule = {
+  unitField: 'unitId',
+  ownWhere: (ctx) => ({
+    OR: [{ assigneeUserId: ctx.principal.userId }, { createdById: ctx.principal.userId }, { reviewerUserId: ctx.principal.userId }],
+  }),
+};
+
+export type TaskStatus = 'OPEN' | 'IN_PROGRESS' | 'FOR_REVIEW' | 'COMPLETED' | 'CANCELLED';
+export const TASK_TABS = ['today', 'upcoming', 'overdue', 'in-progress', 'for-review', 'history'] as const;
+export type TaskTab = (typeof TASK_TABS)[number];
+
+interface Person {
+  userId: string;
+  displayName: string;
+}
+
+export interface TaskRow {
+  id: string;
+  number: string;
+  title: string;
+  unitId: string;
+  unitShortName: string;
+  status: TaskStatus;
+  /** The day the task is due (Berlin), or null. */
+  dueOn: string | null;
+  overdue: boolean;
+  /** A review sent it back. */
+  returned: boolean;
+  reviewRequired: boolean;
+  assignee: Person;
+  createdBy: Person;
+}
+
+export interface TaskDetail extends TaskRow {
+  unitName: string;
+  description: string | null;
+  reviewer: Person | null;
+  createdAt: string;
+  completedAt: string | null;
+  cancelReason: string | null;
+  version: number;
+  history: HistoryEntry[];
+  may: { start: boolean; complete: boolean; approve: boolean; sendBack: boolean; reopen: boolean; cancel: boolean; edit: boolean };
+}
+
+export interface TaskList {
+  tab: TaskTab;
+  scope: 'mine' | 'all';
+  items: TaskRow[];
+  pagination: { page: number; limit: number; total: number };
+  /** Open tasks per tab, for the numbers on the tabs. */
+  counts: Record<Exclude<TaskTab, 'history'>, number>;
+  may: { create: boolean; seeAll: boolean };
+}
+
+const include = {
+  unit: { select: { name: true, shortName: true } },
+  assignee: { select: { id: true, displayName: true } },
+  createdBy: { select: { id: true, displayName: true } },
+  reviewer: { select: { id: true, displayName: true } },
+};
+
+async function loadTasks(tx: Tx, where: Record<string, unknown>, options: { skip?: number; take?: number; newestFirst?: boolean } = {}) {
+  return tx.task.findMany({
+    where,
+    include,
+    orderBy: options.newestFirst
+      ? [{ updatedAt: 'desc' }, { id: 'desc' }]
+      : [{ dueAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }, { id: 'asc' }],
+    ...(options.skip !== undefined ? { skip: options.skip } : {}),
+    ...(options.take !== undefined ? { take: options.take } : {}),
+  });
+}
+type Loaded = Awaited<ReturnType<typeof loadTasks>>[number];
+
+const person = (user: { id: string; displayName: string }): Person => ({ userId: user.id, displayName: user.displayName });
+const open = (status: TaskStatus) => status === 'OPEN' || status === 'IN_PROGRESS';
+
+/** An all-day task is due at the end of its day: the day it shows is the one before that instant. */
+const dueDay = (dueAt: Date | null) => (dueAt ? berlinDate(new Date(dueAt.getTime() - 1)) : null);
+
+function rowOf(task: Loaded, now: Date): TaskRow {
+  return {
+    id: task.id,
+    number: task.number,
+    title: task.title,
+    unitId: task.unitId,
+    unitShortName: task.unit.shortName,
+    status: task.status,
+    dueOn: dueDay(task.dueAt),
+    overdue: open(task.status) && task.dueAt !== null && task.dueAt <= berlinDayStart(berlinDate(now)),
+    returned: task.returnedAt !== null && task.status === 'IN_PROGRESS',
+    reviewRequired: task.reviewRequired,
+    assignee: person(task.assignee),
+    createdBy: person(task.createdBy),
+  };
+}
+
+// ── Reading ──────────────────────────────────────────────────────────────────
+
+/** The conditions of one tab at `now`; "today" runs from midnight to midnight in Berlin. */
+function tabWhere(tab: TaskTab, now: Date): Record<string, unknown> {
+  const today = berlinDate(now);
+  const [start, end] = [berlinDayStart(today), berlinDayEnd(today)];
+  const running = { status: { in: ['OPEN', 'IN_PROGRESS'] } };
+  switch (tab) {
+    case 'today':
+      return { ...running, dueAt: { gt: start, lte: end } };
+    case 'upcoming':
+      return { ...running, OR: [{ dueAt: null }, { dueAt: { gt: end } }] };
+    case 'overdue':
+      return { ...running, dueAt: { lte: start } };
+    case 'in-progress':
+      return { status: 'IN_PROGRESS' };
+    case 'for-review':
+      return { status: 'FOR_REVIEW' };
+    case 'history':
+      return { status: { in: ['COMPLETED', 'CANCELLED'] } };
+  }
+}
+
+/** "My tasks": what I am responsible for; under "for review" also what waits for my review; my history. */
+function mineWhere(tab: TaskTab, userId: string): Record<string, unknown> {
+  if (tab === 'for-review') return { OR: [{ assigneeUserId: userId }, { reviewerUserId: userId }] };
+  if (tab === 'history') return { OR: [{ assigneeUserId: userId }, { createdById: userId }, { reviewerUserId: userId }] };
+  return { assigneeUserId: userId };
+}
+
+export interface TaskQuery {
+  tab?: TaskTab;
+  /** 'all': every task of the hotel the reader may see, for those who manage tasks. */
+  scope?: 'mine' | 'all';
+  unitId?: string | null;
+  page?: number;
+  limit?: number;
+}
+
+/** COM-09 My tasks. */
+export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promise<TaskList> {
+  const tab = query.tab ?? 'today';
+  const page = Math.max(1, query.page ?? 1);
+  const limit = Math.min(100, Math.max(1, query.limit ?? 50));
+  const unitId = query.unitId ?? null;
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' });
+    const seeAll = await can(tx, ctx, MANAGE, { unitId: unitId ?? 'ANY', access: 'read' });
+    const scope = query.scope === 'all' && seeAll ? 'all' : 'mine';
+    const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE, unitId ? [unitId] : undefined);
+    const whereOf = (t: TaskTab) => ({
+      AND: [visible, tabWhere(t, ctx.now), ...(scope === 'mine' ? [mineWhere(t, ctx.principal.userId)] : [])],
+    });
+    const countTabs = TASK_TABS.filter((t): t is Exclude<TaskTab, 'history'> => t !== 'history');
+    const [total, tasks, mayCreate, ...counted] = await Promise.all([
+      tx.task.count({ where: whereOf(tab) }),
+      loadTasks(tx, whereOf(tab), { skip: (page - 1) * limit, take: limit, newestFirst: tab === 'history' }),
+      can(tx, ctx, CREATE, { unitId: unitId ?? 'ANY', access: 'write' }),
+      ...countTabs.map((t) => tx.task.count({ where: whereOf(t) })),
+    ]);
+    return {
+      tab,
+      scope,
+      items: tasks.map((task) => rowOf(task, ctx.now)),
+      pagination: { page, limit, total },
+      counts: Object.fromEntries(countTabs.map((t, index) => [t, counted[index] ?? 0])) as TaskList['counts'],
+      may: { create: mayCreate, seeAll },
+    };
+  });
+}
+
+/** K-1: the task if the reader may see it; "not found" otherwise. */
+async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded> {
+  const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE);
+  const [task] = await loadTasks(tx, { AND: [{ id }, visible] });
+  if (!task) throw notFound();
+  return task;
+}
+
+interface Roles {
+  assignee: boolean;
+  creator: boolean;
+  reviewer: boolean;
+  manage: boolean;
+}
+
+async function rolesOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<Roles> {
+  const me = ctx.principal.userId;
+  return {
+    assignee: task.assigneeUserId === me,
+    creator: task.createdById === me,
+    reviewer: task.reviewerUserId === me,
+    manage: await can(tx, ctx, MANAGE, { unitId: task.unitId, access: 'write' }),
+  };
+}
+
+async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDetail> {
+  const roles = await rolesOf(tx, ctx, task);
+  const works = roles.manage || (roles.assignee && (await can(tx, ctx, WORK, { unitId: task.unitId, access: 'write' })));
+  const reviews = roles.manage || (roles.reviewer && (await can(tx, ctx, WORK, { unitId: task.unitId, access: 'write' })));
+  const owns = roles.manage || (roles.creator && (await can(tx, ctx, CREATE, { unitId: task.unitId, access: 'write' })));
+  // K-4: whoever did the task does not approve it, with any right.
+  const mayReview = reviews && !roles.assignee && task.status === 'FOR_REVIEW';
+  return {
+    ...rowOf(task, ctx.now),
+    unitName: task.unit.name,
+    description: task.description,
+    reviewer: task.reviewer ? person(task.reviewer) : null,
+    createdAt: task.createdAt.toISOString(),
+    completedAt: task.completedAt?.toISOString() ?? null,
+    cancelReason: task.cancelReason,
+    version: task.version,
+    history: await recordHistory(tx, 'Task', task.id),
+    may: {
+      start: works && task.status === 'OPEN',
+      complete: works && open(task.status),
+      approve: mayReview,
+      sendBack: mayReview,
+      reopen: owns && task.status === 'COMPLETED',
+      cancel: owns && (open(task.status) || task.status === 'FOR_REVIEW'),
+      edit: owns && open(task.status),
+    },
+  };
+}
+
+/** COM-10 Task detail. */
+export async function getTask(ctx: AuthContext, id: string): Promise<TaskDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+  });
+}
+
+// ── Who can be responsible ───────────────────────────────────────────────────
+
+/** K-2: internal accounts that hold a running role reaching this hotel. */
+async function assignableWhere(tx: Tx, unitId: string, now: Date): Promise<Record<string, unknown>> {
+  const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { type: true } });
+  if (!unit) throw notFound();
+  const reaches = [
+    { scopeType: 'UNIT', scopeUnitId: unitId },
+    { scopeType: 'GROUP_WIDE' },
+    {
+      scopeType: 'UNIT_GROUP',
+      scopeUnitGroup: { members: { some: { memberUnitId: unitId, OR: [{ validTo: null }, { validTo: { gt: now } }] } } },
+    },
+    ...(unit.type === 'HOTEL' ? [{ scopeType: 'ALL_HOTELS' }] : []),
+  ];
+  return {
+    kind: 'INTERNAL',
+    status: { in: ['ACTIVE', 'INVITED'] },
+    roleAssignments: { some: { AND: [activeAssignment(now), { OR: reaches }] } },
+  };
+}
+
+export interface Assignee extends Person {
+  /** The person's department in this hotel, when they have an employee record there. */
+  departmentName: string | null;
+}
+
+/** The people a task of this hotel can be given to (COM-11). */
+export async function listAssignees(ctx: AuthContext, unitId: string): Promise<Assignee[]> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, CREATE, { unitId, access: 'read' });
+    const today = new Date(`${berlinDate(ctx.now)}T00:00:00.000Z`);
+    const users = await tx.user.findMany({
+      where: await assignableWhere(tx, unitId, ctx.now),
+      orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
+      take: 300,
+      select: {
+        id: true,
+        displayName: true,
+        employee: {
+          select: {
+            assignments: {
+              where: { unitId, effectiveFrom: { lte: today }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }] },
+              select: { unitDepartment: { select: { department: { select: { name: true } } } } },
+              take: 1,
+            },
+          },
+        },
+      },
+    });
+    return users.map((user) => ({
+      userId: user.id,
+      displayName: user.displayName,
+      departmentName: user.employee?.assignments[0]?.unitDepartment.department.name ?? null,
+    }));
+  });
+}
+
+async function assertAssignable(tx: Tx, unitId: string, userId: string, now: Date, field: string): Promise<void> {
+  const found = await tx.user.findFirst({ where: { AND: [{ id: userId }, await assignableWhere(tx, unitId, now)] }, select: { id: true } });
+  if (!found) throw assigneeNotInHotel(field);
+}
+
+// ── Creating and changing ────────────────────────────────────────────────────
+
+export interface TaskInput {
+  title: string;
+  description?: string | null;
+  assigneeUserId: string;
+  /** YYYY-MM-DD, the day the task is due; null for none. */
+  dueOn?: string | null;
+}
+
+export interface CreateTaskInput extends TaskInput {
+  unitId: string;
+  reviewRequired?: boolean;
+  /** Who reviews; the creator when left out. */
+  reviewerUserId?: string | null;
+}
+
+const dueAtOf = (dueOn: string | null | undefined) => (dueOn ? berlinDayEnd(dueOn) : null);
+
+async function audit(
+  tx: Tx,
+  ctx: AuthContext,
+  task: { id: string; unitId: string; number: string },
+  action: 'CREATE' | 'UPDATE' | 'STATUS_CHANGE' | 'APPROVE' | 'RETURN' | 'REOPEN',
+  changes: { field: string; old: unknown; new: unknown }[],
+  reason?: string,
+): Promise<void> {
+  await writeAudit(tx, actorOf(ctx, task.unitId), {
+    unitId: task.unitId,
+    module: 'tasks',
+    entityType: 'Task',
+    entityId: task.id,
+    processNumber: task.number,
+    action,
+    changes,
+    ...(reason ? { reason } : {}),
+  });
+}
+
+/** COM-11 New task. The same request sent twice returns the task. */
+export async function createTask(ctx: AuthContext, id: string, input: CreateTaskInput): Promise<TaskDetail> {
+  const again = () =>
+    withScope(scopeOf(ctx), async (tx) => {
+      const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE);
+      const [existing] = await loadTasks(tx, { AND: [{ id }, visible] });
+      return existing ? detailOf(tx, ctx, existing) : null;
+    });
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, CREATE, { unitId: input.unitId, access: 'write' });
+    // An id that exists is this request sent again, or a task the person may not see: never a second write.
+    if (await tx.$queryRaw<{ id: string }[]>`SELECT id FROM tasks WHERE id = ${id}::uuid`.then((rows) => rows.length > 0)) {
+      return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+    }
+    const me = ctx.principal.userId;
+    const reviewRequired = input.reviewRequired ?? false;
+    const reviewerUserId = reviewRequired ? (input.reviewerUserId ?? me) : null;
+    // K-4: the person who does the task cannot be the one who approves it.
+    if (reviewerUserId && reviewerUserId === input.assigneeUserId) {
+      throw validation('reviewerUserId', 'same_as_assignee', 'The reviewer must be someone other than the responsible person.');
+    }
+    await assertAssignable(tx, input.unitId, input.assigneeUserId, ctx.now, 'assigneeUserId');
+    if (reviewerUserId && reviewerUserId !== me) await assertAssignable(tx, input.unitId, reviewerUserId, ctx.now, 'reviewerUserId');
+    const number = await allocateProcessNumber(tx, { unitId: input.unitId, type: 'TSK', entityType: 'Task', entityId: id, at: ctx.now });
+    await tx.task.create({
+      data: {
+        id,
+        unitId: input.unitId,
+        number,
+        title: input.title.trim(),
+        description: input.description?.trim() || null,
+        assigneeUserId: input.assigneeUserId,
+        dueAt: dueAtOf(input.dueOn),
+        reviewRequired,
+        reviewerUserId,
+        createdById: me,
+        updatedById: me,
+      },
+    });
+    await audit(tx, ctx, { id, unitId: input.unitId, number }, 'CREATE', [
+      { field: 'title', old: null, new: input.title.trim() },
+      { field: 'assignee', old: null, new: input.assigneeUserId },
+      { field: 'dueOn', old: null, new: input.dueOn ?? null },
+    ]);
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+  }).catch(async (error: unknown) => {
+    if (!isUniqueViolation(error)) throw error;
+    // Two requests with the same id at the same moment, or an id that belongs to a task of a hotel
+    // the person cannot see: the task if it is theirs to see, "not found" otherwise.
+    const existing = await again();
+    if (existing) return existing;
+    throw notFound();
+  });
+}
+
+/**
+ * The start of every change to one task: lock the row, read it as the actor may see it, check the
+ * version. The caller then checks who the actor is for this task and the state.
+ */
+async function forChange(tx: Tx, ctx: AuthContext, id: string, version: number): Promise<{ task: Loaded; roles: Roles }> {
+  await tx.$queryRaw`SELECT 1 AS locked FROM tasks WHERE id = ${id}::uuid FOR UPDATE`;
+  const task = await loadVisible(tx, ctx, id);
+  const roles = await rolesOf(tx, ctx, task);
+  if (task.version !== version) throw versionConflict();
+  return { task, roles };
+}
+
+/** The right the action needs, in the task's hotel; then "is it this person's task to do that?". */
+async function allow(tx: Tx, ctx: AuthContext, task: Loaded, roles: Roles, key: string, mine: boolean): Promise<void> {
+  await authorize(tx, ctx, roles.manage ? MANAGE : key, { unitId: task.unitId, access: 'write' });
+  if (!roles.manage && !mine) throw notYours();
+}
+
+async function move(
+  tx: Tx,
+  ctx: AuthContext,
+  task: Loaded,
+  to: TaskStatus,
+  data: Record<string, unknown>,
+  action: 'STATUS_CHANGE' | 'APPROVE' | 'RETURN' | 'REOPEN',
+  reason?: string,
+): Promise<TaskDetail> {
+  await tx.task.update({
+    where: { id: task.id },
+    data: { status: to, ...data, version: { increment: 1 }, updatedById: ctx.principal.userId },
+  });
+  await audit(tx, ctx, task, action, [{ field: 'status', old: task.status, new: to }], reason);
+  return detailOf(tx, ctx, await loadVisible(tx, ctx, task.id));
+}
+
+/** Open → in progress, by the responsible person. */
+export async function startTask(ctx: AuthContext, id: string, input: { version: number }): Promise<TaskDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { task, roles } = await forChange(tx, ctx, id, input.version);
+    await allow(tx, ctx, task, roles, WORK, roles.assignee);
+    if (task.status !== 'OPEN') throw invalidState('Only an open task can be started.');
+    return move(tx, ctx, task, 'IN_PROGRESS', {}, 'STATUS_CHANGE');
+  });
+}
+
+/** Done: completed, or handed in for review when the task asks for one. */
+export async function completeTask(ctx: AuthContext, id: string, input: { version: number }): Promise<TaskDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { task, roles } = await forChange(tx, ctx, id, input.version);
+    await allow(tx, ctx, task, roles, WORK, roles.assignee);
+    if (!open(task.status)) throw invalidState('This task is not open.');
+    if (task.reviewRequired) return move(tx, ctx, task, 'FOR_REVIEW', { returnedAt: null }, 'STATUS_CHANGE');
+    return move(tx, ctx, task, 'COMPLETED', { completedAt: ctx.now, completedById: ctx.principal.userId }, 'STATUS_CHANGE');
+  });
+}
+
+/** K-4: the review. Approve completes the task; send back returns it with a comment. */
+export async function reviewTask(
+  ctx: AuthContext,
+  id: string,
+  input: { version: number; decision: 'APPROVE' | 'RETURN'; comment?: string | null },
+): Promise<TaskDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { task, roles } = await forChange(tx, ctx, id, input.version);
+    await allow(tx, ctx, task, roles, WORK, roles.reviewer);
+    if (roles.assignee) throw new AppError('OWN_REQUEST_NOT_ALLOWED', 403, 'You cannot review a task you did yourself.');
+    if (task.status !== 'FOR_REVIEW') throw invalidState('This task is not waiting for review.');
+    const comment = input.comment?.trim() || undefined;
+    if (input.decision === 'APPROVE') {
+      return move(tx, ctx, task, 'COMPLETED', { completedAt: ctx.now, completedById: task.assigneeUserId }, 'APPROVE', comment);
+    }
+    if (!comment) throw validation('comment', 'required', 'Say what is missing.');
+    return move(tx, ctx, task, 'IN_PROGRESS', { returnedAt: ctx.now }, 'RETURN', comment);
+  });
+}
+
+/** Completed → in progress again, by the creator or a task manager, with a reason. */
+export async function reopenTask(ctx: AuthContext, id: string, input: { version: number; reason: string }): Promise<TaskDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { task, roles } = await forChange(tx, ctx, id, input.version);
+    await allow(tx, ctx, task, roles, CREATE, roles.creator);
+    if (task.status !== 'COMPLETED') throw invalidState('Only a completed task can be reopened.');
+    return move(tx, ctx, task, 'IN_PROGRESS', { completedAt: null, completedById: null, returnedAt: null }, 'REOPEN', input.reason.trim());
+  });
+}
+
+/** Cancels a task that is not completed, by the creator or a task manager, with a reason. */
+export async function cancelTask(ctx: AuthContext, id: string, input: { version: number; reason: string }): Promise<TaskDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { task, roles } = await forChange(tx, ctx, id, input.version);
+    await allow(tx, ctx, task, roles, CREATE, roles.creator);
+    if (task.status === 'COMPLETED' || task.status === 'CANCELLED') throw invalidState('This task is closed already.');
+    const reason = input.reason.trim();
+    return move(tx, ctx, task, 'CANCELLED', { cancelReason: reason }, 'STATUS_CHANGE', reason);
+  });
+}
+
+/** Title, description, due date and responsible person of an open task, by the creator or a task manager. */
+export async function updateTask(ctx: AuthContext, id: string, input: TaskInput & { version: number }): Promise<TaskDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { task, roles } = await forChange(tx, ctx, id, input.version);
+    await allow(tx, ctx, task, roles, CREATE, roles.creator);
+    if (!open(task.status)) throw invalidState('Only an open task can be changed.');
+    const next = {
+      title: input.title.trim(),
+      description: input.description?.trim() || null,
+      assigneeUserId: input.assigneeUserId,
+      dueOn: input.dueOn ?? null,
+    };
+    const before = { title: task.title, description: task.description, assigneeUserId: task.assigneeUserId, dueOn: dueDay(task.dueAt) };
+    const changes = (Object.keys(next) as (keyof typeof next)[])
+      .filter((field) => next[field] !== before[field])
+      .map((field) => ({ field: field === 'assigneeUserId' ? 'assignee' : field, old: before[field], new: next[field] }));
+    if (changes.length === 0) return detailOf(tx, ctx, task);
+    if (next.assigneeUserId !== task.assigneeUserId) {
+      if (next.assigneeUserId === task.reviewerUserId) {
+        throw validation('assigneeUserId', 'same_as_reviewer', 'The responsible person must be someone other than the reviewer.');
+      }
+      await assertAssignable(tx, task.unitId, next.assigneeUserId, ctx.now, 'assigneeUserId');
+    }
+    await tx.task.update({
+      where: { id },
+      data: {
+        title: next.title,
+        description: next.description,
+        assigneeUserId: next.assigneeUserId,
+        dueAt: dueAtOf(next.dueOn),
+        // A task given to someone else starts over for them.
+        ...(next.assigneeUserId !== task.assigneeUserId ? { status: 'OPEN', returnedAt: null } : {}),
+        version: { increment: 1 },
+        updatedById: ctx.principal.userId,
+      },
+    });
+    await audit(tx, ctx, task, 'UPDATE', changes);
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+  });
+}

@@ -29,6 +29,7 @@ export * from './platform/rights/engine';
 export * from './modules/auth';
 export * from './modules/access';
 export * from './modules/hr';
+export * from './modules/tasks';
 export { levelOf, PERMISSION_LEVELS, type PermissionLevel } from './platform/rights/catalogue';
 export {
   activateDueGoLives,

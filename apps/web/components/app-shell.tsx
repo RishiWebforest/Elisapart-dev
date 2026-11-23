@@ -3,7 +3,7 @@
 // navigation the person's rights allow, a top bar with the hotel switcher and the account menu.
 // The full shell (COM-05: new-item menu, search, notifications, bottom bar) comes in step 2.
 import type { SessionOverview } from '@elisapart/core';
-import { Building2, Contact, History, House, LogOut, ShieldCheck, Users } from 'lucide-react';
+import { Building2, Check, Contact, History, House, LogOut, ShieldCheck, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -50,6 +50,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
     { href: '/', label: tNav('home'), Icon: House },
     // One's own security settings are not part of a view of someone else's portal.
     ...(view ? [] : [{ href: '/account/security', label: tAuth('security'), Icon: ShieldCheck }]),
+    ...(holdsInAnyUnit('tasks.view') ? [{ href: '/tasks', label: tNav('tasks'), Icon: Check }] : []),
     // Employees (ADM-19) for those who manage them; a person's own record comes with "my data" (COM-20).
     ...(holdsInAnyUnit('hr.employee_edit') ? [{ href: '/admin/employees', label: tNav('employees'), Icon: Contact }] : []),
     // System section (foundation-1b.md row 36): the admin screens that exist, by right.

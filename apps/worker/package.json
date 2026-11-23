@@ -8,7 +8,8 @@
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "dotenv run -q -f ../../.env.test -- vitest run"
+    "test": "dotenv run -q -f ../../.env.test -- vitest run",
+    "demo": "dotenv run -q -f ../../.env.demo -- tsx src/main.ts"
   },
   "dependencies": {
     "@elisapart/core": "workspace:*",

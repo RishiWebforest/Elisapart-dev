@@ -1,0 +1,86 @@
+// First slice of tasks in a real browser (COM-09, COM-10, COM-11): an admin gives an employee a task
+// with a review; the employee finds it under "today", starts it and hands it in; the admin sends it
+// back with a comment, the employee hands it in again, the admin approves.
+import { expect, test, type Page } from '@playwright/test';
+import { fixtures, shot, signIn } from './helpers';
+
+async function openTask(page: Page, title: string, tab?: string) {
+  await page.goto(tab ? `/tasks?tab=${tab}` : '/tasks');
+  await page.getByRole('link', { name: new RegExp(title) }).click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+}
+
+test('a task with a review goes from the admin to the employee and back', async ({ page, browser }) => {
+  const { admin, employee, hotel } = fixtures();
+  const title = 'Schlüsselkasten Rezeption prüfen';
+  await signIn(page, admin.email);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Aufgaben' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Meine Aufgaben' })).toBeVisible();
+  await page.getByRole('link', { name: 'Neue Aufgabe' }).click();
+  await expect(page.getByRole('heading', { name: 'Neue Aufgabe' })).toBeVisible();
+  await page.getByRole('button', { name: 'Aufgabe anlegen' }).click();
+  await expect(page.getByText('Pflichtfeld').first()).toBeVisible();
+  await page.getByLabel('Titel *').fill(title);
+  await page.getByLabel('Beschreibung').fill('Alle Schlüssel gegen die Liste prüfen, fehlende sofort melden.');
+  const hotelSelect = page.getByLabel('Hotel *');
+  if (await hotelSelect.count()) await hotelSelect.selectOption(hotel);
+  await expect(page.locator('#task-assignee option', { hasText: 'Lea Brandt' })).toHaveCount(1);
+  await page.getByLabel('Zuständig *').selectOption(employee.id);
+  await page.getByRole('switch', { name: /Prüfung erforderlich/ }).click();
+  await shot(page, 'com11');
+  await page.getByRole('button', { name: 'Aufgabe anlegen' }).click();
+
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await expect(page.getByText(/^POT-TSK-\d{4}-\d{5} · /)).toBeVisible();
+  await expect(page.getByText('Aufgabe angelegt')).toBeVisible();
+  const taskUrl = page.url();
+
+  // The employee: the task is under "today"; start, then hand in for review.
+  const other = await browser.newContext({ locale: 'de-DE' });
+  const mine = await other.newPage();
+  await signIn(mine, employee.email);
+  await expect(mine.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  await mine.getByRole('link', { name: 'Aufgaben' }).first().click();
+  await expect(mine.getByRole('link', { name: new RegExp(title) })).toBeVisible();
+  await shot(mine, 'com09');
+  await mine.getByRole('link', { name: new RegExp(title) }).click();
+  await mine.getByRole('button', { name: 'Starten' }).click();
+  await expect(mine.getByText('In Arbeit', { exact: true })).toBeVisible();
+  await mine.getByRole('button', { name: 'Zur Prüfung geben' }).click();
+  await expect(mine.getByText(/Wartet auf Prüfung durch/)).toBeVisible();
+  await expect(mine.getByRole('button', { name: 'Prüfung bestätigen' })).toHaveCount(0);
+
+  // The admin sends it back with a comment.
+  await openTask(page, title, 'for-review');
+  await expect(page.getByText('Wartet auf deine Prüfung')).toBeVisible();
+  await page.getByRole('button', { name: 'Zurückgeben' }).click();
+  const back = page.getByRole('dialog');
+  await back.getByRole('button', { name: 'Zurückgeben' }).click();
+  await expect(back.getByText('Pflichtfeld')).toBeVisible();
+  await back.getByLabel('Was fehlt noch? *').fill('Die unterschriebene Liste fehlt.');
+  await back.getByRole('button', { name: 'Zurückgeben' }).click();
+  await expect(page.getByText('In Arbeit · zurückgegeben')).toBeVisible();
+
+  // The employee sees the comment and hands it in again; the admin approves.
+  await mine.reload();
+  await expect(mine.getByRole('status').filter({ hasText: 'Die unterschriebene Liste fehlt.' })).toBeVisible();
+  await mine.getByRole('button', { name: 'Zur Prüfung geben' }).click();
+  await expect(mine.getByText(/Wartet auf Prüfung durch/)).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Prüfung bestätigen' }).click();
+  await expect(page.getByText('Geprüft und erledigt.')).toBeVisible();
+  await expect(page.getByText('Erledigt', { exact: true })).toBeVisible();
+  await shot(page, 'com10');
+  await page.goto('/tasks?tab=history&scope=all');
+  await expect(page.getByRole('link', { name: new RegExp(title) })).toBeVisible();
+  await other.close();
+
+  // A visitor who is not signed in is sent to sign-in, with the way back to the task.
+  const third = await browser.newContext({ locale: 'de-DE' });
+  const stranger = await third.newPage();
+  const response = await stranger.goto(taskUrl);
+  expect(response?.url()).toContain('/login');
+  await third.close();
+});
