@@ -54,4 +54,12 @@ describe('U-3: search and filters above a list stay in place', () => {
     const offenders = files.filter((f) => f.text.includes('role="search"') && !f.text.includes('<ListToolbar')).map((f) => f.path);
     expect(offenders).toEqual([]);
   });
+
+  it('every table pins its column headings, unless the file says why not', () => {
+    const offenders = files
+      .filter((f) => !f.path.endsWith('components/admin/list-toolbar.tsx'))
+      .filter((f) => /<thead(?! className=\{stickyHeadClass\})/.test(f.text) && !f.text.includes('U-3 exception'))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
 });

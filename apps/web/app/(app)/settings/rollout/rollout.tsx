@@ -82,6 +82,7 @@ export function Rollout({ initial }: { initial: RolloutView }) {
       ) : null}
 
       <Panel title={tSystem('modules-per-hotel')}>
+        {/* U-3 exception: this matrix scrolls sideways with many hotels, so its headings are not pinned. */}
         <div className="hidden overflow-x-auto md:block">
           <table className="w-full text-sm">
             <thead className="bg-muted text-xs text-fg-muted">

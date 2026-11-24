@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
+import { stickyHeadClass } from '@/components/admin/list-toolbar';
 import { lastDay, useCellText, useFieldName, usePermissionName, useRoleName, useRowName, useScopeLabel } from '@/components/admin/access';
 import { Badge } from '@/components/admin/badge';
 import { PageHeader } from '@/components/admin/page-header';
@@ -183,7 +184,7 @@ export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalo
       <Panel title={tSystem('rights-per-module-and-hotel')}>
         {lines.length === 0 ? <p className="text-sm text-fg-muted">{t('no-rights')}</p> : null}
         <table className="hidden w-full text-sm md:table">
-          <thead className="bg-muted text-xs text-fg-muted">
+          <thead className={stickyHeadClass}>
             <tr>
               <th className="px-3 py-2 text-start font-medium">{tSystem('module')}</th>
               <th className="px-3 py-2 text-start font-medium">{t('field-hotel')}</th>

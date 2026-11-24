@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations, type Messages } from 'next-intl';
 import { useState } from 'react';
+import { stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { FieldRow, Panel } from '@/components/admin/panel';
 import { SectionTabs } from '@/components/admin/section-tabs';
@@ -103,7 +104,7 @@ export function HotelsList({ list, rollout }: { list: { units: UnitSummary[]; ma
       <Panel title={tSystem('units')}>
         {list.units.length === 0 ? <p className="text-sm text-fg-muted">{t('no-units')}</p> : null}
         <table className="hidden w-full text-sm md:table">
-          <thead className="bg-muted text-start text-xs text-fg-muted">
+          <thead className={stickyHeadClass}>
             <tr>
               <th className="px-3 py-2 text-start font-medium">{t('col-unit')}</th>
               <th className="px-3 py-2 text-start font-medium">{t('col-code')}</th>

@@ -10,7 +10,7 @@ import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { useRecent, useRoleName } from '@/components/admin/access';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
-import { ListToolbar } from '@/components/admin/list-toolbar';
+import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
@@ -296,7 +296,7 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
       <Panel>
         {list.accounts.length === 0 ? <p className="text-sm text-fg-muted">{t('no-accounts')}</p> : null}
         <table className="hidden w-full text-sm md:table">
-          <thead className="bg-muted text-xs text-fg-muted">
+          <thead className={stickyHeadClass}>
             <tr>
               <th className="px-3 py-2 text-start font-medium">{t('col-name')}</th>
               <th className="px-3 py-2 text-start font-medium">{t('col-role')}</th>

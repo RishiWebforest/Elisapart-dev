@@ -1,5 +1,5 @@
-// The shared screen rules in a real browser (AGENT.md §13): on a laptop the sidebar, the top bar and the
-// filter row stay in place while a long list scrolls (U-3); the pager changes the rows per page and
+// The shared screen rules in a real browser (AGENT.md §13): on a laptop the sidebar, the top bar, the
+// filter row and the column headings stay in place while a long list scrolls (U-3); the pager changes the rows per page and
 // keeps them in the address (U-2); the dropdown text never runs under its arrow (U-1).
 import { expect, test } from '@playwright/test';
 import { fixtures, signIn } from './helpers';
@@ -24,6 +24,20 @@ test('sidebar, top bar and filters stay in place; the pager sets the rows per pa
   expect(await top('aside')).toBe(0);
   const headerHeight = await page.locator('header').evaluate((e) => Math.round(e.getBoundingClientRect().height));
   expect(await top('[data-list-toolbar]')).toBe(headerHeight);
+  // The column headings stop right below the filter row while the table goes on under them.
+  const toolbarHeight = await page.locator('[data-list-toolbar]').evaluate((e) => Math.round(e.getBoundingClientRect().height));
+  const table = await page
+    .locator('table')
+    .first()
+    .evaluate((e) => {
+      const head = e.querySelector('thead')?.getBoundingClientRect();
+      return {
+        bottom: Math.round(e.getBoundingClientRect().bottom),
+        headTop: Math.round(head?.top ?? -1),
+        headHeight: Math.round(head?.height ?? 0),
+      };
+    });
+  if (table.bottom > headerHeight + toolbarHeight + 2 * table.headHeight) expect(table.headTop).toBe(headerHeight + toolbarHeight);
 
   // U-1: the arrow has room of its own on every dropdown.
   const padding = await page
