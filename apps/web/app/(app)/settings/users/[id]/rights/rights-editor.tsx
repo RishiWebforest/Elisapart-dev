@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
+import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
 import { stickyHeadClass } from '@/components/admin/list-toolbar';
 import { lastDay, useCellText, useFieldName, usePermissionName, useRoleName, useRowName, useScopeLabel } from '@/components/admin/access';
 import { Badge } from '@/components/admin/badge';
@@ -197,7 +198,7 @@ export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalo
           </thead>
           <tbody>
             {shown.map((line) => (
-              <tr key={line.id} className="border-t border-border">
+              <ClickableRow key={line.id} onOpen={() => setDetail(line)}>
                 <td className="px-3 py-3">
                   <button type="button" onClick={() => setDetail(line)} className="text-start font-medium text-fg-brand hover:underline">
                     {nameOf(line)}
@@ -211,10 +212,8 @@ export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalo
                   </td>
                 ))}
                 <td className="px-3 py-3 text-fg-muted">{validText(line)}</td>
-                <td className="px-1 py-3">
-                  <ChevronRight aria-hidden className="size-4 text-fg-muted rtl:rotate-180" />
-                </td>
-              </tr>
+                <RowArrow />
+              </ClickableRow>
             ))}
           </tbody>
         </table>

@@ -2,7 +2,7 @@
 // hotels it belongs to comes from its role assignments only. Accounts are never deleted, only
 // deactivated. Nobody, administrators included, ever sees or sets another person's password.
 import { isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
-import { withScope, type Tx } from '../../db/scope';
+import { inOrder, withScope, type Tx } from '../../db/scope';
 import type { Prisma } from '../../generated/prisma/client';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
@@ -206,26 +206,29 @@ export async function listAccounts(ctx: AuthContext, query: AccountQuery = {}): 
       conditions.push({ OR: [{ displayName: { contains: q, mode: 'insensitive' } }, { email: { contains: q, mode: 'insensitive' } }] });
 
     const where = { AND: conditions };
-    const [total, all, users, roles, units, create, allHotels] = await Promise.all([
-      tx.user.count({ where }),
-      tx.user.count({ where: visible }),
-      tx.user.findMany({
-        where,
-        include: accountInclude(ctx.now),
-        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-      tx.role.findMany({
-        select: { id: true, key: true, name: true, kind: true, active: true, allowedAccountKinds: true, allowsGroupScopes: true },
-        orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }, { key: 'asc' }],
-      }),
-      tx.unit.findMany({
-        select: { id: true, code: true, name: true, shortName: true, type: true },
-        orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
-      }),
-      can(tx, ctx, MANAGE, { unitId: 'ANY', access: 'write' }),
-      can(tx, ctx, 'admin.rights_cross_property', { unitId: null, access: 'write' }),
+    const [total, all, users, roles, units, create, allHotels] = await inOrder([
+      () => tx.user.count({ where }),
+      () => tx.user.count({ where: visible }),
+      () =>
+        tx.user.findMany({
+          where,
+          include: accountInclude(ctx.now),
+          orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+          skip: (page - 1) * limit,
+          take: limit,
+        }),
+      () =>
+        tx.role.findMany({
+          select: { id: true, key: true, name: true, kind: true, active: true, allowedAccountKinds: true, allowsGroupScopes: true },
+          orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }, { key: 'asc' }],
+        }),
+      () =>
+        tx.unit.findMany({
+          select: { id: true, code: true, name: true, shortName: true, type: true },
+          orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
+        }),
+      () => can(tx, ctx, MANAGE, { unitId: 'ANY', access: 'write' }),
+      () => can(tx, ctx, 'admin.rights_cross_property', { unitId: null, access: 'write' }),
     ]);
     return {
       accounts: users.map(toRow),

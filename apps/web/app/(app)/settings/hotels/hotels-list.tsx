@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations, type Messages } from 'next-intl';
 import { useState } from 'react';
+import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
 import { stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { FieldRow, Panel } from '@/components/admin/panel';
@@ -111,11 +112,15 @@ export function HotelsList({ list, rollout }: { list: { units: UnitSummary[]; ma
               <th className="px-3 py-2 text-start font-medium">{t('col-type')}</th>
               <th className="px-3 py-2 text-start font-medium">{t('col-modules')}</th>
               <th className="px-3 py-2 text-start font-medium">{t('col-status')}</th>
+              <th className="w-8" />
             </tr>
           </thead>
           <tbody>
             {list.units.map((unit) => (
-              <tr key={unit.id} className="border-t border-border">
+              <ClickableRow
+                key={unit.id}
+                {...(unit.type === 'CENTRAL' ? { onOpen: () => setCentral(unit) } : { href: `/settings/hotels/${unit.id}` })}
+              >
                 <td className="px-3 py-3">
                   {unit.type === 'CENTRAL' ? (
                     <button type="button" onClick={() => setCentral(unit)} className="font-medium text-fg-brand hover:underline">
@@ -137,7 +142,8 @@ export function HotelsList({ list, rollout }: { list: { units: UnitSummary[]; ma
                 <td className="px-3 py-3">
                   <StageBadge stage={unit.status} label={t(stageKey(unit.status))} />
                 </td>
-              </tr>
+                <RowArrow />
+              </ClickableRow>
             ))}
           </tbody>
         </table>

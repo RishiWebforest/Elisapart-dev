@@ -1,7 +1,7 @@
 // Units (hotels and Central): master data, branding, module stages, go-lives and parallel runs
 // (SA-01, SA-03, SA-17). Rules: docs/plans/foundation.md M-1…M-14 and foundation-1b.md M-15…M-21.
 import { raisedByDatabase } from '../../db/conflicts';
-import { systemScope, withScope, type Tx } from '../../db/scope';
+import { inOrder, systemScope, withScope, type Tx } from '../../db/scope';
 import { SYSTEM_ACTOR } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
@@ -108,25 +108,33 @@ interface ParallelRunRow {
 }
 
 async function moduleStates(tx: Tx, unitIds: string[]) {
-  const [states, runs] = await Promise.all([
-    tx.unitModule.findMany({
-      where: { unitId: { in: unitIds } },
-      select: {
-        id: true,
-        unitId: true,
-        module: true,
-        stage: true,
-        stageSince: true,
-        currentGoLive: {
-          select: { id: true, effectiveDate: true, approvedAt: true, releaseVersion: true, approvedBy: { select: { displayName: true } } },
+  const [states, runs] = await inOrder([
+    () =>
+      tx.unitModule.findMany({
+        where: { unitId: { in: unitIds } },
+        select: {
+          id: true,
+          unitId: true,
+          module: true,
+          stage: true,
+          stageSince: true,
+          currentGoLive: {
+            select: {
+              id: true,
+              effectiveDate: true,
+              approvedAt: true,
+              releaseVersion: true,
+              approvedBy: { select: { displayName: true } },
+            },
+          },
         },
-      },
-    }),
-    tx.moduleParallelRun.findMany({
-      where: { unitId: { in: unitIds } },
-      select: { id: true, unitId: true, module: true, legacySystem: true, startsOn: true, plannedEndOn: true, endedOn: true },
-      orderBy: { startsOn: 'desc' },
-    }),
+      }),
+    () =>
+      tx.moduleParallelRun.findMany({
+        where: { unitId: { in: unitIds } },
+        select: { id: true, unitId: true, module: true, legacySystem: true, startsOn: true, plannedEndOn: true, endedOn: true },
+        orderBy: { startsOn: 'desc' },
+      }),
   ]);
   const byUnit = new Map<string, Map<ModuleKey, ModuleState>>();
   for (const s of states) {
@@ -217,34 +225,37 @@ export interface GoLiveLogEntry {
 const rowOfModule = (module: string) => MODULE_ROWS.find((r) => r.modules.includes(module as ModuleKey));
 
 async function goLiveLog(tx: Tx, unitIds: string[]): Promise<GoLiveLogEntry[]> {
-  const [records, pilots, returns] = await Promise.all([
-    tx.goLiveRecord.findMany({
-      where: { unitId: { in: unitIds } },
-      select: {
-        id: true,
-        unitId: true,
-        module: true,
-        effectiveDate: true,
-        approvedAt: true,
-        releaseVersion: true,
-        approvedBy: { select: { displayName: true } },
-        parallelRun: { select: { plannedEndOn: true } },
-      },
-      orderBy: { approvedAt: 'desc' },
-      take: 500,
-    }),
-    tx.auditEntry.findMany({
-      where: { unitId: { in: unitIds }, module: AUDIT_MODULE, entityType: 'UnitModule', action: 'STATUS_CHANGE' },
-      select: { unitId: true, occurredAt: true, actorLabel: true, changes: true },
-      orderBy: { occurredAt: 'desc' },
-      take: 500,
-    }),
-    // Approvals taken back before their date (cancelApprovals): the entry names the records.
-    tx.auditEntry.findMany({
-      where: { unitId: { in: unitIds }, module: AUDIT_MODULE, entityType: 'GoLiveRecord', action: 'RETURN' },
-      select: { changes: true },
-      take: 500,
-    }),
+  const [records, pilots, returns] = await inOrder([
+    () =>
+      tx.goLiveRecord.findMany({
+        where: { unitId: { in: unitIds } },
+        select: {
+          id: true,
+          unitId: true,
+          module: true,
+          effectiveDate: true,
+          approvedAt: true,
+          releaseVersion: true,
+          approvedBy: { select: { displayName: true } },
+          parallelRun: { select: { plannedEndOn: true } },
+        },
+        orderBy: { approvedAt: 'desc' },
+        take: 500,
+      }),
+    () =>
+      tx.auditEntry.findMany({
+        where: { unitId: { in: unitIds }, module: AUDIT_MODULE, entityType: 'UnitModule', action: 'STATUS_CHANGE' },
+        select: { unitId: true, occurredAt: true, actorLabel: true, changes: true },
+        orderBy: { occurredAt: 'desc' },
+        take: 500,
+      }),
+    () =>
+      // Approvals taken back before their date (cancelApprovals): the entry names the records.
+      tx.auditEntry.findMany({
+        where: { unitId: { in: unitIds }, module: AUDIT_MODULE, entityType: 'GoLiveRecord', action: 'RETURN' },
+        select: { changes: true },
+        take: 500,
+      }),
   ]);
   const cancelled = new Set(
     returns.flatMap((entry) => {
@@ -377,8 +388,8 @@ export async function rollout(ctx: AuthContext): Promise<RolloutView> {
     });
     const { rows } = await moduleStates(tx, ids);
     return {
-      units: await Promise.all(
-        units.map(async (u) => ({
+      units: await inOrder(
+        units.map((u) => async () => ({
           id: u.id,
           code: u.code,
           shortName: u.shortName,
@@ -402,9 +413,9 @@ async function bumpWideScopeHolders(tx: Tx, now: Date): Promise<void> {
     AND: [{ OR: [{ validTo: null }, { validTo: { gt: now } }] }],
     scopeType: { not: 'UNIT' as const },
   };
-  const [assignments, overrides] = await Promise.all([
-    tx.roleAssignment.findMany({ where: { ...active, endedAt: null }, select: { userId: true } }),
-    tx.permissionOverride.findMany({ where: { ...active, revokedAt: null }, select: { userId: true } }),
+  const [assignments, overrides] = await inOrder([
+    () => tx.roleAssignment.findMany({ where: { ...active, endedAt: null }, select: { userId: true } }),
+    () => tx.permissionOverride.findMany({ where: { ...active, revokedAt: null }, select: { userId: true } }),
   ]);
   const userIds = [...new Set([...assignments, ...overrides].map((r) => r.userId))];
   if (userIds.length > 0) await tx.user.updateMany({ where: { id: { in: userIds } }, data: { rightsVersion: { increment: 1 } } });

@@ -40,3 +40,16 @@ export async function withScope<T>(scope: Scope, fn: (tx: Tx) => Promise<T>, opt
 export function systemScope(reason: string): Scope {
   return { kind: 'system', reason };
 }
+
+type Results<T extends readonly (() => unknown)[]> = { -readonly [K in keyof T]: Awaited<ReturnType<T[K]>> };
+
+/**
+ * Several reads in one transaction, one after another (AGENT.md §4). A transaction has one connection:
+ * reads started together with Promise.all only queue there, and pg refuses that pattern from pg 9 on
+ * (today a deprecation warning). Each step is a function, so it starts only when the one before has ended.
+ */
+export async function inOrder<const T extends readonly (() => unknown)[]>(steps: T): Promise<Results<T>> {
+  const results: unknown[] = [];
+  for (const step of steps) results.push(await step());
+  return results as Results<T>;
+}

@@ -2,7 +2,7 @@
 // belongs to one hotel and one responsible person. Its history is the audit trail of the record.
 // Department tasks, recurrence, checklists, proof files, comments and notifications come with step 2.
 import { isUniqueViolation } from '../../db/conflicts';
-import { withScope, type Tx } from '../../db/scope';
+import { inOrder, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, berlinDayEnd, berlinDayStart } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
@@ -182,11 +182,11 @@ export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promis
       AND: [visible, tabWhere(t, ctx.now), ...(scope === 'mine' ? [mineWhere(t, ctx.principal.userId)] : [])],
     });
     const countTabs = TASK_TABS.filter((t): t is Exclude<TaskTab, 'history'> => t !== 'history');
-    const [total, tasks, mayCreate, ...counted] = await Promise.all([
-      tx.task.count({ where: whereOf(tab) }),
-      loadTasks(tx, whereOf(tab), { skip: (page - 1) * limit, take: limit, newestFirst: tab === 'history' }),
-      can(tx, ctx, CREATE, { unitId: unitId ?? 'ANY', access: 'write' }),
-      ...countTabs.map((t) => tx.task.count({ where: whereOf(t) })),
+    const [total, tasks, mayCreate, ...counted] = await inOrder([
+      () => tx.task.count({ where: whereOf(tab) }),
+      () => loadTasks(tx, whereOf(tab), { skip: (page - 1) * limit, take: limit, newestFirst: tab === 'history' }),
+      () => can(tx, ctx, CREATE, { unitId: unitId ?? 'ANY', access: 'write' }),
+      ...countTabs.map((t) => () => tx.task.count({ where: whereOf(t) })),
     ]);
     return {
       tab,

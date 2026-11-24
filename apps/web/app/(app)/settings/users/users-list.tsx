@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
+import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
 import { useRecent, useRoleName } from '@/components/admin/access';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
 import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
@@ -309,7 +310,7 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
           </thead>
           <tbody>
             {list.accounts.map((account) => (
-              <tr key={account.id} className="border-t border-border">
+              <ClickableRow key={account.id} href={`/settings/users/${account.id}/rights`}>
                 <td className="px-3 py-3">
                   <Link href={`/settings/users/${account.id}/rights`} className="font-medium text-fg-brand hover:underline">
                     {account.displayName}
@@ -323,10 +324,8 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
                   <Badge tone={BADGE[account.badge]}>{badgeOf(account)}</Badge>
                 </td>
                 <td className="px-3 py-3 text-fg-muted">{recent(account.lastLoginAt)}</td>
-                <td className="px-1 py-3">
-                  <ChevronRight aria-hidden className="size-4 text-fg-muted rtl:rotate-180" />
-                </td>
-              </tr>
+                <RowArrow />
+              </ClickableRow>
             ))}
           </tbody>
         </table>

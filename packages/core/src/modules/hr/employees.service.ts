@@ -4,7 +4,7 @@
 // read of `employees` therefore goes through `visibleAssignments`; there is no other way in (E-1).
 // Salary, bank details, working conditions and the personnel file are not part of this slice.
 import { isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
-import { withScope, type Tx } from '../../db/scope';
+import { inOrder, withScope, type Tx } from '../../db/scope';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
@@ -218,15 +218,16 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
       });
     }
     const where = { AND: conditions };
-    const [total, employees, grouped, departments, mayCreate] = await Promise.all([
-      tx.employee.count({ where }),
-      loadEmployees(tx, where, { skip: (page - 1) * limit, take: limit }),
-      tx.employee.groupBy({ by: ['lifecycleStatus'], where: inArea, _count: { _all: true } }),
-      tx.unitDepartment.findMany({
-        where: { ...(unitId ? { unitId } : {}), active: true },
-        select: { department: { select: { id: true, name: true, sortOrder: true } } },
-      }),
-      can(tx, ctx, CREATE, { unitId: unitId ?? 'ANY', access: 'write' }),
+    const [total, employees, grouped, departments, mayCreate] = await inOrder([
+      () => tx.employee.count({ where }),
+      () => loadEmployees(tx, where, { skip: (page - 1) * limit, take: limit }),
+      () => tx.employee.groupBy({ by: ['lifecycleStatus'], where: inArea, _count: { _all: true } }),
+      () =>
+        tx.unitDepartment.findMany({
+          where: { ...(unitId ? { unitId } : {}), active: true },
+          select: { department: { select: { id: true, name: true, sortOrder: true } } },
+        }),
+      () => can(tx, ctx, CREATE, { unitId: unitId ?? 'ANY', access: 'write' }),
     ]);
     const countOf = (status: EmployeeStatus) => grouped.find((g) => g.lifecycleStatus === status)?._count._all ?? 0;
     const distinct = new Map(departments.map(({ department }) => [department.id, department]));
@@ -266,15 +267,16 @@ async function detailOf(tx: Tx, ctx: AuthContext, employee: Loaded): Promise<Emp
   const today = berlinDate(ctx.now);
   const home = homeAssignment(employee.assignments, today);
   const mayAt = (key: string) => (home ? can(tx, ctx, key, { unitId: home.unitId, access: 'write' }) : Promise.resolve(false));
-  const [edit, exit, addHotel, manageUsers, openAccount, history] = await Promise.all([
-    mayAt(EDIT),
-    mayAt(OFFBOARD),
-    can(tx, ctx, TRANSFER, { unitId: 'ANY', access: 'write' }),
-    can(tx, ctx, USERS_MANAGE, { unitId: 'ANY', access: 'write' }),
-    employee.user
-      ? tx.user.findFirst({ where: { id: employee.user.id, ...visibleUsersWhere(ctx, USERS_VIEW, ctx.now) }, select: { id: true } })
-      : Promise.resolve(null),
-    recordHistory(tx, 'Employee', employee.id),
+  const [edit, exit, addHotel, manageUsers, openAccount, history] = await inOrder([
+    () => mayAt(EDIT),
+    () => mayAt(OFFBOARD),
+    () => can(tx, ctx, TRANSFER, { unitId: 'ANY', access: 'write' }),
+    () => can(tx, ctx, USERS_MANAGE, { unitId: 'ANY', access: 'write' }),
+    () =>
+      employee.user
+        ? tx.user.findFirst({ where: { id: employee.user.id, ...visibleUsersWhere(ctx, USERS_VIEW, ctx.now) }, select: { id: true } })
+        : Promise.resolve(null),
+    () => recordHistory(tx, 'Employee', employee.id),
   ]);
   return {
     id: employee.id,

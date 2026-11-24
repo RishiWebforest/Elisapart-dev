@@ -2,7 +2,7 @@
 // only holders of the central master-data right add or rename a department. Each hotel switches on
 // the departments it has (unit_departments). Local additions of a hotel come with master data (SA-08).
 import { isUniqueViolation } from '../../db/conflicts';
-import { withScope, type Tx } from '../../db/scope';
+import { inOrder, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
 import { berlinDate, dateOnly } from '../../platform/dates';
@@ -75,9 +75,9 @@ async function departmentRows(tx: Tx, ctx: AuthContext, unitId: string | null, i
 export async function listDepartments(ctx: AuthContext, unitId: string | null): Promise<DepartmentList> {
   return withScope(scopeOf(ctx), async (tx) => {
     // Names of departments are not secret, but the list is for people who work with employees or master data.
-    const reads = await Promise.all([
-      can(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' }),
-      can(tx, ctx, LOCAL, { unitId: unitId ?? 'ANY', access: 'read' }),
+    const reads = await inOrder([
+      () => can(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' }),
+      () => can(tx, ctx, LOCAL, { unitId: unitId ?? 'ANY', access: 'read' }),
     ]);
     if (!reads.some(Boolean)) await authorize(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' });
     return {

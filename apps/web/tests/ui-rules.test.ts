@@ -63,3 +63,15 @@ describe('U-3: search and filters above a list stay in place', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe('U-4: a row that opens something opens from anywhere in it', () => {
+  it('an arrow in a table cell is a RowArrow, and a RowArrow sits only in a ClickableRow', () => {
+    const loose = files
+      .filter((f) => !f.path.endsWith('components/admin/clickable-row.tsx'))
+      .filter((f) => /<td[^>]*>\s*<ChevronRight/.test(f.text))
+      .map((f) => f.path);
+    expect(loose).toEqual([]);
+    const unclickable = files.filter((f) => f.text.includes('<RowArrow') && !f.text.includes('<ClickableRow')).map((f) => f.path);
+    expect(unclickable).toEqual([]);
+  });
+});

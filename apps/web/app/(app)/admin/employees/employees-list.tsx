@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
+import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
 import { checkClass, noErrors, selectClass, SheetFooter } from '@/components/admin/form';
 import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
@@ -250,7 +251,7 @@ export function EmployeesList({
           </thead>
           <tbody>
             {list.items.map((row) => (
-              <tr key={row.id} className="border-t border-border">
+              <ClickableRow key={row.id} href={`/admin/employees/${row.id}`}>
                 <td className="px-3 py-3">
                   <Link href={`/admin/employees/${row.id}`} className="font-medium text-fg-brand hover:underline">
                     {row.firstName} {row.lastName}
@@ -263,10 +264,8 @@ export function EmployeesList({
                   <Badge tone={STATUS_TONE[row.status]}>{statusLabel(row.status)}</Badge>
                 </td>
                 <td className="px-3 py-3 text-fg-muted">{hotelsOf(row)}</td>
-                <td className="px-1 py-3">
-                  <ChevronRight aria-hidden className="size-4 text-fg-muted rtl:rotate-180" />
-                </td>
-              </tr>
+                <RowArrow />
+              </ClickableRow>
             ))}
           </tbody>
         </table>

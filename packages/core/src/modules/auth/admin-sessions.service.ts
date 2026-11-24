@@ -2,7 +2,7 @@
 // Who sees whom: a holder of admin.sessions_manage sees the accounts whose only grants are in the
 // units where they hold that right. Accounts with wider grants (a unit group, all hotels, group-wide)
 // or with no grant at all are visible at group level only. An admin never sees or sends a password.
-import { withScope, type Tx } from '../../db/scope';
+import { inOrder, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
 import { authorize, can } from '../../platform/rights/engine/authorize';
@@ -44,14 +44,15 @@ export async function userSessions(ctx: AuthContext, userId: string): Promise<Us
   return withScope(scopeOf(ctx), async (tx) => {
     await assertVisible(tx, ctx, userId, 'read');
     const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, displayName: true, kind: true } });
-    const [sessions, devices, events] = await Promise.all([
-      tx.session.findMany({
-        where: { userId, endedAt: null },
-        include: { device: { select: { label: true, browser: true, platform: true } } },
-        orderBy: { lastActivityAt: 'desc' },
-      }),
-      tx.device.findMany({ where: { userId, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } }),
-      tx.securityEvent.findMany({ where: { userId }, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], take: 50 }),
+    const [sessions, devices, events] = await inOrder([
+      () =>
+        tx.session.findMany({
+          where: { userId, endedAt: null },
+          include: { device: { select: { label: true, browser: true, platform: true } } },
+          orderBy: { lastActivityAt: 'desc' },
+        }),
+      () => tx.device.findMany({ where: { userId, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } }),
+      () => tx.securityEvent.findMany({ where: { userId }, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], take: 50 }),
     ]);
     const s = await protectFields(
       tx,

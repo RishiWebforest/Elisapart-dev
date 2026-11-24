@@ -1,7 +1,7 @@
 // A person's own security page (COM-04; foundation plan A-17, A-19…A-22 and the account routes of B4).
 // Everything here acts on the signed-in person's own account, so no permission is involved: the
 // session is the authority, and critical changes also need a recent check (step-up).
-import type { Tx } from '../../db/scope';
+import { inOrder, type Tx } from '../../db/scope';
 import { AppError } from '../../platform/errors';
 import { enqueue, QUEUES } from '../../platform/jobs';
 import type { AuthContext } from '../../platform/rights/engine/types';
@@ -34,15 +34,16 @@ export interface AccountSecurity {
 /** Passkeys, password state, open sessions and known devices of the signed-in person. Own IPs are shown. */
 export async function accountSecurity(session: SessionState): Promise<AccountSecurity> {
   return authTx(async (tx) => {
-    const [passkeys, password, sessions, devices] = await Promise.all([
-      tx.passkeyCredential.findMany({ where: { userId: session.userId, revokedAt: null }, orderBy: { createdAt: 'asc' } }),
-      tx.passwordCredential.findUnique({ where: { userId: session.userId }, select: { changedAt: true } }),
-      tx.session.findMany({
-        where: { userId: session.userId, endedAt: null },
-        include: { device: { select: { label: true, browser: true, platform: true } } },
-        orderBy: { lastActivityAt: 'desc' },
-      }),
-      tx.device.findMany({ where: { userId: session.userId, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } }),
+    const [passkeys, password, sessions, devices] = await inOrder([
+      () => tx.passkeyCredential.findMany({ where: { userId: session.userId, revokedAt: null }, orderBy: { createdAt: 'asc' } }),
+      () => tx.passwordCredential.findUnique({ where: { userId: session.userId }, select: { changedAt: true } }),
+      () =>
+        tx.session.findMany({
+          where: { userId: session.userId, endedAt: null },
+          include: { device: { select: { label: true, browser: true, platform: true } } },
+          orderBy: { lastActivityAt: 'desc' },
+        }),
+      () => tx.device.findMany({ where: { userId: session.userId, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } }),
     ]);
     const currentDeviceId = sessions.find((s) => s.id === session.sessionId)?.deviceId;
     return {

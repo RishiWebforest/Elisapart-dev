@@ -1,7 +1,7 @@
 // What the rights editor shows for one person (SA-05; GET /admin/users/:id/rights): the profiles they
 // hold, Read / Edit / Approve per module and hotel from those profiles, every individual right with
 // its dates and reason, and which protected fields they see.
-import { withScope } from '../../db/scope';
+import { inOrder, withScope } from '../../db/scope';
 import { CATALOGUE, levelOf, permissionByKey, type PermissionLevel } from '../../platform/rights/catalogue';
 import type { RecordScope } from '../../platform/rights/catalogue/types';
 import { authorize, can } from '../../platform/rights/engine/authorize';
@@ -135,35 +135,38 @@ export async function userRights(ctx: AuthContext, userId: string): Promise<User
     const readerUnits = managedUnits(ctx, VIEW);
     const inReach = readerUnits.all ? {} : withinUnits(readerUnits.unitIds);
 
-    const [assignmentRows, overrideRows, units, roles, maskRules] = await Promise.all([
-      tx.roleAssignment.findMany({
-        where: {
-          userId,
-          ...inReach,
-          AND: [{ OR: [{ validTo: null }, { validTo: { gt: now } }] }, { OR: [{ endedAt: null }, { endedAt: { gt: now } }] }],
-        },
-        include: {
-          role: { include: { permissions: { select: { permissionKey: true, recordScope: true } } } },
-          scopeUnit: { select: unitSelect },
-        },
-        orderBy: { createdAt: 'asc' },
-      }),
-      tx.permissionOverride.findMany({
-        where: {
-          userId,
-          ...inReach,
-          AND: [{ OR: [{ validTo: null }, { validTo: { gt: since } }] }, { OR: [{ revokedAt: null }, { revokedAt: { gt: since } }] }],
-        },
-        include: { scopeUnit: { select: unitSelect }, grantedBy: { select: { displayName: true } } },
-        orderBy: { createdAt: 'desc' },
-      }),
-      tx.unit.findMany({ select: { ...unitSelect, code: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] }),
-      tx.role.findMany({
-        where: { active: true, allowedAccountKinds: { has: account.kind } },
-        select: { id: true, key: true, name: true, kind: true, allowsGroupScopes: true },
-        orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }],
-      }),
-      tx.fieldMaskRule.findMany({ where: { unitId: null, active: true }, select: { fieldKey: true, replacementText: true } }),
+    const [assignmentRows, overrideRows, units, roles, maskRules] = await inOrder([
+      () =>
+        tx.roleAssignment.findMany({
+          where: {
+            userId,
+            ...inReach,
+            AND: [{ OR: [{ validTo: null }, { validTo: { gt: now } }] }, { OR: [{ endedAt: null }, { endedAt: { gt: now } }] }],
+          },
+          include: {
+            role: { include: { permissions: { select: { permissionKey: true, recordScope: true } } } },
+            scopeUnit: { select: unitSelect },
+          },
+          orderBy: { createdAt: 'asc' },
+        }),
+      () =>
+        tx.permissionOverride.findMany({
+          where: {
+            userId,
+            ...inReach,
+            AND: [{ OR: [{ validTo: null }, { validTo: { gt: since } }] }, { OR: [{ revokedAt: null }, { revokedAt: { gt: since } }] }],
+          },
+          include: { scopeUnit: { select: unitSelect }, grantedBy: { select: { displayName: true } } },
+          orderBy: { createdAt: 'desc' },
+        }),
+      () => tx.unit.findMany({ select: { ...unitSelect, code: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] }),
+      () =>
+        tx.role.findMany({
+          where: { active: true, allowedAccountKinds: { has: account.kind } },
+          select: { id: true, key: true, name: true, kind: true, allowsGroupScopes: true },
+          orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }],
+        }),
+      () => tx.fieldMaskRule.findMany({ where: { unitId: null, active: true }, select: { fieldKey: true, replacementText: true } }),
     ]);
 
     const scopeView = (row: { scopeType: string; scopeUnit: ScopeView['unit'] }): ScopeView => ({
