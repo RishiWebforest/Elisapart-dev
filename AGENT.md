@@ -169,3 +169,15 @@ No deprecated, end-of-life or outdated packages (Rishi, 17 Nov 2026). Every pack
 - **Runtime:** Node 24 LTS (`.nvmrc`, `engines`). pnpm 12, installed with npm: corepack can't run pnpm 12 and leaves Node from version 25.
 - **New releases wait a day:** pnpm 12 refuses versions published less than a day ago (`minimumReleaseAge`), a guard against hijacked releases. If an install stops on it, wait or pick the previous version; don't switch the guard off.
 - **Install scripts** run only for the packages under `allowBuilds` in `pnpm-workspace.yaml`.
+
+## 13. Screens: shared parts
+
+Rules from Rishi's review of the demo screens (24 Nov 2026). A screen never builds its own version of one of these parts. `apps/web/tests/ui-rules.test.ts` checks them in the source and `e2e/layout.spec.ts` in the browser, so a breach fails `pnpm check` or `pnpm e2e`.
+
+| Rule | What | How |
+|---|---|---|
+| U-1 Dropdowns | Every single-choice dropdown has the same arrow, 12 px from its end edge, and its text never runs under it, in light and dark | A plain `<select>` with `selectClass` (`components/admin/form.tsx`). The arrow comes from one rule in `app/globals.css` and the token `--select-chevron`. Never set `appearance` or draw an arrow on a screen |
+| U-2 Pager | Every list that pages shows the same pager: "1–25 of 120", rows per page (10, 25, 50, 100; 25 to start), first, previous, "page 2 of 5", next, last. A list from the server keeps page and size in the address, so back and a shared link land on the same page | `<Pagination>` (`components/admin/pagination.tsx`) with `hrefFor`, or `onChange` for a list already in the page. Pages read `page` and `limit` with `pagingOf` and write them with `setPaging` (`lib/paging.ts`). A list service caps a page at 100 and starts at 25 |
+| U-3 What stays in place | The sidebar and the top bar (with the view banner and the phone menu) never scroll away. From tablet width up, the search, filters or tabs above a list stay under the top bar while the list scrolls; on the phone they scroll with the page | `AppShell` (sticky sidebar and top, measures `--shell-top`); wrap a list's search form or tabs in `<ListToolbar>` (`components/admin/list-toolbar.tsx`). The window scrolls, not an inner box, so the phone's address bar and full-page screenshots keep working |
+
+When a screen needs a shared part that does not exist yet, build it once in `components/` and add a row here.

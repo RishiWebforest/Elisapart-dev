@@ -12,6 +12,7 @@ import { useState, type FormEvent } from 'react';
 import { lastDay, useCellText, useFieldName, usePermissionName, useRoleName, useRowName, useScopeLabel } from '@/components/admin/access';
 import { Badge } from '@/components/admin/badge';
 import { PageHeader } from '@/components/admin/page-header';
+import { Pagination } from '@/components/admin/pagination';
 import { FieldRow, Panel } from '@/components/admin/panel';
 import { Alert } from '@/components/ui/alert';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -27,7 +28,8 @@ import { AddRightSheet, AssignHotelsSheet, ChangeProfileSheet, FieldRightSheet, 
 type Line =
   { id: string; kind: 'profile'; scope: ScopeRights; row: RightsSummaryRow } | { id: string; kind: 'individual'; right: IndividualRight };
 
-const PAGE = 10;
+// The rights of one person: ten lines a page to start with, so the panels below stay in sight.
+const FIRST_PAGE_SIZE = 10;
 const LEVELS = ['READ', 'EDIT', 'APPROVE'] as const;
 
 export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalogue: CataloguePermission[] }) {
@@ -47,6 +49,7 @@ export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalo
   const [sheet, setSheet] = useState<null | 'add' | 'profile' | 'field' | 'hotels' | 'restore'>(null);
   const [detail, setDetail] = useState<Line | null>(null);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(FIRST_PAGE_SIZE);
   const [revokeReason, setRevokeReason] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,9 +65,9 @@ export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalo
     ),
     ...ended.map((right) => ({ id: right.id, kind: 'individual' as const, right })),
   ];
-  const pages = Math.max(1, Math.ceil(lines.length / PAGE));
+  const pages = Math.max(1, Math.ceil(lines.length / pageSize));
   const current = Math.min(page, pages);
-  const shown = lines.slice((current - 1) * PAGE, current * PAGE);
+  const shown = lines.slice((current - 1) * pageSize, current * pageSize);
 
   const rightName = (right: IndividualRight) =>
     right.permissionKey ? permissionName(right.permissionKey) : t('all-of-module', { module: rowName(right.rowKey) });
@@ -237,20 +240,16 @@ export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalo
             </li>
           ))}
         </ul>
-        {lines.length > PAGE ? (
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-fg-muted">
-              {t('range-of', { first: (current - 1) * PAGE + 1, last: Math.min(lines.length, current * PAGE), total: lines.length })}
-            </p>
-            <div className="flex gap-2">
-              <Button variant="outline" size="small" disabled={current <= 1} onClick={() => setPage(current - 1)}>
-                {tCommon('back')}
-              </Button>
-              <Button variant="outline" size="small" disabled={current >= pages} onClick={() => setPage(current + 1)}>
-                {tCommon('next')}
-              </Button>
-            </div>
-          </div>
+        {lines.length > FIRST_PAGE_SIZE ? (
+          <Pagination
+            page={current}
+            limit={pageSize}
+            total={lines.length}
+            onChange={(nextPage, nextSize) => {
+              setPage(nextPage);
+              setPageSize(nextSize);
+            }}
+          />
         ) : null}
       </Panel>
 

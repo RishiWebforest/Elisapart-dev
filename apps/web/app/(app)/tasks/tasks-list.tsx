@@ -6,9 +6,12 @@ import type { TaskList, TaskRow, TaskTab } from '@elisapart/core';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import { ListToolbar } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
+import { Pagination } from '@/components/admin/pagination';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
+import { setPaging } from '@/lib/paging';
 import { DuePill, TaskStatus } from './task-bits';
 
 const TABS: TaskTab[] = ['today', 'upcoming', 'overdue', 'in-progress', 'for-review', 'history'];
@@ -23,12 +26,11 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
     'for-review': t('for-review'),
     history: t('tab-history'),
   };
-  const href = (tab: TaskTab, scope = list.scope, page = 1) => {
+  const href = (tab: TaskTab, scope = list.scope, page = 1, limit = list.pagination.limit) => {
     const params = new URLSearchParams();
     if (tab !== 'today') params.set('tab', tab);
     if (scope === 'all') params.set('scope', 'all');
-    if (page > 1) params.set('page', String(page));
-    const suffix = params.toString();
+    const suffix = setPaging(params, page, limit).toString();
     return suffix ? `/tasks?${suffix}` : '/tasks';
   };
   const openCount = list.counts.today + list.counts.upcoming + list.counts.overdue;
@@ -69,34 +71,36 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
         }
       />
 
-      <nav aria-label={t('my-tasks')} className="overflow-x-auto border-b border-border">
-        <ul className="flex gap-1">
-          {TABS.map((tab) => (
-            <li key={tab}>
-              <Link
-                href={href(tab)}
-                aria-current={tab === list.tab ? 'page' : undefined}
-                className={cn(
-                  'inline-flex h-11 items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-3 text-sm text-fg-muted hover:text-fg',
-                  tab === list.tab && 'border-secondary font-medium text-fg-brand',
-                )}
-              >
-                {tabLabel[tab]}
-                {tab !== 'history' && list.counts[tab] > 0 ? (
-                  <span
-                    className={cn(
-                      'rounded-full px-1.5 text-xs',
-                      tab === 'overdue' ? 'bg-status-danger-bg text-status-danger-fg' : 'bg-muted text-fg-muted',
-                    )}
-                  >
-                    {list.counts[tab]}
-                  </span>
-                ) : null}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <ListToolbar>
+        <nav aria-label={t('my-tasks')} className="overflow-x-auto border-b border-border">
+          <ul className="flex gap-1">
+            {TABS.map((tab) => (
+              <li key={tab}>
+                <Link
+                  href={href(tab)}
+                  aria-current={tab === list.tab ? 'page' : undefined}
+                  className={cn(
+                    'inline-flex h-11 items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-3 text-sm text-fg-muted hover:text-fg',
+                    tab === list.tab && 'border-secondary font-medium text-fg-brand',
+                  )}
+                >
+                  {tabLabel[tab]}
+                  {tab !== 'history' && list.counts[tab] > 0 ? (
+                    <span
+                      className={cn(
+                        'rounded-full px-1.5 text-xs',
+                        tab === 'overdue' ? 'bg-status-danger-bg text-status-danger-fg' : 'bg-muted text-fg-muted',
+                      )}
+                    >
+                      {list.counts[tab]}
+                    </span>
+                  ) : null}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </ListToolbar>
 
       {list.items.length === 0 ? <p className="text-sm text-fg-muted">{t(list.tab === 'history' ? 'empty-history' : 'empty')}</p> : null}
       <ul className="flex flex-col gap-2">
@@ -119,20 +123,7 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
           </li>
         ))}
       </ul>
-      {total > limit ? (
-        <div className="flex gap-2">
-          {page > 1 ? (
-            <Link href={href(list.tab, list.scope, page - 1)} className={buttonVariants({ variant: 'outline', size: 'small' })}>
-              ←
-            </Link>
-          ) : null}
-          {page * limit < total ? (
-            <Link href={href(list.tab, list.scope, page + 1)} className={buttonVariants({ variant: 'outline', size: 'small' })}>
-              →
-            </Link>
-          ) : null}
-        </div>
-      ) : null}
+      <Pagination page={page} limit={limit} total={total} hrefFor={(p, l) => href(list.tab, list.scope, p, l)} />
 
       {list.may.create ? (
         <div>

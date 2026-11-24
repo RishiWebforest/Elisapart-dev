@@ -1,0 +1,57 @@
+// The shared screen rules (AGENT.md §13), checked in the source so a new screen cannot drift from them:
+// U-1 dropdown arrow, U-2 one pager, U-3 filter rows that stay in place.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const ROOT = join(import.meta.dirname, '..');
+
+function sources(dir: string): string[] {
+  return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return sources(path);
+    return entry.name.endsWith('.tsx') ? [path] : [];
+  });
+}
+
+const files = [...sources('app'), ...sources('components')].map((path) => ({
+  path: relative(ROOT, join(ROOT, path)),
+  text: readFileSync(join(ROOT, path), 'utf8'),
+}));
+
+describe('U-1: every dropdown has the shared arrow', () => {
+  it('no screen sets the appearance of a control or draws its own arrow', () => {
+    expect(files.length).toBeGreaterThan(40);
+    const offenders = files.filter((f) => /appearance-(none|auto)|appearance:\s*(none|auto)|bg-\[url/.test(f.text)).map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('U-2: one pager for every list', () => {
+  it('a screen that shows a paged list uses Pagination', () => {
+    const offenders = files
+      .filter((f) => /\.pagination\b/.test(f.text) && !f.text.includes("from '@/components/admin/pagination'"))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+
+  it('only the pager words its range and its steps', () => {
+    const offenders = files
+      .filter((f) => !f.path.endsWith('components/admin/pagination.tsx'))
+      .filter((f) => /'range-of'|'page-of'|'rows-per-page'/.test(f.text))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+
+  it('a page reads page and limit from the address through pagingOf', () => {
+    const offenders = files.filter((f) => /one\('(page|limit)'\)|searchParams\.get\('(page|limit)'\)/.test(f.text)).map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('U-3: search and filters above a list stay in place', () => {
+  it('every search form sits in a ListToolbar', () => {
+    const offenders = files.filter((f) => f.text.includes('role="search"') && !f.text.includes('<ListToolbar')).map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});

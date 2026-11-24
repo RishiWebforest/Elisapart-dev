@@ -2,6 +2,7 @@
 import { listAccounts, type AccountFilter } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
+import { pagingOf } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
 import { holdsGroupRight, pageContext, requirePageSession, SUPPORT_RIGHT } from '@/server/session';
 import { UsersList } from './users-list';
@@ -22,8 +23,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     roleId: uuid(one('roleId')),
     unitId: uuid(one('unitId')),
     q: one('q')?.slice(0, 100),
-    page: Math.max(1, Number.parseInt(one('page') ?? '1', 10) || 1),
-    limit: 25,
+    ...pagingOf(one),
   };
   const { session, overview } = await requirePageSession();
   const ctx = await pageContext(session);

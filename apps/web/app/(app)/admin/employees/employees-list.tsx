@@ -10,7 +10,9 @@ import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
 import { checkClass, noErrors, selectClass, SheetFooter } from '@/components/admin/form';
+import { ListToolbar } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
+import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
 import { SectionTabs } from '@/components/admin/section-tabs';
 import { Sheet } from '@/components/admin/sheet';
@@ -23,6 +25,7 @@ import { api } from '@/lib/api';
 import { todayInBerlin } from '@/lib/format';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
+import { setPaging } from '@/lib/paging';
 import { useUnitDepartments } from './use-unit-departments';
 
 interface Query {
@@ -106,20 +109,18 @@ export function EmployeesList({
   const [form, setForm] = useState(() => blank(list.suggestedNumber ?? '', hotel?.id ?? units[0]?.id ?? ''));
 
   const { total, page, limit } = list.pagination;
-  const first = total === 0 ? 0 : (page - 1) * limit + 1;
-  const last = Math.min(total, page * limit);
 
-  function go(change: Partial<Query>) {
+  function urlOf(change: Partial<Query>) {
     const next = { ...query, page: 1, ...change };
     const params = new URLSearchParams();
     if (next.departmentId) params.set('departmentId', next.departmentId);
     if (next.status) params.set('status', next.status);
     if (next.showDeactivated) params.set('showDeactivated', 'true');
     if (next.q) params.set('q', next.q);
-    if (next.page > 1) params.set('page', String(next.page));
-    const suffix = params.toString();
-    router.push(suffix ? `/admin/employees?${suffix}` : '/admin/employees');
+    const suffix = setPaging(params, next.page, next.limit).toString();
+    return suffix ? `/admin/employees?${suffix}` : '/admin/employees';
   }
+  const go = (change: Partial<Query>) => router.push(urlOf(change));
 
   // The departments the chosen hotel has, for the "new employee" form.
   const departments = useUnitDepartments(open ? form.unitId : '');
@@ -182,55 +183,57 @@ export function EmployeesList({
       />
       <EmployeesTabs current="employees" />
 
-      <form
-        role="search"
-        className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center"
-        onSubmit={(event) => {
-          event.preventDefault();
-          go({ q: search.trim() || undefined });
-        }}
-      >
-        <Input
-          type="search"
-          aria-label={t('search-name-or-number')}
-          placeholder={t('search-name-or-number')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <select
-          aria-label={t('filter-department')}
-          className={selectClass}
-          value={query.departmentId ?? ''}
-          onChange={(e) => go({ departmentId: e.target.value || undefined })}
+      <ListToolbar>
+        <form
+          role="search"
+          className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center"
+          onSubmit={(event) => {
+            event.preventDefault();
+            go({ q: search.trim() || undefined });
+          }}
         >
-          <option value="">{tCommon('all-departments')}</option>
-          {list.departments.map((department) => (
-            <option key={department.id} value={department.id}>
-              {department.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={t('filter-status')}
-          className={selectClass}
-          value={query.status ?? ''}
-          onChange={(e) => go({ status: (e.target.value || undefined) as Query['status'] })}
-        >
-          <option value="">{t('all-statuses')}</option>
-          <option value="ACTIVE">{t('status-active')}</option>
-          <option value="EXIT_SCHEDULED">{t('exit-scheduled')}</option>
-          <option value="DEACTIVATED">{t('deactivated')}</option>
-        </select>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className={checkClass}
-            checked={query.showDeactivated}
-            onChange={(e) => go({ showDeactivated: e.target.checked })}
+          <Input
+            type="search"
+            aria-label={t('search-name-or-number')}
+            placeholder={t('search-name-or-number')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
           />
-          {t('show-deactivated')}
-        </label>
-      </form>
+          <select
+            aria-label={t('filter-department')}
+            className={selectClass}
+            value={query.departmentId ?? ''}
+            onChange={(e) => go({ departmentId: e.target.value || undefined })}
+          >
+            <option value="">{tCommon('all-departments')}</option>
+            {list.departments.map((department) => (
+              <option key={department.id} value={department.id}>
+                {department.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t('filter-status')}
+            className={selectClass}
+            value={query.status ?? ''}
+            onChange={(e) => go({ status: (e.target.value || undefined) as Query['status'] })}
+          >
+            <option value="">{t('all-statuses')}</option>
+            <option value="ACTIVE">{t('status-active')}</option>
+            <option value="EXIT_SCHEDULED">{t('exit-scheduled')}</option>
+            <option value="DEACTIVATED">{t('deactivated')}</option>
+          </select>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className={checkClass}
+              checked={query.showDeactivated}
+              onChange={(e) => go({ showDeactivated: e.target.checked })}
+            />
+            {t('show-deactivated')}
+          </label>
+        </form>
+      </ListToolbar>
 
       <Panel>
         {list.items.length === 0 ? <p className="text-sm text-fg-muted">{t('none-found')}</p> : null}
@@ -286,17 +289,7 @@ export function EmployeesList({
             </li>
           ))}
         </ul>
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-fg-muted">{tUsers('range-of', { first, last, total })}</p>
-          <div className="flex gap-2">
-            <Button variant="outline" size="small" disabled={page <= 1} onClick={() => go({ page: page - 1 })}>
-              {tCommon('back')}
-            </Button>
-            <Button variant="outline" size="small" disabled={last >= total} onClick={() => go({ page: page + 1 })}>
-              {tCommon('next')}
-            </Button>
-          </div>
-        </div>
+        <Pagination page={page} limit={limit} total={total} hrefFor={(p, l) => urlOf({ page: p, limit: l })} />
       </Panel>
       <p className="text-xs text-fg-muted">{t('one-account-per-person-for')}</p>
 

@@ -39,3 +39,18 @@
     outline-offset: 2px;
   }
 }
+
+/* UI rule U-1: every single-choice dropdown has the same arrow, 12px from its end edge, and its text
+   never runs under it. Outside the layers on purpose, so no padding class on a screen can undo it;
+   screens never style the arrow themselves (AGENT.md §13). */
+select:not([multiple]) {
+  appearance: none;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem 1rem;
+  padding-inline-end: 2.25rem;
+}
+[dir='rtl'] select:not([multiple]) {
+  background-position: left 0.75rem center;
+}

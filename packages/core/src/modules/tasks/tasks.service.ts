@@ -171,7 +171,7 @@ export interface TaskQuery {
 export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promise<TaskList> {
   const tab = query.tab ?? 'today';
   const page = Math.max(1, query.page ?? 1);
-  const limit = Math.min(100, Math.max(1, query.limit ?? 50));
+  const limit = Math.min(100, Math.max(1, query.limit ?? 25));
   const unitId = query.unitId ?? null;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' });

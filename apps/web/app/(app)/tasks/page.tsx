@@ -2,6 +2,7 @@
 import { listTasks, TASK_TABS } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
+import { pagingOf } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
 import { pageContext, requirePageSession } from '@/server/session';
 import { TasksList } from './tasks-list';
@@ -23,8 +24,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       tab: TASK_TABS.find((tab) => tab === one('tab')) ?? 'today',
       scope: one('scope') === 'all' ? 'all' : 'mine',
       unitId: unit?.id ?? null,
-      page: Math.max(1, Number.parseInt(one('page') ?? '1', 10) || 1),
-      limit: 50,
+      ...pagingOf(one),
     }),
   );
   return <TasksList list={JSON.parse(JSON.stringify(list))} hotel={unit?.shortName ?? null} userId={overview.user.id ?? ''} />;

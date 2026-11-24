@@ -7,7 +7,8 @@ import { Building2, Check, Contact, History, House, Languages, LogOut, Monitor, 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { selectClass } from '@/components/admin/form';
 import { useEndView } from '@/components/admin/use-end-view';
 import { Button } from '@/components/ui/button';
 import { LOCALES, type AppLocale } from '@/i18n/locales';
@@ -104,6 +105,20 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
     }
   }
 
+  // U-3: how tall the fixed top is, for the filter rows that stay in place below it (ListToolbar).
+  const topBar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = topBar.current;
+    if (!element) return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty('--shell-top', `${element.offsetHeight}px`));
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--shell-top');
+    };
+  }, []);
+
   // The saved appearance on a device that has no theme cookie yet (first sign-in there).
   useEffect(() => applyTheme(overview.user.theme ?? 'SYSTEM'), [overview.user.theme]);
 
@@ -143,7 +158,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
 
   return (
     <div className="flex min-h-dvh">
-      <aside className="hidden w-60 shrink-0 flex-col gap-6 bg-sidebar p-4 text-fg-on-sidebar md:flex">
+      <aside className="hidden w-60 shrink-0 flex-col gap-6 overflow-y-auto bg-sidebar p-4 text-fg-on-sidebar md:sticky md:top-0 md:flex md:h-dvh">
         {/* eslint-disable-next-line @next/next/no-img-element -- fixed SVG */}
         <img src="/brand/elisapart-logo-on-dark.svg" alt="elisapart" width={140} height={42} className="h-10 w-auto self-start" />
         <nav aria-label={t('main-navigation')} className="flex flex-col gap-1">
@@ -164,135 +179,138 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
         </nav>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        {view ? (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 bg-status-warning-bg px-4 py-2 text-sm text-status-warning-fg"
-          >
-            <Link href="/settings/view-as" className="hover:underline" title={tUsers('view-overview')}>
-              {tUsers('view-banner', { name: view.targetName })}
-            </Link>
-            <Button variant="outline" size="small" disabled={endingView} onClick={() => void endView()}>
-              {tAudit('end-view')}
-            </Button>
-          </div>
-        ) : null}
-        <header className="flex h-14 items-center justify-between gap-3 border-b border-border bg-surface px-4">
-          {units.length > 1 ? (
-            <label className="flex items-center gap-2 text-sm">
-              <span className="sr-only">{t('switch-hotel')}</span>
-              <select
-                value={activeUnit}
-                disabled={Boolean(view)}
-                onChange={(e) => switchUnit(e.target.value)}
-                className="h-10 rounded-sm border border-border-control bg-surface px-2 text-sm"
-              >
-                <option value="">{tSystem('all-hotels')}</option>
-                {units.map((unit) => (
-                  <option key={unit.id} value={unit.id}>
-                    {unit.shortName} · {unit.code}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <span className="text-sm font-medium">{units[0] ? `${units[0].shortName} · ${units[0].code}` : ''}</span>
-          )}
-          <div className="relative">
-            <button
-              type="button"
-              aria-label={t('account-menu')}
-              aria-expanded={menuOpen}
-              aria-controls="account-menu"
-              onClick={() => setMenuOpen((open) => !open)}
-              className="flex size-10 items-center justify-center rounded-full bg-primary-subtle text-sm font-medium text-fg-brand"
+        {/* U-3: the view banner, the top bar and the phone menu stay in place while the page scrolls. */}
+        <div ref={topBar} className="sticky top-0 z-20">
+          {view ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 bg-status-warning-bg px-4 py-2 text-sm text-status-warning-fg"
             >
-              {initials(overview.user.displayName)}
-            </button>
-            {menuOpen ? (
-              <div
-                id="account-menu"
-                className="absolute end-0 z-10 mt-2 flex w-60 flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg"
-              >
-                <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
-                {view ? null : (
-                  <Link
-                    href="/account/security"
-                    onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
-                  >
-                    <ShieldCheck aria-hidden className="size-4" />
-                    {t('passkeys-password-sessions')}
-                  </Link>
-                )}
-                {/* Each language under its own name. Not in a view: the language belongs to the person's own account. */}
-                {view ? null : (
-                  <div role="group" aria-label={tAccount('language')} className="flex items-center gap-1 px-3 py-2">
-                    <Languages aria-hidden className="size-4 shrink-0 text-fg-muted" />
-                    <span className="sr-only">{tAccount('language')}</span>
-                    {LOCALES.map((code) => (
-                      <button
-                        key={code}
-                        type="button"
-                        lang={code}
-                        aria-pressed={locale === code}
-                        onClick={() => void switchLanguage(code)}
-                        className={cn(
-                          'rounded-sm px-2 py-1 text-sm hover:bg-muted',
-                          locale === code ? 'bg-muted font-medium text-fg' : 'text-fg-muted',
-                        )}
-                      >
-                        {new Intl.DisplayNames([code], { type: 'language' }).of(code)}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {view ? null : (
-                  <div role="group" aria-label={tAccount('appearance')} className="flex items-center gap-1 px-3 py-2">
-                    {THEMES.map(({ value, Icon, label }) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={theme === value}
-                        onClick={() => void switchTheme(value)}
-                        className={cn(
-                          'flex items-center gap-1 rounded-sm px-2 py-1 text-sm hover:bg-muted',
-                          theme === value ? 'bg-muted font-medium text-fg' : 'text-fg-muted',
-                        )}
-                      >
-                        <Icon aria-hidden className="size-4" />
-                        {t(label)}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={signOut}
-                  className="flex items-center gap-2 rounded-sm px-3 py-2 text-start text-sm hover:bg-muted"
+              <Link href="/settings/view-as" className="hover:underline" title={tUsers('view-overview')}>
+                {tUsers('view-banner', { name: view.targetName })}
+              </Link>
+              <Button variant="outline" size="small" disabled={endingView} onClick={() => void endView()}>
+                {tAudit('end-view')}
+              </Button>
+            </div>
+          ) : null}
+          <header className="flex h-14 items-center justify-between gap-3 border-b border-border bg-surface px-4">
+            {units.length > 1 ? (
+              <label className="flex items-center gap-2 text-sm">
+                <span className="sr-only">{t('switch-hotel')}</span>
+                <select
+                  value={activeUnit}
+                  disabled={Boolean(view)}
+                  onChange={(e) => switchUnit(e.target.value)}
+                  className={cn(selectClass, 'h-10 w-auto md:h-10')}
                 >
-                  <LogOut aria-hidden className="size-4" />
-                  {tCommon('sign-out')}
-                </button>
-              </div>
-            ) : null}
-          </div>
-        </header>
-        <nav aria-label={t('main-navigation')} className="flex gap-1 overflow-x-auto border-b border-border bg-surface px-2 md:hidden">
-          {nav.map(({ href, label }) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={isActive(href) ? 'page' : undefined}
-              className={cn(
-                'whitespace-nowrap px-3 py-3 text-sm text-fg-muted',
-                isActive(href) && 'border-b-2 border-primary font-medium text-fg',
-              )}
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
+                  <option value="">{tSystem('all-hotels')}</option>
+                  {units.map((unit) => (
+                    <option key={unit.id} value={unit.id}>
+                      {unit.shortName} · {unit.code}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <span className="text-sm font-medium">{units[0] ? `${units[0].shortName} · ${units[0].code}` : ''}</span>
+            )}
+            <div className="relative">
+              <button
+                type="button"
+                aria-label={t('account-menu')}
+                aria-expanded={menuOpen}
+                aria-controls="account-menu"
+                onClick={() => setMenuOpen((open) => !open)}
+                className="flex size-10 items-center justify-center rounded-full bg-primary-subtle text-sm font-medium text-fg-brand"
+              >
+                {initials(overview.user.displayName)}
+              </button>
+              {menuOpen ? (
+                <div
+                  id="account-menu"
+                  className="absolute end-0 z-10 mt-2 flex w-60 flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg"
+                >
+                  <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
+                  {view ? null : (
+                    <Link
+                      href="/account/security"
+                      onClick={() => setMenuOpen(false)}
+                      className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
+                    >
+                      <ShieldCheck aria-hidden className="size-4" />
+                      {t('passkeys-password-sessions')}
+                    </Link>
+                  )}
+                  {/* Each language under its own name. Not in a view: the language belongs to the person's own account. */}
+                  {view ? null : (
+                    <div role="group" aria-label={tAccount('language')} className="flex items-center gap-1 px-3 py-2">
+                      <Languages aria-hidden className="size-4 shrink-0 text-fg-muted" />
+                      <span className="sr-only">{tAccount('language')}</span>
+                      {LOCALES.map((code) => (
+                        <button
+                          key={code}
+                          type="button"
+                          lang={code}
+                          aria-pressed={locale === code}
+                          onClick={() => void switchLanguage(code)}
+                          className={cn(
+                            'rounded-sm px-2 py-1 text-sm hover:bg-muted',
+                            locale === code ? 'bg-muted font-medium text-fg' : 'text-fg-muted',
+                          )}
+                        >
+                          {new Intl.DisplayNames([code], { type: 'language' }).of(code)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {view ? null : (
+                    <div role="group" aria-label={tAccount('appearance')} className="flex items-center gap-1 px-3 py-2">
+                      {THEMES.map(({ value, Icon, label }) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={theme === value}
+                          onClick={() => void switchTheme(value)}
+                          className={cn(
+                            'flex items-center gap-1 rounded-sm px-2 py-1 text-sm hover:bg-muted',
+                            theme === value ? 'bg-muted font-medium text-fg' : 'text-fg-muted',
+                          )}
+                        >
+                          <Icon aria-hidden className="size-4" />
+                          {t(label)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={signOut}
+                    className="flex items-center gap-2 rounded-sm px-3 py-2 text-start text-sm hover:bg-muted"
+                  >
+                    <LogOut aria-hidden className="size-4" />
+                    {tCommon('sign-out')}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </header>
+          <nav aria-label={t('main-navigation')} className="flex gap-1 overflow-x-auto border-b border-border bg-surface px-2 md:hidden">
+            {nav.map(({ href, label }) => (
+              <Link
+                key={href}
+                href={href}
+                aria-current={isActive(href) ? 'page' : undefined}
+                className={cn(
+                  'whitespace-nowrap px-3 py-3 text-sm text-fg-muted',
+                  isActive(href) && 'border-b-2 border-primary font-medium text-fg',
+                )}
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
+        </div>
         <main className="flex-1 p-4 md:p-8">
           {switchProblem ? <Alert tone="danger" title={t('hotel-switch-failed')} className="mb-4" /> : null}
           {languageProblem ? <Alert tone="danger" title={t('language-switch-failed')} className="mb-4" /> : null}

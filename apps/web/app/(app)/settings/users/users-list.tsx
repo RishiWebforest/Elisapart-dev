@@ -10,7 +10,9 @@ import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { useRecent, useRoleName } from '@/components/admin/access';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
+import { ListToolbar } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
+import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
 import { useStepUp } from '@/components/admin/step-up';
@@ -23,6 +25,7 @@ import { userErrors, type FormErrors, type Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { newId } from '@/lib/ids';
+import { setPaging } from '@/lib/paging';
 
 interface Query {
   filter: 'ALL' | 'EXTERNAL' | 'DEACTIVATED' | 'SUPPORT';
@@ -81,20 +84,18 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
   });
 
   const { total, page, limit } = list.pagination;
-  const first = total === 0 ? 0 : (page - 1) * limit + 1;
-  const last = Math.min(total, page * limit);
 
-  function go(change: Partial<Query>) {
+  function urlOf(change: Partial<Query>) {
     const next = { ...query, page: 1, ...change };
     const params = new URLSearchParams();
     if (next.filter !== 'ALL') params.set('filter', next.filter);
     if (next.roleId) params.set('roleId', next.roleId);
     if (next.unitId) params.set('unitId', next.unitId);
     if (next.q) params.set('q', next.q);
-    if (next.page > 1) params.set('page', String(next.page));
-    const suffix = params.toString();
-    router.push(suffix ? `/settings/users?${suffix}` : '/settings/users');
+    const suffix = setPaging(params, next.page, next.limit).toString();
+    return suffix ? `/settings/users?${suffix}` : '/settings/users';
   }
+  const go = (change: Partial<Query>) => router.push(urlOf(change));
 
   const unitsOf = (account: AccountRow) => {
     const names = new Set<string>();
@@ -236,59 +237,61 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
         </Alert>
       ))}
 
-      <form
-        role="search"
-        className="grid gap-3 md:grid-cols-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          go({ q: search.trim() || undefined });
-        }}
-      >
-        <select
-          aria-label={t('filter-role')}
-          className={selectClass}
-          value={query.roleId ?? ''}
-          onChange={(e) => go({ roleId: e.target.value || undefined })}
+      <ListToolbar>
+        <form
+          role="search"
+          className="grid gap-3 md:grid-cols-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            go({ q: search.trim() || undefined });
+          }}
         >
-          <option value="">{t('all-roles')}</option>
-          {list.roles.map((role) => (
-            <option key={role.id} value={role.id}>
-              {roleName(role)}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={t('filter-unit')}
-          className={selectClass}
-          value={query.unitId ?? ''}
-          onChange={(e) => go({ unitId: e.target.value || undefined })}
-        >
-          <option value="">{t('all-units')}</option>
-          {list.units.map((unit) => (
-            <option key={unit.id} value={unit.id}>
-              {unit.shortName}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={t('filter-status')}
-          className={selectClass}
-          value={query.filter}
-          onChange={(e) => go({ filter: e.target.value as Query['filter'] })}
-        >
-          <option value="ALL">{t('all-status')}</option>
-          <option value="EXTERNAL">{tSystem('external-accounts')}</option>
-          <option value="DEACTIVATED">{tSystem('deactivated-accounts')}</option>
-          <option value="SUPPORT">{t('support-accounts')}</option>
-        </select>
-        <Input
-          type="search"
-          aria-label={t('search-name-email')}
-          placeholder={t('search-name-email')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </form>
+          <select
+            aria-label={t('filter-role')}
+            className={selectClass}
+            value={query.roleId ?? ''}
+            onChange={(e) => go({ roleId: e.target.value || undefined })}
+          >
+            <option value="">{t('all-roles')}</option>
+            {list.roles.map((role) => (
+              <option key={role.id} value={role.id}>
+                {roleName(role)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t('filter-unit')}
+            className={selectClass}
+            value={query.unitId ?? ''}
+            onChange={(e) => go({ unitId: e.target.value || undefined })}
+          >
+            <option value="">{t('all-units')}</option>
+            {list.units.map((unit) => (
+              <option key={unit.id} value={unit.id}>
+                {unit.shortName}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={t('filter-status')}
+            className={selectClass}
+            value={query.filter}
+            onChange={(e) => go({ filter: e.target.value as Query['filter'] })}
+          >
+            <option value="ALL">{t('all-status')}</option>
+            <option value="EXTERNAL">{tSystem('external-accounts')}</option>
+            <option value="DEACTIVATED">{tSystem('deactivated-accounts')}</option>
+            <option value="SUPPORT">{t('support-accounts')}</option>
+          </select>
+          <Input
+            type="search"
+            aria-label={t('search-name-email')}
+            placeholder={t('search-name-email')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </form>
+      </ListToolbar>
 
       <Panel>
         {list.accounts.length === 0 ? <p className="text-sm text-fg-muted">{t('no-accounts')}</p> : null}
@@ -349,17 +352,7 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
             </li>
           ))}
         </ul>
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-fg-muted">{t('range-of', { first, last, total })}</p>
-          <div className="flex gap-2">
-            <Button variant="outline" size="small" disabled={page <= 1} onClick={() => go({ page: page - 1 })}>
-              {tCommon('back')}
-            </Button>
-            <Button variant="outline" size="small" disabled={last >= total} onClick={() => go({ page: page + 1 })}>
-              {tCommon('next')}
-            </Button>
-          </div>
-        </div>
+        <Pagination page={page} limit={limit} total={total} hrefFor={(p, l) => urlOf({ page: p, limit: l })} />
       </Panel>
 
       {list.may.create ? (

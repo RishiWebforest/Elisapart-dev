@@ -3,6 +3,7 @@
 import { listDepartments, listEmployees, EMPLOYEE_STATUSES } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
+import { pagingOf } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
 import { pageContext, requirePageSession } from '@/server/session';
 import { Departments } from './departments';
@@ -33,8 +34,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     status: EMPLOYEE_STATUSES.find((s) => s === one('status')),
     showDeactivated: one('showDeactivated') === 'true',
     q: one('q')?.slice(0, 100),
-    page: Math.max(1, Number.parseInt(one('page') ?? '1', 10) || 1),
-    limit: 25,
+    ...pagingOf(one),
   };
   const list = await orNotFound(() => listEmployees(ctx, { ...query, unitId: hotel?.id ?? null }));
   return <EmployeesList list={JSON.parse(JSON.stringify(list))} query={query} hotel={hotel} units={units} />;
