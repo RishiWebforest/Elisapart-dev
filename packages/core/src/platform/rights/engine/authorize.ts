@@ -1,6 +1,6 @@
 // authorize and scopeFilter (permissions §d, steps 1–4; foundation plan R-1…R-14). Both read the
 // same grant map, so a list never shows a row its detail would refuse.
-import type { Tx } from '../../../db/scope';
+import { inOrder, type Tx } from '../../../db/scope';
 import { AppError } from '../../errors';
 import { permissionByKey } from '../catalogue';
 import { ALWAYS_ON_MODULES, NEVER_OFF_MODULES, type ModuleKey, type RecordScope } from '../catalogue/types';
@@ -43,15 +43,17 @@ function grantAt(ctx: AuthContext, key: string, unitId: Target['unitId']): { inf
 
 async function stagesOf(tx: Tx, ctx: AuthContext): Promise<NonNullable<AuthContext['stages']>> {
   if (ctx.stages) return ctx.stages;
-  const [rows, participations] = await Promise.all([
-    tx.unitModule.findMany({
-      where: { unitId: { in: ctx.grants.unitIds } },
-      select: { id: true, unitId: true, module: true, stage: true, pilotRestricted: true },
-    }),
-    tx.unitModuleParticipant.findMany({
-      where: { userId: ctx.principal.userId, validFrom: { lte: ctx.now }, OR: [{ validTo: null }, { validTo: { gt: ctx.now } }] },
-      select: { unitModuleId: true },
-    }),
+  const [rows, participations] = await inOrder([
+    () =>
+      tx.unitModule.findMany({
+        where: { unitId: { in: ctx.grants.unitIds } },
+        select: { id: true, unitId: true, module: true, stage: true, pilotRestricted: true },
+      }),
+    () =>
+      tx.unitModuleParticipant.findMany({
+        where: { userId: ctx.principal.userId, validFrom: { lte: ctx.now }, OR: [{ validTo: null }, { validTo: { gt: ctx.now } }] },
+        select: { unitModuleId: true },
+      }),
   ]);
   const participating = new Set(participations.map((p) => p.unitModuleId));
   const stages: NonNullable<AuthContext['stages']> = new Map();

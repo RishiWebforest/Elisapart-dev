@@ -58,7 +58,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 
 - History is never rewritten (spec §2): ledgers and evidence are append-only (the migration revokes `UPDATE` and `DELETE` from `elisapart_app`); corrections are new rows.
 - Money and stock change only through one effect helper per ledger, which writes the movement and the balance together, under a lock, inside the caller's transaction.
-- **Reads in one transaction run one after another**, with `inOrder([() => …, () => …])` from `db/scope.ts`, never `Promise.all`: a transaction has one connection, so parallel reads only queue there, and pg refuses that from pg 9 on (today the warning "Calling client.query() when the client is already executing a query"). Lint refuses `Promise.all` in core; the rights engine's three remaining uses wait for a yes (§9).
+- **Reads in one transaction run one after another**, with `inOrder([() => …, () => …])` from `db/scope.ts`, never `Promise.all`: a transaction has one connection, so parallel reads only queue there, and pg refuses that from pg 9 on (today the warning "Calling client.query() when the client is already executing a query"). Lint refuses `Promise.all` in core.
 - A write that touches several tables runs in one `withScope` transaction; jobs and notifications it causes are enqueued in the same transaction.
 - Status changes write a state-transition row in the same transaction; rights and user changes write an audit row.
 - Money in integer cents (`BigInt`); other quantities `Decimal(12,3)`; dates without time as `date`; moments as `timestamptz`; the unit's time zone (Europe/Berlin) for day boundaries.

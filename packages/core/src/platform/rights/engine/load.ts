@@ -1,19 +1,20 @@
 // Loads a person's active grants and computes what they are worth (permissions §d, steps 1 and 3).
 // This is the one sanctioned use of system scope on a user's behalf: the request's scope is not
 // known until these rows are read. It reads grant tables and unit ids only, never business data.
-import { systemScope, withScope, type Tx } from '../../../db/scope';
+import { inOrder, systemScope, withScope, type Tx } from '../../../db/scope';
 import type { RecordScope } from '../catalogue/types';
 import { computeEffectiveGrants, type GrantInputs, type GrantSource } from './compute';
 import type { EffectiveGrants } from './types';
 
 /** Current members of every group, with the members of its sub-groups. */
 async function loadGroupMembers(tx: Tx, now: Date): Promise<Map<string, string[]>> {
-  const [groups, members] = await Promise.all([
-    tx.unitGroup.findMany({ where: { archivedAt: null }, select: { id: true, parentId: true } }),
-    tx.unitGroupMember.findMany({
-      where: { validFrom: { lte: now }, OR: [{ validTo: null }, { validTo: { gt: now } }] },
-      select: { unitGroupId: true, memberUnitId: true },
-    }),
+  const [groups, members] = await inOrder([
+    () => tx.unitGroup.findMany({ where: { archivedAt: null }, select: { id: true, parentId: true } }),
+    () =>
+      tx.unitGroupMember.findMany({
+        where: { validFrom: { lte: now }, OR: [{ validTo: null }, { validTo: { gt: now } }] },
+        select: { unitGroupId: true, memberUnitId: true },
+      }),
   ]);
   const direct = new Map<string, string[]>();
   for (const member of members) direct.set(member.unitGroupId, [...(direct.get(member.unitGroupId) ?? []), member.memberUnitId]);
@@ -35,44 +36,47 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
   const activeFrom = { validFrom: { lte: now } };
   const notOver = { OR: [{ validTo: null }, { validTo: { gt: now } }] };
 
-  const [account, assignmentRows, overrideRows, supportGrants, allUnits, groupMembers] = await Promise.all([
-    tx.user.findUnique({ where: { id: userId }, select: { kind: true } }),
-    tx.roleAssignment.findMany({
-      where: { userId, ...activeFrom, AND: [notOver, { OR: [{ endedAt: null }, { endedAt: { gt: now } }] }] },
-      select: {
-        roleId: true,
-        scopeType: true,
-        scopeUnitId: true,
-        scopeUnitGroupId: true,
-        source: true,
-        sourceId: true,
-        validTo: true,
-        endedAt: true,
-      },
-    }),
-    tx.permissionOverride.findMany({
-      where: { userId, ...activeFrom, AND: [notOver, { OR: [{ revokedAt: null }, { revokedAt: { gt: now } }] }] },
-      select: {
-        permissionKey: true,
-        module: true,
-        effect: true,
-        recordScope: true,
-        scopeType: true,
-        scopeUnitId: true,
-        scopeUnitGroupId: true,
-        subjectEmployeeId: true,
-        source: true,
-        sourceId: true,
-        validTo: true,
-        revokedAt: true,
-      },
-    }),
-    tx.supportAccessGrant.findMany({
-      where: { supportUserId: userId, startsAt: { lte: now }, endsAt: { gt: now }, OR: [{ endedAt: null }, { endedAt: { gt: now } }] },
-      select: { id: true, includedSensitiveKeys: true, scopeUnitId: true, endsAt: true, endedAt: true },
-    }),
-    tx.unit.findMany({ select: { id: true, type: true } }),
-    loadGroupMembers(tx, now),
+  const [account, assignmentRows, overrideRows, supportGrants, allUnits, groupMembers] = await inOrder([
+    () => tx.user.findUnique({ where: { id: userId }, select: { kind: true } }),
+    () =>
+      tx.roleAssignment.findMany({
+        where: { userId, ...activeFrom, AND: [notOver, { OR: [{ endedAt: null }, { endedAt: { gt: now } }] }] },
+        select: {
+          roleId: true,
+          scopeType: true,
+          scopeUnitId: true,
+          scopeUnitGroupId: true,
+          source: true,
+          sourceId: true,
+          validTo: true,
+          endedAt: true,
+        },
+      }),
+    () =>
+      tx.permissionOverride.findMany({
+        where: { userId, ...activeFrom, AND: [notOver, { OR: [{ revokedAt: null }, { revokedAt: { gt: now } }] }] },
+        select: {
+          permissionKey: true,
+          module: true,
+          effect: true,
+          recordScope: true,
+          scopeType: true,
+          scopeUnitId: true,
+          scopeUnitGroupId: true,
+          subjectEmployeeId: true,
+          source: true,
+          sourceId: true,
+          validTo: true,
+          revokedAt: true,
+        },
+      }),
+    () =>
+      tx.supportAccessGrant.findMany({
+        where: { supportUserId: userId, startsAt: { lte: now }, endsAt: { gt: now }, OR: [{ endedAt: null }, { endedAt: { gt: now } }] },
+        select: { id: true, includedSensitiveKeys: true, scopeUnitId: true, endsAt: true, endedAt: true },
+      }),
+    () => tx.unit.findMany({ select: { id: true, type: true } }),
+    () => loadGroupMembers(tx, now),
   ]);
 
   // P-9: for a support account only what a support access gave counts (review 01, F-02). A role or
@@ -93,12 +97,14 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
   const validUntil = ends.length ? Math.min(...ends) : undefined;
 
   const roleIds = [...new Set(assignments.map((a) => a.roleId))];
-  const [rolePermissionRows, roleUnitPermissions] = await Promise.all([
-    tx.rolePermission.findMany({ where: { roleId: { in: roleIds } }, select: { roleId: true, permissionKey: true, recordScope: true } }),
-    tx.roleUnitPermission.findMany({
-      where: { roleId: { in: roleIds } },
-      select: { roleId: true, unitId: true, permissionKey: true, effect: true, recordScope: true },
-    }),
+  const [rolePermissionRows, roleUnitPermissions] = await inOrder([
+    () =>
+      tx.rolePermission.findMany({ where: { roleId: { in: roleIds } }, select: { roleId: true, permissionKey: true, recordScope: true } }),
+    () =>
+      tx.roleUnitPermission.findMany({
+        where: { roleId: { in: roleIds } },
+        select: { roleId: true, unitId: true, permissionKey: true, effect: true, recordScope: true },
+      }),
   ]);
   const rolePermissions = new Map<string, { key: string; scope: RecordScope }[]>();
   for (const row of rolePermissionRows) {

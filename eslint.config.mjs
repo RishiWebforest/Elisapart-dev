@@ -17,8 +17,6 @@ export default tseslint.config(
     // AGENT.md §4: reads in one transaction run one after another with inOrder (db/scope.ts). Promise.all
     // over a transaction queues on its single connection, and pg refuses that from pg 9 on.
     files: ['packages/core/src/**/*.ts'],
-    // The rights engine still has three such reads; changing it waits for Rishi's yes (AGENT.md §9).
-    ignores: ['packages/core/src/platform/rights/engine/authorize.ts', 'packages/core/src/platform/rights/engine/load.ts'],
     rules: {
       'no-restricted-syntax': [
         'error',
