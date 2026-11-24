@@ -13,6 +13,8 @@ const nextConfig: NextConfig = {
   transpilePackages: ['@elisapart/core'],
   serverExternalPackages: ['pg', 'pg-boss', 'pino', '@node-rs/argon2'],
   poweredByHeader: false,
+  // `next dev` would write an AGENTS.md into this folder on every start; our rules are in AGENT.md.
+  agentRules: false,
   // Static security headers on every response. HSTS is set by the reverse proxy in front (Caddy).
   async headers() {
     return [

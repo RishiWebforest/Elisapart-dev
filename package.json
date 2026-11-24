@@ -25,6 +25,7 @@
     "e2e": "pnpm --filter @elisapart/web e2e",
     "demo:setup": "pnpm --filter @elisapart/core demo:setup",
     "demo": "pnpm --filter @elisapart/web demo",
+    "demo:dev": "pnpm --filter @elisapart/web demo:dev",
     "demo:worker": "pnpm --filter @elisapart/worker demo"
   },
   "devDependencies": {
