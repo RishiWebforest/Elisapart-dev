@@ -16,7 +16,7 @@ export type PaginationProps = {
   page: number;
   limit: number;
   total: number;
-  /** The background behind the pager: a list in a card (the default) or straight on the page. */
+  /** Where the list sits: in a card (the default; the pager is its last row) or straight on the page (the pager is a card of its own). */
   on?: 'card' | 'page';
 } & (
   | {
@@ -67,8 +67,9 @@ export function Pagination({ page, limit, total, hrefFor, onChange, on = 'card' 
       className={cn(
         // From tablet width up the pager stays at the bottom of the screen while the list runs on below
         // it, and settles at the end of the list once that is in view (U-2). On the phone it stays at the end.
-        'flex flex-wrap items-center justify-between gap-3 text-sm md:sticky md:bottom-0 md:z-[5] md:border-t md:border-border md:py-3',
-        on === 'card' ? 'md:bg-surface' : 'md:bg-canvas',
+        'flex flex-wrap items-center justify-between gap-3 text-sm md:sticky md:bottom-0 md:z-[5]',
+        // In a card it is the card's last row; straight on the page it is a card of its own, like the rows above.
+        on === 'card' ? 'md:border-t md:border-border md:bg-surface md:py-3' : 'rounded-lg border border-border bg-surface px-4 py-3',
       )}
     >
       <p className="text-fg-muted" aria-live="polite">

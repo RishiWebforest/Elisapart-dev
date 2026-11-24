@@ -75,3 +75,13 @@ describe('U-4: a row that opens something opens from anywhere in it', () => {
     expect(unclickable).toEqual([]);
   });
 });
+
+describe('U-5: a list screen has its create buttons in the page header', () => {
+  it('no create button (plus icon) comes after the pager', () => {
+    const offenders = files
+      .filter((f) => f.text.includes('<PageHeader') && f.text.includes('<Pagination'))
+      .filter((f) => f.text.lastIndexOf('<Plus') > f.text.indexOf('<Pagination'))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});

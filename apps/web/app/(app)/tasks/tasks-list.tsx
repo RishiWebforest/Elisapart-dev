@@ -47,27 +47,35 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
         title={list.scope === 'all' ? t('all-tasks') : t('my-tasks')}
         subtitle={t('subtitle', { hotel: hotel ?? t('all-hotels'), open: openCount, overdue: list.counts.overdue })}
         actions={
-          list.may.seeAll ? (
-            <div
-              role="group"
-              aria-label={t('scope-label')}
-              className="flex rounded-sm border border-border-control bg-surface p-0.5 text-sm"
-            >
-              {(['mine', 'all'] as const).map((scope) => (
-                <Link
-                  key={scope}
-                  href={href(list.tab, scope)}
-                  aria-current={list.scope === scope ? 'true' : undefined}
-                  className={cn(
-                    'rounded-sm px-3 py-1.5',
-                    list.scope === scope ? 'bg-secondary text-fg-on-brand' : 'text-fg-muted hover:text-fg',
-                  )}
-                >
-                  {t(scope === 'mine' ? 'scope-mine' : 'scope-all')}
-                </Link>
-              ))}
-            </div>
-          ) : null
+          <>
+            {list.may.seeAll ? (
+              <div
+                role="group"
+                aria-label={t('scope-label')}
+                className="flex rounded-sm border border-border-control bg-surface p-0.5 text-sm"
+              >
+                {(['mine', 'all'] as const).map((scope) => (
+                  <Link
+                    key={scope}
+                    href={href(list.tab, scope)}
+                    aria-current={list.scope === scope ? 'true' : undefined}
+                    className={cn(
+                      'rounded-sm px-3 py-1.5',
+                      list.scope === scope ? 'bg-secondary text-fg-on-brand' : 'text-fg-muted hover:text-fg',
+                    )}
+                  >
+                    {t(scope === 'mine' ? 'scope-mine' : 'scope-all')}
+                  </Link>
+                ))}
+              </div>
+            ) : null}
+            {list.may.create ? (
+              <Link href="/tasks/new" className={buttonVariants()}>
+                <Plus aria-hidden />
+                {t('new-task')}
+              </Link>
+            ) : null}
+          </>
         }
       />
 
@@ -124,15 +132,6 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
         ))}
       </ul>
       <Pagination on="page" page={page} limit={limit} total={total} hrefFor={(p, l) => href(list.tab, list.scope, p, l)} />
-
-      {list.may.create ? (
-        <div>
-          <Link href="/tasks/new" className={buttonVariants({ variant: 'outline' })}>
-            <Plus aria-hidden />
-            {t('new-task')}
-          </Link>
-        </div>
-      ) : null}
     </div>
   );
 }

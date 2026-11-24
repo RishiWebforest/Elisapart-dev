@@ -215,6 +215,19 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
           hotels: list.totals.hotels,
           central: list.totals.central ? 'yes' : 'no',
         })}
+        actions={
+          list.may.create ? (
+            <>
+              <Button variant="outline" onClick={() => setSheet('external')}>
+                {tSystem('add-external-account')}
+              </Button>
+              <Button onClick={() => setSheet('user')}>
+                <Plus aria-hidden />
+                {tSystem('add-user')}
+              </Button>
+            </>
+          ) : null
+        }
       />
       <UsersTabs current="/settings/users" support={supportTab} />
 
@@ -354,17 +367,6 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
         <Pagination page={page} limit={limit} total={total} hrefFor={(p, l) => urlOf({ page: p, limit: l })} />
       </Panel>
 
-      {list.may.create ? (
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={() => setSheet('user')}>
-            <Plus aria-hidden />
-            {tSystem('add-user')}
-          </Button>
-          <Button variant="outline" onClick={() => setSheet('external')}>
-            {tSystem('add-external-account')}
-          </Button>
-        </div>
-      ) : null}
       <p className="text-xs text-fg-muted">{tSystem('nobody-sees-passwords-not-even')}</p>
 
       <Sheet
