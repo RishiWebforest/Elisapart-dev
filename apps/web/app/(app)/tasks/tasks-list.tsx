@@ -123,7 +123,7 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
           </li>
         ))}
       </ul>
-      <Pagination page={page} limit={limit} total={total} hrefFor={(p, l) => href(list.tab, list.scope, p, l)} />
+      <Pagination on="page" page={page} limit={limit} total={total} hrefFor={(p, l) => href(list.tab, list.scope, p, l)} />
 
       {list.may.create ? (
         <div>

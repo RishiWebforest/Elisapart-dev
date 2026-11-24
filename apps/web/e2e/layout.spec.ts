@@ -14,6 +14,13 @@ test('sidebar, top bar and filters stay in place; the pager sets the rows per pa
   await page.goto('/settings/users');
   await expect(page.getByRole('heading', { name: 'Benutzer & Konten' })).toBeVisible();
 
+  // U-2: on a list longer than the screen, the pager is in sight at the bottom before any scrolling.
+  const longerThanScreen = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight + 200);
+  if (longerThanScreen) {
+    const pagerBottom = await page.locator('[data-pager]').evaluate((e) => Math.round(e.getBoundingClientRect().bottom));
+    expect(pagerBottom).toBeLessThanOrEqual(420);
+  }
+
   await page.mouse.wheel(0, 2000);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   const top = (selector: string) =>

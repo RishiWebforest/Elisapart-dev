@@ -3,6 +3,7 @@
 // previous, "page 2 of 5", next, last. A list loaded from the server gives `hrefFor`: each step is a
 // link with its own address, so the browser's back button and a shared link land on the same page.
 // A list already in the page (a record's history) gives `onChange` instead. Nothing shows for an empty list.
+// From tablet width up it stays in sight at the bottom of the screen while the list is longer than the screen.
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -15,6 +16,8 @@ export type PaginationProps = {
   page: number;
   limit: number;
   total: number;
+  /** The background behind the pager: a list in a card (the default) or straight on the page. */
+  on?: 'card' | 'page';
 } & (
   | {
       /** The address of a page of this list, with the list's filters kept. */
@@ -24,7 +27,7 @@ export type PaginationProps = {
   | { onChange: (page: number, limit: number) => void; hrefFor?: never }
 );
 
-export function Pagination({ page, limit, total, hrefFor, onChange }: PaginationProps) {
+export function Pagination({ page, limit, total, hrefFor, onChange, on = 'card' }: PaginationProps) {
   const t = useTranslations('common');
   const router = useRouter();
   if (total === 0) return null;
@@ -59,7 +62,15 @@ export function Pagination({ page, limit, total, hrefFor, onChange }: Pagination
   const resize = (size: number) => (onChange ? onChange(1, size) : router.push(hrefFor(1, size)));
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+    <div
+      data-pager
+      className={cn(
+        // From tablet width up the pager stays at the bottom of the screen while the list runs on below
+        // it, and settles at the end of the list once that is in view (U-2). On the phone it stays at the end.
+        'flex flex-wrap items-center justify-between gap-3 text-sm md:sticky md:bottom-0 md:z-[5] md:border-t md:border-border md:py-3',
+        on === 'card' ? 'md:bg-surface' : 'md:bg-canvas',
+      )}
+    >
       <p className="text-fg-muted" aria-live="polite">
         {t('range-of', { first, last, total })}
       </p>
