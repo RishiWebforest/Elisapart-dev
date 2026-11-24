@@ -12,6 +12,18 @@ test('a person switches the portal to dark, keeps it, and goes back to the syste
     await expect(html).not.toHaveAttribute('data-theme', /.+/);
     await page.getByRole('button', { name: 'Konto-Menü' }).click();
     await expect(page.getByRole('button', { name: 'System' })).toHaveAttribute('aria-pressed', 'true');
+    // Every choice of the menu shows in full on the phone: no word cut off, nothing outside the menu.
+    const cut = await page.locator('[role="group"] button').evaluateAll((buttons) =>
+      buttons
+        .filter((b) => {
+          const label = b.querySelector('span') ?? b;
+          const menu = b.closest('div.absolute')?.getBoundingClientRect();
+          const box = b.getBoundingClientRect();
+          return label.scrollWidth > label.clientWidth || (menu !== undefined && box.right > menu.right);
+        })
+        .map((b) => b.textContent),
+    );
+    expect(cut).toEqual([]);
     const saved = page.waitForResponse((r) => r.url().endsWith('/api/v1/account/preferences') && r.ok());
     await page.getByRole('button', { name: 'Dunkel' }).click();
     await saved;

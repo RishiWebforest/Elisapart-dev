@@ -3,7 +3,21 @@
 // navigation the person's rights allow, a top bar with the hotel switcher and the account menu.
 // The full shell (COM-05: new-item menu, search, notifications, bottom bar) comes in step 2.
 import type { SessionOverview } from '@elisapart/core';
-import { Building2, Check, Contact, History, House, Languages, LogOut, Monitor, Moon, ShieldCheck, Sun, Users } from 'lucide-react';
+import {
+  Building2,
+  Check,
+  Contact,
+  History,
+  House,
+  Languages,
+  LogOut,
+  Monitor,
+  Moon,
+  ShieldCheck,
+  Sun,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -229,7 +243,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
               {menuOpen ? (
                 <div
                   id="account-menu"
-                  className="absolute end-0 z-10 mt-2 flex w-60 flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg"
+                  className="absolute end-0 z-10 mt-2 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg"
                 >
                   <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
                   {view ? null : (
@@ -244,9 +258,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                   )}
                   {/* Each language under its own name. Not in a view: the language belongs to the person's own account. */}
                   {view ? null : (
-                    <div role="group" aria-label={tAccount('language')} className="flex items-center gap-1 px-3 py-2">
-                      <Languages aria-hidden className="size-4 shrink-0 text-fg-muted" />
-                      <span className="sr-only">{tAccount('language')}</span>
+                    <MenuChoice label={tAccount('language')} Icon={Languages}>
                       {LOCALES.map((code) => (
                         <button
                           key={code}
@@ -254,34 +266,28 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                           lang={code}
                           aria-pressed={locale === code}
                           onClick={() => void switchLanguage(code)}
-                          className={cn(
-                            'rounded-sm px-2 py-1 text-sm hover:bg-muted',
-                            locale === code ? 'bg-muted font-medium text-fg' : 'text-fg-muted',
-                          )}
+                          className={segmentClass(locale === code)}
                         >
-                          {new Intl.DisplayNames([code], { type: 'language' }).of(code)}
+                          <span className="truncate">{new Intl.DisplayNames([code], { type: 'language' }).of(code)}</span>
                         </button>
                       ))}
-                    </div>
+                    </MenuChoice>
                   )}
                   {view ? null : (
-                    <div role="group" aria-label={tAccount('appearance')} className="flex items-center gap-1 px-3 py-2">
+                    <MenuChoice label={tAccount('appearance')} Icon={Monitor}>
                       {THEMES.map(({ value, Icon, label }) => (
                         <button
                           key={value}
                           type="button"
                           aria-pressed={theme === value}
                           onClick={() => void switchTheme(value)}
-                          className={cn(
-                            'flex items-center gap-1 rounded-sm px-2 py-1 text-sm hover:bg-muted',
-                            theme === value ? 'bg-muted font-medium text-fg' : 'text-fg-muted',
-                          )}
+                          className={segmentClass(theme === value)}
                         >
-                          <Icon aria-hidden className="size-4" />
-                          {t(label)}
+                          <Icon aria-hidden className="size-4 shrink-0" />
+                          <span className="truncate">{t(label)}</span>
                         </button>
                       ))}
-                    </div>
+                    </MenuChoice>
                   )}
                   <button
                     type="button"
@@ -317,6 +323,33 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
           {themeProblem ? <Alert tone="danger" title={t('theme-switch-failed')} className="mb-4" /> : null}
           {children}
         </main>
+      </div>
+    </div>
+  );
+}
+
+/** Segmented choice: equal parts, the chosen one filled. */
+const segmentClass = (chosen: boolean) =>
+  cn(
+    'flex min-w-0 items-center justify-center gap-1.5 rounded-sm px-2 py-1.5 text-sm',
+    chosen ? 'bg-secondary font-medium text-fg-on-brand' : 'text-fg-muted hover:bg-muted hover:text-fg',
+  );
+
+/** A labelled row of the account menu with a segmented choice that always fits the menu's width. */
+function MenuChoice({ label, Icon, children }: { label: string; Icon: LucideIcon; children: ReactNode[] }) {
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border px-3 py-2">
+      <span className="flex items-center gap-1.5 text-xs text-fg-muted">
+        <Icon aria-hidden className="size-3.5" />
+        {label}
+      </span>
+      <div
+        role="group"
+        aria-label={label}
+        className="grid gap-0.5 rounded-sm border border-border-control bg-surface p-0.5"
+        style={{ gridTemplateColumns: `repeat(${children.length}, minmax(0, 1fr))` }}
+      >
+        {children}
       </div>
     </div>
   );
