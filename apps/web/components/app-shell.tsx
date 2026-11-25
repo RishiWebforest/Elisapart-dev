@@ -119,6 +119,24 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
     }
   }
 
+  // The account menu closes on a click or tap beside it and on Esc (manual test of 25 Nov 2026, point K).
+  const accountMenu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!accountMenu.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
   // U-3: how tall the fixed top is, for the filter rows that stay in place below it (ListToolbar).
   const topBar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -229,7 +247,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
             ) : (
               <span className="text-sm font-medium">{units[0] ? `${units[0].shortName} · ${units[0].code}` : ''}</span>
             )}
-            <div className="relative">
+            <div className="relative" ref={accountMenu}>
               <button
                 type="button"
                 aria-label={t('account-menu')}

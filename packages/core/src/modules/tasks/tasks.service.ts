@@ -61,12 +61,13 @@ export interface TaskRow {
   reviewRequired: boolean;
   assignee: Person;
   createdBy: Person;
+  /** Who confirms the work, where a review is required. */
+  reviewer: Person | null;
 }
 
 export interface TaskDetail extends TaskRow {
   unitName: string;
   description: string | null;
-  reviewer: Person | null;
   createdAt: string;
   completedAt: string | null;
   cancelReason: string | null;
@@ -125,6 +126,7 @@ function rowOf(task: Loaded, now: Date): TaskRow {
     reviewRequired: task.reviewRequired,
     assignee: person(task.assignee),
     createdBy: person(task.createdBy),
+    reviewer: task.reviewer ? person(task.reviewer) : null,
   };
 }
 
@@ -235,7 +237,6 @@ async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDet
     ...rowOf(task, ctx.now),
     unitName: task.unit.name,
     description: task.description,
-    reviewer: task.reviewer ? person(task.reviewer) : null,
     createdAt: task.createdAt.toISOString(),
     completedAt: task.completedAt?.toISOString() ?? null,
     cancelReason: task.cancelReason,

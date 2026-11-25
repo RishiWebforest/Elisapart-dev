@@ -26,6 +26,7 @@ type SheetKind = 'return' | 'reopen' | 'cancel' | 'edit';
 export function TaskView({ task, userId }: { task: TaskDetail; userId: string }) {
   const t = useTranslations('tasks');
   const tCommon = useTranslations('common');
+  const tNav = useTranslations('nav');
   const router = useRouter();
   const say: Say = (key, values) => t(key as never, values as never);
   const dueLabel = useDueLabel();
@@ -140,8 +141,8 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
   return (
     <div className="flex max-w-3xl flex-col gap-6">
       <PageHeader
-        crumbs={[{ label: t('my-tasks'), href: '/tasks' }, { label: task.number }]}
-        crumbsLabel={t('my-tasks')}
+        crumbs={[{ label: tNav('tasks'), href: '/tasks' }, { label: task.number }]}
+        crumbsLabel={tNav('tasks')}
         title={task.title}
         subtitle={`${task.number} · ${task.unitName}`}
         actions={<TaskStatus task={task} />}

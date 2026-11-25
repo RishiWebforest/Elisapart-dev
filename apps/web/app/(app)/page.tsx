@@ -58,7 +58,7 @@ export default async function Home() {
 
   return (
     <div className="flex max-w-4xl flex-col gap-8">
-      <h1 className="text-2xl font-semibold">{t('welcome', { name: overview.user.displayName })}</h1>
+      <h1 className="text-2xl font-semibold">{t('welcome', { name: overview.viewAs?.targetName ?? overview.user.displayName })}</h1>
 
       {today ? (
         <section className="flex flex-col gap-3">

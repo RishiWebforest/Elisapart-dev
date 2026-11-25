@@ -38,7 +38,13 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
   const { page, limit, total } = list.pagination;
 
   const meta = (task: TaskRow) => {
-    if (task.status === 'FOR_REVIEW') return task.assignee.userId === userId ? t('review-pending') : t('waiting-for-your-review');
+    if (task.status === 'FOR_REVIEW') {
+      if (task.assignee.userId === userId) return t('review-pending');
+      // Someone who only looks on (a manager on "All in the hotel") is told whose review it waits for.
+      return task.reviewer && task.reviewer.userId !== userId
+        ? t('waiting-for-review-by', { name: task.reviewer.displayName })
+        : t('waiting-for-your-review');
+    }
     return list.scope === 'all' || task.assignee.userId !== userId ? task.assignee.displayName : task.createdBy.displayName;
   };
 
