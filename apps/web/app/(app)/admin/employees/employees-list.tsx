@@ -134,6 +134,14 @@ export function EmployeesList({
   const departments = useUnitDepartments(open ? form.unitId : '');
   const unitDepartmentId = departments?.some((d) => d.id === form.unitDepartmentId) ? form.unitDepartmentId : (departments?.[0]?.id ?? '');
 
+  // UI rule U-8: the form starts fresh each time, in the hotel chosen in the top bar (the list stays
+  // mounted when the hotel changes, so the values are set on opening, not once).
+  function openForm() {
+    setForm(blank(list.suggestedNumber ?? '', hotel?.id ?? units[0]?.id ?? ''));
+    setErrors(noErrors);
+    setOpen(true);
+  }
+
   function close() {
     setOpen(false);
     setErrors(noErrors);
@@ -182,7 +190,7 @@ export function EmployeesList({
         })}
         actions={
           list.may.create ? (
-            <Button onClick={() => setOpen(true)}>
+            <Button onClick={openForm}>
               <Plus aria-hidden />
               {t('new-employee')}
             </Button>

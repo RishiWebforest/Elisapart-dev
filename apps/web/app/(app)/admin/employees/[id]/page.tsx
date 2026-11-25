@@ -9,7 +9,7 @@ import { EmployeeRecord } from './employee-record';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('common');
-  return { title: `${t('master-data')} · ELISAPART` };
+  return { title: `${t('employees')} · ELISAPART` };
 }
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {

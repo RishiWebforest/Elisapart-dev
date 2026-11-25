@@ -53,6 +53,25 @@ const BADGE: Record<AccountRow['badge'], BadgeTone> = {
 const selectClass = 'h-11 w-full rounded-sm border border-border-control bg-surface px-3 text-sm md:h-[var(--control-height)]';
 const emptyErrors: FormErrors = { fields: {} };
 
+const blankExternal = {
+  kind: 'PAYROLL_OFFICE' as 'PAYROLL_OFFICE' | 'TAX_OFFICE',
+  office: '',
+  firstName: '',
+  lastName: '',
+  email: '',
+  units: [] as string[],
+};
+const blankUser = {
+  kind: 'INTERNAL' as InternalKind,
+  firstName: '',
+  lastName: '',
+  email: '',
+  roleId: '',
+  reach: 'UNITS' as Reach,
+  units: [] as string[],
+  reason: '',
+};
+
 export function UsersList({ list, query, supportTab }: { list: AccountList; query: Query; supportTab: boolean }) {
   const t = useTranslations('users');
   const tSystem = useTranslations('system');
@@ -67,24 +86,8 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
   const [sheet, setSheet] = useState<null | 'external' | 'user'>(null);
   const [errors, setErrors] = useState<FormErrors>(emptyErrors);
   const [busy, setBusy] = useState(false);
-  const [external, setExternal] = useState({
-    kind: 'PAYROLL_OFFICE' as 'PAYROLL_OFFICE' | 'TAX_OFFICE',
-    office: '',
-    firstName: '',
-    lastName: '',
-    email: '',
-    units: [] as string[],
-  });
-  const [user, setUser] = useState({
-    kind: 'INTERNAL' as InternalKind,
-    firstName: '',
-    lastName: '',
-    email: '',
-    roleId: '',
-    reach: 'UNITS' as Reach,
-    units: [] as string[],
-    reason: '',
-  });
+  const [external, setExternal] = useState(blankExternal);
+  const [user, setUser] = useState(blankUser);
 
   const { total, page, limit } = list.pagination;
 
@@ -121,6 +124,14 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
   const signInOf = (account: AccountRow) =>
     account.signIn === 'NONE' ? '—' : t(`signin-${account.signIn.toLowerCase().replace('_', '-')}` as 'signin-passkey');
   const badgeOf = (account: AccountRow) => t(`badge-${account.badge.toLowerCase().replace('_', '-')}` as 'badge-active');
+
+  // UI rule U-8: a create form starts fresh each time it is opened.
+  function openSheet(which: 'external' | 'user') {
+    setExternal(blankExternal);
+    setUser(blankUser);
+    setErrors(emptyErrors);
+    setSheet(which);
+  }
 
   function closeSheet() {
     setSheet(null);
@@ -225,10 +236,10 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
         actions={
           list.may.create ? (
             <>
-              <Button variant="outline" onClick={() => setSheet('external')}>
+              <Button variant="outline" onClick={() => openSheet('external')}>
                 {tSystem('add-external-account')}
               </Button>
-              <Button onClick={() => setSheet('user')}>
+              <Button onClick={() => openSheet('user')}>
                 <Plus aria-hidden />
                 {tSystem('add-user')}
               </Button>
@@ -261,12 +272,19 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
       <ListToolbar>
         <form
           role="search"
-          className="grid gap-3 md:grid-cols-4"
+          className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]"
           onSubmit={(event) => {
             event.preventDefault();
             go({ q: search.trim() || undefined });
           }}
         >
+          <Input
+            type="search"
+            aria-label={t('search-name-email')}
+            placeholder={t('search-name-email')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
           <select
             aria-label={t('filter-role')}
             className={selectClass}
@@ -304,13 +322,6 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
             <option value="DEACTIVATED">{tSystem('deactivated-accounts')}</option>
             <option value="SUPPORT">{t('support-accounts')}</option>
           </select>
-          <Input
-            type="search"
-            aria-label={t('search-name-email')}
-            placeholder={t('search-name-email')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
         </form>
       </ListToolbar>
 

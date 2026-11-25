@@ -39,6 +39,11 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await page.getByRole('link', { name: 'Mitarbeiter', exact: true }).last().click();
   await page.getByRole('button', { name: 'Neuer Mitarbeiter' }).click();
   const create = page.getByRole('dialog');
+  // U-8: the form starts fresh each time it is opened.
+  await create.getByLabel('Vorname *').fill('Verworfen');
+  await create.getByRole('button', { name: 'Abbrechen' }).click();
+  await page.getByRole('button', { name: 'Neuer Mitarbeiter' }).click();
+  await expect(create.getByLabel('Vorname *')).toHaveValue('');
   await create.getByRole('button', { name: 'Mitarbeiter anlegen' }).click();
   await expect(create.getByText('Pflichtfeld').first()).toBeVisible();
   await create.getByLabel('Vorname *').fill('Fatima');
@@ -51,7 +56,7 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await shot(page, 'adm19-new');
   await create.getByRole('button', { name: 'Mitarbeiter anlegen' }).click();
 
-  await expect(page.getByRole('heading', { name: 'Stammdaten' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Fatima Haidari' })).toBeVisible();
   await expect(page.getByText('Front Office · Rezeption')).toBeVisible();
   await expect(page.getByText('Mitarbeiter angelegt')).toBeVisible();
   const recordUrl = page.url();

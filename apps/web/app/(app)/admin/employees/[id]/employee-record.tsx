@@ -291,8 +291,8 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
       <PageHeader
         crumbs={[{ label: tCommon('employees'), href: '/admin/employees' }, { label: name }]}
         crumbsLabel={tCommon('employees')}
-        title={tCommon('master-data')}
-        subtitle={t('subtitle', { name, department: home?.departmentName ?? '—', number: employee.employeeNumber })}
+        title={name}
+        subtitle={t('subtitle', { department: home?.departmentName ?? '—', number: employee.employeeNumber })}
         actions={
           <>
             {employee.may.edit ? <Button onClick={() => open({ kind: 'edit' })}>{t('edit')}</Button> : null}

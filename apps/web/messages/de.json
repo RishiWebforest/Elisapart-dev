@@ -1436,7 +1436,7 @@
     "scheduled-change": "Geplante Änderung",
     "set-exit": "Austrittsdatum setzen",
     "street": "Straße und Hausnummer",
-    "subtitle": "{name} · {department} · Nr. {number}",
+    "subtitle": "{department} · Nr. {number}",
     "the-current-value-applies-until": "Bis 30.04.2026 gilt der bisherige Wert",
     "unlink-account": "Verknüpfung lösen",
     "until-day": "bis {date}",

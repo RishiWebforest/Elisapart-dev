@@ -1436,7 +1436,7 @@
     "scheduled-change": "Scheduled change",
     "set-exit": "Set exit date",
     "street": "Street and number",
-    "subtitle": "{name} · {department} · No. {number}",
+    "subtitle": "{department} · No. {number}",
     "the-current-value-applies-until": "The current value applies until 30.04.2026",
     "unlink-account": "Remove link",
     "until-day": "until {date}",

@@ -1,6 +1,6 @@
 // The shared screen rules (AGENT.md §13), checked in the source so a new screen cannot drift from them:
 // U-1 dropdown arrow, U-2 one pager, U-3 filter rows that stay in place, U-4 rows that open,
-// U-5 create buttons, U-6 empty lists.
+// U-5 create buttons, U-6 empty lists, U-7 search first.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -105,6 +105,20 @@ describe('U-6: an empty list says so in the shared way', () => {
   it('only ListEmpty draws the empty block', () => {
     const offenders = files
       .filter((f) => !f.path.endsWith('components/admin/list-empty.tsx') && f.text.includes('data-list-empty'))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('U-7: in a filter row the search box comes first', () => {
+  it('no dropdown stands before the search box', () => {
+    const offenders = files
+      .filter((f) => f.text.includes('role="search"') && f.text.includes('type="search"'))
+      .filter((f) => {
+        const row = f.text.slice(f.text.indexOf('role="search"'));
+        const dropdown = row.indexOf('<select');
+        return dropdown !== -1 && dropdown < row.indexOf('type="search"');
+      })
       .map((f) => f.path);
     expect(offenders).toEqual([]);
   });
