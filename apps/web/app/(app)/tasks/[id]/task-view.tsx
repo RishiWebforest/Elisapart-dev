@@ -16,10 +16,10 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
-import { formatDateTime, formatDay } from '@/lib/format';
+import { formatDateTime } from '@/lib/format';
 import { taskErrors } from '@/lib/task-errors';
 import { useAssignees } from '../new/new-task';
-import { TaskStatus, useDueLabel } from '../task-bits';
+import { TaskStatus, useDueLabel, useDueMoment } from '../task-bits';
 
 type SheetKind = 'return' | 'reopen' | 'cancel' | 'edit';
 
@@ -30,6 +30,7 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
   const router = useRouter();
   const say: Say = (key, values) => t(key as never, values as never);
   const dueLabel = useDueLabel();
+  const dueMoment = useDueMoment();
   const [sheet, setSheet] = useState<SheetKind | null>(null);
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [problem, setProblem] = useState<string | null>(null);
@@ -39,6 +40,7 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
     title: task.title,
     description: task.description ?? '',
     dueOn: task.dueOn ?? '',
+    dueTime: task.dueTime ?? '',
     assigneeUserId: task.assignee.userId,
   });
   const people = useAssignees(sheet === 'edit' ? task.unitId : '');
@@ -47,7 +49,13 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
     setErrors(noErrors);
     setProblem(null);
     setText('');
-    setEdit({ title: task.title, description: task.description ?? '', dueOn: task.dueOn ?? '', assigneeUserId: task.assignee.userId });
+    setEdit({
+      title: task.title,
+      description: task.description ?? '',
+      dueOn: task.dueOn ?? '',
+      dueTime: task.dueTime ?? '',
+      assigneeUserId: task.assignee.userId,
+    });
     setSheet(kind);
   }
   function close() {
@@ -83,6 +91,8 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
           title: edit.title.trim(),
           description: edit.description.trim() || null,
           dueOn: edit.dueOn || null,
+          // A time belongs to a day: without the day it is not sent.
+          dueTime: edit.dueOn ? edit.dueTime || null : null,
           assigneeUserId: edit.assigneeUserId,
         },
         'PATCH',
@@ -201,7 +211,7 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
         <dl className="divide-y divide-border">
           <FieldRow label={t('hotel')}>{task.unitName}</FieldRow>
           <FieldRow label={t('responsible')}>{task.assignee.displayName}</FieldRow>
-          <FieldRow label={t('due')}>{due ?? (task.dueOn ? formatDay(task.dueOn) : '—')}</FieldRow>
+          <FieldRow label={t('due')}>{due ?? dueMoment(task) ?? '—'}</FieldRow>
           <FieldRow label={t('review')}>{task.reviewer ? t('review-by', { name: task.reviewer.displayName }) : t('review-none')}</FieldRow>
           <FieldRow label={t('created-by')}>
             {t('created-by-on', { name: task.createdBy.displayName, date: formatDateTime(new Date(task.createdAt)) })}
@@ -269,9 +279,20 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
                 ))}
               </select>
             </Field>
-            <Field label={t('due-on')} htmlFor="edit-due" error={errors.fields.dueOn}>
-              <Input id="edit-due" type="date" value={edit.dueOn} onChange={(e) => setEdit({ ...edit, dueOn: e.target.value })} />
-            </Field>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label={t('due-on')} htmlFor="edit-due" error={errors.fields.dueOn}>
+                <Input id="edit-due" type="date" value={edit.dueOn} onChange={(e) => setEdit({ ...edit, dueOn: e.target.value })} />
+              </Field>
+              <Field label={t('due-time')} htmlFor="edit-due-time" error={errors.fields.dueTime} hint={t('due-time-hint')}>
+                <Input
+                  id="edit-due-time"
+                  type="time"
+                  value={edit.dueTime}
+                  disabled={!edit.dueOn}
+                  onChange={(e) => setEdit({ ...edit, dueTime: e.target.value })}
+                />
+              </Field>
+            </div>
           </>
         ) : sheet ? (
           <Field label={`${textLabel} *`} htmlFor="task-text" error={errors.fields.text ?? errors.fields.comment ?? errors.fields.reason}>

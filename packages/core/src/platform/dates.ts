@@ -61,3 +61,19 @@ export function nextDay(day: string): string {
 export function berlinDayEnd(day: string): Date {
   return berlinDayStart(nextDay(day));
 }
+
+/** The instant a Berlin clock shows `time` (HH:mm) on a calendar day (YYYY-MM-DD). */
+export function berlinDayTime(day: string, time: string): Date {
+  const [hours, minutes] = time.split(':').map(Number);
+  const asUtc = dateOnly(day).getTime() + ((hours ?? 0) * 60 + (minutes ?? 0)) * 60_000;
+  // As in berlinDayStart: the offset of the UTC guess, corrected once for the hours around a clock change.
+  const first = new Date(asUtc - berlinOffsetMinutes(new Date(asUtc)) * 60_000);
+  return new Date(asUtc - berlinOffsetMinutes(first) * 60_000);
+}
+
+/** The Berlin clock time of an instant, as HH:mm. */
+export function berlinTime(at: Date): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(
+    at,
+  );
+}

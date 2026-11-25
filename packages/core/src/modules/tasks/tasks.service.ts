@@ -4,7 +4,7 @@
 import { isUniqueViolation } from '../../db/conflicts';
 import { inOrder, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
-import { berlinDate, berlinDayEnd, berlinDayStart } from '../../platform/dates';
+import { berlinDate, berlinDayEnd, berlinDayTime, berlinTime } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { allocateProcessNumber } from '../../platform/numbering/numbering.service';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
@@ -55,6 +55,9 @@ export interface TaskRow {
   status: TaskStatus;
   /** The day the task is due (Berlin), or null. */
   dueOn: string | null;
+  /** The clock time it is due on that day (Berlin, HH:mm); null for a task due by the end of its day. */
+  dueTime: string | null;
+  /** Open and past its due moment: the set time, or the end of the day where no time is set. */
   overdue: boolean;
   /** A review sent it back. */
   returned: boolean;
@@ -109,8 +112,15 @@ type Loaded = Awaited<ReturnType<typeof loadTasks>>[number];
 const person = (user: { id: string; displayName: string }): Person => ({ userId: user.id, displayName: user.displayName });
 const open = (status: TaskStatus) => status === 'OPEN' || status === 'IN_PROGRESS';
 
-/** An all-day task is due at the end of its day: the day it shows is the one before that instant. */
-const dueDay = (dueAt: Date | null) => (dueAt ? berlinDate(new Date(dueAt.getTime() - 1)) : null);
+/**
+ * The day and clock time a task shows. A task without a time is due at the end of its day, so the day
+ * it shows is the one before that instant; a task with a time shows that instant.
+ */
+function dueOf(task: { dueAt: Date | null; allDay: boolean }): { dueOn: string | null; dueTime: string | null } {
+  if (!task.dueAt) return { dueOn: null, dueTime: null };
+  if (task.allDay) return { dueOn: berlinDate(new Date(task.dueAt.getTime() - 1)), dueTime: null };
+  return { dueOn: berlinDate(task.dueAt), dueTime: berlinTime(task.dueAt) };
+}
 
 function rowOf(task: Loaded, now: Date): TaskRow {
   return {
@@ -120,8 +130,8 @@ function rowOf(task: Loaded, now: Date): TaskRow {
     unitId: task.unitId,
     unitShortName: task.unit.shortName,
     status: task.status,
-    dueOn: dueDay(task.dueAt),
-    overdue: open(task.status) && task.dueAt !== null && task.dueAt <= berlinDayStart(berlinDate(now)),
+    ...dueOf(task),
+    overdue: open(task.status) && task.dueAt !== null && task.dueAt <= now,
     returned: task.returnedAt !== null && task.status === 'IN_PROGRESS',
     reviewRequired: task.reviewRequired,
     assignee: person(task.assignee),
@@ -132,18 +142,27 @@ function rowOf(task: Loaded, now: Date): TaskRow {
 
 // ── Reading ──────────────────────────────────────────────────────────────────
 
-/** The conditions of one tab at `now`; "today" runs from midnight to midnight in Berlin. */
+/**
+ * The conditions of one tab at `now`; "today" ends at midnight in Berlin. A task is overdue from its due
+ * moment on: the set time, or the end of its day (which is stored as the start of the next day, so a
+ * task with the time 00:00 tomorrow is kept apart from a task due by the end of today).
+ */
 function tabWhere(tab: TaskTab, now: Date): Record<string, unknown> {
-  const today = berlinDate(now);
-  const [start, end] = [berlinDayStart(today), berlinDayEnd(today)];
+  const end = berlinDayEnd(berlinDate(now));
   const running = { status: { in: ['OPEN', 'IN_PROGRESS'] } };
   switch (tab) {
     case 'today':
-      return { ...running, dueAt: { gt: start, lte: end } };
+      return {
+        ...running,
+        OR: [
+          { allDay: true, dueAt: { gt: now, lte: end } },
+          { allDay: false, dueAt: { gt: now, lt: end } },
+        ],
+      };
     case 'upcoming':
-      return { ...running, OR: [{ dueAt: null }, { dueAt: { gt: end } }] };
+      return { ...running, OR: [{ dueAt: null }, { dueAt: { gt: end } }, { allDay: false, dueAt: end }] };
     case 'overdue':
-      return { ...running, dueAt: { lte: start } };
+      return { ...running, dueAt: { lte: now } };
     case 'in-progress':
       return { status: 'IN_PROGRESS' };
     case 'for-review':
@@ -333,6 +352,8 @@ export interface TaskInput {
   assigneeUserId: string;
   /** YYYY-MM-DD, the day the task is due; null for none. */
   dueOn?: string | null;
+  /** HH:mm (Berlin), the clock time it is due on that day; null: by the end of the day. Only with a day. */
+  dueTime?: string | null;
 }
 
 export interface CreateTaskInput extends TaskInput {
@@ -342,7 +363,14 @@ export interface CreateTaskInput extends TaskInput {
   reviewerUserId?: string | null;
 }
 
-const dueAtOf = (dueOn: string | null | undefined) => (dueOn ? berlinDayEnd(dueOn) : null);
+/** The stored due moment of a day and an optional clock time. */
+function dueColumns(dueOn: string | null | undefined, dueTime: string | null | undefined): { dueAt: Date | null; allDay: boolean } {
+  if (!dueOn) {
+    if (dueTime) throw validation('dueTime', 'needs_day', 'A time needs a due date.');
+    return { dueAt: null, allDay: true };
+  }
+  return dueTime ? { dueAt: berlinDayTime(dueOn, dueTime), allDay: false } : { dueAt: berlinDayEnd(dueOn), allDay: true };
+}
 
 async function audit(
   tx: Tx,
@@ -396,7 +424,7 @@ export async function createTask(ctx: AuthContext, id: string, input: CreateTask
         title: input.title.trim(),
         description: input.description?.trim() || null,
         assigneeUserId: input.assigneeUserId,
-        dueAt: dueAtOf(input.dueOn),
+        ...dueColumns(input.dueOn, input.dueTime),
         reviewRequired,
         reviewerUserId,
         createdById: me,
@@ -407,6 +435,7 @@ export async function createTask(ctx: AuthContext, id: string, input: CreateTask
       { field: 'title', old: null, new: input.title.trim() },
       { field: 'assignee', old: null, new: input.assigneeUserId },
       { field: 'dueOn', old: null, new: input.dueOn ?? null },
+      ...(input.dueTime ? [{ field: 'dueTime', old: null, new: input.dueTime }] : []),
     ]);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
   }).catch(async (error: unknown) => {
@@ -527,8 +556,10 @@ export async function updateTask(ctx: AuthContext, id: string, input: TaskInput 
       description: input.description?.trim() || null,
       assigneeUserId: input.assigneeUserId,
       dueOn: input.dueOn ?? null,
+      dueTime: input.dueTime ?? null,
     };
-    const before = { title: task.title, description: task.description, assigneeUserId: task.assigneeUserId, dueOn: dueDay(task.dueAt) };
+    const due = dueColumns(next.dueOn, next.dueTime);
+    const before = { title: task.title, description: task.description, assigneeUserId: task.assigneeUserId, ...dueOf(task) };
     const changes = (Object.keys(next) as (keyof typeof next)[])
       .filter((field) => next[field] !== before[field])
       .map((field) => ({ field: field === 'assigneeUserId' ? 'assignee' : field, old: before[field], new: next[field] }));
@@ -545,7 +576,7 @@ export async function updateTask(ctx: AuthContext, id: string, input: TaskInput 
         title: next.title,
         description: next.description,
         assigneeUserId: next.assigneeUserId,
-        dueAt: dueAtOf(next.dueOn),
+        ...due,
         // A task given to someone else starts over for them.
         ...(next.assigneeUserId !== task.assigneeUserId ? { status: 'OPEN', returnedAt: null } : {}),
         version: { increment: 1 },

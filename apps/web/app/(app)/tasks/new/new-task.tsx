@@ -1,5 +1,5 @@
 'use client';
-// COM-11 New task: title, description, responsible person, hotel, due date, review. Left for slice
+// COM-11 New task: title, description, responsible person, hotel, due date and time, review. Left for slice
 // 2e: templates, recurrence, department tasks, proof file, linked record.
 import type { Assignee } from '@elisapart/core';
 import Link from 'next/link';
@@ -57,6 +57,7 @@ export function NewTask({
     description: '',
     assigneeUserId: '',
     dueOn: todayInBerlin(),
+    dueTime: '',
     reviewRequired: false,
     reviewerUserId: '',
   });
@@ -101,6 +102,7 @@ export function NewTask({
           description: form.description.trim() || null,
           assigneeUserId,
           dueOn: form.dueOn,
+          dueTime: form.dueTime || null,
           reviewRequired: form.reviewRequired,
           reviewerUserId: form.reviewRequired ? reviewerUserId : null,
         },
@@ -162,15 +164,26 @@ export function NewTask({
           ))}
         </select>
       </Field>
-      <Field label={`${t('due-on')} *`} htmlFor="task-due" error={errors.fields.dueOn}>
-        <Input
-          id="task-due"
-          type="date"
-          value={form.dueOn}
-          invalid={Boolean(errors.fields.dueOn)}
-          onChange={(e) => change({ dueOn: e.target.value })}
-        />
-      </Field>
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+        <Field label={`${t('due-on')} *`} htmlFor="task-due" error={errors.fields.dueOn}>
+          <Input
+            id="task-due"
+            type="date"
+            value={form.dueOn}
+            invalid={Boolean(errors.fields.dueOn)}
+            onChange={(e) => change({ dueOn: e.target.value })}
+          />
+        </Field>
+        <Field label={t('due-time')} htmlFor="task-due-time" error={errors.fields.dueTime} hint={t('due-time-hint')}>
+          <Input
+            id="task-due-time"
+            type="time"
+            value={form.dueTime}
+            invalid={Boolean(errors.fields.dueTime)}
+            onChange={(e) => change({ dueTime: e.target.value })}
+          />
+        </Field>
+      </div>
       <label className="flex items-center gap-3 text-sm">
         <Switch checked={form.reviewRequired} label={t('review-required')} onChange={(next) => change({ reviewRequired: next })} />
         {t('review-required')}

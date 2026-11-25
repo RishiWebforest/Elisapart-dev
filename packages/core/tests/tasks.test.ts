@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   AppError,
   berlinDate,
+  berlinDayTime,
   buildAuthContext,
   buildViewAsContext,
   cancelTask,
@@ -182,6 +183,57 @@ describe('tasks: the tabs of "My tasks"', () => {
     // The director's own "today" does not hold the employee's task; "for review" holds what waits for the director.
     expect((await listTasks(director, { tab: 'today' })).items.map((t) => t.title)).not.toContain('heute');
     expect((await listTasks(director, { tab: 'for-review' })).items.map((t) => t.title)).toContain('zur Prüfung');
+  });
+});
+
+describe('tasks: a due time', () => {
+  it('a task with a time is due at that moment: "today" until then, overdue from then on; without a time the end of the day counts', async () => {
+    const person = await createUser();
+    await assignRole(person, 'EMP', unitA);
+    const director = await as(directorA);
+    const make = (title: string, dueOn: string, dueTime: string | null) =>
+      createTask(director, newId(), task({ title, dueOn, dueTime, assigneeUserId: person }));
+    const timed = await make('morgen 10 Uhr', day(1), '10:00');
+    await make('morgen ganztags', day(1), null);
+    await make('übermorgen 0 Uhr', day(2), '00:00');
+    expect(timed).toMatchObject({ dueOn: day(1), dueTime: '10:00', overdue: false });
+    expect(timed.history[0]?.changes.map((c) => c.field)).toContain('dueTime');
+
+    const at = async (time: string) => ({ ...(await as(person)), now: berlinDayTime(day(1), time) });
+    const titles = async (ctx: Awaited<ReturnType<typeof as>>, tab: 'today' | 'upcoming' | 'overdue') =>
+      (await listTasks(ctx, { tab })).items.map((t) => t.title);
+    // Now, the day before: everything is still to come.
+    expect((await titles(await as(person), 'upcoming')).sort()).toEqual(['morgen 10 Uhr', 'morgen ganztags', 'übermorgen 0 Uhr']);
+    // Tomorrow at 09:00: both tasks of the day are "today", the one with a time first; midnight belongs to the day after.
+    const morning = await at('09:00');
+    expect(await titles(morning, 'today')).toEqual(['morgen 10 Uhr', 'morgen ganztags']);
+    expect(await titles(morning, 'upcoming')).toEqual(['übermorgen 0 Uhr']);
+    expect(await titles(morning, 'overdue')).toEqual([]);
+    // Tomorrow at 10:00 the time has come: overdue, and no longer under "today". The all-day task has until midnight.
+    const reached = await at('10:00');
+    expect(await titles(reached, 'overdue')).toEqual(['morgen 10 Uhr']);
+    expect(await titles(reached, 'today')).toEqual(['morgen ganztags']);
+    expect((await getTask(reached, timed.id)).overdue).toBe(true);
+    const midnight = { ...(await as(person)), now: berlinDayTime(day(2), '00:00') };
+    expect((await titles(midnight, 'overdue')).sort()).toEqual(['morgen 10 Uhr', 'morgen ganztags', 'übermorgen 0 Uhr']);
+  });
+
+  it('the time can be changed and taken away again, each change is in the history; a time without a day is refused', async () => {
+    const director = await as(directorA);
+    const created = await createTask(director, newId(), task());
+    expect(created).toMatchObject({ dueOn: day(0), dueTime: null });
+    const base = { title: created.title, description: created.description, assigneeUserId: anna };
+    const timed = await updateTask(director, created.id, { ...base, version: created.version, dueOn: day(0), dueTime: '23:30' });
+    expect(timed).toMatchObject({ dueOn: day(0), dueTime: '23:30' });
+    expect(timed.history[0]?.changes).toEqual([{ field: 'dueTime', old: null, new: '23:30' }]);
+    const allDay = await updateTask(director, created.id, { ...base, version: timed.version, dueOn: day(0), dueTime: null });
+    expect(allDay).toMatchObject({ dueOn: day(0), dueTime: null });
+    await expect(
+      updateTask(director, created.id, { ...base, version: allDay.version, dueOn: null, dueTime: '08:00' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(createTask(director, newId(), task({ dueOn: null, dueTime: '08:00' }))).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
   });
 });
 

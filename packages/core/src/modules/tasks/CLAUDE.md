@@ -26,7 +26,19 @@ Who may do what: start and done = the responsible person with `tasks.work`; appr
 
 ## "My tasks"
 
-Tabs at Berlin time: today (open or in progress, due today), upcoming (due later or without a date), overdue (due before today), in progress, for review (mine waiting, and what waits for my review), history (completed and cancelled). An all-day task is due at the end of its day (`dueAt` = start of the next day). `scope=all` lists every task of the hotel the reader may see and is honoured only for holders of `tasks.manage`.
+Tabs at Berlin time: today (open or in progress, due later today), upcoming (due after today or without a date), overdue (the due moment has passed), in progress, for review (mine waiting, and what waits for my review), history (completed and cancelled). `scope=all` lists every task of the hotel the reader may see and is honoured only for holders of `tasks.manage`.
+
+## Due date and time
+
+A task has a due day (`dueOn`, optional when changed, required in the new-task form) and an optional clock time (`dueTime`, HH:mm, Berlin; client feedback of 25 Nov 2026). Both are kept in `dueAt` with `allDay`:
+
+| Entered | `dueAt` | `allDay` | Overdue from |
+|---|---|---|---|
+| Day only | The end of the day (= start of the next day) | true | Midnight after the day |
+| Day and time | That moment | false | That moment |
+| Nothing | null | true | Never |
+
+Overdue is derived, never stored: open or in progress, and `dueAt <= now`. A task whose time has passed leaves "today" for "overdue" the same day. A time of 00:00 belongs to the day it is entered for (`allDay` tells it apart from "by the end of the day before"). A time without a day is refused (`VALIDATION_ERROR` 400, field `dueTime`, reason `needs_day`). The history records `dueOn` and `dueTime` as separate fields.
 
 ## Not built yet (slice 2e and others)
 
@@ -36,4 +48,4 @@ Note for the full plan: the department-head profile (DH) alone does not hold `ta
 
 ## Tests
 
-`packages/core/tests/tasks.test.ts` (14), `apps/web/tests/hr-tasks-routes.test.ts`, `apps/web/e2e/tasks.spec.ts`.
+`packages/core/tests/tasks.test.ts` (16), `apps/web/tests/hr-tasks-routes.test.ts`, `apps/web/e2e/tasks.spec.ts`.

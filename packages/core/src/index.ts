@@ -49,4 +49,4 @@ export {
   type UnitSummary,
 } from './modules/units/units.service';
 export { MODULE_ROWS, moduleRow, type ModuleRow } from './modules/units/module-rows';
-export { berlinDate, berlinDayEnd, berlinDayStart } from './platform/dates';
+export { berlinDate, berlinDayEnd, berlinDayStart, berlinDayTime, berlinTime } from './platform/dates';

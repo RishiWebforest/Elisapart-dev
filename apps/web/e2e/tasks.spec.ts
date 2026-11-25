@@ -28,6 +28,8 @@ test('a task with a review goes from the admin to the employee and back', async 
   if (await hotelSelect.count()) await hotelSelect.selectOption(hotel);
   await expect(page.locator('#task-assignee option', { hasText: 'Lea Brandt' })).toHaveCount(1);
   await page.getByLabel('Zuständig *').selectOption(employee.id);
+  // A time is optional; with one the task is due at that moment instead of at the end of the day.
+  await page.getByLabel('Uhrzeit (optional)').fill('23:59');
   await page.getByRole('switch', { name: /Prüfung erforderlich/ }).click();
   await shot(page, 'com11');
   await page.getByRole('button', { name: 'Aufgabe anlegen' }).click();
@@ -35,6 +37,7 @@ test('a task with a review goes from the admin to the employee and back', async 
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await expect(page.getByText(/^POT-TSK-\d{4}-\d{5} · /)).toBeVisible();
   await expect(page.getByText('Aufgabe angelegt')).toBeVisible();
+  await expect(page.getByText('Fällig heute, 23:59').first()).toBeVisible();
   const taskUrl = page.url();
 
   // The employee: the task is under "today"; start, then hand in for review.

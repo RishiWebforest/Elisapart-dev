@@ -33,18 +33,31 @@ export function TaskStatus({ task }: { task: Pick<TaskRow, 'status' | 'returned'
   return <Badge tone={TONE[task.status]}>{label}</Badge>;
 }
 
-/** "Fällig heute", "Fällig 25.11.2026", "Überfällig seit …" or nothing for a closed task. */
-export function useDueLabel() {
+type Due = Pick<TaskRow, 'dueOn' | 'dueTime' | 'overdue' | 'status'>;
+
+/** A task's due day, with its clock time where one is set: "25.11.2026" or "25.11.2026, 14:00". */
+export function useDueMoment() {
   const t = useTranslations('tasks');
-  return (task: Pick<TaskRow, 'dueOn' | 'overdue' | 'status'>): string | null => {
-    if (task.status === 'COMPLETED' || task.status === 'CANCELLED') return null;
-    if (!task.dueOn) return t('no-due');
-    if (task.overdue) return t('overdue-since', { date: formatDay(task.dueOn) });
-    return task.dueOn === todayInBerlin() ? t('due-today') : t('due-day', { date: formatDay(task.dueOn) });
+  return (task: Pick<TaskRow, 'dueOn' | 'dueTime'>): string | null => {
+    if (!task.dueOn) return null;
+    return task.dueTime ? t('day-at-time', { date: formatDay(task.dueOn), time: task.dueTime }) : formatDay(task.dueOn);
   };
 }
 
-export function DuePill({ task }: { task: Pick<TaskRow, 'dueOn' | 'overdue' | 'status'> }) {
+/** "Fällig heute", "Fällig heute, 14:00", "Fällig 25.11.2026", "Überfällig seit …" or nothing for a closed task. */
+export function useDueLabel() {
+  const t = useTranslations('tasks');
+  const moment = useDueMoment();
+  return (task: Due): string | null => {
+    if (task.status === 'COMPLETED' || task.status === 'CANCELLED') return null;
+    if (!task.dueOn) return t('no-due');
+    if (task.overdue) return t('overdue-since', { date: moment(task) ?? '' });
+    if (task.dueOn !== todayInBerlin()) return t('due-day', { date: moment(task) ?? '' });
+    return task.dueTime ? t('due-today-at', { time: task.dueTime }) : t('due-today');
+  };
+}
+
+export function DuePill({ task }: { task: Due }) {
   const label = useDueLabel()(task);
   if (!label) return null;
   return (

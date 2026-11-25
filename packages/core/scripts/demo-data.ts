@@ -267,7 +267,7 @@ export async function seedDemo(): Promise<DemoSummary> {
     assignee: { userId: string | null },
     title: string,
     dueOffset: number | null,
-    options: { description?: string; review?: { userId: string | null }; unitId?: string } = {},
+    options: { description?: string; review?: { userId: string | null }; unitId?: string; time?: string } = {},
   ) => {
     tasks += 1;
     return createTask(await as(creator), newId(), {
@@ -276,6 +276,7 @@ export async function seedDemo(): Promise<DemoSummary> {
       description: options.description ?? null,
       assigneeUserId: assignee.userId as string,
       dueOn: dueOffset === null ? null : day(dueOffset),
+      dueTime: options.time ?? null,
       reviewRequired: Boolean(options.review),
       reviewerUserId: options.review?.userId ?? null,
     });
@@ -297,7 +298,7 @@ export async function seedDemo(): Promise<DemoSummary> {
   await task(tobias, tobias, 'Budgetentwurf Dezember gegenlesen', 0);
   await task(tobias, greta, 'Angebote Winterdienst einholen', 0);
   // Upcoming
-  await task(tobias, nina, 'Dienstplan-Entwurf KW 49 vorbereiten', 3);
+  await task(tobias, nina, 'Dienstplan-Entwurf KW 49 vorbereiten', 3, { time: '12:00' });
   await task(nina, paul, 'Übergabebuch Nachtrezeption neu anlegen', 2);
   await task(ayse, fatima, 'Wäschewagen 2. OG auffüllen', 1);
   await task(tobias, stefan, 'Rauchmelder Flur 1. OG tauschen', 4, { review: tobias });

@@ -211,11 +211,17 @@ describe('task routes', () => {
   it("validation, the id rule, another hotel's caller and an unknown tab", async () => {
     const id = newId();
     const empty = await putTask(
-      request('PUT', `/api/v1/tasks/${id}`, { cookie: directorA, body: task({ title: '  ', dueOn: 'tomorrow' }) }),
+      request('PUT', `/api/v1/tasks/${id}`, { cookie: directorA, body: task({ title: '  ', dueOn: 'tomorrow', dueTime: '25:00' }) }),
       params({ id }),
     );
     const fields = ((await empty.json()) as { error: { details: { field: string }[] } }).error.details.map((d) => d.field).sort();
-    expect(fields).toEqual(['body.dueOn', 'body.title']);
+    expect(fields).toEqual(['body.dueOn', 'body.dueTime', 'body.title']);
+    const timedId = newId();
+    const timed = await putTask(
+      request('PUT', `/api/v1/tasks/${timedId}`, { cookie: directorA, body: task({ dueTime: '14:30' }) }),
+      params({ id: timedId }),
+    );
+    expect(await data<{ dueOn: string; dueTime: string }>(timed)).toMatchObject({ dueOn: '2026-12-01', dueTime: '14:30' });
     const v4 = randomUUID();
     expect((await putTask(request('PUT', `/api/v1/tasks/${v4}`, { cookie: directorA, body: task() }), params({ id: v4 }))).status).toBe(
       400,
