@@ -1,5 +1,6 @@
 // The shared screen rules (AGENT.md §13), checked in the source so a new screen cannot drift from them:
-// U-1 dropdown arrow, U-2 one pager, U-3 filter rows that stay in place.
+// U-1 dropdown arrow, U-2 one pager, U-3 filter rows that stay in place, U-4 rows that open,
+// U-5 create buttons, U-6 empty lists.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -81,6 +82,29 @@ describe('U-5: a list screen has its create buttons in the page header', () => {
     const offenders = files
       .filter((f) => f.text.includes('<PageHeader') && f.text.includes('<Pagination'))
       .filter((f) => f.text.lastIndexOf('<Plus') > f.text.indexOf('<Pagination'))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('U-6: an empty list says so in the shared way', () => {
+  it('a screen whose main list pages (each page with its own address) shows ListEmpty when it has no rows', () => {
+    const offenders = files
+      .filter((f) => f.text.includes('<Pagination') && f.text.includes('hrefFor=') && !f.text.includes('<ListEmpty'))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+
+  it('a table that can be empty does not show its headings over nothing', () => {
+    const offenders = files
+      .filter((f) => f.text.includes('<ListEmpty') && /<table className="[^"]*md:table/.test(f.text))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+
+  it('only ListEmpty draws the empty block', () => {
+    const offenders = files
+      .filter((f) => !f.path.endsWith('components/admin/list-empty.tsx') && f.text.includes('data-list-empty'))
       .map((f) => f.path);
     expect(offenders).toEqual([]);
   });

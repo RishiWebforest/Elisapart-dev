@@ -2,10 +2,12 @@
 // the numbers of employees, accounts and hotels. The designed start pages (EMP-01, ADM-01) come with
 // the modules they show (build step 11).
 import { isAppError, listAccounts, listEmployees, listTasks, listUnits } from '@elisapart/core';
-import { ArrowRight, Building2, Contact, Users } from 'lucide-react';
+import { ArrowRight, Building2, CircleCheck, Contact, Users } from 'lucide-react';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import type { ReactNode } from 'react';
+import { ListEmpty } from '@/components/admin/list-empty';
+import { buttonVariants } from '@/components/ui/button';
 import { pageContext, requirePageSession } from '@/server/session';
 import { DuePill } from './tasks/task-bits';
 
@@ -62,14 +64,28 @@ export default async function Home() {
         <section className="flex flex-col gap-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-base font-semibold">{tHome('today-heading')}</h2>
-            <p className="text-sm text-fg-muted">
-              {tHome('tasks-today', { count: today.counts.today })}
-              {today.counts.overdue > 0 ? ` · ${tHome('tasks-overdue', { count: today.counts.overdue })}` : ''}
-              {today.counts['for-review'] > 0 ? ` · ${tHome('tasks-for-review', { count: today.counts['for-review'] })}` : ''}
-            </p>
+            {/* With nothing at all the block below says so; the line is kept for what it adds. */}
+            {tasks.length > 0 || today.counts['for-review'] > 0 ? (
+              <p className="text-sm text-fg-muted">
+                {tHome('tasks-today', { count: today.counts.today })}
+                {today.counts.overdue > 0 ? ` · ${tHome('tasks-overdue', { count: today.counts.overdue })}` : ''}
+                {today.counts['for-review'] > 0 ? ` · ${tHome('tasks-for-review', { count: today.counts['for-review'] })}` : ''}
+              </p>
+            ) : null}
           </div>
-          {tasks.length === 0 ? <p className="text-sm text-fg-muted">{tHome('nothing-today')}</p> : null}
-          <ul className="flex flex-col gap-2">
+          {tasks.length === 0 ? (
+            <ListEmpty
+              on="page"
+              icon={CircleCheck}
+              title={tHome('nothing-today')}
+              action={
+                <Link href="/tasks" className={buttonVariants({ variant: 'outline', size: 'small' })}>
+                  {tHome('open-tasks')}
+                </Link>
+              }
+            />
+          ) : null}
+          <ul className="flex flex-col gap-2 empty:hidden">
             {tasks.map((task) => (
               <li key={task.id}>
                 <Link
@@ -87,10 +103,12 @@ export default async function Home() {
               </li>
             ))}
           </ul>
-          <Link href="/tasks" className="inline-flex items-center gap-1 self-start text-sm font-medium text-fg-brand hover:underline">
-            {tHome('open-tasks')}
-            <ArrowRight aria-hidden className="size-4 rtl:rotate-180" />
-          </Link>
+          {tasks.length > 0 ? (
+            <Link href="/tasks" className="inline-flex items-center gap-1 self-start text-sm font-medium text-fg-brand hover:underline">
+              {tHome('open-tasks')}
+              <ArrowRight aria-hidden className="size-4 rtl:rotate-180" />
+            </Link>
+          ) : null}
         </section>
       ) : null}
 

@@ -4,6 +4,8 @@
 // link with its own address, so the browser's back button and a shared link land on the same page.
 // A list already in the page (a record's history) gives `onChange` instead. Nothing shows for an empty list.
 // From tablet width up it stays in sight at the bottom of the screen while the list is longer than the screen.
+// On the phone it is two full rows: the range and the rows per page at the two ends, then the steps
+// with the first two at the start, the last two at the end and "page 2 of 5" between them.
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -75,8 +77,9 @@ export function Pagination({ page, limit, total, hrefFor, onChange, on = 'card' 
       <p className="text-fg-muted" aria-live="polite">
         {t('range-of', { first, last, total })}
       </p>
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="flex items-center gap-2 text-fg-muted">
+      {/* On the phone the two parts are rows of the pager itself; from tablet width up they are one group at its end. */}
+      <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+        <label className="ms-auto flex items-center gap-2 text-fg-muted">
           {t('rows-per-page')}
           <select
             className="h-9 rounded-sm border border-border-control bg-surface ps-3 text-sm text-fg"
@@ -90,10 +93,12 @@ export function Pagination({ page, limit, total, hrefFor, onChange, on = 'card' 
             ))}
           </select>
         </label>
-        <nav aria-label={t('pagination')} className="flex items-center gap-1">
+        <nav aria-label={t('pagination')} className="flex w-full items-center gap-1 sm:w-auto">
           {step(1, t('first-page'), ChevronsLeft)}
           {step(current - 1, t('previous-page'), ChevronLeft)}
-          <span className="px-2 whitespace-nowrap text-fg-muted">{t('page-of', { page: current, pages })}</span>
+          <span className="flex-1 px-2 text-center whitespace-nowrap text-fg-muted sm:flex-none">
+            {t('page-of', { page: current, pages })}
+          </span>
           {step(current + 1, t('next-page'), ChevronRight)}
           {step(pages, t('last-page'), ChevronsRight)}
         </nav>

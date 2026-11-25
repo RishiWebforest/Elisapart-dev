@@ -3,9 +3,10 @@
 // with its own address; cards on every width. States: overdue flag, for review waiting on someone
 // else, returned from review. Left for slice 2e: department tasks, checklist progress, sources.
 import type { TaskList, TaskRow, TaskTab } from '@elisapart/core';
-import { Plus } from 'lucide-react';
+import { CircleCheck, History, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import { ListEmpty } from '@/components/admin/list-empty';
 import { ListToolbar } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
@@ -110,8 +111,14 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
         </nav>
       </ListToolbar>
 
-      {list.items.length === 0 ? <p className="text-sm text-fg-muted">{t(list.tab === 'history' ? 'empty-history' : 'empty')}</p> : null}
-      <ul className="flex flex-col gap-2">
+      {list.items.length === 0 ? (
+        list.tab === 'history' ? (
+          <ListEmpty on="page" icon={History} title={t('empty-history')} />
+        ) : (
+          <ListEmpty on="page" icon={CircleCheck} title={t('empty')} />
+        )
+      ) : null}
+      <ul className="flex flex-col gap-2 empty:hidden">
         {list.items.map((task) => (
           <li key={task.id}>
             <Link

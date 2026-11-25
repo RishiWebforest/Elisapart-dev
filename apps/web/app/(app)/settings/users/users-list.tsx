@@ -3,7 +3,7 @@
 // external account, create user (decision D-6). The filters live in the address, so a filtered list
 // can be linked and reloaded. Nobody sees a password here.
 import type { AccountList, AccountRow } from '@elisapart/core';
-import { ChevronRight, Plus } from 'lucide-react';
+import { ChevronRight, Plus, SearchX, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -11,6 +11,7 @@ import { useState, type FormEvent } from 'react';
 import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
 import { useRecent, useRoleName } from '@/components/admin/access';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
+import { ListEmpty } from '@/components/admin/list-empty';
 import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
@@ -24,6 +25,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { userErrors, type FormErrors, type Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { formatDateTime } from '@/lib/format';
 import { newId } from '@/lib/ids';
 import { setPaging } from '@/lib/paging';
@@ -97,6 +99,11 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
     return suffix ? `/settings/users?${suffix}` : '/settings/users';
   }
   const go = (change: Partial<Query>) => router.push(urlOf(change));
+  const filtered = Boolean(query.q || query.roleId || query.unitId || query.filter !== 'ALL');
+  const resetFilters = () => {
+    setSearch('');
+    go({ q: undefined, roleId: undefined, unitId: undefined, filter: 'ALL' });
+  };
 
   const unitsOf = (account: AccountRow) => {
     const names = new Set<string>();
@@ -308,8 +315,20 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
       </ListToolbar>
 
       <Panel>
-        {list.accounts.length === 0 ? <p className="text-sm text-fg-muted">{t('no-accounts')}</p> : null}
-        <table className="hidden w-full text-sm md:table">
+        {list.accounts.length === 0 ? (
+          <ListEmpty
+            icon={filtered ? SearchX : Users}
+            title={t('no-accounts')}
+            action={
+              filtered ? (
+                <Button variant="outline" size="small" onClick={resetFilters}>
+                  {tCommon('reset-filters')}
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : null}
+        <table className={cn('hidden w-full text-sm', list.accounts.length > 0 && 'md:table')}>
           <thead className={stickyHeadClass}>
             <tr>
               <th className="px-3 py-2 text-start font-medium">{t('col-name')}</th>
@@ -342,7 +361,7 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
             ))}
           </tbody>
         </table>
-        <ul className="flex flex-col gap-2 md:hidden">
+        <ul className="flex flex-col gap-2 empty:hidden md:hidden">
           {list.accounts.map((account) => (
             <li key={account.id}>
               <Link

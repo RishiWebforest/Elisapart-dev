@@ -3,11 +3,12 @@
 // has. Adding and renaming needs the central master-data right; a hotel switches its own on and off.
 // The designed master-data screen (SA-08, ADM-79) replaces this tab with slice 2a.
 import type { DepartmentList, DepartmentRow } from '@elisapart/core';
-import { Plus } from 'lucide-react';
+import { Network, Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { checkClass, noErrors, SheetFooter } from '@/components/admin/form';
+import { ListEmpty } from '@/components/admin/list-empty';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
@@ -104,8 +105,8 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
       {problem ? <Alert tone="danger" title={problem} /> : null}
 
       <Panel>
-        {list.items.length === 0 ? <p className="text-sm text-fg-muted">{t('no-departments')}</p> : null}
-        <ul className="flex flex-col">
+        {list.items.length === 0 ? <ListEmpty icon={Network} title={t('no-departments')} /> : null}
+        <ul className="flex flex-col empty:hidden">
           {list.items.map((row) => (
             <li key={row.id} className="flex flex-wrap items-center gap-3 border-t border-border py-3 first:border-t-0">
               <div className="min-w-0 flex-1">

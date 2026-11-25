@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { useTranslations, type Messages } from 'next-intl';
 import { useState } from 'react';
 import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
+import { ListEmpty } from '@/components/admin/list-empty';
 import { stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { FieldRow, Panel } from '@/components/admin/panel';
@@ -22,6 +23,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { adminErrors, type FormErrors, type Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { formatDay } from '@/lib/format';
 import { newId } from '@/lib/ids';
 
@@ -103,8 +105,8 @@ export function HotelsList({ list, rollout }: { list: { units: UnitSummary[]; ma
         })}
 
       <Panel title={tSystem('units')}>
-        {list.units.length === 0 ? <p className="text-sm text-fg-muted">{t('no-units')}</p> : null}
-        <table className="hidden w-full text-sm md:table">
+        {list.units.length === 0 ? <ListEmpty icon={Building2} title={t('no-units')} /> : null}
+        <table className={cn('hidden w-full text-sm', list.units.length > 0 && 'md:table')}>
           <thead className={stickyHeadClass}>
             <tr>
               <th className="px-3 py-2 text-start font-medium">{t('col-unit')}</th>
@@ -147,7 +149,7 @@ export function HotelsList({ list, rollout }: { list: { units: UnitSummary[]; ma
             ))}
           </tbody>
         </table>
-        <ul className="flex flex-col gap-2 md:hidden">
+        <ul className="flex flex-col gap-2 empty:hidden md:hidden">
           {list.units.map((unit) => {
             const body = (
               <>

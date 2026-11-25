@@ -3,7 +3,7 @@
 // ("show deactivated"), exit scheduled, new employee. The filters live in the address, so a filtered
 // list can be linked and reloaded. Left for build step 3: the working-time model column.
 import type { EmployeeList, EmployeeRow } from '@elisapart/core';
-import { ChevronRight, Plus } from 'lucide-react';
+import { ChevronRight, Contact, Plus, SearchX } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -11,6 +11,7 @@ import { useState, type FormEvent } from 'react';
 import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
 import { checkClass, noErrors, selectClass, SheetFooter } from '@/components/admin/form';
+import { ListEmpty } from '@/components/admin/list-empty';
 import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
@@ -23,6 +24,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { todayInBerlin } from '@/lib/format';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
@@ -122,6 +124,11 @@ export function EmployeesList({
     return suffix ? `/admin/employees?${suffix}` : '/admin/employees';
   }
   const go = (change: Partial<Query>) => router.push(urlOf(change));
+  const filtered = Boolean(query.q || query.departmentId || query.status || query.showDeactivated);
+  const resetFilters = () => {
+    setSearch('');
+    go({ q: undefined, departmentId: undefined, status: undefined, showDeactivated: false });
+  };
 
   // The departments the chosen hotel has, for the "new employee" form.
   const departments = useUnitDepartments(open ? form.unitId : '');
@@ -237,8 +244,20 @@ export function EmployeesList({
       </ListToolbar>
 
       <Panel>
-        {list.items.length === 0 ? <p className="text-sm text-fg-muted">{t('none-found')}</p> : null}
-        <table className="hidden w-full text-sm md:table">
+        {list.items.length === 0 ? (
+          <ListEmpty
+            icon={filtered ? SearchX : Contact}
+            title={t('none-found')}
+            action={
+              filtered ? (
+                <Button variant="outline" size="small" onClick={resetFilters}>
+                  {tCommon('reset-filters')}
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : null}
+        <table className={cn('hidden w-full text-sm', list.items.length > 0 && 'md:table')}>
           <thead className={stickyHeadClass}>
             <tr>
               <th className="px-3 py-2 text-start font-medium">{t('employee-no')}</th>
@@ -269,7 +288,7 @@ export function EmployeesList({
             ))}
           </tbody>
         </table>
-        <ul className="flex flex-col gap-2 md:hidden">
+        <ul className="flex flex-col gap-2 empty:hidden md:hidden">
           {list.items.map((row) => (
             <li key={row.id}>
               <Link href={`/admin/employees/${row.id}`} className="flex items-center gap-3 rounded-md border border-border px-4 py-3">
