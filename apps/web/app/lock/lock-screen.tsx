@@ -135,7 +135,7 @@ export function LockScreen({ next, unsaved = false }: { next?: string; unsaved?:
             </Alert>
           ) : null}
           {passkeyUnavailable ? (
-            <Alert tone="neutral" title={t('face-id-not-available')}>
+            <Alert tone="neutral" title={t('passkeys-not-available-on-this')}>
               {t('please-unlock-with-your-password')}
             </Alert>
           ) : null}
@@ -143,7 +143,7 @@ export function LockScreen({ next, unsaved = false }: { next?: string; unsaved?:
             <>
               <Button onClick={unlockWithPasskey} disabled={busy}>
                 <LockKeyhole aria-hidden />
-                {t('unlock-with-face-id')}
+                {t('unlock-with-passkey')}
               </Button>
               <p className="text-center text-xs text-fg-muted">{t('or-with-password')}</p>
             </>

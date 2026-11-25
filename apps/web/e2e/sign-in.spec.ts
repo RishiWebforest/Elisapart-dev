@@ -80,6 +80,16 @@ test('a passkey is added on the security page and then signs the person in', asy
   await expect(page).toHaveURL(/\/login$/);
   await page.getByRole('button', { name: 'Mit Passkey anmelden' }).click();
   await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+
+  // The lock screen names the passkey as the sign-in page does (not one device's "Face ID") and unlocks with it.
+  await ownerQuery(`UPDATE sessions SET last_activity_at = now() - interval '20 minutes' WHERE user_id = $1 AND ended_at IS NULL`, [
+    employee.id,
+  ]);
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/lock\?next=/);
+  await expect(page.getByText('Face ID')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Mit Passkey entsperren' }).click();
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
 });
 
 test('a Super Admin ends all sessions of a person; that person is signed out', async ({ browser }) => {
