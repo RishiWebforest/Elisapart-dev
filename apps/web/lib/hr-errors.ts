@@ -8,6 +8,7 @@ const FORM: Record<string, string> = {
   PERIOD_OVERLAP: 'error-overlap',
   ACCOUNT_ALREADY_LINKED: 'error-linked',
   ACCOUNT_NOT_INTERNAL: 'error-not-internal',
+  ACCOUNT_NOT_ACTIVE: 'error-not-active',
   DEPARTMENT_IN_USE: 'error-in-use',
   PERMISSION_DENIED: 'error-not-allowed',
   UNIT_OUT_OF_SCOPE: 'error-not-allowed',
@@ -19,6 +20,7 @@ const DETAIL: Record<string, string> = {
   before_entry: 'error-before-entry',
   before_start: 'error-before-start',
   after_exit: 'error-after-exit',
+  after_assignment: 'error-after-assignment',
 };
 
 /** `say` looks up a key of the `employees` group, `shared` one of the `users` group (texts every form shares). */

@@ -19,7 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
-import { formatDateTime, formatDay, todayInBerlin } from '@/lib/format';
+import { dayBefore, formatDateTime, formatDay, todayInBerlin } from '@/lib/format';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 import { STATUS_TONE, useStatusLabel } from '../employees-list';
@@ -119,9 +119,11 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
     setBusy(true);
     setProblem(null);
     try {
-      await api(path, { method, body });
+      const result = await api<{ gone?: boolean } | null>(path, { method, body });
       close();
-      router.refresh();
+      // The change ended this hotel's assignment as of today or earlier: the record is no longer ours to see.
+      if (result?.gone) router.push('/admin/employees');
+      else router.refresh();
     } catch (error) {
       const mapped = hrErrors(error, say, shared);
       if (inSheet) setErrors(mapped);
@@ -196,11 +198,13 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
     return typeof raw === 'string' ? raw : '';
   };
   const day = (raw: string) => (/^\d{4}-\d{2}-\d{2}/.test(raw) ? formatDay(raw) : raw);
+  /** An end is stored as the first day without the assignment; the history names its last day. */
+  const lastDay = (raw: string) => (/^\d{4}-\d{2}-\d{2}/.test(raw) ? formatDay(dayBefore(raw)) : raw);
 
   function historyText(entry: HistoryEntry): string {
     const find = (field: string) => entry.changes.find((c) => c.field === field);
     if (entry.entity === 'EmployeeUnit') {
-      if (find('effectiveTo')) return t('history-assignment-end', { date: day(value(find('effectiveTo'), 'new')) });
+      if (find('effectiveTo')) return t('history-assignment-end', { date: lastDay(value(find('effectiveTo'), 'new')) });
       if (entry.action === 'CREATE') {
         return t('history-assignment-new', {
           department: value(find('department'), 'new'),
@@ -235,7 +239,8 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
   const period = (row: EmployeeAssignment) =>
     [
       row.period === 'FUTURE' ? t('from-day', { date: formatDay(row.effectiveFrom) }) : null,
-      row.effectiveTo ? t('until-day', { date: formatDay(row.effectiveTo) }) : null,
+      // The end is stored as the first day without the assignment; people read its last day.
+      row.effectiveTo ? t('until-day', { date: formatDay(dayBefore(row.effectiveTo)) }) : null,
     ]
       .filter(Boolean)
       .join(' · ');
@@ -364,12 +369,12 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
                     </p>
                     {period(row) ? <p className="text-xs text-fg-muted">{period(row)}</p> : null}
                   </div>
-                  {employee.may.edit && !row.effectiveTo ? (
+                  {row.mayEdit && !row.effectiveTo ? (
                     <Button variant="outline" size="small" onClick={() => open({ kind: 'change', row })}>
                       {tCommon('change')}
                     </Button>
                   ) : null}
-                  {employee.may.edit && !row.isHome && !row.effectiveTo ? (
+                  {row.mayEdit && !row.isHome && !row.effectiveTo ? (
                     <Button variant="ghost" size="small" onClick={() => open({ kind: 'end', row })}>
                       {t('end-assignment')}
                     </Button>

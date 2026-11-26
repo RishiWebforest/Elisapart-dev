@@ -8,7 +8,7 @@ First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap 
 |---|---|---|
 | `departments` | The group (no `unit_id`, no row-level security) | Central list: code, name. Only renamed here; deactivating comes with master data (SA-08) |
 | `unit_departments` | A hotel | Which departments the hotel has switched on |
-| `employees` | The group (no `unit_id`, no row-level security) | Master data. **Never read it without `visibleAssignments`** (see E-1) |
+| `employees` | The group (no `unit_id`, no row-level security) | Master data. **Never read it without `visibleAssignments`** (see E-1 and E-8) |
 | `employee_units` | A hotel | Effective-dated `[effective_from, effective_to)`: hotel, department, function; one row is the home hotel |
 
 `users.employee_id` links an account to its employee (foreign key since this slice; the database allows it for internal accounts only). The rights engine reads it as `principal.employeeId`.
@@ -17,13 +17,15 @@ First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap 
 
 | Rule | Where | Error |
 |---|---|---|
-| E-1: an employee is visible through an assignment in a hotel where the reader holds `hr.employee_view`; scope "own" = the employee linked to the reader's account. Row-level security hides other hotels' assignments, so a hotel director sees a floater but not the other hotel's row | `loadVisible`, `listEmployees` (both use `scopeFilter` on `employee_units`) | `NOT_FOUND` 404 |
+| E-1 (corrected 26 Nov 2026, review 03 F-04): an employee is visible through an assignment in a hotel where the reader holds `hr.employee_view`, if that assignment runs or is planned (it has not ended before today) or is the home assignment; scope "own" = the employee linked to the reader's account. A hotel the person has left no longer opens the record. An `endAssignment` that takes the person out of the actor's sight is kept, and its answer carries `gone: true` | `visibleAssignments` (`visible`), used by `loadVisible` and `listEmployees` | `NOT_FOUND` 404 |
+| E-8 (review 03, F-03): of a visible person the reader gets the assignments and the history entries of the hotels where they may view employees, no other. "Any role in the hotel" (row-level security) is not enough. Each assignment carries `mayEdit`: the right to edit in that row's hotel, which is what the server asks for | `visibleAssignments` (`shown`), `detailOf`, `recordHistory(…, unitIds)` | – |
+| E-9 (review 03, F-10): a corrected entry date may not lie after the start of any assignment of the person, in any hotel. One assignment that still starts on the old entry date moves along | `updateEmployee` with `assignmentSpan` | `VALIDATION_ERROR` 400 (field `entryDate`, reason `after_assignment`) |
 | Master data, exit date and the account link are changed with the right in the **home hotel**. Someone who sees the person only through another hotel may not change them | `forChange` | `RECORD_OUT_OF_SCOPE` 403 |
 | E-2: employee number unique in the group | unique index + check | `EMPLOYEE_NUMBER_TAKEN` 409 |
 | E-3: one assignment per person and hotel at a time; one home hotel at a time | exclusion constraints `employee_units_no_overlap`, `employee_units_one_home`, and a check in `addAssignment` | `PERIOD_OVERLAP` 409 |
 | E-4: the department must be switched on in the hotel | `activeDepartment` (hotel locked first) and the composite foreign key | `DEPARTMENT_NOT_IN_HOTEL` 422 |
 | E-5: exit date not before entry; setting it → `EXIT_SCHEDULED`, cancelling → `ACTIVE` | `setExitDate`, `cancelExit` | `VALIDATION_ERROR` 400, `INVALID_STATE` 409 |
-| E-6: an account belongs to at most one employee, and only an internal one | `linkAccount`, `users_employee_id_key`, `users_employee_only_internal` | `ACCOUNT_ALREADY_LINKED` 409, `ACCOUNT_NOT_INTERNAL` 422 |
+| E-6: an account belongs to at most one employee, and only an internal one that is not deactivated. Linking and removing the link both need the account in the actor's area (`admin.users_manage`) | `linkAccount`, `users_employee_id_key`, `users_employee_only_internal` | `ACCOUNT_ALREADY_LINKED` 409, `ACCOUNT_NOT_INTERNAL` 422, `ACCOUNT_NOT_ACTIVE` 422, `NOT_FOUND` 404 |
 | E-7: a department with current or future employees cannot be switched off for the hotel | `switchInUnit` | `DEPARTMENT_IN_USE` 409 |
 | Department code unique | unique index | `DEPARTMENT_CODE_TAKEN` 409 |
 
@@ -35,7 +37,11 @@ Every change to one employee starts with `lockEmployee` (row lock on `employees`
 
 ## History
 
-`recordHistory(tx, 'Employee', id)` reads the audit entries of the record (assignments carry the employee as root). Entries are written with the home hotel (or the assignment's hotel) as `unit_id`, so a hotel reads its own entries under row-level security.
+`recordHistory(tx, 'Employee', id, limit, unitIds)` reads the audit entries of the record (assignments carry the employee as root). Entries are written with the home hotel (or the assignment's hotel) as `unit_id`; the record passes the hotels whose assignments the reader got, so a hotel reads its own entries and nothing of another hotel (E-8).
+
+## The one read across hotels
+
+`assignmentSpan(tx, employeeId)` in `shared.ts` (E-9) counts the person's assignments in all hotels and returns the earliest start. It switches the caller's transaction to system scope for that single query and back, because the home hotel does not see the other hotels' rows and the employee is locked in that transaction. It hands out a count and a date, never a row. Approved with the fix plan for review 03; do not copy the pattern without asking (`AGENT.md` §9).
 
 ## Not built yet (step 3)
 
@@ -43,4 +49,4 @@ Salary, bank details, working conditions, time-clock PIN, personnel file, onboar
 
 ## Tests
 
-`tests/employees.test.ts` (24). Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.
+`tests/employees.test.ts` (25), `tests/review-03-employees.test.ts` (31). Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.

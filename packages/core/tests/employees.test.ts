@@ -361,6 +361,34 @@ describe('employees: assignments to hotels', () => {
     ).rejects.toThrow(/employee_units_one_home/);
   });
 
+  it('E-8, E-9: each hotel gets its own part of a shared person and its own buttons; the entry date cannot pass an assignment of any hotel', async () => {
+    const created = await createEmployee(await laA(), newId(), person({ entryDate: day(-200) }));
+    await addAssignment(await sa(), created.id, newId(), {
+      unitId: unitB,
+      unitDepartmentId: frontOfficeB,
+      functionTitle: 'Springer',
+      effectiveFrom: day(-100),
+    });
+    // The home hotel: its own row, with buttons; nothing of the other hotel.
+    const fromA = await getEmployee(await laA(), created.id);
+    expect(fromA.assignments.map((a) => [a.unitId, a.mayEdit])).toEqual([[unitA, true]]);
+    // The second hotel: its own row, with buttons (the server asks for the right in that row's hotel);
+    // master data is the home hotel's to change.
+    const fromB = await getEmployee(await laB(), created.id);
+    expect(fromB.assignments.map((a) => [a.unitId, a.mayEdit])).toEqual([[unitB, true]]);
+    expect(fromB.may.edit).toBe(false);
+    expect(fromB.history.every((entry) => entry.entity !== 'Employee')).toBe(true);
+    // E-9: the home hotel does not see the second hotel's row, and still cannot move the entry date past its start.
+    const master = { ...person(), entryDate: day(-50), employeeNumber: fromA.employeeNumber, version: fromA.version };
+    await expect(updateEmployee(await laA(), created.id, master)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: [{ field: 'entryDate', code: 'after_assignment' }],
+    });
+    // Earlier is fine; with two assignments none of them moves along.
+    const earlier = await updateEmployee(await laA(), created.id, { ...master, entryDate: day(-300) });
+    expect([earlier.entryDate, earlier.assignments[0]?.effectiveFrom]).toEqual([day(-300), day(-200)]);
+  });
+
   it('a further hotel can be ended; the home hotel cannot', async () => {
     const created = await createEmployee(await laA(), newId(), person());
     const extraId = newId();
@@ -380,6 +408,11 @@ describe('employees: assignments to hotels', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     const ended = await endAssignment(await laB(), created.id, extraId, { version: extra?.version as number, effectiveTo: day(-1) });
     expect(ended.assignments.find((a) => a.id === extraId)).toMatchObject({ period: 'ENDED', effectiveTo: day(-1) });
+    // E-1: the end lies in the past, so the hotel that was left no longer sees the person. The change was
+    // kept, its answer showed the result once and said so; the home hotel keeps the record.
+    expect(ended.gone).toBe(true);
+    await expect(getEmployee(await laB(), created.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect((await getEmployee(await laA(), created.id)).assignments.map((a) => a.unitId)).toEqual([unitA]);
   });
 });
 

@@ -138,9 +138,9 @@ describe('review 03, the person lock of review 02 F-05 and F-06: no database err
   it('a hotel director is named "acting" while the same person\'s director role is ended', async () => {
     const failures: string[] = [];
     for (let round = 0; round < ROUNDS; round += 1) {
-      const hotel = await createUnit(
-        `Q${String.fromCharCode(65 + (round % 26))}${String.fromCharCode(65 + Math.floor(Math.random() * 26))}`,
-      );
+      // One code per round, from a prefix no other test file uses (AGENT.md §6: hotel codes are unique
+      // across all test files). The codes were drawn at random before and now and then hit another file's.
+      const hotel = await createUnit(`XR${String.fromCharCode(65 + round)}`);
       clearGrantCache();
       const director = await createUser();
       const started = await changeHotelDirector(await sa(), fresh(), hotel, { userId: director, acting: false });

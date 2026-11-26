@@ -46,6 +46,13 @@ export function formatDay(day: string): string {
   return `${date}.${month}.${year}`;
 }
 
+/** The calendar day before a YYYY-MM-DD day: the last day of a period stored as "up to, not including". */
+export function dayBefore(day: string): string {
+  const date = new Date(`${day.slice(0, 10)}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
 /** Today's date in Berlin as YYYY-MM-DD, for date inputs and comparisons with stored days. */
 export function todayInBerlin(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE }).format(now);

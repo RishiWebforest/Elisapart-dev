@@ -180,32 +180,36 @@ describe('review 03, employees: a person who works in two hotels', () => {
     expect(fromA.history.some((entry) => entry.changes.some((c) => c.field === 'hotel' && c.new === unitB))).toBe(false);
   });
 
-  it('as built (decision 2): a hotel keeps seeing the whole record after its assignment has ended, and sees it before the assignment starts', async () => {
+  // Turned round with the fix (decision 2 of the review, decided 26 Nov 2026): the test recorded the behaviour
+  // "as built", a hotel seeing the whole record for ever. A hotel sees a person while an assignment there
+  // runs or is planned; the home hotel always.
+  it('E-1: a hotel the person has left no longer opens the record; the home hotel does, and a hotel whose assignment is planned does', async () => {
     const { employee, further } = await floater();
     const row = employee.assignments.find((a) => a.id === further);
-    await endAssignment(await sa(), employee.id, further, { version: row?.version as number, effectiveTo: day(-30) });
-    const afterEnd = await getEmployee(await laB(), employee.id);
-    expect([afterEnd.phone, afterEnd.assignments[0]?.period]).toEqual([employee.phone, 'ENDED']);
-    expect((await listEmployees(await laB(), { q: employee.employeeNumber })).items.map((e) => e.id)).toEqual([employee.id]);
+    // Still running until the end of the month: the second hotel sees the person up to the last day.
+    const ending = await endAssignment(await sa(), employee.id, further, { version: row?.version as number, effectiveTo: day(10) });
+    expect((await getEmployee(await laB(), employee.id)).assignments.map((a) => a.period)).toEqual(['CURRENT']);
+    await system((tx) => tx.employeeUnit.update({ where: { id: further }, data: { effectiveTo: new Date(`${day(-30)}T00:00:00.000Z`) } }));
+    expect(ending.id).toBe(employee.id);
+    expect(await answer(getEmployee(await laB(), employee.id))).toBe('NOT_FOUND');
+    expect((await listEmployees(await laB(), { q: employee.employeeNumber })).items).toEqual([]);
+    // The home hotel keeps the person, and does not get the other hotel's ended row.
+    const home = await getEmployee(await laA(), employee.id);
+    expect(home.assignments.map((a) => a.unitId)).toEqual([unitA]);
     const later = await floater(day(60));
     const beforeStart = await getEmployee(await laB(), later.employee.id);
     expect([beforeStart.phone, beforeStart.assignments[0]?.period]).toEqual([later.employee.phone, 'FUTURE']);
   });
 
-  // KNOWN-ISSUE: a corrected entry date is not checked against the person's assignments (the home hotel does not even see those of other hotels), so an assignment can start before the person entered
-  it.fails(
-    'no assignment starts before the entry date after the entry date was corrected by the home hotel of a person who works in two hotels',
-    async () => {
-      const { employee } = await floater(day(-300));
-      const seen = await getEmployee(await laA(), employee.id);
-      await answer(updateEmployee(await laA(), employee.id, { ...master(seen), entryDate: day(-200) }));
-      const after = await getEmployee(await sa(), employee.id);
-      expect(after.assignments.filter((a) => a.effectiveFrom < after.entryDate).map((a) => a.unitShortName)).toEqual([]);
-    },
-  );
+  it('no assignment starts before the entry date after the entry date was corrected by the home hotel of a person who works in two hotels', async () => {
+    const { employee } = await floater(day(-300));
+    const seen = await getEmployee(await laA(), employee.id);
+    await answer(updateEmployee(await laA(), employee.id, { ...master(seen), entryDate: day(-200) }));
+    const after = await getEmployee(await sa(), employee.id);
+    expect(after.assignments.filter((a) => a.effectiveFrom < after.entryDate).map((a) => a.unitShortName)).toEqual([]);
+  });
 
-  // KNOWN-ISSUE: a corrected entry date is not checked against the person's assignments; after a change of department the first assignment stays where it was
-  it.fails('no assignment starts before the entry date after the entry date was moved past a change of department', async () => {
+  it('no assignment starts before the entry date after the entry date was moved past a change of department', async () => {
     const created = await createEmployee(await laA(), newId(), person());
     const row = created.assignments[0];
     const changed = await changeAssignment(await laA(), created.id, row?.id as string, {
@@ -272,32 +276,28 @@ describe("review 03, employees: another hotel's ids in a request", () => {
     expect((await listEmployees(await laA(), { q: unique })).items.map((e) => e.id)).toEqual([created.id]);
   });
 
-  // KNOWN-ISSUE: what a reader gets of a record (assignments, history) is cut by the hotels they hold any role in, not by the hotels where they may view employees
-  it.fails(
-    'someone who may view employees in one hotel and holds only an employee role in the other sees nothing of the other hotel on a shared person',
-    async () => {
-      const created = await createEmployee(
-        await laB(),
-        newId(),
-        person({ unitId: unitB, unitDepartmentId: frontOfficeB, lastName: 'Pendler' }),
-      );
-      await updateEmployee(await laB(), created.id, { ...master(created), phone: '+49 3327 555 7' });
-      const inA = newId();
-      await addAssignment(await sa(), created.id, inA, {
-        unitId: unitA,
-        unitDepartmentId: frontOfficeA,
-        functionTitle: 'Aushilfe',
-        effectiveFrom: day(-10),
-      });
-      const reader = await createUser();
-      await assignRole(reader, 'LA', unitA);
-      await assignRole(reader, 'EMP', unitB);
-      clearGrantCache();
-      const seen = await getEmployee(await buildAuthContext(reader), created.id);
-      expect(seen.assignments.map((a) => a.unitShortName)).toEqual(['RHA']);
-      expect(seen.history.filter((entry) => entry.entity === 'Employee').map((entry) => entry.action)).toEqual([]);
-    },
-  );
+  it('someone who may view employees in one hotel and holds only an employee role in the other sees nothing of the other hotel on a shared person', async () => {
+    const created = await createEmployee(
+      await laB(),
+      newId(),
+      person({ unitId: unitB, unitDepartmentId: frontOfficeB, lastName: 'Pendler' }),
+    );
+    await updateEmployee(await laB(), created.id, { ...master(created), phone: '+49 3327 555 7' });
+    const inA = newId();
+    await addAssignment(await sa(), created.id, inA, {
+      unitId: unitA,
+      unitDepartmentId: frontOfficeA,
+      functionTitle: 'Aushilfe',
+      effectiveFrom: day(-10),
+    });
+    const reader = await createUser();
+    await assignRole(reader, 'LA', unitA);
+    await assignRole(reader, 'EMP', unitB);
+    clearGrantCache();
+    const seen = await getEmployee(await buildAuthContext(reader), created.id);
+    expect(seen.assignments.map((a) => a.unitShortName)).toEqual(['RHA']);
+    expect(seen.history.filter((entry) => entry.entity === 'Employee').map((entry) => entry.action)).toEqual([]);
+  });
 
   // KNOWN-ISSUE: the department filter of the list also finds people who left the department
   it.fails('the department filter lists the people who are in the department today, not those who were', async () => {
@@ -387,8 +387,7 @@ describe('review 03, employees: who may change what', () => {
     expect(await answer(listLinkableAccounts(await laA(), created.id))).toBe('PERMISSION_DENIED');
   });
 
-  // KNOWN-ISSUE: removing the link to an account does not check that the account is in the actor's area: a user manager of one hotel unlinks an account they may not manage
-  it.fails('a user manager of one hotel removes the link only for an account in the own area', async () => {
+  it('a user manager of one hotel removes the link only for an account in the own area', async () => {
     const manager = await createUser();
     await assignRole(manager, 'LA', unitA);
     await grantRight(await sa(), { stepUpAt: new Date() }, manager, newId(), {
@@ -417,8 +416,7 @@ describe('review 03, employees: who may change what', () => {
     expect(await answer(linkAccount(ctx, created.id, { version: relinked.version, userId: null }))).not.toBe('ok');
   });
 
-  // KNOWN-ISSUE: "Link account" offers no deactivated account, but the server links one when asked
-  it.fails('a deactivated account is not linked to an employee', async () => {
+  it('a deactivated account is not linked to an employee', async () => {
     const created = await createEmployee(await laA(), newId(), person());
     const account = await createUser();
     await assignRole(account, 'EMP', unitA);

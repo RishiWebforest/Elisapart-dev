@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { config } from 'dotenv';
 import { resolve } from 'node:path';
 import pg from 'pg';
-import { fixtures, signIn } from './helpers';
+import { dayFromToday, fixtures, signIn } from './helpers';
 
 config({ path: resolve(import.meta.dirname, '../../../.env.test'), quiet: true });
 
@@ -55,8 +55,11 @@ test.fail('a page number past the last page does not say "no accounts found" whi
   await expect(page.getByText('Keine Konten gefunden.')).toBeHidden({ timeout: 5000 });
 });
 
-// KNOWN-ISSUE: the end of an assignment is stored as the first day without it and printed as "bis <that day>": one day too late
-test.fail('an assignment that ends shows its last day, not the day after', async ({ page }) => {
+// Fixed with the review 03 fix round (F-14). The dates are counted from today, not written out: the
+// second row must still be in the future when the test runs.
+test('an assignment that ends shows its last day, not the day after', async ({ page }) => {
+  const change = dayFromToday(60);
+  const shown = (day: string) => day.split('-').reverse().join('.');
   const { hotel } = fixtures();
   const tag = Date.now().toString(36).slice(-5).toUpperCase();
   const [department] = await rows<{ id: string }>(
@@ -74,16 +77,16 @@ test.fail('an assignment that ends shows its last day, not the day after', async
   );
   await rows(
     `INSERT INTO employee_units (id, unit_id, employee_id, effective_from, effective_to, is_home, unit_department_id, function_title)
-     VALUES (gen_random_uuid(), $1, $2, '2025-01-01', '2027-03-01', true, $3, 'Rezeption'),
-            (gen_random_uuid(), $1, $2, '2027-03-01', NULL, true, $3, 'Schichtleitung')`,
-    [hotel, employee?.id, unitDepartment?.id],
+     VALUES (gen_random_uuid(), $1, $2, '2025-01-01', $4::date, true, $3, 'Rezeption'),
+            (gen_random_uuid(), $1, $2, $4::date, NULL, true, $3, 'Schichtleitung')`,
+    [hotel, employee?.id, unitDepartment?.id, change],
   );
   await asAdmin(page);
   await page.goto(`/admin/employees/${employee?.id}`);
   await expect(page.getByRole('heading', { name: 'Greta Bisdatum' })).toBeVisible();
-  // The new function counts from 01.03.2027, so the last day of the old one is 28.02.2027.
-  await expect(page.getByText('ab 01.03.2027')).toBeVisible();
-  await expect(page.getByText('bis 28.02.2027')).toBeVisible({ timeout: 5000 });
+  // The new function counts from the day of the change, so the last day of the old one is the day before.
+  await expect(page.getByText(`ab ${shown(change)}`)).toBeVisible();
+  await expect(page.getByText(`bis ${shown(dayFromToday(59))}`)).toBeVisible({ timeout: 5000 });
 });
 
 // KNOWN-ISSUE: if reloading the account fails after "someone else changed this", the open form keeps its old values and still gets the new version: Save again overwrites the other person's change (review 02, F-03, one path left)
