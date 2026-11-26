@@ -50,10 +50,14 @@ afterAll(async () => {
 
 describe('N-1: the menu of each profile', () => {
   it('Super Admin, hotel director, employee, owner and the external offices each get the pages they can open', async () => {
-    expect(await menuOf(superAdmin)).toMatchObject({ menu: ['home', 'tasks', 'employees', 'hotels', 'users', 'audit'], create: ['task'] });
+    expect(await menuOf(superAdmin)).toMatchObject({
+      menu: ['home', 'tasks', 'employees', 'hotel-settings', 'hotels', 'users', 'master-data', 'audit'],
+      create: ['task'],
+    });
     const director = await accountWith('LA', live);
     expect(await menuOf(director)).toEqual({
-      menu: ['home', 'tasks', 'employees', 'hotels'],
+      // The hotel's own settings (local master data) are the director's; the central lists are not.
+      menu: ['home', 'tasks', 'employees', 'hotel-settings', 'hotels'],
       create: ['task'],
       createIn: { task: [live] },
     });

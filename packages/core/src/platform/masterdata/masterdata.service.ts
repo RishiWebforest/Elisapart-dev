@@ -1,0 +1,851 @@
+// Master data (slice 2a part 3; PLAT-61, PLAT-62, PLAT-63 · SA-08 central, ADM-79 local, COM-30 pick):
+// the values of the governed lists. Central values belong to the group, local values to one hotel and
+// are mapped to a central value. Nothing is deleted. Rules MD-1 to MD-9: `CLAUDE.md` in this folder.
+import { isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
+import { Prisma } from '../../generated/prisma/client';
+import { withScope, type Tx } from '../../db/scope';
+import { recordHistory, type HistoryEntry } from '../audit/history';
+import { diffChanges, writeAudit } from '../audit/audit.service';
+import { AppError } from '../errors';
+import { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type Sort } from '../lists';
+import { lockMasterList } from '../locks';
+import { authorize, can } from '../rights/engine/authorize';
+import { actorOf, scopeOf } from '../rights/engine/context';
+import type { AuthContext } from '../rights/engine/types';
+import { MASTER_LISTS, masterList, type MasterListDef } from './lists';
+
+const CENTRAL = 'admin.master_data_central';
+const LOCAL = 'admin.master_data_local';
+
+const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
+const versionConflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this in the meantime. Please reload.');
+const invalidState = (message: string) => new AppError('INVALID_STATE', 409, message);
+const validation = (field: string, code: string, message: string) =>
+  new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
+const nameTaken = (field = 'label', where: 'list' | 'local' = 'list') =>
+  new AppError('VALUE_NAME_TAKEN', 409, 'A value with this name already exists in the list.', [
+    {
+      field,
+      code: where === 'local' ? 'local' : 'taken',
+      message: where === 'local' ? 'A hotel uses this name for a local value' : 'Already in use',
+    },
+  ]);
+/** MD-4: the answer names the central value the hotel should use instead. */
+const synonymOfCentral = (central: { id: string; label: string }) =>
+  new AppError('SYNONYM_OF_CENTRAL', 409, `"${central.label}" is the central value for this.`, [
+    { field: 'label', code: central.id, message: central.label },
+  ]);
+const localNotAllowed = () => new AppError('LOCAL_NOT_ALLOWED', 422, 'This list is kept by Central only.');
+const mappingRequired = () =>
+  new AppError('CENTRAL_MAPPING_REQUIRED', 422, 'A local value needs the central value it belongs to.', [
+    { field: 'centralMappingId', code: 'required', message: 'Required' },
+  ]);
+const hasMappings = (count: number) =>
+  new AppError('VALUE_HAS_MAPPINGS', 409, 'Local values of hotels belong to this value. Name the value they belong to from now on.', [
+    { field: 'replacedById', code: String(count), message: 'Local values mapped to this one' },
+  ]);
+
+export type MasterReviewStatus = 'NOT_REQUIRED' | 'PENDING' | 'MERGED' | 'KEPT_LOCAL' | 'ADOPTED';
+export type MasterReviewOutcome = 'MERGE' | 'KEEP_LOCAL' | 'ADOPT_CENTRAL';
+
+export interface MasterListRow {
+  key: string;
+  label: { de: string; en: string };
+  module: string;
+  storage: 'GENERIC' | 'OWN_TABLE';
+  allowsLocal: boolean;
+  reviewLocal: boolean;
+  /** A list with a table of its own: where it is kept. */
+  screen: string | null;
+  /** Values the reader sees (central, and the local ones of their hotels), and how many wait for review. */
+  counts: { values: number; toReview: number } | null;
+}
+
+export interface MasterListsView {
+  lists: MasterListRow[];
+  may: { central: boolean; local: boolean };
+}
+
+interface ValueRef {
+  id: string;
+  label: string;
+}
+
+export interface MasterValueRow {
+  id: string;
+  listKey: string;
+  label: string;
+  labelEn: string | null;
+  synonyms: string[];
+  origin: 'CENTRAL' | 'LOCAL';
+  /** The hotel of a local value. */
+  unit: { id: string; shortName: string } | null;
+  centralMapping: ValueRef | null;
+  /** On a central value: the hotels' local values mapped to it. */
+  mappedLocals: (ValueRef & { unitShortName: string; active: boolean })[];
+  reviewStatus: MasterReviewStatus;
+  reviewNote: string | null;
+  active: boolean;
+  /** The day the value went out of use (YYYY-MM-DD, Berlin is not needed: shown as a day). */
+  deactivatedAt: string | null;
+  replacedBy: ValueRef | null;
+  /** Records that carry the value, as far as the reader sees them (rule MD-9). */
+  used: number;
+  version: number;
+  may: { edit: boolean; review: boolean };
+}
+
+export interface MasterValueDetail extends MasterValueRow {
+  usedIn: { noun: string; count: number }[];
+  history: HistoryEntry[];
+}
+
+export interface MasterValueList {
+  list: MasterListRow;
+  unitId: string | null;
+  items: MasterValueRow[];
+  pagination: { page: number; limit: number; total: number };
+  sort: string;
+  counts: { active: number; deactivated: number; toReview: number };
+  may: { central: boolean; local: boolean };
+}
+
+const include = {
+  unit: { select: { id: true, shortName: true } },
+  centralMapping: { select: { id: true, label: true } },
+  replacedBy: { select: { id: true, label: true } },
+  mappedLocals: {
+    select: { id: true, label: true, active: true, unit: { select: { shortName: true } } },
+    orderBy: { label: 'asc' as const },
+  },
+};
+type Loaded = Prisma.MasterValueGetPayload<{ include: typeof include }>;
+
+const fold = (text: string) => text.trim().toLowerCase();
+const english = (labels: unknown): string | null => {
+  const en = (labels as { en?: unknown } | null)?.en;
+  return typeof en === 'string' && en.trim() ? en : null;
+};
+
+const listRow = (list: MasterListDef, counts: MasterListRow['counts']): MasterListRow => ({
+  key: list.key,
+  label: list.label,
+  module: list.module,
+  storage: list.storage,
+  allowsLocal: list.allowsLocal,
+  reviewLocal: list.reviewLocal,
+  screen: list.screen ?? null,
+  counts,
+});
+
+/** The list a value request names: a generic one, or "not found". */
+function genericList(key: string): MasterListDef {
+  const list = masterList(key);
+  if (!list || list.storage !== 'GENERIC') throw notFound();
+  return list;
+}
+
+interface Rights {
+  central: boolean;
+  /** Hotels where the reader holds the local right. */
+  localIn: (unitId: string) => Promise<boolean>;
+}
+
+async function rightsOf(tx: Tx, ctx: AuthContext, access: 'read' | 'write'): Promise<Rights> {
+  return {
+    central: await can(tx, ctx, CENTRAL, { unitId: null, access }),
+    localIn: (unitId) => can(tx, ctx, LOCAL, { unitId, access }),
+  };
+}
+
+/** MD-1: reading the lists needs the central right, or the local one in the hotel asked for (or in any). */
+async function assertReads(tx: Tx, ctx: AuthContext, unitId: string | null): Promise<{ central: boolean; local: boolean }> {
+  const central = await can(tx, ctx, CENTRAL, { unitId: null, access: 'read' });
+  const local = await can(tx, ctx, LOCAL, { unitId: unitId ?? 'ANY', access: 'read' });
+  if (!central && !local) await authorize(tx, ctx, LOCAL, { unitId: unitId ?? 'ANY', access: 'read' });
+  return { central, local };
+}
+
+/** MD-9: how many records carry each value, per place of use. Row-level security narrows it to the reader's hotels. */
+async function usedCounts(tx: Tx, list: MasterListDef, ids: readonly string[]): Promise<Map<string, { noun: string; count: number }[]>> {
+  const result = new Map<string, { noun: string; count: number }[]>();
+  if (ids.length === 0) return result;
+  for (const use of list.uses) {
+    const rows = await tx.$queryRaw<{ id: string; n: number }[]>(
+      Prisma.sql`SELECT ${Prisma.raw(use.column)}::text AS id, count(*)::int AS n FROM ${Prisma.raw(use.table)}
+                  WHERE ${Prisma.raw(use.column)} = ANY(${[...ids]}::uuid[]) GROUP BY 1`,
+    );
+    for (const row of rows) result.set(row.id, [...(result.get(row.id) ?? []), { noun: use.noun, count: row.n }]);
+  }
+  return result;
+}
+
+function rowOf(value: Loaded, uses: { noun: string; count: number }[] | undefined, may: MasterValueRow['may']): MasterValueRow {
+  return {
+    id: value.id,
+    listKey: value.listKey,
+    label: value.label,
+    labelEn: english(value.labels),
+    synonyms: value.synonyms,
+    origin: value.unitId ? 'LOCAL' : 'CENTRAL',
+    unit: value.unit,
+    centralMapping: value.centralMapping,
+    mappedLocals: value.mappedLocals.map((local) => ({
+      id: local.id,
+      label: local.label,
+      active: local.active,
+      unitShortName: local.unit?.shortName ?? '',
+    })),
+    reviewStatus: value.reviewStatus,
+    reviewNote: value.reviewNote,
+    active: value.active,
+    deactivatedAt: value.deactivatedAt?.toISOString() ?? null,
+    replacedBy: value.replacedBy,
+    used: (uses ?? []).reduce((sum, use) => sum + use.count, 0),
+    version: value.version,
+    may,
+  };
+}
+
+async function mayOn(
+  rights: Rights,
+  value: { unitId: string | null; reviewStatus: string; active: boolean },
+): Promise<MasterValueRow['may']> {
+  return {
+    edit: value.unitId ? await rights.localIn(value.unitId) : rights.central,
+    review: rights.central && value.unitId !== null && value.reviewStatus === 'PENDING' && value.active,
+  };
+}
+
+// ── Reading ──────────────────────────────────────────────────────────────────
+
+/** SA-08, ADM-79: the catalogue of lists, with how many values each holds for the reader. */
+export async function listMasterLists(ctx: AuthContext, unitId: string | null = null): Promise<MasterListsView> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const may = await assertReads(tx, ctx, unitId);
+    const grouped = await tx.masterValue.groupBy({
+      by: ['listKey', 'reviewStatus', 'active'],
+      where: { OR: [{ unitId: null }, ...(unitId ? [{ unitId }] : [{ unitId: { not: null } }])] },
+      _count: { _all: true },
+    });
+    return {
+      lists: MASTER_LISTS.map((list) => {
+        if (list.storage !== 'GENERIC') return listRow(list, null);
+        const mine = grouped.filter((group) => group.listKey === list.key);
+        return listRow(list, {
+          values: mine.filter((group) => group.active).reduce((sum, group) => sum + group._count._all, 0),
+          toReview: mine
+            .filter((group) => group.active && group.reviewStatus === 'PENDING')
+            .reduce((sum, group) => sum + group._count._all, 0),
+        });
+      }),
+      may,
+    };
+  });
+}
+
+/** LS-1: what the list of values can be sorted by. */
+export const MASTER_VALUE_SORTS = ['name', 'status', 'origin'] as const;
+export type MasterValueSort = (typeof MASTER_VALUE_SORTS)[number];
+export const MASTER_VALUE_STATUSES = ['active', 'deactivated', 'to-review'] as const;
+export type MasterValueStatus = (typeof MASTER_VALUE_STATUSES)[number];
+
+export interface MasterValueQuery {
+  /** Central values and this hotel's own; without it, central values and the local ones of every hotel the reader sees. */
+  unitId?: string | null;
+  status?: MasterValueStatus | null;
+  q?: string | null;
+  sort?: string | null;
+  page?: number;
+  limit?: number;
+}
+
+function orderOf(sort: Sort<MasterValueSort>) {
+  const way = sort.desc ? ('desc' as const) : ('asc' as const);
+  const byName = [{ label: way }, { id: way }];
+  if (sort.key === 'status') return [{ active: sort.desc ? ('asc' as const) : ('desc' as const) }, { reviewStatus: way }, ...byName];
+  if (sort.key === 'origin') return [{ isLocal: way }, ...byName];
+  return byName;
+}
+
+/** SA-08, ADM-79: the values of one list. */
+export async function listMasterValues(ctx: AuthContext, listKey: string, query: MasterValueQuery = {}): Promise<MasterValueList> {
+  const list = genericList(listKey);
+  const asked = pageRequest(query);
+  const { limit } = asked;
+  const sort = sortOf(query.sort, MASTER_VALUE_SORTS, { key: 'name', desc: false });
+  const unitId = query.unitId ?? null;
+  if (unitId && !isUuid(unitId)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    await assertReads(tx, ctx, unitId);
+    const rights = await rightsOf(tx, ctx, 'write');
+    const inReach = { listKey, OR: [{ unitId: null }, ...(unitId ? [{ unitId }] : [{ unitId: { not: null } }])] };
+    const conditions: Record<string, unknown>[] = [inReach];
+    if (query.status === 'active') conditions.push({ active: true });
+    if (query.status === 'deactivated') conditions.push({ active: false });
+    if (query.status === 'to-review') conditions.push({ active: true, reviewStatus: 'PENDING' });
+    const q = likeText((query.q ?? '').trim());
+    if (q) conditions.push({ OR: [{ label: { contains: q, mode: 'insensitive' } }, { synonyms: { has: (query.q ?? '').trim() } }] });
+    const where = { AND: conditions };
+    const total = await tx.masterValue.count({ where });
+    const page = pageWithin(asked.page, limit, total);
+    const values = await tx.masterValue.findMany({ where, include, orderBy: orderOf(sort), skip: (page - 1) * limit, take: limit });
+    const uses = await usedCounts(
+      tx,
+      list,
+      values.map((value) => value.id),
+    );
+    const items: MasterValueRow[] = [];
+    for (const value of values) items.push(rowOf(value, uses.get(value.id), await mayOn(rights, value)));
+    const grouped = await tx.masterValue.groupBy({ by: ['active', 'reviewStatus'], where: inReach, _count: { _all: true } });
+    const count = (test: (group: (typeof grouped)[number]) => boolean) =>
+      grouped.filter(test).reduce((sum, group) => sum + group._count._all, 0);
+    return {
+      list: listRow(list, null),
+      unitId,
+      items,
+      pagination: { page, limit, total },
+      sort: sortText(sort),
+      counts: {
+        active: count((group) => group.active),
+        deactivated: count((group) => !group.active),
+        toReview: count((group) => group.active && group.reviewStatus === 'PENDING'),
+      },
+      may: { central: rights.central, local: unitId ? await rights.localIn(unitId) : false },
+    };
+  });
+}
+
+/** The value if the reader may see it (central, or of one of their hotels): row-level security decides. */
+async function loadVisible(tx: Tx, id: string): Promise<Loaded> {
+  if (!isUuid(id)) throw notFound();
+  const value = await tx.masterValue.findUnique({ where: { id }, include });
+  if (!value) throw notFound();
+  return value;
+}
+
+async function detailOf(tx: Tx, ctx: AuthContext, value: Loaded): Promise<MasterValueDetail> {
+  const list = genericList(value.listKey);
+  const uses = (await usedCounts(tx, list, [value.id])).get(value.id) ?? [];
+  const rights = await rightsOf(tx, ctx, 'write');
+  return {
+    ...rowOf(value, uses, await mayOn(rights, value)),
+    usedIn: uses,
+    history: await recordHistory(tx, 'MasterValue', value.id),
+  };
+}
+
+/** One value with where it is used and its history. */
+export async function getMasterValue(ctx: AuthContext, id: string): Promise<MasterValueDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const value = await loadVisible(tx, id);
+    await assertReads(tx, ctx, value.unitId);
+    return detailOf(tx, ctx, value);
+  });
+}
+
+// ── Names ────────────────────────────────────────────────────────────────────
+
+/** MD-2: the code is made from the name once: lower case, umlauts written out, everything else a hyphen. */
+function codeFrom(label: string): string {
+  const plain = label
+    .trim()
+    .toLowerCase()
+    .replaceAll('ä', 'ae')
+    .replaceAll('ö', 'oe')
+    .replaceAll('ü', 'ue')
+    .replaceAll('ß', 'ss')
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 50)
+    .replace(/-+$/g, '');
+  return plain || 'value';
+}
+
+async function freeCode(tx: Tx, listKey: string, unitId: string | null, label: string): Promise<string> {
+  const base = codeFrom(label);
+  const taken = new Set(
+    (await tx.masterValue.findMany({ where: { listKey, unitId, code: { startsWith: base } }, select: { code: true } })).map((v) => v.code),
+  );
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n += 1) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+function cleanSynonyms(input: readonly string[] | undefined, label: string): string[] {
+  const seen = new Set([fold(label)]);
+  const result: string[] = [];
+  for (const raw of input ?? []) {
+    const synonym = raw.trim();
+    if (!synonym || seen.has(fold(synonym))) continue;
+    seen.add(fold(synonym));
+    result.push(synonym);
+  }
+  return result;
+}
+
+/**
+ * MD-2, MD-4: the names a value would carry (its name, English name and synonyms) against the list,
+ * read under the list's lock. A central name may not repeat another central name or synonym, nor the
+ * name of an active local value (review that one instead). A local name may not repeat a name of its
+ * own hotel, nor a central name or synonym: the hotel then uses the central value.
+ */
+async function assertNamesFree(
+  tx: Tx,
+  value: { id: string; listKey: string; unitId: string | null },
+  names: { label: string; labelEn: string | null; synonyms: readonly string[] },
+): Promise<void> {
+  const others = await tx.masterValue.findMany({
+    where: {
+      listKey: value.listKey,
+      id: { not: value.id },
+      OR: [{ unitId: null }, ...(value.unitId ? [{ unitId: value.unitId }] : [{ unitId: { not: null }, active: true }])],
+    },
+    select: { id: true, unitId: true, label: true, labels: true, synonyms: true },
+  });
+  const mine = [
+    { field: 'label', text: names.label },
+    ...(names.labelEn ? [{ field: 'labelEn', text: names.labelEn }] : []),
+    ...names.synonyms.map((text) => ({ field: 'synonyms', text })),
+  ];
+  for (const { field, text } of mine) {
+    const wanted = fold(text);
+    for (const other of others) {
+      const otherNames = [other.label, english(other.labels), ...(other.unitId ? [] : other.synonyms)]
+        .filter((n): n is string => Boolean(n))
+        .map(fold);
+      if (!otherNames.includes(wanted)) continue;
+      if (value.unitId && !other.unitId) throw synonymOfCentral({ id: other.id, label: other.label });
+      if (!value.unitId && other.unitId) throw nameTaken(field, 'local');
+      // The same name in English only is no clash between two values of one place: German names decide.
+      if (fold(other.label) === wanted || field !== 'labelEn') throw nameTaken(field);
+    }
+  }
+}
+
+/** A central value of the list that is in use: what a local value is mapped to, or what replaces a central one. */
+async function centralTarget(
+  tx: Tx,
+  listKey: string,
+  id: string,
+  field: string,
+): Promise<{ id: string; label: string; synonyms: string[]; version: number }> {
+  const target = isUuid(id)
+    ? await tx.masterValue.findUnique({
+        where: { id },
+        select: { id: true, listKey: true, unitId: true, active: true, label: true, synonyms: true, version: true },
+      })
+    : null;
+  if (!target || target.listKey !== listKey || target.unitId !== null)
+    throw validation(field, 'not_central', 'Not a central value of this list');
+  if (!target.active) throw validation(field, 'not_active', 'This value is deactivated');
+  return target;
+}
+
+/** The database's last word (two requests at the same moment), as the answer the check would have given. */
+function fromDatabase(error: unknown): never {
+  if (isUniqueViolation(error)) throw nameTaken();
+  if (raisedByDatabase(error, 'MASTER_VALUE_SYNONYM_OF_CENTRAL'))
+    throw new AppError('SYNONYM_OF_CENTRAL', 409, 'A central value has this name.', [
+      { field: 'label', code: 'central', message: 'Central value' },
+    ]);
+  throw error;
+}
+
+async function audit(
+  tx: Tx,
+  ctx: AuthContext,
+  value: { id: string; unitId: string | null },
+  action: 'CREATE' | 'UPDATE' | 'STATUS_CHANGE' | 'APPROVE',
+  changes: { field: string; old: unknown; new: unknown }[],
+  reason?: string,
+): Promise<void> {
+  await writeAudit(tx, actorOf(ctx, value.unitId), {
+    unitId: value.unitId,
+    module: 'admin',
+    entityType: 'MasterValue',
+    entityId: value.id,
+    action,
+    changes,
+    ...(reason ? { reason } : {}),
+  });
+}
+
+// ── Adding and changing ──────────────────────────────────────────────────────
+
+export interface CreateMasterValueInput {
+  listKey: string;
+  label: string;
+  labelEn?: string | null;
+  synonyms?: string[];
+  /** A hotel: the value is that hotel's own. Empty: a central value. */
+  unitId?: string | null;
+  centralMappingId?: string | null;
+}
+
+/** "Add value" (MD-1 to MD-4). The same request sent twice returns the value. */
+export async function createMasterValue(ctx: AuthContext, id: string, input: CreateMasterValueInput): Promise<MasterValueDetail> {
+  const list = genericList(input.listKey);
+  const unitId = input.unitId ?? null;
+  const label = input.label.trim();
+  const labelEn = input.labelEn?.trim() || null;
+  return withScope(scopeOf(ctx), async (tx) => {
+    if (unitId) {
+      await authorize(tx, ctx, LOCAL, { unitId, access: 'write' });
+      if (!list.allowsLocal) throw localNotAllowed();
+      if (!input.centralMappingId) throw mappingRequired();
+      if ((input.synonyms ?? []).length > 0) throw validation('synonyms', 'central_only', 'Synonyms are kept on central values');
+    } else {
+      await authorize(tx, ctx, CENTRAL, { unitId: null, access: 'write' });
+      if (input.centralMappingId) throw validation('centralMappingId', 'local_only', 'Only a local value is mapped');
+    }
+    await lockMasterList(tx, list.key);
+    const existing = await tx.masterValue.findUnique({ where: { id }, include });
+    if (existing) return detailOf(tx, ctx, existing);
+    if (unitId && input.centralMappingId) await centralTarget(tx, list.key, input.centralMappingId, 'centralMappingId');
+    const synonyms = cleanSynonyms(input.synonyms, label);
+    await assertNamesFree(tx, { id, listKey: list.key, unitId }, { label, labelEn, synonyms });
+    const last = await tx.masterValue.aggregate({ where: { listKey: list.key, unitId }, _max: { sortOrder: true } });
+    const reviewStatus = unitId && list.reviewLocal ? ('PENDING' as const) : ('NOT_REQUIRED' as const);
+    await tx.masterValue.create({
+      data: {
+        id,
+        listKey: list.key,
+        unitId,
+        code: await freeCode(tx, list.key, unitId, label),
+        label,
+        labels: labelEn ? { en: labelEn } : {},
+        synonyms,
+        isLocal: unitId !== null,
+        centralMappingId: unitId ? (input.centralMappingId ?? null) : null,
+        reviewStatus,
+        sortOrder: (last._max.sortOrder ?? 0) + 10,
+        createdById: ctx.principal.userId,
+        updatedById: ctx.principal.userId,
+      },
+    });
+    await audit(tx, ctx, { id, unitId }, 'CREATE', [
+      { field: 'list', old: null, new: list.key },
+      { field: 'label', old: null, new: label },
+      ...(labelEn ? [{ field: 'labelEn', old: null, new: labelEn }] : []),
+      ...(synonyms.length ? [{ field: 'synonyms', old: null, new: synonyms }] : []),
+      ...(unitId ? [{ field: 'centralMappingId', old: null, new: input.centralMappingId }] : []),
+    ]);
+    return detailOf(tx, ctx, await loadVisible(tx, id));
+  }).catch(async (error: unknown) => {
+    // The same id sent twice at the same moment: the second finds the first's row.
+    if (isUniqueViolation(error)) {
+      const made = await withScope(scopeOf(ctx), async (tx) => {
+        const value = await tx.masterValue.findUnique({ where: { id }, include });
+        return value ? detailOf(tx, ctx, value) : null;
+      });
+      if (made) return made;
+    }
+    return fromDatabase(error);
+  });
+}
+
+/** Lock the list, read the value again, check the right for its place and the version (MD-8). */
+async function forChange(
+  tx: Tx,
+  ctx: AuthContext,
+  id: string,
+  version: number,
+  right: 'own' | 'central' = 'own',
+): Promise<{ value: Loaded; list: MasterListDef }> {
+  const seen = await loadVisible(tx, id);
+  const list = genericList(seen.listKey);
+  if (right === 'central' || !seen.unitId) await authorize(tx, ctx, CENTRAL, { unitId: null, access: 'write' });
+  else await authorize(tx, ctx, LOCAL, { unitId: seen.unitId, access: 'write' });
+  await lockMasterList(tx, list.key);
+  const value = await loadVisible(tx, id);
+  if (value.version !== version) throw versionConflict();
+  return { value, list };
+}
+
+export interface UpdateMasterValueInput {
+  version: number;
+  label?: string;
+  labelEn?: string | null;
+  synonyms?: string[];
+  sortOrder?: number;
+  centralMappingId?: string;
+}
+
+/** Rename, English name, synonyms, order, mapping. Only the fields sent change (K-6). */
+export async function updateMasterValue(ctx: AuthContext, id: string, input: UpdateMasterValueInput): Promise<MasterValueDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { value, list } = await forChange(tx, ctx, id, input.version);
+    const label = input.label === undefined ? value.label : input.label.trim();
+    const labelEn = input.labelEn === undefined ? english(value.labels) : input.labelEn?.trim() || null;
+    if (input.synonyms !== undefined && value.unitId && input.synonyms.length > 0)
+      throw validation('synonyms', 'central_only', 'Synonyms are kept on central values');
+    const synonyms = input.synonyms === undefined ? cleanSynonyms(value.synonyms, label) : cleanSynonyms(input.synonyms, label);
+    if (input.centralMappingId !== undefined) {
+      if (!value.unitId) throw validation('centralMappingId', 'local_only', 'Only a local value is mapped');
+      await centralTarget(tx, list.key, input.centralMappingId, 'centralMappingId');
+    }
+    await assertNamesFree(tx, value, { label, labelEn, synonyms });
+    const before = {
+      label: value.label,
+      labelEn: english(value.labels),
+      synonyms: value.synonyms,
+      sortOrder: value.sortOrder,
+      centralMappingId: value.centralMappingId,
+    };
+    const after = {
+      label,
+      labelEn,
+      synonyms,
+      sortOrder: input.sortOrder ?? value.sortOrder,
+      centralMappingId: input.centralMappingId ?? value.centralMappingId,
+    };
+    const changes = diffChanges(before, after);
+    if (changes.length === 0) return detailOf(tx, ctx, value);
+    await tx.masterValue.update({
+      where: { id },
+      data: {
+        label,
+        labels: labelEn ? { en: labelEn } : {},
+        synonyms,
+        sortOrder: after.sortOrder,
+        centralMappingId: after.centralMappingId,
+        updatedById: ctx.principal.userId,
+        version: { increment: 1 },
+      },
+    });
+    await audit(tx, ctx, value, 'UPDATE', changes);
+    return detailOf(tx, ctx, await loadVisible(tx, id));
+  }).catch(fromDatabase);
+}
+
+/**
+ * "Deactivate value" (MD-5, MD-6): not offered for new records, kept on old ones. A replacement is an
+ * active value of the same list the place may use. A central value that hotels' local values belong to
+ * needs one: those values are mapped to it from then on.
+ */
+export async function deactivateMasterValue(
+  ctx: AuthContext,
+  id: string,
+  input: { version: number; replacedById?: string | null },
+): Promise<MasterValueDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { value, list } = await forChange(tx, ctx, id, input.version);
+    if (!value.active) throw invalidState('This value is deactivated already.');
+    let replacedById: string | null = null;
+    if (input.replacedById) {
+      if (input.replacedById === id) throw validation('replacedById', 'same', 'A value cannot replace itself');
+      const target = isUuid(input.replacedById)
+        ? await tx.masterValue.findUnique({
+            where: { id: input.replacedById },
+            select: { id: true, listKey: true, unitId: true, active: true },
+          })
+        : null;
+      const usable = target && target.listKey === list.key && (target.unitId === null || target.unitId === value.unitId);
+      if (!usable) throw validation('replacedById', 'not_in_list', 'Not a value of this list');
+      if (!target.active) throw validation('replacedById', 'not_active', 'This value is deactivated');
+      replacedById = target.id;
+    }
+    const activeLocals = value.mappedLocals.filter((local) => local.active);
+    if (!value.unitId && value.mappedLocals.length > 0) {
+      const target = replacedById ? await tx.masterValue.findUnique({ where: { id: replacedById }, select: { unitId: true } }) : null;
+      if (activeLocals.length > 0 && target?.unitId !== null) throw hasMappings(activeLocals.length);
+      // The hotels' values belong to the replacement from now on; each is written in its own hotel's name.
+      if (replacedById && target?.unitId === null)
+        await tx.masterValue.updateMany({
+          where: { centralMappingId: id },
+          data: { centralMappingId: replacedById, version: { increment: 1 } },
+        });
+    }
+    await tx.masterValue.update({
+      where: { id },
+      data: {
+        active: false,
+        deactivatedAt: ctx.now,
+        deactivatedById: ctx.principal.userId,
+        replacedById,
+        updatedById: ctx.principal.userId,
+        version: { increment: 1 },
+      },
+    });
+    await audit(tx, ctx, value, 'STATUS_CHANGE', [
+      { field: 'active', old: true, new: false },
+      ...(replacedById ? [{ field: 'replacedById', old: null, new: replacedById }] : []),
+    ]);
+    return detailOf(tx, ctx, await loadVisible(tx, id));
+  }).catch(fromDatabase);
+}
+
+/** "Reactivate": offered for new records again. Its name must still be free. */
+export async function reactivateMasterValue(ctx: AuthContext, id: string, input: { version: number }): Promise<MasterValueDetail> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { value } = await forChange(tx, ctx, id, input.version);
+    if (value.active) throw invalidState('This value is active already.');
+    await assertNamesFree(tx, value, { label: value.label, labelEn: english(value.labels), synonyms: value.synonyms });
+    await tx.masterValue.update({
+      where: { id },
+      data: {
+        active: true,
+        deactivatedAt: null,
+        deactivatedById: null,
+        replacedById: null,
+        updatedById: ctx.principal.userId,
+        version: { increment: 1 },
+      },
+    });
+    await audit(tx, ctx, value, 'STATUS_CHANGE', [{ field: 'active', old: false, new: true }]);
+    return detailOf(tx, ctx, await loadVisible(tx, id));
+  }).catch(fromDatabase);
+}
+
+export interface ReviewMasterValueInput {
+  version: number;
+  outcome: MasterReviewOutcome;
+  /** For MERGE: the central value the records move to. Defaults to the value's mapping. */
+  mergeIntoId?: string | null;
+  note: string;
+}
+
+/**
+ * MD-7: Central decides on a hotel's local value, with a reason. Merge: its records move to a central
+ * value, its name becomes that value's synonym, and it is deactivated. Keep local: it stays the hotel's.
+ * Adopt: it becomes a central value, and the hotel's records keep it.
+ */
+export async function reviewMasterValue(ctx: AuthContext, id: string, input: ReviewMasterValueInput): Promise<MasterValueDetail> {
+  const note = input.note.trim();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { value, list } = await forChange(tx, ctx, id, input.version, 'central');
+    if (!value.unitId || value.reviewStatus !== 'PENDING' || !value.active) throw invalidState('This value is not waiting for a review.');
+    if (!note) throw validation('note', 'required', 'Required');
+    const reviewed = { reviewedAt: ctx.now, reviewedById: ctx.principal.userId, reviewNote: note, updatedById: ctx.principal.userId };
+    if (input.outcome === 'KEEP_LOCAL') {
+      await tx.masterValue.update({ where: { id }, data: { ...reviewed, reviewStatus: 'KEPT_LOCAL', version: { increment: 1 } } });
+    } else if (input.outcome === 'MERGE') {
+      const target = await centralTarget(tx, list.key, input.mergeIntoId ?? value.centralMappingId ?? '', 'mergeIntoId');
+      // MD-9: the records that carried the local value carry the central one from now on.
+      for (const use of list.uses)
+        await tx.$executeRaw(
+          Prisma.sql`UPDATE ${Prisma.raw(use.table)} SET ${Prisma.raw(use.column)} = ${target.id}::uuid WHERE ${Prisma.raw(use.column)} = ${id}::uuid`,
+        );
+      // The local value first: once its name is a synonym of the central value, it must be out of use.
+      await tx.masterValue.update({
+        where: { id },
+        data: {
+          ...reviewed,
+          reviewStatus: 'MERGED',
+          active: false,
+          deactivatedAt: ctx.now,
+          deactivatedById: ctx.principal.userId,
+          centralMappingId: target.id,
+          replacedById: target.id,
+          version: { increment: 1 },
+        },
+      });
+      // The hotel's word for it stays findable: it becomes a synonym of the central value.
+      const known = [target.label, ...target.synonyms].map(fold);
+      if (!known.includes(fold(value.label))) {
+        const synonyms = [...target.synonyms, value.label];
+        await tx.masterValue.update({
+          where: { id: target.id },
+          data: { synonyms, updatedById: ctx.principal.userId, version: { increment: 1 } },
+        });
+        await audit(tx, ctx, { id: target.id, unitId: null }, 'UPDATE', [{ field: 'synonyms', old: target.synonyms, new: synonyms }], note);
+      }
+    } else {
+      // Adopted: a central value from now on. Its name must be free among the central values.
+      await assertNamesFree(
+        tx,
+        { id, listKey: list.key, unitId: null },
+        { label: value.label, labelEn: english(value.labels), synonyms: [] },
+      );
+      await tx.masterValue.update({
+        where: { id },
+        data: {
+          ...reviewed,
+          reviewStatus: 'ADOPTED',
+          unitId: null,
+          isLocal: false,
+          centralMappingId: null,
+          code: await freeCode(tx, list.key, null, value.label),
+          version: { increment: 1 },
+        },
+      });
+    }
+    // Written in the hotel's name, so the hotel reads the decision and its reason in the value's history.
+    await audit(
+      tx,
+      ctx,
+      value,
+      'APPROVE',
+      [
+        {
+          field: 'reviewStatus',
+          old: 'PENDING',
+          new: input.outcome === 'MERGE' ? 'MERGED' : input.outcome === 'KEEP_LOCAL' ? 'KEPT_LOCAL' : 'ADOPTED',
+        },
+      ],
+      note,
+    );
+    return detailOf(tx, ctx, await loadVisible(tx, id));
+  }).catch(fromDatabase);
+}
+
+// ── Picking a value on a record (COM-30) ─────────────────────────────────────
+
+export interface PickedValue {
+  id: string;
+  label: string;
+  labelEn: string | null;
+  local: boolean;
+  toReview: boolean;
+}
+
+/**
+ * PK-1: the values a record of one hotel can take: the active central values and that hotel's own
+ * active ones, searched and paged on the server. Anyone with a role in the hotel may read them: they
+ * are the words on the forms.
+ */
+export async function pickMasterValues(
+  ctx: AuthContext,
+  query: { listKey: string; unitId: string; q?: string | null; cursor?: string | null; limit?: number },
+): Promise<{ items: PickedValue[]; nextCursor: string | null; hiddenDeactivated: number }> {
+  const list = genericList(query.listKey);
+  if (!isUuid(query.unitId) || !ctx.grants.unitIds.includes(query.unitId)) throw notFound();
+  const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
+  const skip = /^\d{1,6}$/.test(query.cursor ?? '') ? Number(query.cursor) : 0;
+  const text = (query.q ?? '').trim();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const inReach = { listKey: list.key, OR: [{ unitId: null }, { unitId: query.unitId }] };
+    const matches = text
+      ? { OR: [{ label: { contains: likeText(text), mode: 'insensitive' as const } }, { synonyms: { has: text } }] }
+      : {};
+    const rows = await tx.masterValue.findMany({
+      where: { AND: [inReach, { active: true }, matches] },
+      orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }, { id: 'asc' }],
+      skip,
+      take: limit + 1,
+      select: { id: true, label: true, labels: true, unitId: true, reviewStatus: true },
+    });
+    return {
+      items: rows.slice(0, limit).map((row) => ({
+        id: row.id,
+        label: row.label,
+        labelEn: english(row.labels),
+        local: row.unitId !== null,
+        toReview: row.reviewStatus === 'PENDING',
+      })),
+      nextCursor: rows.length > limit ? String(skip + limit) : null,
+      hiddenDeactivated: await tx.masterValue.count({ where: { AND: [inReach, { active: false }] } }),
+    };
+  });
+}
+
+/** For a module that stores a value on a record (E-10): the value must be active and usable in the hotel. */
+export async function assertValueUsable(tx: Tx, listKey: string, unitId: string, valueId: string, field: string): Promise<void> {
+  const value = isUuid(valueId)
+    ? await tx.masterValue.findUnique({ where: { id: valueId }, select: { listKey: true, unitId: true, active: true } })
+    : null;
+  if (!value || value.listKey !== listKey || (value.unitId !== null && value.unitId !== unitId))
+    throw validation(field, 'not_in_list', 'Not a value of this list for this hotel');
+  if (!value.active) throw validation(field, 'not_active', 'This value is deactivated');
+}

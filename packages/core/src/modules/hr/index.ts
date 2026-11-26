@@ -1,5 +1,5 @@
 // Employees and departments (ADM-19, ADM-20; first slice of build step 3).
-export { createDepartment, listDepartments, renameDepartment, setUnitDepartment } from './departments.service';
+export { createDepartment, listDepartments, renameDepartment, setDepartmentActive, setUnitDepartment } from './departments.service';
 export type { CreateDepartmentInput, DepartmentList, DepartmentRow } from './departments.service';
 export {
   addAssignment,

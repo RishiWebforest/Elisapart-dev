@@ -226,7 +226,7 @@ describe('R3c: protected fields during a view', () => {
               unitId: unitA,
               subjectUserId: row.userId,
               subjectEmployeeId: row.employeeId,
-              entityType: 'EmployeeSalary',
+              entityType: 'Employee',
               entityId,
             }),
           },

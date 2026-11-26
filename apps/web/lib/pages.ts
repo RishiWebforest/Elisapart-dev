@@ -7,6 +7,8 @@ const LABELS: Record<string, string> = {
   employees: 'employees',
   hotels: 'hotels-central',
   users: 'users-rights',
+  'hotel-settings': 'hotel-settings',
+  'master-data': 'master-data',
   audit: 'audit-support',
 };
 

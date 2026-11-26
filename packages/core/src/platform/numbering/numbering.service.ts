@@ -4,6 +4,7 @@
 // fixes its code for ever (database trigger).
 import type { Tx } from '../../db/scope';
 import { newId } from '../ids';
+import { assertRecordType, type RecordType } from '../registry/record-types';
 
 /** Every process type the portal issues. A type that isn't here doesn't get a number. */
 export const PROCESS_TYPES = {
@@ -24,7 +25,8 @@ export type ProcessType = keyof typeof PROCESS_TYPES;
 export interface NumberRequest {
   unitId: string;
   type: ProcessType;
-  entityType: string;
+  /** A registered record type (rule X-10). */
+  entityType: RecordType;
   entityId: string;
   /** Defaults to now; the year is taken in the unit's time zone. */
   at?: Date;
@@ -36,6 +38,7 @@ function yearIn(timeZone: string, at: Date): number {
 
 export async function allocateProcessNumber(tx: Tx, request: NumberRequest): Promise<string> {
   if (!(request.type in PROCESS_TYPES)) throw new Error(`process type ${String(request.type)} is not registered`);
+  assertRecordType(request.entityType);
   let unit = await tx.unit.findUnique({ where: { id: request.unitId }, select: { code: true, timezone: true, codeFixedAt: true } });
   if (!unit) throw new Error(`unit ${request.unitId} is not in scope`);
   if (!unit.codeFixedAt) {

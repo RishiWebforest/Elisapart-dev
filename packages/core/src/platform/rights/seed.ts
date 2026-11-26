@@ -1,10 +1,12 @@
 // Deploy-time seed (scripts/migrate.ts, after `prisma migrate deploy`): writes the code catalogue
-// into permissions, protected_fields, roles and role_permissions. Runs as the owner, because the app
+// into permissions, protected_fields, roles and role_permissions, and the catalogue of master lists
+// into master_lists. Runs as the owner, because the app
 // role may only read these tables. Idempotent: a second run changes nothing, so rights_version is
 // bumped only when a profile really changed.
 import pg from 'pg';
 import { SYSTEM_USER_ID } from '../actor';
 import { newId } from '../ids';
+import { MASTER_LISTS } from '../masterdata/lists';
 import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
 import { SEEDED_CUSTOM_ROLES, STANDARD_ROLES, type RoleDef } from './catalogue/roles';
 import type { Profile, RecordScope } from './catalogue/types';
@@ -183,6 +185,17 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
        WHERE p.sensitive AND o.effect = 'GRANT' AND o.source = 'MANUAL' AND o.valid_to IS NULL AND o.revoked_at IS NULL`,
     );
     openEndedSensitiveGrants = (stranded.rows[0] as { n: number } | undefined)?.n ?? 0;
+
+    // ── master lists (platform/masterdata/lists.ts): the catalogue of governed lists ──
+    for (const [index, list] of MASTER_LISTS.entries()) {
+      await client.query(
+        `INSERT INTO master_lists (list_key, label, module, storage, allows_local, review_local, sort_order)
+         VALUES ($1, $2::jsonb, $3, $4::master_list_storage, $5, $6, $7)
+         ON CONFLICT (list_key) DO UPDATE SET label = EXCLUDED.label, module = EXCLUDED.module, storage = EXCLUDED.storage,
+           allows_local = EXCLUDED.allows_local, review_local = EXCLUDED.review_local, sort_order = EXCLUDED.sort_order`,
+        [list.key, JSON.stringify(list.label), list.module, list.storage, list.allowsLocal, list.reviewLocal, (index + 1) * 10],
+      );
+    }
 
     await client.query('COMMIT');
   } catch (error) {

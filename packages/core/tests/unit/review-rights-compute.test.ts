@@ -101,7 +101,7 @@ describe('R5: fields the subject sees "if marked employee-visible" / "after rele
     { unitId: POT, subjectEmployeeId: 'emp-subject', record: {} },
     { unitId: POT, subjectEmployeeId: 'emp-subject', record: { ownerEmployeeIds: [] } },
     { unitId: POT, subjectEmployeeId: 'emp-subject', record: { subjectEmployeeId: 'emp-subject', ownerEmployeeIds: ['emp-subject'] } },
-    { unitId: POT, subjectEmployeeId: 'emp-subject', entityType: 'PersonnelDocument', entityId: 'doc-1' },
+    { unitId: POT, subjectEmployeeId: 'emp-subject', entityType: 'Employee', entityId: 'doc-1' },
   ];
 
   it('a field without "self" (hr.file.internal) stays hidden from the subject', () => {

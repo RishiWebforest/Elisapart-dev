@@ -1,0 +1,32 @@
+# platform/registry: the register of record types (slice 2a part 3, 26 Nov 2026)
+
+Rule X-10 of the step 2 plan (`../../../../../../docs/plans/shared-services.md`), rules RT-1 and RT-2 of `shared-services-2a.md`.
+
+## What it is
+
+`record-types.ts` lists every kind of record another table may point at with `(entity_type, entity_id)`: its name, its module, and whether a record of it belongs to a hotel, the group, or either. Today three tables have such a column: `audit.entries` (`entity_type`, `root_entity_type`), `audit.sensitive_access` (`entity_type`, may be empty) and `process_numbers` (`entity_type`). Files, comments, notifications, approvals and search (slices 2b to 2f) will add theirs.
+
+## Rules
+
+| Rule | Where | What happens otherwise |
+|---|---|---|
+| RT-1: a type exists only if it is in `RECORD_TYPES` | `writeAudit`, `recordSensitiveAccess`, `allocateProcessNumber` take a `RecordType` (the compiler refuses another name) and call `assertRecordType` | An `Error` "record type … is not registered": a programming error, never an answer to a person |
+| The database says the same | A check on each column (migration `record_types`; names in `RECORD_TYPE_COLUMNS`) | The insert is refused with the name of the check |
+| RT-2: register and database do not drift | `tests/registry.test.ts` reads the checks back and compares them with `RECORD_TYPE_NAMES`; it also scans the source for `entityType: '…'` | The build fails |
+
+## Adding a record type
+
+1. Add it to `RECORD_TYPES`.
+2. Run `pnpm --filter @elisapart/core exec tsx scripts/record-types-sql.ts` and put its output into a new migration (it drops and re-adds the four checks; say so in the migration's comment, with "Undo: the same statements with the list before").
+3. `pnpm check`: `registry.test.ts` passes again.
+
+A new table with an `entity_type` column: add it to `RECORD_TYPE_COLUMNS` first; the script then writes its check too.
+
+## Not built yet
+
+What later slices hang on an entry: who may see a record of the type (2c files, 2d comments), its retention category and how it is found by the search (2f), whether a reminder about it still matters (2b). The nightly check that reports rows whose record no longer exists (`integrity.polymorphicCheck`) comes with 2h.
+
+## Pitfalls
+
+- Tests may not invent type names any more (`Test`, `Review` were used before): use a registered one.
+- A type is never removed from the list while rows carry it: the check would refuse the migration.

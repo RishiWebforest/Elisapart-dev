@@ -6,6 +6,41 @@ export { disconnectDb } from './db/client';
 export { AppError, isAppError } from './platform/errors';
 export type { ErrorDetail } from './platform/errors';
 export { newId, isUuidV7 } from './platform/ids';
+export {
+  assertRecordType,
+  isRecordType,
+  RECORD_TYPE_NAMES,
+  RECORD_TYPES,
+  type RecordType,
+  type RecordTypeDef,
+} from './platform/registry/record-types';
+export { MASTER_LISTS, masterList, type MasterListDef } from './platform/masterdata/lists';
+export {
+  createMasterValue,
+  deactivateMasterValue,
+  getMasterValue,
+  listMasterLists,
+  listMasterValues,
+  MASTER_VALUE_SORTS,
+  MASTER_VALUE_STATUSES,
+  pickMasterValues,
+  reactivateMasterValue,
+  reviewMasterValue,
+  updateMasterValue,
+  type CreateMasterValueInput,
+  type MasterListRow,
+  type MasterListsView,
+  type MasterReviewOutcome,
+  type MasterReviewStatus,
+  type MasterValueDetail,
+  type MasterValueList,
+  type MasterValueQuery,
+  type MasterValueRow,
+  type MasterValueStatus,
+  type PickedValue,
+  type ReviewMasterValueInput,
+  type UpdateMasterValueInput,
+} from './platform/masterdata/masterdata.service';
 export { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type Sort } from './platform/lists';
 export { logger } from './platform/logger';
 export { runWithContext, currentContext, extendContext } from './platform/context';

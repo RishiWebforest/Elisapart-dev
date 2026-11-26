@@ -84,6 +84,7 @@ model Unit {
   departments              UnitDepartment[]
   employeeUnits            EmployeeUnit[]
   tasks                    Task[]
+  masterValues             MasterValue[]
 
   @@map("units")
   @@schema("public")
@@ -185,8 +186,8 @@ model User {
   version                 Int                 @default(1)
 
   employee      Employee? @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_employee_id_fkey")
-  deactivatedBy User? @relation("UserDeactivatedBy", fields: [deactivatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_deactivated_by_id_fkey")
-  invitedBy     User? @relation("UserInvitedBy", fields: [invitedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_invited_by_id_fkey")
+  deactivatedBy User?     @relation("UserDeactivatedBy", fields: [deactivatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_deactivated_by_id_fkey")
+  invitedBy     User?     @relation("UserInvitedBy", fields: [invitedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_invited_by_id_fkey")
 
   preference         UserPreference?
   passwordCredential PasswordCredential?
@@ -249,6 +250,10 @@ model User {
   tasksCompleted             Task[]                  @relation("TaskCompletedBy")
   tasksCreated               Task[]                  @relation("TaskCreatedBy")
   tasksUpdated               Task[]                  @relation("TaskUpdatedBy")
+  masterValuesReviewed       MasterValue[]           @relation("MasterValueReviewedBy")
+  masterValuesDeactivated    MasterValue[]           @relation("MasterValueDeactivatedBy")
+  masterValuesCreated        MasterValue[]           @relation("MasterValueCreatedBy")
+  masterValuesUpdated        MasterValue[]           @relation("MasterValueUpdatedBy")
 
   @@map("users")
   @@schema("public")
@@ -1545,31 +1550,31 @@ enum TaskStatus {
 /// is the audit trail of the record. Department tasks, recurrence, checklists and proof files come
 /// with slice 2e.
 model Task {
-  id              String     @id @db.Uuid
-  unitId          String     @map("unit_id") @db.Uuid
+  id             String     @id @db.Uuid
+  unitId         String     @map("unit_id") @db.Uuid
   /// Process number, e.g. POT-TSK-2026-00042.
-  number          String
-  title           String
-  description     String?
-  kind            TaskKind   @default(ONE_OFF)
-  sourceType      String     @default("manual") @map("source_type")
-  assigneeUserId  String     @map("assignee_user_id") @db.Uuid
+  number         String
+  title          String
+  description    String?
+  kind           TaskKind   @default(ONE_OFF)
+  sourceType     String     @default("manual") @map("source_type")
+  assigneeUserId String     @map("assignee_user_id") @db.Uuid
   /// For an all-day task the end of its day in the hotel's time zone.
-  dueAt           DateTime?  @map("due_at") @db.Timestamptz(6)
-  allDay          Boolean    @default(true) @map("all_day")
-  reviewRequired  Boolean    @default(false) @map("review_required")
-  reviewerUserId  String?    @map("reviewer_user_id") @db.Uuid
-  status          TaskStatus @default(OPEN)
+  dueAt          DateTime?  @map("due_at") @db.Timestamptz(6)
+  allDay         Boolean    @default(true) @map("all_day")
+  reviewRequired Boolean    @default(false) @map("review_required")
+  reviewerUserId String?    @map("reviewer_user_id") @db.Uuid
+  status         TaskStatus @default(OPEN)
   /// Set when a review sent the task back; cleared when it is handed in again.
-  returnedAt      DateTime?  @map("returned_at") @db.Timestamptz(6)
-  completedAt     DateTime?  @map("completed_at") @db.Timestamptz(6)
-  completedById   String?    @map("completed_by_id") @db.Uuid
-  cancelReason    String?    @map("cancel_reason")
-  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdById     String     @map("created_by_id") @db.Uuid
-  updatedAt       DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedById     String?    @map("updated_by_id") @db.Uuid
-  version         Int        @default(1)
+  returnedAt     DateTime?  @map("returned_at") @db.Timestamptz(6)
+  completedAt    DateTime?  @map("completed_at") @db.Timestamptz(6)
+  completedById  String?    @map("completed_by_id") @db.Uuid
+  cancelReason   String?    @map("cancel_reason")
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById    String     @map("created_by_id") @db.Uuid
+  updatedAt      DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById    String?    @map("updated_by_id") @db.Uuid
+  version        Int        @default(1)
 
   unit        Unit  @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "tasks_unit_id_fkey")
   assignee    User  @relation("TaskAssignee", fields: [assigneeUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "tasks_assignee_user_id_fkey")
@@ -1582,5 +1587,91 @@ model Task {
   @@index([unitId, status, dueAt], map: "tasks_unit_status_due_idx")
   @@index([assigneeUserId, status], map: "tasks_assignee_status_idx")
   @@map("tasks")
+  @@schema("public")
+}
+
+enum MasterListStorage {
+  GENERIC
+  OWN_TABLE
+
+  @@map("master_list_storage")
+  @@schema("public")
+}
+
+enum MasterReviewStatus {
+  NOT_REQUIRED
+  PENDING
+  MERGED
+  KEPT_LOCAL
+  ADOPTED
+
+  @@map("master_review_status")
+  @@schema("public")
+}
+
+/// Catalogue of governed lists. PLAT-61, PLAT-62 · SA-08, ADM-79. Group table, filled from code
+/// (platform/masterdata/lists.ts) when migrations run; the app role only reads it.
+model MasterList {
+  listKey     String            @id @map("list_key")
+  /// Per language: { de, en }.
+  label       Json
+  module      String
+  storage     MasterListStorage
+  allowsLocal Boolean           @map("allows_local")
+  reviewLocal Boolean           @map("review_local")
+  sortOrder   Int               @default(0) @map("sort_order")
+
+  values MasterValue[]
+
+  @@map("master_lists")
+  @@schema("public")
+}
+
+/// One value of a simple governed list. PLAT-61, PLAT-62, PLAT-63 · SA-08, ADM-79, COM-30.
+/// Central when unitId is empty, else a hotel's own (row-level security as on settings). Never deleted.
+model MasterValue {
+  id               String             @id @db.Uuid
+  listKey          String             @map("list_key")
+  unitId           String?            @map("unit_id") @db.Uuid
+  /// Made from the name at creation, never changed, never shown.
+  code             String
+  /// German name.
+  label            String
+  /// Other languages: { en }.
+  labels           Json               @default("{}")
+  synonyms         String[]           @default([])
+  isLocal          Boolean            @map("is_local")
+  centralMappingId String?            @map("central_mapping_id") @db.Uuid
+  reviewStatus     MasterReviewStatus @default(NOT_REQUIRED) @map("review_status")
+  reviewedAt       DateTime?          @map("reviewed_at") @db.Timestamptz(6)
+  reviewedById     String?            @map("reviewed_by_id") @db.Uuid
+  reviewNote       String?            @map("review_note")
+  /// "New records instead under": an active value of the same list.
+  replacedById     String?            @map("replaced_by_id") @db.Uuid
+  sortOrder        Int                @default(0) @map("sort_order")
+  active           Boolean            @default(true)
+  deactivatedAt    DateTime?          @map("deactivated_at") @db.Timestamptz(6)
+  deactivatedById  String?            @map("deactivated_by_id") @db.Uuid
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById      String?            @map("created_by_id") @db.Uuid
+  updatedAt        DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById      String?            @map("updated_by_id") @db.Uuid
+  version          Int                @default(1)
+
+  list           MasterList    @relation(fields: [listKey], references: [listKey], onDelete: NoAction, onUpdate: NoAction, map: "master_values_list_key_fkey")
+  unit           Unit?         @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_unit_id_fkey")
+  centralMapping MasterValue?  @relation("MasterValueMapping", fields: [centralMappingId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_central_mapping_id_fkey")
+  mappedLocals   MasterValue[] @relation("MasterValueMapping")
+  replacedBy     MasterValue?  @relation("MasterValueReplacement", fields: [replacedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_replaced_by_id_fkey")
+  replaces       MasterValue[] @relation("MasterValueReplacement")
+  reviewedBy     User?         @relation("MasterValueReviewedBy", fields: [reviewedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_reviewed_by_id_fkey")
+  deactivatedBy  User?         @relation("MasterValueDeactivatedBy", fields: [deactivatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_deactivated_by_id_fkey")
+  createdBy      User?         @relation("MasterValueCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_created_by_id_fkey")
+  updatedBy      User?         @relation("MasterValueUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_updated_by_id_fkey")
+
+  @@index([unitId], map: "master_values_unit_idx")
+  @@index([centralMappingId], map: "master_values_mapping_idx")
+  @@index([replacedById], map: "master_values_replaced_by_idx")
+  @@map("master_values")
   @@schema("public")
 }

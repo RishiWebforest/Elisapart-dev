@@ -6,7 +6,7 @@ First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap 
 
 | Table | Belongs to | Notes |
 |---|---|---|
-| `departments` | The group (no `unit_id`, no row-level security) | Central list: code, name. Only renamed here; deactivating comes with master data (SA-08) |
+| `departments` | The group (no `unit_id`, no row-level security) | Central list: code, name, `active` (in the list or taken out, rule E-11). Listed in master data (SA-08) as a list with a table of its own |
 | `unit_departments` | A hotel | Which departments the hotel has switched on |
 | `employees` | The group (no `unit_id`, no row-level security) | Master data. **Never read it without `visibleAssignments`** (see E-1 and E-8) |
 | `employee_units` | A hotel | Effective-dated `[effective_from, effective_to)`: hotel, department, function; one row is the home hotel |
@@ -28,6 +28,7 @@ First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap 
 | E-6: an account belongs to at most one employee, and only an internal one that is not deactivated. Linking and removing the link both need the account in the actor's area (`admin.users_manage`) | `linkAccount`, `users_employee_id_key`, `users_employee_only_internal` | `ACCOUNT_ALREADY_LINKED` 409, `ACCOUNT_NOT_INTERNAL` 422, `ACCOUNT_NOT_ACTIVE` 422, `NOT_FOUND` 404 |
 | E-7: a department with current or future employees cannot be switched off for the hotel | `switchInUnit` | `DEPARTMENT_IN_USE` 409 |
 | Department code unique | unique index | `DEPARTMENT_CODE_TAKEN` 409 |
+| E-11 (slice 2a, decision D-8): a department is taken out of the central list, or back into it, with `admin.master_data_central` and a view of the employees of every hotel. Out is refused while a hotel has it switched on with current or future employees; hotels that had it switched on without anyone lose it in the same step; a department that is out cannot be switched on | `setDepartmentActive`; routes `admin/departments/:id/deactivate`, `reactivate` | `DEPARTMENT_IN_USE` 409 (detail: how many hotels), `INVALID_STATE` 409, `PERMISSION_DENIED` 403 |
 
 Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee_edit`, `hr.offboarding_manage` (exit date), `hr.unit_transfer` (add a hotel), `admin.master_data_central` (add, rename a department), `admin.master_data_local` (switch per hotel), `admin.users_manage` (link an account).
 
@@ -36,6 +37,8 @@ Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee
 `listEmployees` takes `sort` from `EMPLOYEE_SORTS` (`name`, `number`, `status`; `-` in front for descending) and answers a page beyond the last with the last (rules LS-1, LS-2). The department filter finds the people who are in the department today or will be, not those who left it (review 03, F-11). In the search `%` and `_` are plain characters (F-12). A department id that is not one finds nobody; an employee id that is not one is "not found".
 
 ## Locks
+
+`setDepartmentActive` locks the hotels that have the department switched on (lowest id first), then the department; `setUnitDepartment` takes the department's lock shared when it switches on, so "out of the list" and "switch on" cannot pass each other.
 
 Every change to one employee starts with `lockEmployee` (row lock on `employees`), then reads. Writes that depend on a hotel's departments take `lockUnit` before reading the department, the same lock `setUnitDepartment` takes, so "switch off" and "assign someone" cannot pass each other.
 

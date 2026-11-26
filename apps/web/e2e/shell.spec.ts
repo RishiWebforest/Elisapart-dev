@@ -73,8 +73,10 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
     'Home',
     'Aufgaben',
     'Mitarbeiter',
+    'Hotel-Einstellungen',
     'Hotels & Zentrale',
     'Benutzer & Rechte',
+    'Stammdaten',
     'Audit & Support',
   ]);
   await shot(page, 'com05-admin');
@@ -100,7 +102,7 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
     await expect(bar(page).getByRole('link')).toHaveCount(2);
     await page.getByRole('button', { name: 'Konto-Menü' }).click();
     await page.locator('#account-menu').getByRole('button', { name: 'Admin', exact: true }).click();
-    await expect(bar(page).getByRole('link')).toHaveCount(6);
+    await expect(bar(page).getByRole('link')).toHaveCount(8);
   } finally {
     await asOwner(`UPDATE user_preferences SET display_filter = 'ADMIN' WHERE user_id = $1`, [admin.id]);
   }
@@ -108,7 +110,14 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(bar(page).getByRole('link')).toHaveText(['Home', 'Aufgaben']);
   const more = await openMore(page);
-  await expect(more.getByRole('link')).toHaveText(['Mitarbeiter', 'Hotels & Zentrale', 'Benutzer & Rechte', 'Audit & Support']);
+  await expect(more.getByRole('link')).toHaveText([
+    'Mitarbeiter',
+    'Hotel-Einstellungen',
+    'Hotels & Zentrale',
+    'Benutzer & Rechte',
+    'Stammdaten',
+    'Audit & Support',
+  ]);
   await shot(page, 'com05-more');
 });
 

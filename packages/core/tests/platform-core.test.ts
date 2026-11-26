@@ -154,7 +154,7 @@ describe('audit', () => {
   const entry = (unitId: string | null) => ({
     unitId,
     module: 'admin',
-    entityType: 'Unit',
+    entityType: 'Unit' as const,
     entityId: newId(),
     action: 'UPDATE' as const,
     changes: [{ field: 'name', old: 'a', new: 'b' }],
@@ -231,7 +231,7 @@ describe('audit', () => {
         userId: admin.userId as string,
         accessType: 'REVEAL_MASKED',
         fieldKey: 'identity.security.ip',
-        entityType: 'Session',
+        entityType: 'User',
         entityId: newId(),
       }),
     );
@@ -245,7 +245,7 @@ describe('audit', () => {
 
 describe('process numbers', () => {
   const number = (unitId: string, type: 'REP' | 'VAC', at?: Date) =>
-    system((tx) => allocateProcessNumber(tx, { unitId, type, entityType: 'Test', entityId: newId(), at }));
+    system((tx) => allocateProcessNumber(tx, { unitId, type, entityType: 'Task', entityId: newId(), at }));
 
   it('counts per hotel, type and year, in the format <UNIT>-<TYPE>-<YYYY>-<NNNNN>', async () => {
     const at = new Date('2027-03-10T10:00:00Z');
@@ -264,7 +264,7 @@ describe('process numbers', () => {
     const at = new Date('2031-06-01T10:00:00Z');
     await expect(
       system(async (tx) => {
-        await allocateProcessNumber(tx, { unitId: unitA, type: 'REP', entityType: 'Test', entityId: newId(), at });
+        await allocateProcessNumber(tx, { unitId: unitA, type: 'REP', entityType: 'Task', entityId: newId(), at });
         throw new Error('record could not be saved');
       }),
     ).rejects.toThrow('record could not be saved');
@@ -280,11 +280,11 @@ describe('process numbers', () => {
 
   it('a record gets one number, and an unregistered type gets none', async () => {
     const entityId = newId();
-    const allocate = () => system((tx) => allocateProcessNumber(tx, { unitId: unitA, type: 'REP', entityType: 'Test', entityId }));
+    const allocate = () => system((tx) => allocateProcessNumber(tx, { unitId: unitA, type: 'REP', entityType: 'Task', entityId }));
     await allocate();
     await expect(allocate()).rejects.toThrow();
     await expect(
-      system((tx) => allocateProcessNumber(tx, { unitId: unitA, type: 'XXX' as never, entityType: 'Test', entityId: newId() })),
+      system((tx) => allocateProcessNumber(tx, { unitId: unitA, type: 'XXX' as never, entityType: 'Task', entityId: newId() })),
     ).rejects.toThrow(/not registered/);
   });
 
@@ -299,7 +299,7 @@ describe('process numbers', () => {
   it("another hotel's numbers are invisible and cannot be issued for it", async () => {
     expect(await inUnit(unitB, (tx) => tx.processNumber.count({ where: { unitId: unitA } }))).toBe(0);
     await expect(
-      inUnit(unitB, (tx) => allocateProcessNumber(tx, { unitId: unitA, type: 'REP', entityType: 'Test', entityId: newId() })),
+      inUnit(unitB, (tx) => allocateProcessNumber(tx, { unitId: unitA, type: 'REP', entityType: 'Task', entityId: newId() })),
     ).rejects.toThrow(/not in scope/);
   });
 });

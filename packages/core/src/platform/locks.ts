@@ -26,3 +26,14 @@ export async function lockRole(tx: Tx, roleId: string, mode: 'shared' | 'exclusi
   if (mode === 'exclusive') await tx.$queryRaw`SELECT 1 AS locked FROM roles WHERE id = ${roleId}::uuid FOR NO KEY UPDATE`;
   else await tx.$queryRaw`SELECT 1 AS locked FROM roles WHERE id = ${roleId}::uuid FOR SHARE`;
 }
+
+/**
+ * The lock that stands for one master list (slice 2a, rule MD-8): every change to a value of the list
+ * takes it first, so two changes to one list happen one after the other. That is what makes "is this
+ * name free, and no synonym of a central value?" hold for two requests at the same moment, and it lets
+ * a change that touches two values (merge, replacement) read both without a second lock. An advisory
+ * lock, because the app role may not lock the rows of `master_lists`, which it only reads.
+ */
+export async function lockMasterList(tx: Tx, listKey: string): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`master-list:${listKey}`}, 0))::text AS locked`;
+}

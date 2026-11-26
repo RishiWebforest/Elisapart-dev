@@ -13,12 +13,15 @@ import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
 import { Switch } from '@/components/admin/switch';
+import { Badge } from '@/components/admin/badge';
 import { Alert } from '@/components/ui/alert';
+import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 import { EmployeesTabs } from './employees-list';
@@ -35,6 +38,7 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [taking, setTaking] = useState<DepartmentRow | null>(null);
 
   function close() {
     setSheet(null);
@@ -47,6 +51,18 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
     setProblem(null);
     try {
       await api(`/admin/units/${hotel.id}/departments/${row.id}`, { method: 'PUT', body: { active } });
+      router.refresh();
+    } catch (error) {
+      setProblem(hrErrors(error, say, shared).form ?? tUsers('error'));
+    }
+  }
+
+  /** E-11: out of the central list, or back into it. */
+  async function setInList(row: DepartmentRow, active: boolean) {
+    setProblem(null);
+    setTaking(null);
+    try {
+      await api(`/admin/departments/${row.id}/${active ? 'reactivate' : 'deactivate'}`, { body: { version: row.version } });
       router.refresh();
     } catch (error) {
       setProblem(hrErrors(error, say, shared).form ?? tUsers('error'));
@@ -110,8 +126,13 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
           {list.items.map((row) => (
             <li key={row.id} className="flex flex-wrap items-center gap-3 border-t border-border py-3 first:border-t-0">
               <div className="min-w-0 flex-1">
-                <p className="font-medium">
+                <p className={cn('font-medium', !row.active && 'text-fg-muted')}>
                   {row.name} <span className="text-xs font-normal text-fg-muted">· {row.code}</span>
+                  {row.active ? null : (
+                    <span className="ms-2">
+                      <Badge tone="neutral">{t('out-of-list')}</Badge>
+                    </span>
+                  )}
                 </p>
                 {hotel && row.inUnit?.active ? (
                   <p className="text-xs text-fg-muted">{t('people-count', { count: row.inUnit.employees })}</p>
@@ -129,7 +150,19 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
                   {t('rename')}
                 </Button>
               ) : null}
-              {hotel ? (
+              {/* E-11: Central takes a department out of the list (or back in); hotels then cannot switch it on. */}
+              {list.may.manageCentral ? (
+                row.active ? (
+                  <Button variant="ghost" size="small" onClick={() => setTaking(row)}>
+                    {t('take-out')}
+                  </Button>
+                ) : (
+                  <Button variant="ghost" size="small" onClick={() => void setInList(row, true)}>
+                    {t('take-back')}
+                  </Button>
+                )
+              ) : null}
+              {hotel && row.active ? (
                 <label className="flex items-center gap-2 text-sm text-fg-muted">
                   <span className="hidden sm:inline">{t('in-this-hotel')}</span>
                   <Switch
@@ -186,6 +219,24 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
           </label>
         ) : null}
       </Sheet>
+      <Dialog
+        open={taking !== null}
+        onClose={() => setTaking(null)}
+        title={t('take-out-title', { name: taking?.name ?? '' })}
+        closeLabel={tCommon('close')}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setTaking(null)}>
+              {tCommon('cancel')}
+            </Button>
+            <Button variant="destructive" onClick={() => (taking ? void setInList(taking, false) : undefined)}>
+              {t('take-out')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-fg-muted">{t('take-out-text')}</p>
+      </Dialog>
     </div>
   );
 }

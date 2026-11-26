@@ -1,0 +1,77 @@
+// Rule X-10 (RT-1, slice 2a): the one register of record types. Every table that points at "any
+// record" (`entity_type`, `entity_id`) takes only the names listed here: the three writers refuse
+// another name before the database does, and the database refuses it too (a check on each such
+// column, written out from this list by `scripts/record-types-sql.ts`; rule RT-2).
+//
+// A new kind of record is added here, and a migration renews the checks: `tests/registry.test.ts`
+// fails until both say the same. Later slices add to an entry what they need of a type: who may see
+// a record (2c files, 2d comments), how long it is kept and how it is found (2f), whether a reminder
+// about it still matters (2b).
+
+export interface RecordTypeDef {
+  /** The module the type belongs to (as in the rights catalogue and the audit entries). */
+  module: string;
+  /** Whether a record of the type belongs to one hotel, to the group, or can be either. */
+  owner: 'unit' | 'group' | 'either';
+}
+
+export const RECORD_TYPES = {
+  // Identity and rights
+  User: { module: 'admin', owner: 'group' },
+  Role: { module: 'admin', owner: 'group' },
+  RoleAssignment: { module: 'admin', owner: 'either' },
+  PermissionOverride: { module: 'admin', owner: 'either' },
+  SupportAccessGrant: { module: 'admin', owner: 'either' },
+  // Hotels and rollout
+  Unit: { module: 'admin', owner: 'unit' },
+  UnitModule: { module: 'admin', owner: 'unit' },
+  GoLiveRecord: { module: 'admin', owner: 'unit' },
+  ModuleParallelRun: { module: 'admin', owner: 'unit' },
+  Setting: { module: 'admin', owner: 'either' },
+  // Master data
+  MasterValue: { module: 'admin', owner: 'either' },
+  // Employees
+  Department: { module: 'hr', owner: 'group' },
+  UnitDepartment: { module: 'hr', owner: 'unit' },
+  Employee: { module: 'hr', owner: 'group' },
+  EmployeeUnit: { module: 'hr', owner: 'unit' },
+  // Tasks
+  Task: { module: 'tasks', owner: 'unit' },
+} as const satisfies Record<string, RecordTypeDef>;
+
+export type RecordType = keyof typeof RECORD_TYPES;
+
+/** Every registered name, in the order of the list. */
+export const RECORD_TYPE_NAMES = Object.keys(RECORD_TYPES) as RecordType[];
+
+export const isRecordType = (name: unknown): name is RecordType => typeof name === 'string' && Object.hasOwn(RECORD_TYPES, name);
+
+/**
+ * RT-1: refuses a name that is not registered. This is a programming error, never an answer to a
+ * person: the type of a record is written by code, not typed by anyone.
+ */
+export function assertRecordType(name: string): asserts name is RecordType {
+  if (!isRecordType(name)) throw new Error(`record type "${name}" is not registered (platform/registry/record-types.ts)`);
+}
+
+/** The columns that hold a record type, with the name of their check and whether the column may be empty. */
+export const RECORD_TYPE_COLUMNS = [
+  { table: 'audit.entries', column: 'entity_type', constraint: 'entries_entity_type_registered', nullable: false },
+  { table: 'audit.entries', column: 'root_entity_type', constraint: 'entries_root_entity_type_registered', nullable: false },
+  { table: 'audit.sensitive_access', column: 'entity_type', constraint: 'sensitive_access_entity_type_registered', nullable: true },
+  { table: 'process_numbers', column: 'entity_type', constraint: 'process_numbers_entity_type_registered', nullable: false },
+] as const;
+
+/** The check of one column, as the migration writes it. */
+export function recordTypeCheck(column: string, nullable: boolean, names: readonly string[] = RECORD_TYPE_NAMES): string {
+  const list = names.map((name) => `'${name}'`).join(', ');
+  return nullable ? `${column} IS NULL OR ${column} IN (${list})` : `${column} IN (${list})`;
+}
+
+/** The statements that put the checks in place (again): the body of a migration. */
+export function recordTypeSql(names: readonly string[] = RECORD_TYPE_NAMES): string {
+  return RECORD_TYPE_COLUMNS.flatMap(({ table, column, constraint, nullable }) => [
+    `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${constraint};`,
+    `ALTER TABLE ${table} ADD CONSTRAINT ${constraint} CHECK (${recordTypeCheck(column, nullable, names)});`,
+  ]).join('\n');
+}

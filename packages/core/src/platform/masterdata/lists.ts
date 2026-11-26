@@ -1,0 +1,58 @@
+// The catalogue of governed lists (PLAT-61, PLAT-62; data model: MasterList). Code is the source: the
+// rows of `master_lists` are written from here when migrations run (`seedCatalogue`), and the app role
+// only reads them. A module that needs a list adds it here; a module that uses a list's values on its
+// records names the column in `uses` (rule MD-9), so "used" can be counted and a merge can move them.
+
+export interface MasterListUse {
+  /** Table and column that hold the id of a value of this list. */
+  table: string;
+  column: string;
+  /** What the rows are, for the sentence "used by 3 employees": a key of the `masterdata` texts. */
+  noun: string;
+}
+
+export interface MasterListDef {
+  key: string;
+  label: { de: string; en: string };
+  module: string;
+  /** GENERIC: values in `master_values`. OWN_TABLE: the list has a table and a screen of its own. */
+  storage: 'GENERIC' | 'OWN_TABLE';
+  /** A hotel may add values of its own (marked local, mapped to a central value). */
+  allowsLocal: boolean;
+  /** Local additions are reviewed by Central (OQ-76: system administration, proposed default). */
+  reviewLocal: boolean;
+  uses: readonly MasterListUse[];
+  /** OWN_TABLE: where the list is kept. */
+  screen?: string;
+}
+
+export const MASTER_LISTS: readonly MasterListDef[] = [
+  {
+    key: 'department',
+    label: { de: 'Abteilungen', en: 'Departments' },
+    module: 'hr',
+    storage: 'OWN_TABLE',
+    allowsLocal: false,
+    reviewLocal: false,
+    uses: [],
+    screen: '/admin/employees?tab=departments',
+  },
+  {
+    key: 'employee-function',
+    label: { de: 'Funktionen', en: 'Functions' },
+    module: 'hr',
+    storage: 'GENERIC',
+    allowsLocal: true,
+    reviewLocal: true,
+    uses: [],
+  },
+];
+
+export const masterList = (key: string): MasterListDef | undefined => MASTER_LISTS.find((list) => list.key === key);
+
+/** Table and column names come from this file only; still, nothing but plain names reaches a query. */
+const NAME = /^[a-z][a-z0-9_]*$/;
+for (const list of MASTER_LISTS)
+  for (const use of list.uses)
+    if (!NAME.test(use.table) || !NAME.test(use.column))
+      throw new Error(`master list ${list.key}: "${use.table}.${use.column}" is not a plain name`);

@@ -181,7 +181,7 @@ describe('settings', () => {
 
 describe('process numbers', () => {
   const issue = (unitId: string, type: 'REP' | 'VAC' | 'TSK', at: Date) =>
-    system((tx) => allocateProcessNumber(tx, { unitId, type, entityType: 'Review', entityId: newId(), at }));
+    system((tx) => allocateProcessNumber(tx, { unitId, type, entityType: 'Task', entityId: newId(), at }));
 
   it('20 parallel allocations are unique and gap-free', async () => {
     const at = new Date('2040-05-01T10:00:00Z');
@@ -204,7 +204,7 @@ describe('process numbers', () => {
     expect(await issue(unitB, 'VAC', at)).toBe('YPB-VAC-2043-00001');
     await expect(
       system(async (tx) => {
-        await allocateProcessNumber(tx, { unitId: unitB, type: 'VAC', entityType: 'Review', entityId: newId(), at });
+        await allocateProcessNumber(tx, { unitId: unitB, type: 'VAC', entityType: 'Task', entityId: newId(), at });
         throw new Error('record failed');
       }),
     ).rejects.toThrow('record failed');
@@ -244,7 +244,7 @@ describe('process numbers', () => {
     const gate = deferred();
     const holder = deferred<number>();
     const numbering = system(async (tx) => {
-      await allocateProcessNumber(tx, { unitId: unit, type: 'REP', entityType: 'Review', entityId: newId() });
+      await allocateProcessNumber(tx, { unitId: unit, type: 'REP', entityType: 'Task', entityId: newId() });
       const [backend] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       if (!backend) throw new Error('no backend pid');
       holder.resolve(backend.pid);
@@ -270,7 +270,7 @@ describe('audit logs', () => {
   const entry = () => ({
     unitId: unitA,
     module: 'admin',
-    entityType: 'Unit',
+    entityType: 'Unit' as const,
     entityId: newId(),
     action: 'UPDATE' as const,
     changes: [],

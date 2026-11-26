@@ -7,6 +7,7 @@ import { PROTECTED_FIELDS } from '../catalogue';
 import type { ProtectedFieldDef } from '../catalogue/types';
 import { recordPasses } from './authorize';
 import type { AuthContext, GrantInfo, RecordFacts } from './types';
+import type { RecordType } from '../../registry/record-types';
 
 export interface FieldSubject {
   /** The record's unit; null for records that belong to no unit. */
@@ -15,7 +16,8 @@ export interface FieldSubject {
   /** Whose data it is, to decide "the subject sees their own value". */
   subjectUserId?: string | null;
   subjectEmployeeId?: string | null;
-  entityType?: string;
+  /** A registered record type (rule X-10). */
+  entityType?: RecordType;
   entityId?: string;
 }
 

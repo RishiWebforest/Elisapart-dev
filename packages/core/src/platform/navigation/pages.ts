@@ -31,6 +31,8 @@ export const PAGES: readonly PageDef[] = [
   { key: 'home', href: '/', section: 'areas', module: 'platform' },
   { key: 'tasks', href: '/tasks', section: 'areas', module: 'tasks', right: 'tasks.view' },
   { key: 'employees', href: '/admin/employees', section: 'administration', module: 'hr', right: 'hr.employee_view', beyondOwn: true },
+  // ADM-79: a hotel's own settings; in slice 2a its local master data.
+  { key: 'hotel-settings', href: '/admin/master-data', section: 'administration', module: 'admin', right: 'admin.master_data_local' },
   {
     key: 'hotels',
     href: '/settings/hotels',
@@ -47,6 +49,8 @@ export const PAGES: readonly PageDef[] = [
     right: 'admin.users_view',
     also: ['/settings/roles', '/settings/group', '/settings/support'],
   },
+  // SA-08: the central lists.
+  { key: 'master-data', href: '/settings/master-data', section: 'system', module: 'admin', groupRight: 'admin.master_data_central' },
   { key: 'audit', href: '/settings/view-as', section: 'system', module: 'admin', groupRight: 'admin.view_as' },
 ];
 

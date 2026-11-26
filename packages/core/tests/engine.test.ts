@@ -375,7 +375,7 @@ describe('protected fields (R-16)', () => {
     const rule = {
       fieldKey: 'hr.employee.salary',
       paths: ['salary'] as const,
-      subject: (row: Row) => ({ unitId: unitA, subjectEmployeeId: row.employeeId, entityType: 'Employee', entityId: subject }),
+      subject: (row: Row) => ({ unitId: unitA, subjectEmployeeId: row.employeeId, entityType: 'Employee' as const, entityId: subject }),
     };
     const logged = (userId: string) => system((tx) => tx.sensitiveAccess.count({ where: { userId, fieldKey: 'hr.employee.salary' } }));
 

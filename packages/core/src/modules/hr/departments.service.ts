@@ -9,6 +9,7 @@ import { berlinDate, dateOnly } from '../../platform/dates';
 import { newId } from '../../platform/ids';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
+import { managedUnits } from '../../platform/rights/visibility';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { invalidState, lockUnit, notFound, versionConflict } from './shared';
 
@@ -143,10 +144,7 @@ export async function createDepartment(ctx: AuthContext, id: string, input: Crea
   });
 }
 
-/**
- * Renames a department. Taking a department out of the central list comes with master data (SA-08):
- * it has to count the hotels that use it, also those the person does not manage.
- */
+/** Renames a department. */
 export async function renameDepartment(ctx: AuthContext, id: string, input: { version: number; name: string }): Promise<DepartmentRow> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, CENTRAL, { unitId: null, access: 'write' });
@@ -172,8 +170,87 @@ export async function renameDepartment(ctx: AuthContext, id: string, input: { ve
   });
 }
 
+const inUseSomewhere = (hotels: number) =>
+  new AppError('DEPARTMENT_IN_USE', 409, 'Employees of at least one hotel belong to this department. Move them first.', [
+    { field: 'hotels', code: String(hotels), message: 'Hotels with employees in this department' },
+  ]);
+
+/**
+ * E-11 (slice 2a, decision D-8): takes a department out of the central list, or back into it. Out is
+ * refused while a hotel has it switched on with current or future employees; the hotels that had it
+ * switched on without anyone in it lose it in the same step. A department that is out can no longer be
+ * switched on. It needs the central right and a view of the employees of every hotel: the rule counts
+ * all hotels, and the person must not be told "nobody" about hotels they cannot see.
+ *
+ * Locks, in the order of `AGENT.md` §4: the hotels that have it switched on (lowest id first), then the
+ * department. `switchInUnit` takes the department's lock shared, so a hotel that switches it on at the
+ * same moment either comes first and is counted, or waits and is refused.
+ */
+export async function setDepartmentActive(
+  ctx: AuthContext,
+  id: string,
+  input: { version: number; active: boolean },
+): Promise<DepartmentRow> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, CENTRAL, { unitId: null, access: 'write' });
+    if (!input.active && !managedUnits(ctx, VIEW).all)
+      throw new AppError('PERMISSION_DENIED', 403, 'Taking a department out of the list needs a view of the employees of every hotel.');
+    const usedIn = input.active
+      ? []
+      : await tx.unitDepartment.findMany({
+          where: { departmentId: id, active: true },
+          select: { id: true, unitId: true },
+          orderBy: { unitId: 'asc' },
+        });
+    for (const row of usedIn) await lockUnit(tx, row.unitId);
+    await tx.$queryRaw`SELECT 1 AS locked FROM departments WHERE id = ${id}::uuid FOR UPDATE`;
+    const department = await tx.department.findUnique({ where: { id } });
+    if (!department) throw notFound();
+    if (department.version !== input.version) throw versionConflict();
+    if (department.active === input.active)
+      throw invalidState(
+        input.active ? 'This department is in the central list already.' : 'This department is out of the central list already.',
+      );
+    const by = ctx.principal.userId;
+    let switchedOff = 0;
+    if (!input.active) {
+      // Read again under the locks: a hotel may have switched it on, or filled it, meanwhile.
+      const rows = await tx.unitDepartment.findMany({ where: { departmentId: id, active: true }, select: { id: true, unitId: true } });
+      if (rows.some((row) => !usedIn.some((locked) => locked.unitId === row.unitId))) throw versionConflict();
+      const today = berlinDate(ctx.now);
+      const filled = await tx.employeeUnit.groupBy({
+        by: ['unitId'],
+        where: { unitDepartmentId: { in: rows.map((row) => row.id) }, ...currentOrFuture(today) },
+      });
+      if (filled.length > 0) throw inUseSomewhere(filled.length);
+      const off = await tx.unitDepartment.updateMany({
+        where: { id: { in: rows.map((row) => row.id) } },
+        data: { active: false, version: { increment: 1 }, updatedById: by },
+      });
+      switchedOff = off.count;
+    }
+    await tx.department.update({ where: { id }, data: { active: input.active, version: { increment: 1 }, updatedById: by } });
+    await writeAudit(tx, actorOf(ctx), {
+      unitId: null,
+      module: 'hr',
+      entityType: 'Department',
+      entityId: id,
+      action: 'STATUS_CHANGE',
+      changes: [
+        { field: 'active', old: department.active, new: input.active },
+        ...(switchedOff > 0 ? [{ field: 'hotelsSwitchedOff', old: null, new: switchedOff }] : []),
+      ],
+    });
+    const [updated] = await departmentRows(tx, ctx, null, id);
+    if (!updated) throw notFound();
+    return updated;
+  });
+}
+
 async function switchInUnit(tx: Tx, ctx: AuthContext, unitId: string, departmentId: string, active: boolean): Promise<void> {
   await lockUnit(tx, unitId);
+  // Shared with E-11: a department is not taken out of the list while a hotel switches it on.
+  if (active) await tx.$queryRaw`SELECT 1 AS locked FROM departments WHERE id = ${departmentId}::uuid FOR SHARE`;
   const department = await tx.department.findUnique({ where: { id: departmentId }, select: { id: true, active: true, name: true } });
   if (!department) throw notFound();
   const row = await tx.unitDepartment.findUnique({ where: { unitId_departmentId: { unitId, departmentId } } });

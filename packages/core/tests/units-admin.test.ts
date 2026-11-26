@@ -114,7 +114,7 @@ describe('creating and editing a hotel (D-5, M-1…M-3)', () => {
     const id = (await createHotel(admin, newId(), { code: 'MCF', name: 'Test Code', shortName: 'Code' })).id;
     let unit = await updateUnit(await ctx(superAdmin), id, { version: (await getUnit(await ctx(superAdmin), id)).version, code: 'MCG' });
     expect(unit.code).toBe('MCG');
-    await system((tx) => allocateProcessNumber(tx, { unitId: id, type: 'REP', entityType: 'Test', entityId: newId() }));
+    await system((tx) => allocateProcessNumber(tx, { unitId: id, type: 'REP', entityType: 'Task', entityId: newId() }));
     unit = await getUnit(await ctx(superAdmin), id);
     expect(unit.codeFixed).toBe(true);
     expect(await fails(updateUnit(await ctx(superAdmin), id, { version: unit.version, code: 'MCH' }))).toBe('UNIT_CODE_FIXED');

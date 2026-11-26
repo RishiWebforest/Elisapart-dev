@@ -5,6 +5,7 @@ import type { Tx } from '../../db/scope';
 import type { Actor } from '../actor';
 import { currentContext } from '../context';
 import { newId } from '../ids';
+import { assertRecordType, type RecordType } from '../registry/record-types';
 
 export type AuditAction =
   | 'CREATE'
@@ -37,10 +38,11 @@ export interface AuditInput {
   /** null = a group-level change (users, rights, central lists). */
   unitId: string | null;
   module: string;
-  entityType: string;
+  /** A registered record type (rule X-10; `platform/registry`). */
+  entityType: RecordType;
   entityId: string;
   /** The record whose history shows the entry; defaults to the entity itself. */
-  root?: { entityType: string; entityId: string };
+  root?: { entityType: RecordType; entityId: string };
   processNumber?: string;
   action: AuditAction;
   changes?: AuditChange[];
@@ -49,6 +51,8 @@ export interface AuditInput {
 }
 
 export async function writeAudit(tx: Tx, actor: Actor, input: AuditInput): Promise<string> {
+  assertRecordType(input.entityType);
+  if (input.root) assertRecordType(input.root.entityType);
   const id = newId();
   // createMany inserts without reading the row back: a hotel-scoped actor may write a group-level
   // entry about their own action (unit_id null) but may not read group-level entries.
@@ -104,7 +108,7 @@ export interface SensitiveAccessInput {
   fieldKey?: string;
   permissionKey?: string;
   subjectEmployeeId?: string;
-  entityType?: string;
+  entityType?: RecordType;
   entityId?: string;
   viaDelegation?: boolean;
   supportAccessGrantId?: string;
@@ -113,6 +117,7 @@ export interface SensitiveAccessInput {
 
 /** Logs a read of sensitive data (HR-23, PLAT-71). There is no feed to the data subject. */
 export async function recordSensitiveAccess(tx: Tx, input: SensitiveAccessInput): Promise<void> {
+  if (input.entityType !== undefined) assertRecordType(input.entityType);
   const context = currentContext();
   await tx.sensitiveAccess.createMany({
     data: {

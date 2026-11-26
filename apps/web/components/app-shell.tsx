@@ -13,11 +13,13 @@ import {
   History,
   House,
   Languages,
+  ListTree,
   LogOut,
   Monitor,
   Moon,
   Plus,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
   Users,
   type LucideIcon,
@@ -68,6 +70,7 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
   home: { href: '/', section: 'areas', label: 'home', Icon: House },
   tasks: { href: '/tasks', section: 'areas', label: 'tasks', Icon: Check },
   employees: { href: '/admin/employees', section: 'administration', label: 'employees', Icon: Contact },
+  'hotel-settings': { href: '/admin/master-data', section: 'administration', label: 'hotel-settings', Icon: SlidersHorizontal },
   hotels: { href: '/settings/hotels', section: 'system', label: 'hotels-central', Icon: Building2, also: ['/settings/rollout'] },
   users: {
     href: '/settings/users',
@@ -76,6 +79,7 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
     Icon: Users,
     also: ['/settings/roles', '/settings/group', '/settings/support'],
   },
+  'master-data': { href: '/settings/master-data', section: 'system', label: 'master-data', Icon: ListTree },
   audit: { href: '/settings/view-as', section: 'system', label: 'audit-support', Icon: History },
 };
 /** What "New" can start (core `CREATE_TYPES`), with its text in the `shell` group. */
