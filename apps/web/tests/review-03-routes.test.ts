@@ -357,8 +357,8 @@ describe('review 03, routes: validation', () => {
     }
   });
 
-  // KNOWN-ISSUE: a date in the year 0000 passes the check of the request and is refused only by the database (500)
-  it.fails('a date the database cannot hold is refused with 400, not with a server error', async () => {
+  // Fixed with slice 2a (rule DT-1, review 03 F-15).
+  it('a date the database cannot hold is refused with 400, not with a server error', async () => {
     const id = newId();
     const response = await putEmployee(
       request('PUT', `/api/v1/admin/employees/${id}`, { cookie: directorA.cookie, body: person({ entryDate: '0000-06-15' }) }),

@@ -1,7 +1,17 @@
 // Request schemas shared by the admin routes of slice 1b.
 import { z } from 'zod';
 
-export const day = z.iso.date();
+/**
+ * A calendar day as YYYY-MM-DD (rule DT-1). The years are the ones the date fields take
+ * (`lib/day-input.ts`): a day the database cannot hold, like one in the year 0000, is refused here
+ * (review 03, F-15).
+ */
+export const day = z.iso
+  .date()
+  // Text that is no date at all is already named by the check before; this one is about the year only.
+  .refine((value) => !/^\d{4}-\d{2}-\d{2}$/.test(value) || (value >= '1900-01-01' && value <= '2200-12-31'), {
+    message: 'Not a day the portal keeps',
+  });
 export const unitCode = z.string().regex(/^[A-Z]{3}$/, 'three capital letters');
 export const hexColour = z.string().regex(/^#[0-9A-Fa-f]{6}$/, '#RRGGBB');
 export const reason = z.string().trim().min(1).max(500);
