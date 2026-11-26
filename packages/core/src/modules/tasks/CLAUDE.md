@@ -53,7 +53,11 @@ Overdue is derived, never stored: open or in progress, and `dueAt <= now`. A tas
 
 ## Not built yet (slice 2e and others)
 
-Department tasks and taking over, recurrence and compliance tasks, templates, checklists, proof files, comments, linked records, subtasks over several hotels, reminders and notifications (nobody is told when a task is given to them), substitutes.
+Department tasks and taking over, recurrence and compliance tasks, templates, checklists, proof files, comments, linked records, subtasks over several hotels, substitutes.
+
+## Messages and reminders (slice 2b)
+
+The responsible person is told when a task is given to them, returned, cancelled or reopened, and the reviewer when it is handed in (`tell`, events in `platform/notifications/events.ts`). Reminders (`task-reminders.ts`, rule RM-2): one at the due moment, or on the due day at `reminder.task.allDayAt` for a task without a time, and one `reminder.task.overdueHours` later; never more. `planTaskReminders` runs on create, a new due date or person, a return from review and reopen; `endTaskReminders` on done, handed in and cancel. When a reminder fires, `TASK_REMINDERS.check` sends it only if the task is still open, still due then and still that person's. `due.ts` holds how a due moment reads (`dueOf`, `dueText`).
 
 Decided 26 Nov 2026 (fix plan for review 03, decision 1): a department head is always also an employee. The department-head profile (DH) is an addition to the employee profile: alone it gives no task rights that count yet (its reach is "the department", empty until step 3) and no `tasks.create_assign`, so an account with DH alone is not offered as responsible. From step 3 the portal keeps the two profiles together.
 
@@ -61,4 +65,4 @@ Confirmed as built on 26 Nov 2026: "done" is accepted straight from "open"; a ta
 
 ## Tests
 
-`packages/core/tests/tasks.test.ts` (18), `packages/core/tests/review-03-tasks.test.ts` (31), `apps/web/tests/hr-tasks-routes.test.ts`, `apps/web/tests/review-03-routes.test.ts`, `apps/web/e2e/tasks.spec.ts`.
+`packages/core/tests/tasks.test.ts` (18), `packages/core/tests/review-03-tasks.test.ts` (31), `packages/core/tests/reminders.test.ts`, `apps/web/tests/hr-tasks-routes.test.ts`, `apps/web/tests/review-03-routes.test.ts`, `apps/web/e2e/tasks.spec.ts`.

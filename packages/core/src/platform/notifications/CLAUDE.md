@@ -59,6 +59,8 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 | NT-7: the push shows only the event's push text (GENERIC events: only their kind) | `sendDuePushes` (`messageOf`) | – |
 | PS-1: push only to a device with an open session of the account; `https://` addresses only; one address per account | `savePushSubscription`, `sendDuePushes` | `VALIDATION_ERROR` 400, `PUSH_DEVICE_TAKEN` 409, `NOT_FOUND` 404 |
 | PS-2: received on the device | `markPushReceived` | – |
+| RM-1, RM-2: a series per record, superseded on a change, checked when it fires | `scheduleReminders`, `fireDueReminders`, `planTaskReminders` | – |
+| SA-1: central values from today or a later day; `admin.settings_central` | `changeNotificationRules` | `VALIDATION_ERROR` 400, `PERMISSION_DENIED` 403 |
 
 ## Events of 2b and where they are raised
 
@@ -70,8 +72,8 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 | `account.support.started`, `account.support.ended` | `modules/access/support.service.ts` (`tellSupport`) |
 | `security.sign-in.suspicious` | `writeSecurityEvent` |
 | `masterdata.value.reviewed` | `reviewMasterValue` (hotel's `admin.master_data_local` holders and whoever added the value, once each) |
-| `tasks.task.due`, `tasks.task.overdue`, `system.push.test` | part 2b-3 |
+| `tasks.task.due`, `tasks.task.overdue`, `system.push.test` | `fireDueReminders` (task reminders), `sendTestPush` (SA-11) |
 
 ## Tests
 
-`packages/core/tests/notifications.test.ts`, `packages/core/tests/push.test.ts`, `packages/core/tests/unit/notification-schedule.test.ts` (the time table, both daylight-saving nights), `apps/web/e2e/info-board.spec.ts`, `apps/web/e2e/app-and-push.spec.ts`.
+`packages/core/tests/notifications.test.ts`, `packages/core/tests/push.test.ts`, `packages/core/tests/unit/notification-schedule.test.ts` (the time table, both daylight-saving nights), `apps/web/e2e/info-board.spec.ts`, `packages/core/tests/reminders.test.ts`, `apps/web/e2e/app-and-push.spec.ts`, `apps/web/e2e/rules.spec.ts`.
