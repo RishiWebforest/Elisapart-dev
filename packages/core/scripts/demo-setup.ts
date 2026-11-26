@@ -35,6 +35,8 @@ const ownerUrl = withDatabase(dev.DATABASE_OWNER_URL);
       `LOG_LEVEL=${dev.LOG_LEVEL ?? 'info'}`,
       // E-mails (invitations, reset links) are written to the folder .mail/ instead of being sent.
       'MAIL_TRANSPORT=file',
+      // Push keys, when the development file has them (pnpm push:keys); without them pushes are only logged.
+      ...(['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT'] as const).flatMap((key) => (dev[key] ? [`${key}=${dev[key]}`] : [])),
       '',
     ].join('\n'),
     { mode: 0o600 },
