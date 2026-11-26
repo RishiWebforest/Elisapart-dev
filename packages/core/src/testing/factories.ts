@@ -3,6 +3,7 @@ import { systemScope, withScope } from '../db/scope';
 import { hashPassword } from '../modules/auth/crypto';
 import { passkeyRegistrationOptionsFor, storePasskey } from '../modules/auth/passkey.service';
 import { authTx } from '../modules/auth/session.service';
+import { berlinDate, dateOnly, dayOf } from '../platform/dates';
 import { newId } from '../platform/ids';
 import { VirtualAuthenticator } from './virtual-authenticator';
 
@@ -101,4 +102,15 @@ export async function createPasskey(userId: string, name = 'Test passkey'): Prom
   });
   if ('error' in result) throw result.error;
   return authenticator;
+}
+
+/**
+ * The calendar day (YYYY-MM-DD, Berlin) a number of days from today, or from `from`. Counted on the
+ * calendar: adding 24 hours to "now" lands a day too far late on the evening before the clocks go
+ * forward. Tests take their dates from here and never write one out that the clock will pass.
+ */
+export function dayFromToday(offset: number, from: Date = new Date()): string {
+  const day = dateOnly(berlinDate(from));
+  day.setUTCDate(day.getUTCDate() + offset);
+  return dayOf(day);
 }

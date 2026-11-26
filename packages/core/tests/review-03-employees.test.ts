@@ -9,7 +9,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   addAssignment,
   AppError,
-  berlinDate,
   buildAuthContext,
   cancelExit,
   changeAssignment,
@@ -34,10 +33,9 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
 
-const DAY = 86_400_000;
-const day = (offset: number) => berlinDate(new Date(Date.now() + offset * DAY));
+const day = dayFromToday;
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 160)}`);
 const answer = (promise: Promise<unknown>) =>
   promise.then(

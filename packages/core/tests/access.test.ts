@@ -3,7 +3,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   assignRole as grantRole,
-  berlinDate,
   berlinDayEnd,
   berlinDayStart,
   buildAuthContext,
@@ -39,7 +38,7 @@ import { stopSenderBoss } from '../src/platform/jobs';
 import { CATALOGUE } from '../src/platform/rights/catalogue';
 import { APPROVE_LEVEL_KEYS, READ_LEVEL_KEYS } from '../src/platform/rights/catalogue/levels';
 import { ownerPool } from '../src/testing';
-import { assignRole, createUnit, createUser, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
 
 const owner = ownerPool();
 let unitA: string;
@@ -52,7 +51,7 @@ const roleIds = new Map<string, string>();
 
 const DAY = 86_400_000;
 const ctx = (userId: string, now?: Date) => buildAuthContext(userId, now ? { now } : {});
-const dayPlus = (days: number) => berlinDate(new Date(Date.now() + days * DAY));
+const dayPlus = dayFromToday;
 const fresh = { stepUpAt: new Date() };
 const stale = { stepUpAt: null };
 const role = (key: string) => {

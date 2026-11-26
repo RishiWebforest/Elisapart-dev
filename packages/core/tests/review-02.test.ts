@@ -7,7 +7,6 @@ import {
   approveGoLive,
   assignRole as grantRole,
   authenticateSession,
-  berlinDate,
   buildAuthContext,
   changeHotelDirector,
   changePassword,
@@ -30,7 +29,7 @@ import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool } from '../src/testing';
 import { AUTH_SETTINGS } from '../src/platform/settings/catalogue';
 import { getSetting } from '../src/platform/settings/settings.service';
-import { assignRole, createUnit, createUser, createUserWithPassword, system } from './helpers';
+import { assignRole, createUnit, createUser, createUserWithPassword, dayFromToday, system } from './helpers';
 
 const PASSWORD = 'correct horse battery';
 const NEW = 'a different long password';
@@ -63,7 +62,7 @@ beforeEach(() => clearGrantCache());
 
 const owner = ownerPool();
 const DAY = 86_400_000;
-const day = (offset: number, from = new Date()) => berlinDate(new Date(from.getTime() + offset * DAY));
+const day = dayFromToday;
 const stale = { stepUpAt: null };
 const sa = () => buildAuthContext(superAdmin);
 

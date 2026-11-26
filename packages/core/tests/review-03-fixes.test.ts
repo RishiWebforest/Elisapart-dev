@@ -9,7 +9,6 @@ import {
   approveGoLive,
   assignRole as grantRole,
   authenticateSession,
-  berlinDate,
   buildAuthContext,
   changeHotelDirector,
   changePassword,
@@ -26,12 +25,12 @@ import {
   signInWithPassword,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
-import { assignRole, createUnit, createUser, createUserWithPassword, system } from './helpers';
+import { assignRole, createUnit, createUser, createUserWithPassword, dayFromToday, system } from './helpers';
 
 const PASSWORD = 'correct horse battery';
 const client = { ip: '203.0.113.78', userAgent: 'Mozilla/5.0 (Macintosh) Chrome/140.0' };
 const DAY = 86_400_000;
-const day = (offset: number) => berlinDate(new Date(Date.now() + offset * DAY));
+const day = dayFromToday;
 const fresh = () => ({ stepUpAt: new Date() });
 const stale = { stepUpAt: null };
 const code = (error: unknown) =>

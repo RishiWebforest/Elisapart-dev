@@ -8,7 +8,6 @@ import {
   adminEndAllSessions,
   AppError,
   assignRole as grantRole,
-  berlinDate,
   berlinDayStart,
   buildAuthContext,
   changeHotelDirector,
@@ -47,7 +46,7 @@ import { stopSenderBoss } from '../src/platform/jobs';
 import { sentMail } from '../src/platform/mail/transport';
 import { permissionByKey } from '../src/platform/rights/catalogue';
 import { ownerPool } from '../src/testing';
-import { assignRole, createUnit, createUser, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
 
 const owner = ownerPool();
 const DAY = 86_400_000;
@@ -56,7 +55,7 @@ const client = { ip: '203.0.113.77', userAgent: 'review-test' };
 const fresh = () => ({ stepUpAt: new Date() });
 const stale = { stepUpAt: null };
 const ctx = (userId: string, now?: Date) => buildAuthContext(userId, now ? { now } : {});
-const dayPlus = (days: number) => berlinDate(new Date(Date.now() + days * DAY));
+const dayPlus = dayFromToday;
 const code = (error: unknown) => (error as { code?: string }).code;
 const fails = async (promise: Promise<unknown>) =>
   promise.then(

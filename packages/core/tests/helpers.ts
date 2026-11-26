@@ -6,6 +6,7 @@ export {
   createUnit,
   createUser,
   createUserWithPassword,
+  dayFromToday,
   system,
 } from '../src/testing/factories';
 export { VirtualAuthenticator } from '../src/testing/virtual-authenticator';

@@ -46,3 +46,14 @@ export async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: `${folder}/${name}-desktop.png`, fullPage: true });
   if (phone) await page.setViewportSize(phone);
 }
+
+/**
+ * The calendar day (YYYY-MM-DD, Berlin) a number of days from today, counted on the calendar. A flow
+ * takes its dates from here and never writes one out that the clock will pass.
+ */
+export function dayFromToday(offset: number): string {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
+  const day = new Date(`${today}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + offset);
+  return day.toISOString().slice(0, 10);
+}

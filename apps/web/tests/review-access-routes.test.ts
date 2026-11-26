@@ -5,7 +5,7 @@
 // named in the KNOWN-ISSUE line above it. Rules: packages/core/src/modules/access/CLAUDE.md.
 import { disconnectDb, newId } from '@elisapart/core';
 import { stopSenderBoss } from '@elisapart/core/jobs';
-import { assignRole, createUnit, createUser, createUserWithPassword, system } from '@elisapart/core/testing';
+import { assignRole, createUnit, createUser, createUserWithPassword, dayFromToday, system } from '@elisapart/core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PUT as putGroupManager } from '../app/api/v1/admin/group-structure/group-managers/[id]/route';
 import { PUT as putHotelDirector } from '../app/api/v1/admin/group-structure/hotel-directors/[id]/route';
@@ -108,7 +108,7 @@ const params = <T extends Record<string, string>>(value: T) => ({ params: Promis
 const errorCode = async (response: Response) =>
   ((await response.json()) as { error?: { code: string } }).error?.code ?? `status ${response.status}`;
 const data = async <T>(response: Response) => ((await response.json()) as { data: T }).data;
-const inDays = (days: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date(Date.now() + days * DAY));
+const inDays = dayFromToday;
 
 beforeAll(async () => {
   unitA = await createUnit('RWA');

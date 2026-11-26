@@ -3,7 +3,7 @@
 // packages/core/tests/employees.test.ts and tasks.test.ts.
 import { disconnectDb, newId } from '@elisapart/core';
 import { stopSenderBoss } from '@elisapart/core/jobs';
-import { assignRole, createUnit, createUserWithPassword } from '@elisapart/core/testing';
+import { assignRole, createUnit, createUserWithPassword, dayFromToday } from '@elisapart/core/testing';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PUT as putDepartment } from '../app/api/v1/admin/departments/[id]/route';
@@ -157,11 +157,13 @@ describe('employee and department routes', () => {
 });
 
 describe('task routes', () => {
+  // Computed, never written out: a fixed date turns from "upcoming" into "today" and "overdue" as the clock passes it.
+  const inAWeek = dayFromToday(7);
   const task = (overrides: Record<string, unknown> = {}) => ({
     unitId: unitA,
     title: 'Schlüsselkasten prüfen',
     assigneeUserId: employee.id,
-    dueOn: '2026-12-01',
+    dueOn: inAWeek,
     ...overrides,
   });
 
@@ -221,7 +223,7 @@ describe('task routes', () => {
       request('PUT', `/api/v1/tasks/${timedId}`, { cookie: directorA, body: task({ dueTime: '14:30' }) }),
       params({ id: timedId }),
     );
-    expect(await data<{ dueOn: string; dueTime: string }>(timed)).toMatchObject({ dueOn: '2026-12-01', dueTime: '14:30' });
+    expect(await data<{ dueOn: string; dueTime: string }>(timed)).toMatchObject({ dueOn: inAWeek, dueTime: '14:30' });
     const v4 = randomUUID();
     expect((await putTask(request('PUT', `/api/v1/tasks/${v4}`, { cookie: directorA, body: task() }), params({ id: v4 }))).status).toBe(
       400,

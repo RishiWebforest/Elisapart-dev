@@ -1,8 +1,8 @@
 // First slice of tasks in a real browser (COM-09, COM-10, COM-11): an admin gives an employee a task
-// with a review; the employee finds it under "today", starts it and hands it in; the admin sends it
+// with a review; the employee finds it under "upcoming", starts it and hands it in; the admin sends it
 // back with a comment, the employee hands it in again, the admin approves.
 import { expect, test, type Page } from '@playwright/test';
-import { fixtures, shot, signIn } from './helpers';
+import { dayFromToday, fixtures, shot, signIn } from './helpers';
 
 async function openTask(page: Page, title: string, tab?: string) {
   await page.goto(tab ? `/tasks?tab=${tab}` : '/tasks');
@@ -13,6 +13,8 @@ async function openTask(page: Page, title: string, tab?: string) {
 test('a task with a review goes from the admin to the employee and back', async ({ page, browser }) => {
   const { admin, employee, hotel } = fixtures();
   const title = 'Schlüsselkasten Rezeption prüfen';
+  const dueOn = dayFromToday(3);
+  const dueLabel = dueOn.split('-').reverse().join('.');
   await signIn(page, admin.email);
   await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
 
@@ -29,7 +31,9 @@ test('a task with a review goes from the admin to the employee and back', async 
   await expect(page.locator('#task-assignee option', { hasText: 'Lea Brandt' })).toHaveCount(1);
   await page.getByLabel('Zuständig *').selectOption(employee.id);
   // A time is optional; with one the task is due at that moment instead of at the end of the day.
-  await page.getByLabel('Uhrzeit (optional)').fill('23:59');
+  // Due in three days, so the flow reads the same at any time of day (also across midnight).
+  await page.getByLabel('Fällig am *').fill(dueOn);
+  await page.getByLabel('Uhrzeit (optional)').fill('09:30');
   await page.getByRole('switch', { name: /Prüfung erforderlich/ }).click();
   await shot(page, 'com11');
   await page.getByRole('button', { name: 'Aufgabe anlegen' }).click();
@@ -37,15 +41,16 @@ test('a task with a review goes from the admin to the employee and back', async 
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await expect(page.getByText(/^POT-TSK-\d{4}-\d{5} · /)).toBeVisible();
   await expect(page.getByText('Aufgabe angelegt')).toBeVisible();
-  await expect(page.getByText('Fällig heute, 23:59').first()).toBeVisible();
+  await expect(page.getByText(`Fällig ${dueLabel}, 09:30`).first()).toBeVisible();
   const taskUrl = page.url();
 
-  // The employee: the task is under "today"; start, then hand in for review.
+  // The employee: the task is under "upcoming"; start, then hand in for review.
   const other = await browser.newContext({ locale: 'de-DE' });
   const mine = await other.newPage();
   await signIn(mine, employee.email);
   await expect(mine.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
   await mine.getByRole('link', { name: 'Aufgaben' }).first().click();
+  await mine.getByRole('link', { name: /Demnächst/ }).click();
   await expect(mine.getByRole('link', { name: new RegExp(title) })).toBeVisible();
   await shot(mine, 'com09');
   await mine.getByRole('link', { name: new RegExp(title) }).click();

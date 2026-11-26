@@ -90,6 +90,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - **Green alone is not green together.** Before a commit run `pnpm check`, not only the changed file. `pnpm test` and `pnpm lint` run every package even when one fails, and fail at the end.
 - **Expected failures.** A test for a known defect asserts the correct behaviour, is marked `it.fails` (browser: `test.fail()`) and carries `// KNOWN-ISSUE: <finding>` on the line above. A marked test goes green when anything in it throws, a broken setup included: when adding a marker, run the test once without it and read the failing check. When the defect is fixed the suite reports the test as unexpectedly passing; remove the marker and the comment in the same commit. `grep -rn "KNOWN-ISSUE:"` over the test folders lists what is open.
 - Events written in the same instant carry the same time: sort by time, then id (ids are UUID version 7 and rise within a millisecond).
+- **No test depends on today's date or the time of day.** A date a rule compares with "now" is computed, never written out: `dayFromToday(n)` from `@elisapart/core/testing` (in browser flows from `e2e/helpers.ts`) counts on the Berlin calendar, where "now plus n times 24 hours" is a day off around a clock change. Keep such dates days away from a border ("due in a week", not "due today at 23:59"), or pass the test its own `now`. A written-out date is fine where the test also sets the clock it is compared with (review 03, F-06).
 
 ## 7. Logging
 
