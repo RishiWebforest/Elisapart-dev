@@ -22,7 +22,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
 
 const day = dayFromToday;
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 120)}`);
@@ -305,6 +305,76 @@ describe('tasks: states', () => {
       code: 'OWN_REQUEST_NOT_ALLOWED',
     });
     expect((await reviewTask(await as(cara), created.id, { version: handedIn.version, decision: 'APPROVE' })).status).toBe('COMPLETED');
+  });
+
+  it('K-4: the task keeps who pressed "done"; that person does not approve it, and the name goes when the task comes back or is cancelled', async () => {
+    const created = await createTask(await as(ben), newId(), task({ assigneeUserId: anna, reviewRequired: true, reviewerUserId: cara }));
+    // The director manages tasks and hands in Anna's task: the record names the director, who gets no approve button.
+    const handedIn = await completeTask(await as(directorA), created.id, { version: created.version });
+    expect(handedIn.doneBy?.userId).toBe(directorA);
+    expect(handedIn.may).toMatchObject({ approve: false, sendBack: false });
+    await expect(reviewTask(await as(directorA), created.id, { version: handedIn.version, decision: 'APPROVE' })).rejects.toMatchObject({
+      code: 'OWN_REQUEST_NOT_ALLOWED',
+    });
+    // Sent back by the reviewer: nobody has handed it in any more.
+    const back = await reviewTask(await as(cara), created.id, {
+      version: handedIn.version,
+      decision: 'RETURN',
+      comment: 'Die Liste fehlt.',
+    });
+    expect(back.doneBy).toBeNull();
+    // Handed in by Anna herself this time: the director may approve, and the record keeps Anna.
+    const again = await completeTask(await as(anna), created.id, { version: back.version });
+    expect(again.doneBy?.userId).toBe(anna);
+    expect((await getTask(await as(directorA), created.id)).may.approve).toBe(true);
+    const approved = await reviewTask(await as(directorA), created.id, { version: again.version, decision: 'APPROVE' });
+    expect(approved).toMatchObject({ status: 'COMPLETED' });
+    expect(approved.doneBy?.userId).toBe(anna);
+    expect((await reopenTask(await as(ben), created.id, { version: approved.version, reason: 'Noch nicht fertig' })).doneBy).toBeNull();
+
+    const second = await createTask(await as(ben), newId(), task({ assigneeUserId: anna, reviewRequired: true, reviewerUserId: cara }));
+    const waiting = await completeTask(await as(anna), second.id, { version: second.version });
+    expect((await cancelTask(await as(ben), second.id, { version: waiting.version, reason: 'Entfällt' })).doneBy).toBeNull();
+  });
+
+  it('K-2: a person whose right to work tasks was taken away is neither offered nor accepted, as responsible or as reviewer', async () => {
+    const person = await createUser();
+    await assignRole(person, 'EMP', unitA);
+    const offered = async () => (await listAssignees(await as(ben), unitA)).map((p) => p.userId);
+    expect(await offered()).toContain(person);
+    await system((tx) =>
+      tx.permissionOverride.create({
+        data: {
+          id: newId(),
+          userId: person,
+          permissionKey: 'tasks.work',
+          effect: 'DENY',
+          recordScope: null,
+          scopeType: 'UNIT',
+          scopeUnitId: unitA,
+          reason: 'Keine Aufgaben',
+          grantedById: directorA,
+        } as never,
+      }),
+    );
+    clearGrantCache();
+    expect(await offered()).not.toContain(person);
+    await expect(createTask(await as(ben), newId(), task({ assigneeUserId: person }))).rejects.toMatchObject({
+      code: 'ASSIGNEE_NOT_IN_HOTEL',
+    });
+    await expect(createTask(await as(ben), newId(), task({ reviewRequired: true, reviewerUserId: person }))).rejects.toMatchObject({
+      code: 'ASSIGNEE_NOT_IN_HOTEL',
+    });
+    const mine = await createTask(await as(ben), newId(), task({ assigneeUserId: anna }));
+    await expect(updateTask(await as(ben), mine.id, { version: mine.version, assigneeUserId: person })).rejects.toMatchObject({
+      code: 'ASSIGNEE_NOT_IN_HOTEL',
+    });
+    // K-6: a change that names one field leaves the others as they are; null removes.
+    const renamed = await updateTask(await as(ben), mine.id, { version: mine.version, title: 'Nur der Titel' });
+    expect(renamed).toMatchObject({ title: 'Nur der Titel', dueOn: mine.dueOn, description: mine.description });
+    expect(renamed.assignee.userId).toBe(anna);
+    const cleared = await updateTask(await as(ben), mine.id, { version: renamed.version, dueOn: null });
+    expect(cleared).toMatchObject({ dueOn: null, dueTime: null, title: 'Nur der Titel' });
   });
 
   it('cancel and reopen: by the creator or a manager, with a reason, from the right states only', async () => {

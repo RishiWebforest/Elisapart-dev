@@ -213,6 +213,9 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
           <FieldRow label={t('responsible')}>{task.assignee.displayName}</FieldRow>
           <FieldRow label={t('due')}>{due ?? dueMoment(task) ?? '—'}</FieldRow>
           <FieldRow label={t('review')}>{task.reviewer ? t('review-by', { name: task.reviewer.displayName }) : t('review-none')}</FieldRow>
+          {task.doneBy && (task.status === 'FOR_REVIEW' || task.status === 'COMPLETED') ? (
+            <FieldRow label={t(task.status === 'FOR_REVIEW' ? 'handed-in-by' : 'done-by')}>{task.doneBy.displayName}</FieldRow>
+          ) : null}
           <FieldRow label={t('created-by')}>
             {t('created-by-on', { name: task.createdBy.displayName, date: formatDateTime(new Date(task.createdAt)) })}
           </FieldRow>

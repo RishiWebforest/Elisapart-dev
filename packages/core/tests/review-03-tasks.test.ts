@@ -237,8 +237,7 @@ describe('review 03, tasks: every action from every state', () => {
 // ── The review (K-4) ─────────────────────────────────────────────────────────
 
 describe('review 03, tasks: the review', () => {
-  // KNOWN-ISSUE: someone who manages tasks presses "done" on another person's task and then approves it alone; the record then names the responsible person as the one who completed it
-  it.fails('K-4: whoever pressed "done" does not approve the same task, also when it was not their own task', async () => {
+  it('K-4: whoever pressed "done" does not approve the same task, also when it was not their own task', async () => {
     const created = await createTask(await as(ben), newId(), task({ reviewRequired: true, reviewerUserId: cara }));
     const handedIn = await completeTask(await as(directorA), created.id, { version: created.version });
     expect(handedIn.status).toBe('FOR_REVIEW');
@@ -333,8 +332,7 @@ describe('review 03, tasks: creating', () => {
     ).toBe('VALIDATION_ERROR');
   });
 
-  // KNOWN-ISSUE: a change that leaves the due date or the description out removes them (PATCH /tasks/:id treats "not sent" as "none")
-  it.fails('a change that does not name the due date or the description leaves them as they are', async () => {
+  it('a change that does not name the due date or the description leaves them as they are', async () => {
     const created = await createTask(await as(ben), newId(), task({ description: 'Bitte bis zum Abend', dueOn: day(3), dueTime: '18:00' }));
     const changed = await updateTask(await as(ben), created.id, { version: created.version, title: 'Neuer Titel', assigneeUserId: anna });
     expect([changed.title, changed.dueOn, changed.dueTime, changed.description]).toEqual([
@@ -375,13 +373,22 @@ describe('review 03, tasks: who can be responsible', () => {
     ).toBe('ASSIGNEE_NOT_IN_HOTEL');
   });
 
-  // KNOWN-ISSUE: "who can be responsible" asks only for any running role in the hotel, not for the right to see tasks: a department head without the employee profile is offered, gets the task, and cannot open it
-  it.fails('K-2: whoever can be made responsible for a task can open it', async () => {
+  // Changed with the fix (plans/review-03-fixes.md, decision 1): the test expected an account with only the
+  // department-head profile to be offered and to open the task. A department head is always also an
+  // employee; with that profile alone a person is not offered, with both they are and open the task.
+  it('K-2: whoever can be made responsible for a task can open it', async () => {
     const head = await createUser();
     await assignRole(head, 'DH', unitA);
+    expect((await listAssignees(await as(ben), unitA)).map((p) => p.userId)).not.toContain(head);
+    expect(await answer(createTask(await as(ben), newId(), task({ assigneeUserId: head })))).toBe('ASSIGNEE_NOT_IN_HOTEL');
+    expect(await answer(createTask(await as(ben), newId(), task({ reviewRequired: true, reviewerUserId: head })))).toBe(
+      'ASSIGNEE_NOT_IN_HOTEL',
+    );
+
+    await assignRole(head, 'EMP', unitA);
+    clearGrantCache();
     expect((await listAssignees(await as(ben), unitA)).map((p) => p.userId)).toContain(head);
-    const created = await answer(createTask(await as(ben), newId(), task({ assigneeUserId: head, title: 'Für die Abteilungsleitung' })));
-    if (created === 'ASSIGNEE_NOT_IN_HOTEL') return;
+    await createTask(await as(ben), newId(), task({ assigneeUserId: head, title: 'Für die Abteilungsleitung', dueOn: day(3) }));
     const mine = await listTasks(await as(head), { tab: 'upcoming', limit: 100 }).then(
       (list) => list.items.map((t) => t.title),
       (error: unknown) => [code(error)],

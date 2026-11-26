@@ -15,9 +15,10 @@ First slice of 2e (shared services), built on 23 Nov 2026 for a demo and out of 
 | Rule | Where | Error |
 |---|---|---|
 | K-1: visible with `tasks.view` in the task's hotel; scope "own" = responsible person, creator or reviewer | `loadVisible`, `listTasks` (`scopeFilter` with `TASK_RULE`) | `NOT_FOUND` 404 |
-| K-2: responsible person and reviewer are internal accounts with a running role that reaches the hotel | `assignableWhere` | `ASSIGNEE_NOT_IN_HOTEL` 422 |
+| K-2: responsible person and reviewer are internal accounts with a running role that reaches the hotel **and** the rights to see and work their own tasks there (`tasks.view` and `tasks.work`, reach "all" or "own"). Checked at creation and on reassigning; the people list offers nobody else. The person's grants are read with `grantsOfAccount` **before** the transaction (never inside one: it uses a connection of its own) | `assignableWhere`, `worksTasks` | `ASSIGNEE_NOT_IN_HOTEL` 422 |
 | K-3: each action only from its states | every action after `forChange` | `INVALID_STATE` 409 |
-| K-4: the reviewer is never the responsible person (at creation, on reassigning, and when approving: also for someone who manages tasks) | `createTask`, `updateTask`, `reviewTask` | `VALIDATION_ERROR` 400, `OWN_REQUEST_NOT_ALLOWED` 403 |
+| K-4: the reviewer is never the responsible person (at creation, on reassigning, and when approving: also for someone who manages tasks). Nobody approves a task they pressed "done" on: `completedById` holds who pressed it from handing in on (`doneBy` in the detail); approving keeps it, sending back, reopening and cancelling clear it | `createTask`, `updateTask`, `completeTask`, `reviewTask` | `VALIDATION_ERROR` 400, `OWN_REQUEST_NOT_ALLOWED` 403 |
+| K-6: a change request changes only the fields it sends; `null` removes, a field left out stays. A due time goes with its day | `updateTask` | – |
 | K-5: every task gets a process number `<HOTEL>-TSK-<year>-<n>` | `allocateProcessNumber` in `createTask` | – |
 | Stale version | `forChange` (row locked first) | `VERSION_CONFLICT` 409 |
 | Not this person's action (e.g. the creator presses "done") | `allow` | `RECORD_OUT_OF_SCOPE` 403 |
@@ -44,8 +45,10 @@ Overdue is derived, never stored: open or in progress, and `dueAt <= now`. A tas
 
 Department tasks and taking over, recurrence and compliance tasks, templates, checklists, proof files, comments, linked records, subtasks over several hotels, reminders and notifications (nobody is told when a task is given to them), substitutes.
 
-Note for the full plan: the department-head profile (DH) alone does not hold `tasks.create_assign`; a department head who also holds the employee profile does.
+Decided 26 Nov 2026 (fix plan for review 03, decision 1): a department head is always also an employee. The department-head profile (DH) is an addition to the employee profile: alone it gives no task rights that count yet (its reach is "the department", empty until step 3) and no `tasks.create_assign`, so an account with DH alone is not offered as responsible. From step 3 the portal keeps the two profiles together.
+
+Confirmed as built on 26 Nov 2026: "done" is accepted straight from "open"; a task waiting for review can be cancelled.
 
 ## Tests
 
-`packages/core/tests/tasks.test.ts` (16), `apps/web/tests/hr-tasks-routes.test.ts`, `apps/web/e2e/tasks.spec.ts`.
+`packages/core/tests/tasks.test.ts` (18), `packages/core/tests/review-03-tasks.test.ts` (31), `apps/web/tests/hr-tasks-routes.test.ts`, `apps/web/tests/review-03-routes.test.ts`, `apps/web/e2e/tasks.spec.ts`.

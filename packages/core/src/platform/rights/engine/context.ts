@@ -31,6 +31,27 @@ async function cachedGrants(userId: string, rightsVersion: number, now: Date): P
   return grants;
 }
 
+/**
+ * Another account's grants, for "who can be given this?" (tasks, K-2): the computation and the cache
+ * of that person's own context, so a list and the person's screens cannot disagree. Null for an
+ * unknown account. **Call it before a transaction is opened, never inside one:** on a cache miss it
+ * reads on a connection of its own, and a request that holds one connection while it waits for a
+ * second blocks the pool under load.
+ */
+export async function grantsOfAccount(userId: string, now: Date): Promise<EffectiveGrants | null> {
+  const user = await db().user.findUnique({ where: { id: userId }, select: { id: true, rightsVersion: true } });
+  return user ? cachedGrants(user.id, user.rightsVersion, now) : null;
+}
+
+/** Whether these grants hold each of the rights in a unit with a reach that covers the person's own records (all, or own). */
+export function coversOwnRecords(grants: EffectiveGrants | null, unitId: string, keys: readonly string[]): boolean {
+  const rights = grants?.units.get(unitId);
+  return keys.every((key) => {
+    const info = rights?.get(key);
+    return info !== undefined && info.missing.length === 0 && (info.scopes.includes('ALL') || info.scopes.includes('OWN'));
+  });
+}
+
 export interface ContextOptions {
   sessionId?: string;
   now?: Date;

@@ -8,8 +8,8 @@ import { berlinDate, berlinDayEnd, berlinDayTime, berlinTime } from '../../platf
 import { AppError } from '../../platform/errors';
 import { allocateProcessNumber } from '../../platform/numbering/numbering.service';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
-import { actorOf, scopeOf } from '../../platform/rights/engine/context';
-import type { AuthContext } from '../../platform/rights/engine/types';
+import { actorOf, coversOwnRecords, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
+import type { AuthContext, EffectiveGrants } from '../../platform/rights/engine/types';
 import { activeAssignment } from '../../platform/rights/visibility';
 import { recordHistory, type HistoryEntry } from '../hr/shared';
 
@@ -74,6 +74,8 @@ export interface TaskDetail extends TaskRow {
   createdAt: string;
   completedAt: string | null;
   cancelReason: string | null;
+  /** Who pressed "done": from handing in for review on, and on a completed task (K-4). */
+  doneBy: Person | null;
   version: number;
   history: HistoryEntry[];
   may: { start: boolean; complete: boolean; approve: boolean; sendBack: boolean; reopen: boolean; cancel: boolean; edit: boolean };
@@ -94,6 +96,7 @@ const include = {
   assignee: { select: { id: true, displayName: true } },
   createdBy: { select: { id: true, displayName: true } },
   reviewer: { select: { id: true, displayName: true } },
+  completedBy: { select: { id: true, displayName: true } },
 };
 
 async function loadTasks(tx: Tx, where: Record<string, unknown>, options: { skip?: number; take?: number; newestFirst?: boolean } = {}) {
@@ -250,8 +253,8 @@ async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDet
   const works = roles.manage || (roles.assignee && (await can(tx, ctx, WORK, { unitId: task.unitId, access: 'write' })));
   const reviews = roles.manage || (roles.reviewer && (await can(tx, ctx, WORK, { unitId: task.unitId, access: 'write' })));
   const owns = roles.manage || (roles.creator && (await can(tx, ctx, CREATE, { unitId: task.unitId, access: 'write' })));
-  // K-4: whoever did the task does not approve it, with any right.
-  const mayReview = reviews && !roles.assignee && task.status === 'FOR_REVIEW';
+  // K-4: whoever did the task or pressed "done" on it does not approve it, with any right.
+  const mayReview = reviews && !roles.assignee && task.completedById !== ctx.principal.userId && task.status === 'FOR_REVIEW';
   return {
     ...rowOf(task, ctx.now),
     unitName: task.unit.name,
@@ -259,6 +262,7 @@ async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDet
     createdAt: task.createdAt.toISOString(),
     completedAt: task.completedAt?.toISOString() ?? null,
     cancelReason: task.cancelReason,
+    doneBy: task.completedBy ? person(task.completedBy) : null,
     version: task.version,
     history: await recordHistory(tx, 'Task', task.id),
     may: {
@@ -283,7 +287,7 @@ export async function getTask(ctx: AuthContext, id: string): Promise<TaskDetail>
 
 // ── Who can be responsible ───────────────────────────────────────────────────
 
-/** K-2: internal accounts that hold a running role reaching this hotel. */
+/** K-2, first half: internal accounts that hold a running role reaching this hotel. The second half is `worksTasks`. */
 async function assignableWhere(tx: Tx, unitId: string, now: Date): Promise<Record<string, unknown>> {
   const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { type: true } });
   if (!unit) throw notFound();
@@ -310,7 +314,7 @@ export interface Assignee extends Person {
 
 /** The people a task of this hotel can be given to (COM-11). */
 export async function listAssignees(ctx: AuthContext, unitId: string): Promise<Assignee[]> {
-  return withScope(scopeOf(ctx), async (tx) => {
+  const candidates = await withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, CREATE, { unitId, access: 'read' });
     const today = new Date(`${berlinDate(ctx.now)}T00:00:00.000Z`);
     const users = await tx.user.findMany({
@@ -337,11 +341,29 @@ export async function listAssignees(ctx: AuthContext, unitId: string): Promise<A
       departmentName: user.employee?.assignments[0]?.unitDepartment.department.name ?? null,
     }));
   });
+  // K-2: only people who can see and work their own tasks here. After the transaction, one after the
+  // other: each answer comes from the grant cache or from one read of that person's grants.
+  const able: Assignee[] = [];
+  for (const person of candidates) if (worksTasks(await grantsOfAccount(person.userId, ctx.now), unitId)) able.push(person);
+  return able;
 }
 
-async function assertAssignable(tx: Tx, unitId: string, userId: string, now: Date, field: string): Promise<void> {
+/**
+ * K-2, second half: the person can see and work their own tasks in the hotel. Their grants are read
+ * with `grantsOfAccount` before the transaction starts (see there) and judged here.
+ */
+const worksTasks = (grants: EffectiveGrants | null, unitId: string) => coversOwnRecords(grants, unitId, [VIEW, WORK]);
+
+async function assertAssignable(
+  tx: Tx,
+  unitId: string,
+  userId: string,
+  grants: EffectiveGrants | null,
+  now: Date,
+  field: string,
+): Promise<void> {
   const found = await tx.user.findFirst({ where: { AND: [{ id: userId }, await assignableWhere(tx, unitId, now)] }, select: { id: true } });
-  if (!found) throw assigneeNotInHotel(field);
+  if (!found || !worksTasks(grants, unitId)) throw assigneeNotInHotel(field);
 }
 
 // ── Creating and changing ────────────────────────────────────────────────────
@@ -394,6 +416,9 @@ async function audit(
 
 /** COM-11 New task. The same request sent twice returns the task. */
 export async function createTask(ctx: AuthContext, id: string, input: CreateTaskInput): Promise<TaskDetail> {
+  // K-2: the grants of the people named, read before the transaction (see `grantsOfAccount`).
+  const assigneeGrants = await grantsOfAccount(input.assigneeUserId, ctx.now);
+  const reviewerGrants = input.reviewerUserId ? await grantsOfAccount(input.reviewerUserId, ctx.now) : null;
   const again = () =>
     withScope(scopeOf(ctx), async (tx) => {
       const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE);
@@ -413,8 +438,10 @@ export async function createTask(ctx: AuthContext, id: string, input: CreateTask
     if (reviewerUserId && reviewerUserId === input.assigneeUserId) {
       throw validation('reviewerUserId', 'same_as_assignee', 'The reviewer must be someone other than the responsible person.');
     }
-    await assertAssignable(tx, input.unitId, input.assigneeUserId, ctx.now, 'assigneeUserId');
-    if (reviewerUserId && reviewerUserId !== me) await assertAssignable(tx, input.unitId, reviewerUserId, ctx.now, 'reviewerUserId');
+    await assertAssignable(tx, input.unitId, input.assigneeUserId, assigneeGrants, ctx.now, 'assigneeUserId');
+    if (reviewerUserId && reviewerUserId !== me) {
+      await assertAssignable(tx, input.unitId, reviewerUserId, reviewerGrants, ctx.now, 'reviewerUserId');
+    }
     const number = await allocateProcessNumber(tx, { unitId: input.unitId, type: 'TSK', entityType: 'Task', entityId: id, at: ctx.now });
     await tx.task.create({
       data: {
@@ -499,7 +526,10 @@ export async function completeTask(ctx: AuthContext, id: string, input: { versio
     const { task, roles } = await forChange(tx, ctx, id, input.version);
     await allow(tx, ctx, task, roles, WORK, roles.assignee);
     if (!open(task.status)) throw invalidState('This task is not open.');
-    if (task.reviewRequired) return move(tx, ctx, task, 'FOR_REVIEW', { returnedAt: null }, 'STATUS_CHANGE');
+    // K-4: the task keeps who handed it in; that person does not approve it.
+    if (task.reviewRequired) {
+      return move(tx, ctx, task, 'FOR_REVIEW', { returnedAt: null, completedById: ctx.principal.userId }, 'STATUS_CHANGE');
+    }
     return move(tx, ctx, task, 'COMPLETED', { completedAt: ctx.now, completedById: ctx.principal.userId }, 'STATUS_CHANGE');
   });
 }
@@ -513,14 +543,18 @@ export async function reviewTask(
   return withScope(scopeOf(ctx), async (tx) => {
     const { task, roles } = await forChange(tx, ctx, id, input.version);
     await allow(tx, ctx, task, roles, WORK, roles.reviewer);
-    if (roles.assignee) throw new AppError('OWN_REQUEST_NOT_ALLOWED', 403, 'You cannot review a task you did yourself.');
+    if (roles.assignee || task.completedById === ctx.principal.userId) {
+      throw new AppError('OWN_REQUEST_NOT_ALLOWED', 403, 'You cannot review a task you did or handed in yourself.');
+    }
     if (task.status !== 'FOR_REVIEW') throw invalidState('This task is not waiting for review.');
     const comment = input.comment?.trim() || undefined;
     if (input.decision === 'APPROVE') {
-      return move(tx, ctx, task, 'COMPLETED', { completedAt: ctx.now, completedById: task.assigneeUserId }, 'APPROVE', comment);
+      // Who pressed "done" stays on the record; the approver is the actor of this history entry.
+      const doneById = task.completedById ?? task.assigneeUserId;
+      return move(tx, ctx, task, 'COMPLETED', { completedAt: ctx.now, completedById: doneById }, 'APPROVE', comment);
     }
     if (!comment) throw validation('comment', 'required', 'Say what is missing.');
-    return move(tx, ctx, task, 'IN_PROGRESS', { returnedAt: ctx.now }, 'RETURN', comment);
+    return move(tx, ctx, task, 'IN_PROGRESS', { returnedAt: ctx.now, completedById: null }, 'RETURN', comment);
   });
 }
 
@@ -541,25 +575,31 @@ export async function cancelTask(ctx: AuthContext, id: string, input: { version:
     await allow(tx, ctx, task, roles, CREATE, roles.creator);
     if (task.status === 'COMPLETED' || task.status === 'CANCELLED') throw invalidState('This task is closed already.');
     const reason = input.reason.trim();
-    return move(tx, ctx, task, 'CANCELLED', { cancelReason: reason }, 'STATUS_CHANGE', reason);
+    return move(tx, ctx, task, 'CANCELLED', { cancelReason: reason, completedById: null }, 'STATUS_CHANGE', reason);
   });
 }
 
-/** Title, description, due date and responsible person of an open task, by the creator or a task manager. */
-export async function updateTask(ctx: AuthContext, id: string, input: TaskInput & { version: number }): Promise<TaskDetail> {
+/**
+ * Title, description, due date and responsible person of an open task, by the creator or a task manager.
+ * K-6: only the fields that are sent change. A field sent as null is removed; one left out stays.
+ */
+export async function updateTask(ctx: AuthContext, id: string, input: Partial<TaskInput> & { version: number }): Promise<TaskDetail> {
+  const assigneeGrants = input.assigneeUserId ? await grantsOfAccount(input.assigneeUserId, ctx.now) : null;
   return withScope(scopeOf(ctx), async (tx) => {
     const { task, roles } = await forChange(tx, ctx, id, input.version);
     await allow(tx, ctx, task, roles, CREATE, roles.creator);
     if (!open(task.status)) throw invalidState('Only an open task can be changed.');
+    const before = { title: task.title, description: task.description, assigneeUserId: task.assigneeUserId, ...dueOf(task) };
+    const dueOn = input.dueOn !== undefined ? input.dueOn : before.dueOn;
     const next = {
-      title: input.title.trim(),
-      description: input.description?.trim() || null,
-      assigneeUserId: input.assigneeUserId,
-      dueOn: input.dueOn ?? null,
-      dueTime: input.dueTime ?? null,
+      title: input.title !== undefined ? input.title.trim() : before.title,
+      description: input.description !== undefined ? input.description?.trim() || null : before.description,
+      assigneeUserId: input.assigneeUserId ?? before.assigneeUserId,
+      dueOn,
+      // A time belongs to its day: it goes with the day, and stays when neither is named.
+      dueTime: input.dueTime !== undefined ? input.dueTime : dueOn === null ? null : before.dueTime,
     };
     const due = dueColumns(next.dueOn, next.dueTime);
-    const before = { title: task.title, description: task.description, assigneeUserId: task.assigneeUserId, ...dueOf(task) };
     const changes = (Object.keys(next) as (keyof typeof next)[])
       .filter((field) => next[field] !== before[field])
       .map((field) => ({ field: field === 'assigneeUserId' ? 'assignee' : field, old: before[field], new: next[field] }));
@@ -568,7 +608,7 @@ export async function updateTask(ctx: AuthContext, id: string, input: TaskInput 
       if (next.assigneeUserId === task.reviewerUserId) {
         throw validation('assigneeUserId', 'same_as_reviewer', 'The responsible person must be someone other than the reviewer.');
       }
-      await assertAssignable(tx, task.unitId, next.assigneeUserId, ctx.now, 'assigneeUserId');
+      await assertAssignable(tx, task.unitId, next.assigneeUserId, assigneeGrants, ctx.now, 'assigneeUserId');
     }
     await tx.task.update({
       where: { id },

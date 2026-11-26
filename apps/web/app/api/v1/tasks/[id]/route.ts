@@ -1,5 +1,6 @@
 // /api/v1/tasks/:id: one task (COM-10). PUT creates it under a client id (a retry returns the task);
-// PATCH changes title, description, due date or responsible person (version required).
+// PATCH changes title, description, due date or responsible person (version required); a field that
+// is left out stays as it is, one sent as null is removed (K-6).
 import { createTask, getTask, updateTask } from '@elisapart/core';
 import { z } from 'zod';
 import { idParams, newIdParams } from '@/server/auth-schemas';
@@ -23,7 +24,11 @@ export const PUT = route({ auth: 'session', params: newIdParams, body: create },
 }));
 
 export const PATCH = route(
-  { auth: 'session', params: idParams, body: z.object({ ...taskFields, version }) },
+  {
+    auth: 'session',
+    params: idParams,
+    body: z.object({ ...taskFields, title: taskFields.title.optional(), assigneeUserId: taskFields.assigneeUserId.optional(), version }),
+  },
   async ({ ctx, params, body }) => ({
     data: await updateTask(ctx, params.id, body),
   }),

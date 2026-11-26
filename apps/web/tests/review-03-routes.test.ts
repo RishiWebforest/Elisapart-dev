@@ -519,8 +519,7 @@ describe('review 03, routes: the declared errors and their HTTP status', () => {
     expect(await answerOf(unknown)).toEqual([404, 'NOT_FOUND']);
   });
 
-  // KNOWN-ISSUE: a change that leaves the due date or the description out removes them (PATCH /tasks/:id treats "not sent" as "none")
-  it.fails('PATCH /tasks/:id with only the fields that change keeps the due day, the time and the description', async () => {
+  it('PATCH /tasks/:id with only the fields that change keeps the due day, the time and the description', async () => {
     const made = await createTask(ben.cookie, { description: 'Bis zum Frühstück', dueTime: '06:30' });
     const response = await patchTask(
       request('PATCH', '/x', { cookie: ben.cookie, body: { version: made.version, title: 'Neuer Titel', assigneeUserId: anna.id } }),
