@@ -50,7 +50,7 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await create.getByLabel('Nachname *').fill('Haidari');
   await create.getByLabel('E-Mail *').fill('fatima.haidari@example.test');
   await create.getByLabel('Telefon *').fill('+49 331 555 1005');
-  await create.getByLabel('Eintritt *').fill('2025-01-01');
+  await create.getByLabel('Eintritt *').fill('01.01.2025');
   await create.getByLabel('Abteilung *').selectOption({ label: 'Front Office' });
   await create.getByLabel('Funktion *').fill('Rezeption');
   await shot(page, 'adm19-new');
@@ -74,7 +74,7 @@ test('departments, a new employee, a change from today, exit date and linked acc
   const exit = inDays(30);
   await page.getByRole('button', { name: 'Austrittsdatum setzen' }).click();
   const exitSheet = page.getByRole('dialog');
-  await exitSheet.getByLabel('Austrittsdatum *').fill(exit);
+  await exitSheet.getByLabel('Austrittsdatum *').fill(german(exit));
   await exitSheet.getByRole('button', { name: 'Speichern' }).click();
   await expect(page.getByRole('status').filter({ hasText: `Austritt geplant zum ${german(exit)}` })).toBeVisible();
   await expect(page.getByText('Austritt geplant', { exact: true })).toBeVisible();

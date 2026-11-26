@@ -394,9 +394,12 @@ describe('request boundaries', () => {
     const beyond = await list('page=10000&limit=100');
     expect(beyond.status).toBe(200);
     const body = (await beyond.json()) as { data: { accounts: unknown[] }; meta: { pagination: { page: number; total: number } } };
-    expect(body.data.accounts).toEqual([]);
-    expect(body.meta.pagination.page).toBe(10000);
-    expect(body.meta.pagination.total).toBeGreaterThan(0);
+    // Rule LS-2 (slice 2a): a page past the end is answered with the last page, and the answer says so.
+    expect(body.data.accounts.length).toBeGreaterThan(0);
+    expect(body.meta.pagination.page).toBe(Math.ceil(body.meta.pagination.total / 100));
+    // LS-1: an order the list does not have is refused; one it has is answered.
+    expect((await list('sort=email')).status).toBe(400);
+    expect((await list('sort=-lastSignIn')).status).toBe(200);
     const external = await data<{ accounts: { kind: string }[] }>(await list('filter=EXTERNAL&limit=100'));
     expect(external.accounts.every((a) => a.kind !== 'INTERNAL')).toBe(true);
   });

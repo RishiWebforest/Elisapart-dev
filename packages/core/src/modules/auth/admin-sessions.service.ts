@@ -6,6 +6,7 @@ import { inOrder, withScope, type Tx } from '../../db/scope';
 import { lockPerson } from '../../platform/locks';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
+import { decodeCursor, encodeCursor } from '../../platform/lists';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { assertUserVisible, managedUnits as unitsManaged, visibleUsersWhere } from '../../platform/rights/visibility';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
@@ -35,17 +36,21 @@ export interface UserSessionsView {
   sessions: Record<string, unknown>[];
   devices: Record<string, unknown>[];
   events: Record<string, unknown>[];
+  /** LS-3: set when older events exist; `listSecurityEvents` goes on from it. */
+  eventsNextCursor: string | null;
   hiddenFields: HiddenField[];
   /** The reader also has the user list (SA-04): the breadcrumb may link to it. */
   mayViewUsers: boolean;
 }
 
-/** Open sessions, known devices and the last 50 security events of one account. */
+const EVENTS_FIRST = 50;
+
+/** Open sessions, known devices and the newest 50 security events of one account (older ones: `listSecurityEvents`). */
 export async function userSessions(ctx: AuthContext, userId: string): Promise<UserSessionsView> {
   return withScope(scopeOf(ctx), async (tx) => {
     await assertVisible(tx, ctx, userId, 'read');
     const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, displayName: true, kind: true } });
-    const [sessions, devices, events] = await inOrder([
+    const [sessions, devices, loaded] = await inOrder([
       () =>
         tx.session.findMany({
           where: { userId, endedAt: null },
@@ -53,8 +58,11 @@ export async function userSessions(ctx: AuthContext, userId: string): Promise<Us
           orderBy: { lastActivityAt: 'desc' },
         }),
       () => tx.device.findMany({ where: { userId, revokedAt: null }, orderBy: { lastSeenAt: 'desc' } }),
-      () => tx.securityEvent.findMany({ where: { userId }, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], take: 50 }),
+      () => tx.securityEvent.findMany({ where: { userId }, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], take: EVENTS_FIRST + 1 }),
     ]);
+    // LS-3: the screen loads older events with `listSecurityEvents` from this marker on.
+    const events = loaded.slice(0, EVENTS_FIRST);
+    const lastEvent = events.at(-1);
     const s = await protectFields(
       tx,
       ctx,
@@ -91,6 +99,7 @@ export async function userSessions(ctx: AuthContext, userId: string): Promise<Us
       sessions: s.rows,
       devices: d.rows,
       events: e.rows,
+      eventsNextCursor: loaded.length > EVENTS_FIRST && lastEvent ? encodeCursor(lastEvent.occurredAt, lastEvent.id) : null,
       hiddenFields: [...s.hiddenFields, ...d.hiddenFields, ...e.hiddenFields],
       mayViewUsers: await can(tx, ctx, 'admin.users_view', { unitId: 'ANY', access: 'read' }),
     };
@@ -119,18 +128,6 @@ const eventRow = (row: {
   detail: row.detail,
 });
 
-const encodeCursor = (row: { occurredAt: Date; id: string }) =>
-  Buffer.from(`${row.occurredAt.toISOString()}|${row.id}`).toString('base64url');
-function decodeCursor(cursor: string): { occurredAt: Date; id: string } {
-  const [at, id] = Buffer.from(cursor, 'base64url').toString().split('|');
-  const occurredAt = new Date(at ?? '');
-  if (!id || Number.isNaN(occurredAt.getTime()))
-    throw new AppError('VALIDATION_ERROR', 400, 'The cursor is not valid.', [
-      { field: 'query.cursor', code: 'invalid', message: 'Not valid' },
-    ]);
-  return { occurredAt, id };
-}
-
 /** The security log, newest first. Events without an account (unknown addresses) are group level. */
 export async function listSecurityEvents(
   ctx: AuthContext,
@@ -146,7 +143,7 @@ export async function listSecurityEvents(
         ...(query.userId ? { userId: query.userId } : {}),
         ...(query.suspicious !== undefined ? { suspicious: query.suspicious } : {}),
         ...(everyone ? {} : { user: visibleUsers(ctx, ctx.now) }),
-        ...(after ? { OR: [{ occurredAt: { lt: after.occurredAt } }, { occurredAt: after.occurredAt, id: { lt: after.id } }] } : {}),
+        ...(after ? { OR: [{ occurredAt: { lt: after.at } }, { occurredAt: after.at, id: { lt: after.id } }] } : {}),
       },
       orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
@@ -154,7 +151,7 @@ export async function listSecurityEvents(
     const page = rows.slice(0, limit);
     const { rows: events, hiddenFields } = await protectFields(tx, ctx, page.map(eventRow), [ipProtection(['ip', 'userAgent'])]);
     const last = page.at(-1);
-    return { events, nextCursor: rows.length > limit && last ? encodeCursor(last) : null, hiddenFields };
+    return { events, nextCursor: rows.length > limit && last ? encodeCursor(last.occurredAt, last.id) : null, hiddenFields };
   });
 }
 

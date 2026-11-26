@@ -15,12 +15,14 @@ import { Sheet } from '@/components/admin/sheet';
 import { UsersTabs } from '@/components/admin/users-tabs';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { DateTimeField } from '@/components/ui/date-field';
 import { Dialog } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { userErrors, type Say } from '@/lib/admin-errors';
-import { api } from '@/lib/api';
+import { More, useMore } from '@/components/admin/more';
+import { api, apiPage } from '@/lib/api';
 import { formatDate, formatDateTime, formatTime, fromFieldValue, toFieldValue } from '@/lib/format';
+import { momentValue } from '@/lib/day-input';
 import { newId } from '@/lib/ids';
 
 const SENSITIVE_AREA = 'hr-payroll-data';
@@ -51,7 +53,13 @@ export function SupportAccess({ view }: { view: SupportAccessView }) {
   const [loadedAt] = useState(() => Date.now());
 
   const current = view.grants.filter((g) => g.state === 'ACTIVE' || g.state === 'PLANNED');
-  const history = view.grants.filter((g) => g.state === 'EXPIRED' || g.state === 'ENDED');
+  // U-10: the history shows its newest part; "more" adds the access given before.
+  const past = useMore(
+    view.grants.filter((g) => g.state === 'EXPIRED' || g.state === 'ENDED'),
+    view.nextCursor,
+    (cursor) => apiPage<SupportGrantView[]>(`/admin/support-grants/history?cursor=${encodeURIComponent(cursor)}`),
+  );
+  const history = past.rows;
   const active = current.filter((g) => g.state === 'ACTIVE');
   const lastExpired = history.find((g) => g.state === 'EXPIRED' && loadedAt - new Date(g.endsAt).getTime() < DAY);
   const areaNames = (grant: SupportGrantView) =>
@@ -143,6 +151,7 @@ export function SupportAccess({ view }: { view: SupportAccessView }) {
             </li>
           ))}
         </ul>
+        <More more={past.more} />
       </Panel>
 
       <div>
@@ -200,8 +209,16 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
   const [unitId, setUnitId] = useState(view.units.length === 1 ? (view.units[0]?.id ?? '') : '');
   const [areas, setAreas] = useState<string[]>([]);
   const [sensitive, setSensitive] = useState<string[]>([]);
-  const [startsAt, setStartsAt] = useState(() => toFieldValue(new Date()));
-  const [endsAt, setEndsAt] = useState('');
+  // U-11: a day and a clock time each, in hotel time. Whole only when both are real.
+  const [from, setFrom] = useState(() => {
+    const [day = '', time = ''] = toFieldValue(new Date()).split('T');
+    return { day, time };
+  });
+  const [until, setUntil] = useState({ day: '', time: '' });
+  const startsAt = momentValue(from.day, from.time);
+  const endsAt = momentValue(until.day, until.time);
+  /** DT-1: a clock time the hotel's clocks skip on the night they go forward does not exist. */
+  const exists = (value: string) => toFieldValue(fromFieldValue(value)) === value;
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState(false);
   const sensitiveArea = view.areas.find((area) => area.key === SENSITIVE_AREA);
@@ -219,8 +236,8 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
           areas,
           includedSensitiveKeys: sensitive,
           confirmations,
-          startsAt: fromFieldValue(startsAt).toISOString(),
-          endsAt: fromFieldValue(endsAt).toISOString(),
+          startsAt: fromFieldValue(startsAt ?? '').toISOString(),
+          endsAt: fromFieldValue(endsAt ?? '').toISOString(),
           reason: reason.trim(),
         },
       }),
@@ -234,9 +251,13 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
     if (!unitId) fields.unitId = t('required');
     if (areas.length === 0) fields.areas = t('support-choose-area');
     else if (areas.includes(SENSITIVE_AREA) && sensitive.length === 0) fields.areas = t('support-choose-sensitive');
-    if (!startsAt) fields.startsAt = t('required');
-    if (!endsAt) fields.endsAt = t('required');
-    else if (startsAt && endsAt <= startsAt) fields.endsAt = t('end-before-start');
+    const check = (part: { day: string; time: string }, whole: string | null) =>
+      !part.day || !part.time ? t('required') : !whole ? tCommon('not-a-date') : !exists(whole) ? tCommon('no-such-time') : undefined;
+    const fromProblem = check(from, startsAt);
+    const untilProblem = check(until, endsAt);
+    if (fromProblem) fields.startsAt = fromProblem;
+    if (untilProblem) fields.endsAt = untilProblem;
+    else if (startsAt && endsAt && endsAt <= startsAt) fields.endsAt = t('end-before-start');
     if (!reason.trim()) fields.reason = t('required');
     if (Object.keys(fields).length > 0) return setErrors({ fields });
     // P-2: sensitive rights are confirmed a second time, one by one, before anything is sent.
@@ -325,7 +346,13 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
           ) : null}
         </Choices>
         <Field label={`${tSystem('from')} *`} htmlFor="support-from" error={errors.fields.startsAt} hint={t('hotel-time-hint')}>
-          <Input id="support-from" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
+          <DateTimeField
+            id="support-from"
+            day={from.day}
+            time={from.time}
+            invalid={Boolean(errors.fields.startsAt)}
+            onChange={(day, time) => setFrom({ day, time })}
+          />
         </Field>
         <Field
           label={`${t('field-until')} *`}
@@ -333,13 +360,13 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
           error={errors.fields.endsAt}
           hint={t('support-max', { hours: view.maxHours })}
         >
-          <Input
+          <DateTimeField
             id="support-until"
-            type="datetime-local"
-            min={startsAt}
-            value={endsAt}
+            day={until.day}
+            time={until.time}
+            min={startsAt?.slice(0, 10)}
             invalid={Boolean(errors.fields.endsAt)}
-            onChange={(e) => setEndsAt(e.target.value)}
+            onChange={(day, time) => setUntil({ day, time })}
           />
         </Field>
         <Field label={`${t('field-reason')} *`} htmlFor="support-reason" error={errors.fields.reason}>

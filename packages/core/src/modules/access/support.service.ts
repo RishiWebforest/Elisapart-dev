@@ -6,6 +6,7 @@ import { systemScope, withScope, type Tx } from '../../db/scope';
 import { SYSTEM_ACTOR } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
+import { decodeCursor, encodeCursor } from '../../platform/lists';
 import { lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
 import { CATALOGUE, levelOf, permissionByKey } from '../../platform/rights/catalogue';
@@ -73,7 +74,10 @@ export interface SupportGrantView {
 }
 
 export interface SupportAccessView {
+  /** Every running and planned access, and the newest part of the history (ended, expired). */
   grants: SupportGrantView[];
+  /** LS-3: set when the history goes on; `supportHistory` reads from it. */
+  nextCursor: string | null;
   accounts: { id: string; displayName: string; status: string }[];
   units: { id: string; name: string; shortName: string; type: string }[];
   areas: SupportArea[];
@@ -146,13 +150,57 @@ async function toViews(tx: Tx, rows: GrantRow[], now: Date): Promise<SupportGran
   });
 }
 
+const HISTORY_PAGE = 20;
+
+/** The history, newest start first: access that was ended or has run out (LS-3). */
+async function readHistory(
+  tx: Tx,
+  now: Date,
+  cursor: string | undefined,
+  limit: number,
+): Promise<{ grants: SupportGrantView[]; nextCursor: string | null }> {
+  const after = cursor ? decodeCursor(cursor) : null;
+  const rows = await tx.supportAccessGrant.findMany({
+    where: {
+      AND: [
+        { OR: [{ endedAt: { not: null } }, { endsAt: { lte: now } }] },
+        ...(after ? [{ OR: [{ startsAt: { lt: after.at } }, { startsAt: after.at, id: { lt: after.id } }] }] : []),
+      ],
+    },
+    include: grantInclude,
+    orderBy: [{ startsAt: 'desc' }, { id: 'desc' }],
+    take: limit + 1,
+  });
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return { grants: await toViews(tx, page, now), nextCursor: rows.length > limit && last ? encodeCursor(last.startsAt, last.id) : null };
+}
+
+/** SA-25, "more": the next part of the history. */
+export async function supportHistory(
+  ctx: AuthContext,
+  query: { cursor?: string; limit?: number } = {},
+): Promise<{ grants: SupportGrantView[]; nextCursor: string | null }> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, SUPPORT_MANAGE, { unitId: null, access: 'read' });
+    return readHistory(tx, ctx.now, query.cursor, Math.min(Math.max(query.limit ?? HISTORY_PAGE, 1), 100));
+  });
+}
+
 /** SA-25: running and planned access, the history, and what the grant dialog offers. */
 export async function supportAccess(ctx: AuthContext): Promise<SupportAccessView> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, SUPPORT_MANAGE, { unitId: null, access: 'read' });
-    const rows = await tx.supportAccessGrant.findMany({ include: grantInclude, orderBy: { startsAt: 'desc' }, take: 100 });
+    // Running and planned: neither ended by hand nor past its end. They are few and all shown.
+    const current = await tx.supportAccessGrant.findMany({
+      where: { endedAt: null, endsAt: { gt: ctx.now } },
+      include: grantInclude,
+      orderBy: [{ startsAt: 'desc' }, { id: 'desc' }],
+    });
+    const past = await readHistory(tx, ctx.now, undefined, HISTORY_PAGE);
     return {
-      grants: await toViews(tx, rows, ctx.now),
+      grants: [...(await toViews(tx, current, ctx.now)), ...past.grants],
+      nextCursor: past.nextCursor,
       accounts: await tx.user.findMany({
         where: { kind: 'SUPPORT', status: { not: 'DEACTIVATED' } },
         select: { id: true, displayName: true, status: true },

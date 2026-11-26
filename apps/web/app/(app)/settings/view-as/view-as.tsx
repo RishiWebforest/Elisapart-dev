@@ -18,7 +18,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { userErrors, type FormErrors, type Say } from '@/lib/admin-errors';
-import { api } from '@/lib/api';
+import { More, useMore } from '@/components/admin/more';
+import { api, apiPage } from '@/lib/api';
 import { formatDate, formatTime } from '@/lib/format';
 
 function Heading() {
@@ -110,6 +111,10 @@ export function ViewAsStart({ page, ended }: { page: ViewAsPage; ended: ViewLogE
     const where = role ? (role.unit ?? (role.scopeType === 'ALL_HOTELS' ? t('scope-all-hotels') : t('scope-group'))) : null;
     return [target.displayName, role ? roleName(role, false) : null, where].filter(Boolean).join(' · ');
   };
+  // U-10: the log shows its newest entries; "more" adds the ones before.
+  const log = useMore(page.log, page.nextCursor, (cursor) =>
+    apiPage<ViewLogEntry[]>(`/admin/view-as?cursor=${encodeURIComponent(cursor)}`),
+  );
   const timeRange = (entry: ViewLogEntry) => {
     const from = new Date(entry.startedAt);
     return `${formatDate(from)}, ${formatTime(from)}–${entry.endedAt ? formatTime(new Date(entry.endedAt)) : t('view-running')}`;
@@ -192,7 +197,7 @@ export function ViewAsStart({ page, ended }: { page: ViewAsPage; ended: ViewLogE
       <Panel title={t('view-log')}>
         {page.log.length === 0 ? <p className="text-sm text-fg-muted">{t('view-log-empty')}</p> : null}
         <ul className="flex flex-col gap-2">
-          {page.log.map((entry) => (
+          {log.rows.map((entry) => (
             <li key={entry.id} className="flex items-center gap-3 rounded-md border border-border px-4 py-3">
               <History aria-hidden className="size-5 text-fg-muted" />
               <div className="min-w-0 flex-1">
@@ -206,6 +211,7 @@ export function ViewAsStart({ page, ended }: { page: ViewAsPage; ended: ViewLogE
             </li>
           ))}
         </ul>
+        <More more={log.more} />
       </Panel>
       {stepUpDialog}
     </div>

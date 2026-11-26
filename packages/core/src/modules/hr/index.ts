@@ -6,6 +6,7 @@ export {
   cancelExit,
   changeAssignment,
   createEmployee,
+  EMPLOYEE_SORTS,
   EMPLOYEE_STATUSES,
   endAssignment,
   getEmployee,

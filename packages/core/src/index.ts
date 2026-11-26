@@ -6,6 +6,7 @@ export { disconnectDb } from './db/client';
 export { AppError, isAppError } from './platform/errors';
 export type { ErrorDetail } from './platform/errors';
 export { newId, isUuidV7 } from './platform/ids';
+export { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type Sort } from './platform/lists';
 export { logger } from './platform/logger';
 export { runWithContext, currentContext, extendContext } from './platform/context';
 export type { RequestContext } from './platform/context';

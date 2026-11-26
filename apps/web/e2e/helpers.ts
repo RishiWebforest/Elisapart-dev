@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import pg from 'pg';
 
 export const PASSWORD = 'e2e password long enough';
@@ -65,4 +65,18 @@ export function dayFromToday(offset: number): string {
 export async function openMore(page: Page) {
   await page.getByRole('button', { name: 'Mehr', exact: true }).click();
   return page.getByRole('dialog', { name: 'Mehr' });
+}
+
+/** A stored day (YYYY-MM-DD) as a person types it into a date field: DD.MM.YYYY (rule DT-1). */
+export const typedDay = (day: string): string => day.slice(0, 10).split('-').reverse().join('.');
+
+/**
+ * Fills a day-and-time field (U-11) from a value like 2026-12-01T14:30: the day goes into the field
+ * the label names, the clock time into the one beside it.
+ */
+export async function fillMoment(scope: Page | Locator, label: string, value: string): Promise<void> {
+  const day = scope.getByLabel(label);
+  await day.fill(typedDay(value));
+  const id = await day.getAttribute('id');
+  await scope.locator(`#${id}-time`).fill(value.slice(11, 16));
 }

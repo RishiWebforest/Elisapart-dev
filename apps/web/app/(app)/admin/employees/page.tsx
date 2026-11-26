@@ -1,9 +1,9 @@
 // ADM-19 Employees (/admin/employees): the employees of the active hotel (or of all the person's
 // hotels), filtered by the address; the second tab holds the departments.
-import { listDepartments, listEmployees, EMPLOYEE_STATUSES } from '@elisapart/core';
+import { EMPLOYEE_SORTS, EMPLOYEE_STATUSES, isUuid, listDepartments, listEmployees } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
-import { pagingOf } from '@/lib/paging';
+import { pagingOf, sortParam } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
 import { requirePage } from '@/server/pages';
 import { Departments } from './departments';
@@ -14,7 +14,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: `${t('employees')} · ELISAPART` };
 }
 
-const uuid = (value: string | undefined) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);
+const uuid = (value: string | undefined) => (isUuid(value) ? value : undefined);
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const raw = await searchParams;
@@ -33,6 +33,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     status: EMPLOYEE_STATUSES.find((s) => s === one('status')),
     showDeactivated: one('showDeactivated') === 'true',
     q: one('q')?.slice(0, 100),
+    sort: sortParam(one('sort'), EMPLOYEE_SORTS),
     ...pagingOf(one),
   };
   const list = await orNotFound(() => listEmployees(ctx, { ...query, unitId: hotel?.id ?? null }));

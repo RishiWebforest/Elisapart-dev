@@ -1,7 +1,7 @@
 // Slice 1b-2 in a real browser: a Super Admin creates an account, gives a person a time-limited
 // right on SA-05 and that person sees the new menu entry; a custom role is created on SA-06.
 import { expect, test } from '@playwright/test';
-import { fixtures, openMore, shot, signIn } from './helpers';
+import { fixtures, openMore, shot, signIn, typedDay } from './helpers';
 
 const inDays = (days: number) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date(Date.now() + days * 86_400_000));
@@ -65,7 +65,7 @@ test('a time-limited right is granted and the person sees the new menu entry', a
   await sheet.getByLabel('Modul *').selectOption({ label: 'Administration' });
   await sheet.getByLabel('Recht *').selectOption({ label: 'Einstellungen ansehen' });
   await sheet.getByLabel('Hotel *').selectOption({ label: 'Test POT' });
-  await sheet.getByLabel('Gültig bis').fill(inDays(7));
+  await sheet.getByLabel('Gültig bis').fill(typedDay(inDays(7)));
   await sheet.getByLabel('Grund').fill('Vertretung der Hotelleitung');
   await shot(page, 'sa05-add-right');
   await sheet.getByRole('button', { name: 'Hinzufügen' }).click();

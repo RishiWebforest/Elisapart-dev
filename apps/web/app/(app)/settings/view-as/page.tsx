@@ -1,6 +1,6 @@
 // SA-14 View as user (/settings/view-as). While a view runs, the page shows it with what the person
 // sees and the button to end it; otherwise the form to start one and the log.
-import { activeView, endedView, RIGHTS_ROWS, seenRights, viewAsPage, type SessionOverview } from '@elisapart/core';
+import { activeView, endedView, RIGHTS_ROWS, seenRights, viewAsPage, type SessionOverview, isUuid } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { orNotFound } from '@/server/admin-page';
@@ -39,6 +39,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const ctx = await pageContext(session);
   const page = await orNotFound(() => viewAsPage(ctx));
   const endedId = (await searchParams).ended;
-  const ended = typeof endedId === 'string' && /^[0-9a-f-]{36}$/i.test(endedId) ? await endedView(session, endedId) : null;
+  const ended = isUuid(endedId) ? await endedView(session, endedId) : null;
   return <ViewAsStart page={JSON.parse(JSON.stringify(page))} ended={ended} />;
 }

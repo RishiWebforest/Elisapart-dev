@@ -31,6 +31,10 @@ First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap 
 
 Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee_edit`, `hr.offboarding_manage` (exit date), `hr.unit_transfer` (add a hotel), `admin.master_data_central` (add, rename a department), `admin.master_data_local` (switch per hotel), `admin.users_manage` (link an account).
 
+## The list
+
+`listEmployees` takes `sort` from `EMPLOYEE_SORTS` (`name`, `number`, `status`; `-` in front for descending) and answers a page beyond the last with the last (rules LS-1, LS-2). The department filter finds the people who are in the department today or will be, not those who left it (review 03, F-11). In the search `%` and `_` are plain characters (F-12). A department id that is not one finds nobody; an employee id that is not one is "not found".
+
 ## Locks
 
 Every change to one employee starts with `lockEmployee` (row lock on `employees`), then reads. Writes that depend on a hotel's departments take `lockUnit` before reading the department, the same lock `setUnitDepartment` takes, so "switch off" and "assign someone" cannot pass each other.

@@ -4,6 +4,7 @@
 import type { ModuleRowView, UnitDetail } from '@elisapart/core';
 import { useTranslations, type Messages } from 'next-intl';
 import { useState } from 'react';
+import { DateField } from '@/components/ui/date-field';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -142,13 +143,12 @@ export function ApproveGoLiveDialog({
         {errors.fields.rows ? <p className="text-sm text-status-danger-fg">{errors.fields.rows}</p> : null}
       </fieldset>
       <Field label={tSystem('live-from')} htmlFor="golive-date" error={errors.fields.effectiveDate}>
-        <Input
+        <DateField
           id="golive-date"
-          type="date"
           min={todayInBerlin()}
           value={effectiveDate}
           invalid={Boolean(errors.fields.effectiveDate)}
-          onChange={(e) => setEffectiveDate(e.target.value)}
+          onChange={(value) => setEffectiveDate(value)}
         />
       </Field>
       <p className="text-sm">
@@ -175,13 +175,12 @@ export function ApproveGoLiveDialog({
             />
           </Field>
           <Field label={tSystem('parallel-run-until')} htmlFor="golive-until" error={errors.fields.plannedEndOn}>
-            <Input
+            <DateField
               id="golive-until"
-              type="date"
               min={effectiveDate}
               value={plannedEndOn}
               invalid={Boolean(errors.fields.plannedEndOn)}
-              onChange={(e) => setPlannedEndOn(e.target.value)}
+              onChange={(value) => setPlannedEndOn(value)}
             />
           </Field>
         </>

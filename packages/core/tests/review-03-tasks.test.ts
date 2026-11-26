@@ -440,7 +440,7 @@ describe('review 03, tasks: lists', () => {
     expect(everything.items.every((t) => t.unitId === unitB)).toBe(true);
   });
 
-  it('paging: the pages hold every task once, a page past the end is empty and keeps the total', async () => {
+  it('paging: the pages hold every task once, a page past the end is the last page (LS-2)', async () => {
     const fresh = await createUser();
     await assignRole(fresh, 'EMP', unitA);
     const ids: string[] = [];
@@ -455,7 +455,8 @@ describe('review 03, tasks: lists', () => {
     }
     expect(seen).toEqual(ids);
     const beyond = await listTasks(await as(fresh), { tab: 'upcoming', page: 9, limit: 3 });
-    expect([beyond.items.length, beyond.pagination.total]).toEqual([0, 7]);
+    expect(beyond.pagination).toEqual({ page: 3, limit: 3, total: 7 });
+    expect(beyond.items.map((t) => t.id)).toEqual(ids.slice(6));
     expect((await listTasks(await as(fresh), { tab: 'upcoming', limit: 1000 })).pagination.limit).toBe(100);
     expect(beyond.counts.upcoming).toBe(7);
   });
@@ -474,21 +475,44 @@ describe('review 03, tasks: lists', () => {
     expect(moved.history[0]?.changes.map((c) => c.field)).toContain('status');
   });
 
-  // KNOWN-ISSUE: 36 characters of letters a to f, digits or hyphens that are not an id pass the page's check and end in a database error (error page instead of "not found")
-  it.fails('an id that only looks like one is answered "not found"', async () => {
+  // Fixed with slice 2a (rule LS-2, review 03 F-15): an id that is not one never reaches the database.
+  it('an id that only looks like one is answered "not found"', async () => {
     for (const id of ['-'.repeat(36), 'a'.repeat(36)]) expect(await answer(getTask(await as(anna), id)), id).toBe('NOT_FOUND');
   });
 
-  it('a page number far past the end is an empty page', async () => {
-    expect((await listTasks(await as(anna), { tab: 'upcoming', page: 100_000_000, limit: 100 })).items).toEqual([]);
+  // Rule LS-2 (slice 2a; review 03 F-15): a page past the end is answered with the last page, and the
+  // answer says which page it is; a number the database could not take is no different.
+  it('a page number far past the end, also one of 20 digits, is answered with the last page', async () => {
+    await createTask(await as(ben), newId(), task());
+    const first = await listTasks(await as(anna), { tab: 'upcoming', page: 1, limit: 100 });
+    const pages = Math.max(1, Math.ceil(first.pagination.total / 100));
+    for (const page of [100_000_000, 1e20, Number.POSITIVE_INFINITY, Number.NaN]) {
+      const list = await listTasks(await as(anna), { tab: 'upcoming', page, limit: 100 });
+      expect(list.pagination.page, `page ${page}`).toBe(Number.isFinite(page) ? pages : 1);
+      if (Number.isFinite(page)) expect(list.items.length, `page ${page}`).toBeGreaterThan(0);
+    }
   });
 
-  // KNOWN-ISSUE: a page number in the address that is larger than the database takes (20 digits) ends in a database error (error page instead of an empty page)
-  it.fails('a page number of 20 digits is answered without a server error', async () => {
-    for (const page of [1e20]) {
-      const list = await answer(listTasks(await as(anna), { tab: 'upcoming', page, limit: 100 }));
-      expect(list, `page ${page}`).toBe('ok');
-    }
+  // Rule LS-1: the list is sorted on the server; without a choice by due time, the history by last change.
+  it('the list sorts by due time, title, creation and last change, and refuses any other order', async () => {
+    const tag = `Sort${Date.now().toString(36)}`;
+    for (const [title, dueOn] of [
+      [`${tag} B`, day(9)],
+      [`${tag} A`, day(12)],
+      [`${tag} C`, day(6)],
+    ] as const)
+      await createTask(await as(ben), newId(), task({ title, dueOn }));
+    const titles = async (sort?: string) =>
+      (await listTasks(await as(anna), { tab: 'upcoming', sort, limit: 100 })).items
+        .filter((t) => t.title.startsWith(tag))
+        .map((t) => t.title.slice(-1));
+    expect(await titles()).toEqual(['C', 'B', 'A']);
+    expect(await titles('-due')).toEqual(['A', 'B', 'C']);
+    expect(await titles('title')).toEqual(['A', 'B', 'C']);
+    expect(await titles('-created')).toEqual(['C', 'A', 'B']);
+    expect((await listTasks(await as(anna), { tab: 'history' })).sort).toBe('-updated');
+    for (const sort of ['priority', '-', 'due,title'])
+      await expect(listTasks(await as(anna), { sort }), sort).rejects.toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
   });
 
   it('a module that is in Test for the hotel: employees neither create nor see its tasks; nothing of it reaches their lists', async () => {
@@ -595,8 +619,20 @@ describe('review 03, tasks: the borders of "today", "upcoming" and "overdue"', (
     }
   });
 
-  // KNOWN-ISSUE: a due time that does not exist (02:00 to 02:59 on the night the clocks go forward) is stored an hour later without a word
-  it.fails('a clock time that does not exist on the day the clocks go forward is refused, not moved', async () => {
-    expect(await answer(createTask(await as(ben), newId(), task({ dueOn: '2027-03-28', dueTime: '02:30' })))).toBe('VALIDATION_ERROR');
+  // Fixed with slice 2a (rule DT-1, review 03 F-08).
+  it('a clock time that does not exist on the day the clocks go forward is refused, not moved', async () => {
+    await expect(createTask(await as(ben), newId(), task({ dueOn: '2027-03-28', dueTime: '02:30' }))).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: [{ field: 'dueTime', code: 'no_such_time' }],
+    });
+    // The minute before and the hour after exist; so does the hour that comes twice in autumn.
+    for (const [dueOn, dueTime] of [
+      ['2027-03-28', '01:59'],
+      ['2027-03-28', '03:00'],
+      ['2027-10-31', '02:30'],
+    ] as const) {
+      const made = await createTask(await as(ben), newId(), task({ dueOn, dueTime }));
+      expect([made.dueOn, made.dueTime]).toEqual([dueOn, dueTime]);
+    }
   });
 });

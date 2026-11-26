@@ -12,6 +12,8 @@ const query = z.object({
   status: employeeStatus.optional(),
   showDeactivated: z.enum(['true', 'false']).optional(),
   q: z.string().trim().max(100).optional(),
+  // LS-1: one of the list's columns, `-` in front for descending; core refuses anything else.
+  sort: z.string().max(30).optional(),
   page: z.coerce.number().int().min(1).max(10_000).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });

@@ -1,5 +1,5 @@
 // SA-07 Sessions & devices of one account (/settings/users/[id]/sessions).
-import { isAppError, userSessions } from '@elisapart/core';
+import { isAppError, userSessions, isUuid } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
@@ -14,7 +14,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { session } = await requirePageSession();
-  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  if (!isUuid(id)) notFound();
   const ctx = await pageContext(session);
   let view: Awaited<ReturnType<typeof userSessions>>;
   try {

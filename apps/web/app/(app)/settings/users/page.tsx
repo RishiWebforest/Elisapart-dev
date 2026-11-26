@@ -1,8 +1,8 @@
 // SA-04 Users & accounts (/settings/users): the accounts the person may see, filtered by the address.
-import { listAccounts, type AccountFilter } from '@elisapart/core';
+import { ACCOUNT_SORTS, isUuid, listAccounts, type AccountFilter } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
-import { pagingOf } from '@/lib/paging';
+import { pagingOf, sortParam } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
 import { requirePage } from '@/server/pages';
 import { holdsGroupRight, SUPPORT_RIGHT } from '@/server/session';
@@ -14,7 +14,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 const FILTERS: readonly AccountFilter[] = ['ALL', 'EXTERNAL', 'DEACTIVATED', 'SUPPORT'];
-const uuid = (value: string | undefined) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);
+const uuid = (value: string | undefined) => (isUuid(value) ? value : undefined);
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const raw = await searchParams;
@@ -24,6 +24,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     roleId: uuid(one('roleId')),
     unitId: uuid(one('unitId')),
     q: one('q')?.slice(0, 100),
+    sort: sortParam(one('sort'), ACCOUNT_SORTS),
     ...pagingOf(one),
   };
   const { overview, ctx } = await requirePage();

@@ -1,6 +1,6 @@
 // The shared screen rules (AGENT.md §13), checked in the source so a new screen cannot drift from them:
 // U-1 dropdown arrow, U-2 one pager, U-3 filter rows that stay in place, U-4 rows that open,
-// U-5 create buttons, U-6 empty lists, U-7 search first.
+// U-5 create buttons, U-6 empty lists, U-7 search first, U-9 sorting, U-10 "more", U-11 date and time fields.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -120,6 +120,38 @@ describe('U-7: in a filter row the search box comes first', () => {
         return dropdown !== -1 && dropdown < row.indexOf('type="search"');
       })
       .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('U-9: a list is sorted through the shared headings and dropdown', () => {
+  it('a page reads the order from the address through sortParam', () => {
+    const offenders = files.filter((f) => /one\('sort'\)/.test(f.text) && !/sortParam\(one\('sort'\)/.test(f.text)).map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+
+  it('a screen that shows a sorted list offers the order with SortHeading or SortSelect', () => {
+    const offenders = files
+      .filter((f) => /\blist\.sort\b/.test(f.text) && !f.text.includes("from '@/components/admin/sort'"))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+    expect(files.filter((f) => f.text.includes("from '@/components/admin/sort'")).length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('U-10: a list that goes on is continued with "more"', () => {
+  it('a screen that gets a marker for older entries shows them with useMore', () => {
+    const offenders = files
+      .filter((f) => !f.path.endsWith('components/admin/more.tsx'))
+      .filter((f) => /[nN]extCursor\b/.test(f.text) && !f.text.includes('useMore('))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("U-11: dates and times are entered in the portal's own fields", () => {
+  it("no screen uses the browser's date or time field, which follows the browser's language", () => {
+    const offenders = files.filter((f) => /type=["'{]+\s*["']?(date|time|datetime-local|month|week)\b/.test(f.text)).map((f) => f.path);
     expect(offenders).toEqual([]);
   });
 });

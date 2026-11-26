@@ -10,9 +10,19 @@ import { useState, type ReactNode } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { api } from '@/lib/api';
+import { More, useMore } from '@/components/admin/more';
+import { api, apiPage } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import type { Messages } from 'next-intl';
+
+interface SecurityEvent {
+  id: string;
+  occurredAt: string;
+  type: string;
+  suspicious: boolean;
+  ip?: string | null;
+  detail: Record<string, unknown>;
+}
 
 interface View {
   user: { id: string; displayName: string };
@@ -28,7 +38,8 @@ interface View {
     locked: boolean;
     ip?: string | null;
   }[];
-  events: { id: string; occurredAt: string; type: string; suspicious: boolean; ip?: string | null; detail: Record<string, unknown> }[];
+  events: SecurityEvent[];
+  eventsNextCursor: string | null;
   hiddenFields: { field: string }[];
 }
 
@@ -82,7 +93,11 @@ export function UserSessions({ view }: { view: View }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const suspicious = view.events.filter((event) => event.suspicious);
+  // U-10: the newest 50 events come with the page; "more" adds older ones of this account.
+  const events = useMore(view.events, view.eventsNextCursor, (cursor) =>
+    apiPage<SecurityEvent[]>(`/admin/security-events?userId=${view.user.id}&cursor=${encodeURIComponent(cursor)}`),
+  );
+  const suspicious = events.rows.filter((event) => event.suspicious);
   const lastSuspicious = suspicious[0];
   const ipHidden = view.hiddenFields.some((field) => field.field === 'ip');
   const method = (value: string) =>
@@ -195,9 +210,9 @@ export function UserSessions({ view }: { view: View }) {
       </Card>
 
       <Card title={t('security-events')}>
-        {view.events.length ? (
+        {events.rows.length ? (
           <ul className="flex flex-col gap-2">
-            {view.events.map((event) => (
+            {events.rows.map((event) => (
               <Row
                 key={event.id}
                 tone={event.suspicious ? 'warning' : undefined}
@@ -210,6 +225,7 @@ export function UserSessions({ view }: { view: View }) {
         ) : (
           <p className="text-sm text-fg-muted">{t('no-security-events')}</p>
         )}
+        <More more={events.more} />
       </Card>
 
       <p className="text-xs text-fg-muted">

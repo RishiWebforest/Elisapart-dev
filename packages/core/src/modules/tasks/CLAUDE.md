@@ -29,6 +29,10 @@ Who may do what: start and done = the responsible person with `tasks.work`; appr
 
 Tabs at Berlin time: today (open or in progress, due later today), upcoming (due after today or without a date), overdue (the due moment has passed), in progress, for review (mine waiting, and what waits for my review), history (completed and cancelled). `scope=all` lists every task of the hotel the reader may see and is honoured only for holders of `tasks.manage`.
 
+## Order and pages
+
+`listTasks` takes `sort` from `TASK_SORTS` (`due`, `title`, `created`, `updated`; `-` in front for descending). Without a choice: by due time, tasks without a day last; the history by last change, newest first. A page beyond the last is answered with the last (rules LS-1, LS-2). An id that is not one is "not found" before any query.
+
 ## Due date and time
 
 A task has a due day (`dueOn`, optional when changed, required in the new-task form) and an optional clock time (`dueTime`, HH:mm, Berlin; client feedback of 25 Nov 2026). Both are kept in `dueAt` with `allDay`:
@@ -38,6 +42,8 @@ A task has a due day (`dueOn`, optional when changed, required in the new-task f
 | Day only | The end of the day (= start of the next day) | true | Midnight after the day |
 | Day and time | That moment | false | That moment |
 | Nothing | null | true | Never |
+
+A clock time that does not exist on its day (02:00 to 02:59 on the night the clocks go forward) is refused: `VALIDATION_ERROR` 400, field `dueTime`, reason `no_such_time` (rule DT-1, slice 2a; review 03 F-08). A time in the hour that comes twice in autumn is accepted; one of its two moments is stored.
 
 Overdue is derived, never stored: open or in progress, and `dueAt <= now`. A task whose time has passed leaves "today" for "overdue" the same day. A time of 00:00 belongs to the day it is entered for (`allDay` tells it apart from "by the end of the day before"). A time without a day is refused (`VALIDATION_ERROR` 400, field `dueTime`, reason `needs_day`). The history records `dueOn` and `dueTime` as separate fields.
 

@@ -29,12 +29,14 @@ import { cn } from '@/lib/cn';
 import { formatDateTime } from '@/lib/format';
 import { newId } from '@/lib/ids';
 import { setPaging } from '@/lib/paging';
+import { SortHeading, SortSelect } from '@/components/admin/sort';
 
 interface Query {
   filter: 'ALL' | 'EXTERNAL' | 'DEACTIVATED' | 'SUPPORT';
   roleId?: string;
   unitId?: string;
   q?: string;
+  sort?: string;
   page: number;
   limit: number;
 }
@@ -98,6 +100,7 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
     if (next.roleId) params.set('roleId', next.roleId);
     if (next.unitId) params.set('unitId', next.unitId);
     if (next.q) params.set('q', next.q);
+    if (next.sort && next.sort !== 'name') params.set('sort', next.sort);
     const suffix = setPaging(params, next.page, next.limit).toString();
     return suffix ? `/settings/users?${suffix}` : '/settings/users';
   }
@@ -322,6 +325,17 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
             <option value="DEACTIVATED">{tSystem('deactivated-accounts')}</option>
             <option value="SUPPORT">{t('support-accounts')}</option>
           </select>
+          {/* U-9: the table's headings sort it; the phone's cards have none. */}
+          <SortSelect
+            className="md:hidden"
+            sort={list.sort}
+            columns={[
+              { name: 'name', label: t('col-name') },
+              { name: 'status', label: tCommon('status') },
+              { name: 'lastSignIn', label: tSystem('last-signin') },
+            ]}
+            onChange={(sort) => go({ sort })}
+          />
         </form>
       </ListToolbar>
 
@@ -342,12 +356,18 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
         <table className={cn('hidden w-full text-sm', list.accounts.length > 0 && 'md:table')}>
           <thead className={stickyHeadClass}>
             <tr>
-              <th className="px-3 py-2 text-start font-medium">{t('col-name')}</th>
+              <SortHeading name="name" sort={list.sort} href={(sort) => urlOf({ sort })}>
+                {t('col-name')}
+              </SortHeading>
               <th className="px-3 py-2 text-start font-medium">{t('col-role')}</th>
               <th className="px-3 py-2 text-start font-medium">{tSystem('units')}</th>
               <th className="px-3 py-2 text-start font-medium">{tSystem('signin')}</th>
-              <th className="px-3 py-2 text-start font-medium">{tCommon('status')}</th>
-              <th className="px-3 py-2 text-start font-medium">{tSystem('last-signin')}</th>
+              <SortHeading name="status" sort={list.sort} href={(sort) => urlOf({ sort })}>
+                {tCommon('status')}
+              </SortHeading>
+              <SortHeading name="lastSignIn" sort={list.sort} href={(sort) => urlOf({ sort })}>
+                {tSystem('last-signin')}
+              </SortHeading>
               <th className="w-8" />
             </tr>
           </thead>

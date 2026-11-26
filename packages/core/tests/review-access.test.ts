@@ -899,9 +899,10 @@ describe('accounts: happy paths, validation and state', () => {
     const sa = await ctx(superAdmin);
     expect((await listAccounts(sa, { limit: 0 })).pagination.limit).toBe(1);
     expect((await listAccounts(sa, { limit: 500 })).pagination.limit).toBe(100);
+    // Rule LS-2 (slice 2a): a page past the end is answered with the last page.
     const beyond = await listAccounts(sa, { page: 10_000, limit: 100 });
-    expect(beyond.accounts).toEqual([]);
-    expect(beyond.pagination.total).toBeGreaterThan(0);
+    expect(beyond.pagination.page).toBe(Math.ceil(beyond.pagination.total / 100));
+    expect(beyond.accounts.length).toBeGreaterThan(0);
     expect((await listAccounts(sa, { page: -3 })).pagination.page).toBe(1);
     const support = await listAccounts(sa, { filter: 'SUPPORT', limit: 100 });
     expect(support.accounts.every((a) => a.kind === 'SUPPORT')).toBe(true);

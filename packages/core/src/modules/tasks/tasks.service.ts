@@ -6,6 +6,7 @@ import { inOrder, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, berlinDayEnd, berlinDayTime, berlinTime } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
+import { isUuid, pageRequest, pageWithin, sortOf, sortText, type Sort } from '../../platform/lists';
 import { allocateProcessNumber } from '../../platform/numbering/numbering.service';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { actorOf, coversOwnRecords, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
@@ -86,6 +87,8 @@ export interface TaskList {
   scope: 'mine' | 'all';
   items: TaskRow[];
   pagination: { page: number; limit: number; total: number };
+  /** The order the rows are in, as it stands in an address (LS-1). */
+  sort: string;
   /** Open tasks per tab, for the numbers on the tabs. */
   counts: Record<Exclude<TaskTab, 'history'>, number>;
   may: { create: boolean; seeAll: boolean };
@@ -99,13 +102,29 @@ const include = {
   completedBy: { select: { id: true, displayName: true } },
 };
 
-async function loadTasks(tx: Tx, where: Record<string, unknown>, options: { skip?: number; take?: number; newestFirst?: boolean } = {}) {
+/** LS-1: what the list can be sorted by. Without a choice: by due time, the history by last change. */
+export const TASK_SORTS = ['due', 'title', 'created', 'updated'] as const;
+export type TaskSort = (typeof TASK_SORTS)[number];
+const DUE_FIRST: Sort<TaskSort> = { key: 'due', desc: false };
+const NEWEST_FIRST: Sort<TaskSort> = { key: 'updated', desc: true };
+
+async function loadTasks(tx: Tx, where: Record<string, unknown>, options: { skip?: number; take?: number; sort?: Sort<TaskSort> } = {}) {
+  const sort = options.sort ?? DUE_FIRST;
+  const way = sort.desc ? ('desc' as const) : ('asc' as const);
   return tx.task.findMany({
     where,
     include,
-    orderBy: options.newestFirst
-      ? [{ updatedAt: 'desc' }, { id: 'desc' }]
-      : [{ dueAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }, { id: 'asc' }],
+    orderBy: [
+      // A task without a due day comes last, whichever way the days run.
+      ...(sort.key === 'due'
+        ? [{ dueAt: { sort: way, nulls: 'last' as const } }, { createdAt: way }]
+        : sort.key === 'title'
+          ? [{ title: way }]
+          : sort.key === 'created'
+            ? [{ createdAt: way }]
+            : [{ updatedAt: way }]),
+      { id: way },
+    ],
     ...(options.skip !== undefined ? { skip: options.skip } : {}),
     ...(options.take !== undefined ? { take: options.take } : {}),
   });
@@ -200,6 +219,8 @@ export interface TaskQuery {
   /** 'all': every task of the hotel the reader may see, for those who manage tasks. */
   scope?: 'mine' | 'all';
   unitId?: string | null;
+  /** LS-1: one of `TASK_SORTS`, `-` in front for descending. */
+  sort?: string | null;
   page?: number;
   limit?: number;
 }
@@ -207,8 +228,9 @@ export interface TaskQuery {
 /** COM-09 My tasks. */
 export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promise<TaskList> {
   const tab = query.tab ?? 'today';
-  const page = Math.max(1, query.page ?? 1);
-  const limit = Math.min(100, Math.max(1, query.limit ?? 25));
+  const asked = pageRequest(query);
+  const { limit } = asked;
+  const sort = sortOf(query.sort, TASK_SORTS, tab === 'history' ? NEWEST_FIRST : DUE_FIRST);
   const unitId = query.unitId ?? null;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' });
@@ -219,9 +241,10 @@ export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promis
       AND: [visible, tabWhere(t, ctx.now), ...(scope === 'mine' ? [mineWhere(t, ctx.principal.userId)] : [])],
     });
     const countTabs = TASK_TABS.filter((t): t is Exclude<TaskTab, 'history'> => t !== 'history');
-    const [total, tasks, mayCreate, ...counted] = await inOrder([
-      () => tx.task.count({ where: whereOf(tab) }),
-      () => loadTasks(tx, whereOf(tab), { skip: (page - 1) * limit, take: limit, newestFirst: tab === 'history' }),
+    const total = await tx.task.count({ where: whereOf(tab) });
+    const page = pageWithin(asked.page, limit, total);
+    const [tasks, mayCreate, ...counted] = await inOrder([
+      () => loadTasks(tx, whereOf(tab), { skip: (page - 1) * limit, take: limit, sort }),
       () => can(tx, ctx, CREATE, { unitId: unitId ?? 'ANY', access: 'write' }),
       ...countTabs.map((t) => () => tx.task.count({ where: whereOf(t) })),
     ]);
@@ -230,6 +253,7 @@ export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promis
       scope,
       items: tasks.map((task) => rowOf(task, ctx.now)),
       pagination: { page, limit, total },
+      sort: sortText(sort),
       counts: Object.fromEntries(countTabs.map((t, index) => [t, counted[index] ?? 0])) as TaskList['counts'],
       may: { create: mayCreate, seeAll },
     };
@@ -238,6 +262,7 @@ export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promis
 
 /** K-1: the task if the reader may see it; "not found" otherwise. */
 async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded> {
+  if (!isUuid(id)) throw notFound();
   const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE);
   const [task] = await loadTasks(tx, { AND: [{ id }, visible] });
   if (!task) throw notFound();
@@ -404,7 +429,13 @@ function dueColumns(dueOn: string | null | undefined, dueTime: string | null | u
     if (dueTime) throw validation('dueTime', 'needs_day', 'A time needs a due date.');
     return { dueAt: null, allDay: true };
   }
-  return dueTime ? { dueAt: berlinDayTime(dueOn, dueTime), allDay: false } : { dueAt: berlinDayEnd(dueOn), allDay: true };
+  if (!dueTime) return { dueAt: berlinDayEnd(dueOn), allDay: true };
+  const dueAt = berlinDayTime(dueOn, dueTime);
+  // DT-1 (review 03, F-08): on the night the clocks go forward the hour from 02:00 to 03:00 does not
+  // exist. Such a time is refused, not moved by an hour without a word.
+  if (berlinDate(dueAt) !== dueOn || berlinTime(dueAt) !== dueTime)
+    throw validation('dueTime', 'no_such_time', 'This time does not exist on that day (the clocks change).');
+  return { dueAt, allDay: false };
 }
 
 async function audit(

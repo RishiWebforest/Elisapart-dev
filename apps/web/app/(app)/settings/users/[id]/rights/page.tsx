@@ -1,5 +1,5 @@
 // SA-05 Rights editor (/settings/users/[id]/rights): one person's profiles, rights and field rights.
-import { permissionCatalogue, userRights } from '@elisapart/core';
+import { permissionCatalogue, userRights, isUuid } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
@@ -15,7 +15,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { session } = await requirePageSession();
-  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  if (!isUuid(id)) notFound();
   const ctx = await pageContext(session);
   const view = await orNotFound(() => userRights(ctx, id));
   return <RightsEditor view={JSON.parse(JSON.stringify(view))} catalogue={permissionCatalogue()} />;

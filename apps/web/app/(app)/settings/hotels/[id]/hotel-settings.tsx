@@ -14,6 +14,7 @@ import { FieldRow, Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
 import { useModuleNames, useStageText } from '@/components/admin/stages';
 import { Switch } from '@/components/admin/switch';
+import { DateField } from '@/components/ui/date-field';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -497,7 +498,7 @@ export function HotelSettings({ initial }: { initial: UnitDetail }) {
           </>
         ) : null}
         <Field label={t('ended-on')} htmlFor="end-date" error={endErrors.fields.endedOn}>
-          <Input id="end-date" type="date" value={endedOn} onChange={(e) => setEndedOn(e.target.value)} />
+          <DateField id="end-date" value={endedOn} onChange={(value) => setEndedOn(value)} />
         </Field>
         <Field
           label={`${t('reason')} *`}

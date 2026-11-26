@@ -25,12 +25,13 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useEndView } from '@/components/admin/use-end-view';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { LOCALES, type AppLocale } from '@/i18n/locales';
 import { api, setShownView } from '@/lib/api';
+import { useDismiss } from '@/lib/use-dismiss';
 import { cn } from '@/lib/cn';
 import { Alert } from '@/components/ui/alert';
 
@@ -81,27 +82,6 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
 const CREATE: Record<string, { href: string; label: string }> = { task: { href: '/tasks/new', label: 'task' } };
 /** The phone's bottom bar holds these; everything else is in the "More" sheet. */
 const BAR: readonly string[] = ['home', 'tasks'];
-
-/** A menu that closes on a click or tap beside it and on Esc. */
-function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void): void {
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node)) close();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
-    };
-    document.addEventListener('pointerdown', onPointer);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onPointer);
-      document.removeEventListener('keydown', onKey);
-    };
-    // `close` is a state setter wrapped per render; the effect follows `open` alone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, ref]);
-}
 
 /**
  * "Open" that ends by itself when the page changes: the state remembers the address it was opened on,

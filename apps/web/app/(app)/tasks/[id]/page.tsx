@@ -1,5 +1,5 @@
 // COM-10 Task detail (/tasks/[id]).
-import { getTask } from '@elisapart/core';
+import { getTask, isUuid } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
@@ -14,7 +14,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  if (!isUuid(id)) notFound();
   const { session, overview } = await requirePageSession();
   const ctx = await pageContext(session);
   const task = await orNotFound(() => getTask(ctx, id));

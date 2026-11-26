@@ -299,8 +299,8 @@ describe("review 03, employees: another hotel's ids in a request", () => {
     expect(seen.history.filter((entry) => entry.entity === 'Employee').map((entry) => entry.action)).toEqual([]);
   });
 
-  // KNOWN-ISSUE: the department filter of the list also finds people who left the department
-  it.fails('the department filter lists the people who are in the department today, not those who were', async () => {
+  // Fixed with slice 2a (review 03, F-11).
+  it('the department filter lists the people who are in the department today, not those who were', async () => {
     const tag = `Wechsel${Date.now().toString(36)}`;
     const created = await createEmployee(await laA(), newId(), person({ lastName: tag }));
     const row = created.assignments[0];
@@ -314,20 +314,40 @@ describe("review 03, employees: another hotel's ids in a request", () => {
     expect((await listEmployees(await laA(), { departmentId: frontOffice, q: tag })).items.map((e) => e.id)).toEqual([]);
   });
 
-  // KNOWN-ISSUE: 36 characters of letters a to f, digits or hyphens that are not an id pass the page's check and end in a database error (error page instead of "not found")
-  it.fails('an id that only looks like one is answered "not found", also as a department filter', async () => {
+  // Fixed with slice 2a (rule LS-2, review 03 F-15): an id that is not one names nobody.
+  it('an id that only looks like one is answered "not found"; as a department filter it finds nobody', async () => {
     expect(await answer(getEmployee(await laA(), 'a'.repeat(36)))).toBe('NOT_FOUND');
-    expect(await answer(listEmployees(await laA(), { departmentId: '-'.repeat(36) }))).toBe('ok');
+    expect((await listEmployees(await laA(), { departmentId: '-'.repeat(36) })).items).toEqual([]);
   });
 
-  // KNOWN-ISSUE: a page number in the address that is larger than the database takes (20 digits) ends in a database error (error page instead of an empty page)
-  it.fails('a page number of 20 digits is answered without a server error', async () => {
-    expect((await listEmployees(await laA(), { page: 100_000_000, limit: 100 })).items).toEqual([]);
-    expect(await answer(listEmployees(await laA(), { page: 1e20, limit: 100 }))).toBe('ok');
+  // Rule LS-2: a page past the end, also one of 20 digits, is answered with the last page.
+  it('a page number far past the end is answered with the last page', async () => {
+    await createEmployee(await laA(), newId(), person());
+    const first = await listEmployees(await laA(), { limit: 100 });
+    const pages = Math.max(1, Math.ceil(first.pagination.total / 100));
+    for (const page of [100_000_000, 1e20]) {
+      const list = await listEmployees(await laA(), { page, limit: 100 });
+      expect(list.pagination.page, `page ${page}`).toBe(pages);
+      expect(list.items.length).toBeGreaterThan(0);
+    }
   });
 
-  // KNOWN-ISSUE: the search box takes % and _ as wildcards: "%" finds everyone in the person's own area
-  it.fails('the signs % and _ in the search are plain characters', async () => {
+  // Rule LS-1: the list is sorted on the server by one of its columns; anything else is refused.
+  it('the list sorts by name, number and status, both ways, and refuses any other order', async () => {
+    const tag = `Sort${Date.now().toString(36)}`;
+    for (const firstName of ['Berta', 'Anton', 'Cäsar']) await createEmployee(await laA(), newId(), person({ firstName, lastName: tag }));
+    const names = async (sort?: string) => (await listEmployees(await laA(), { q: tag, sort })).items.map((e) => e.firstName);
+    expect(await names()).toEqual(['Anton', 'Berta', 'Cäsar']);
+    expect(await names('-name')).toEqual(['Cäsar', 'Berta', 'Anton']);
+    const numbers = (await listEmployees(await laA(), { q: tag, sort: '-number' })).items.map((e) => e.employeeNumber);
+    expect(numbers).toEqual([...numbers].sort().reverse());
+    expect((await listEmployees(await laA(), { q: tag, sort: 'status' })).sort).toBe('status');
+    for (const sort of ['salary', 'name;drop', '--name', 'lastName'])
+      await expect(listEmployees(await laA(), { sort }), sort).rejects.toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
+  });
+
+  // Fixed with slice 2a (review 03, F-12).
+  it('the signs % and _ in the search are plain characters', async () => {
     await createEmployee(await laA(), newId(), person());
     for (const q of ['%', '_', 'A%e']) expect((await listEmployees(await laA(), { q })).pagination.total, q).toBe(0);
   });
@@ -686,7 +706,7 @@ describe('review 03, departments', () => {
 // ── Paging ───────────────────────────────────────────────────────────────────
 
 describe('review 03, employees: paging', () => {
-  it('the pages hold every person once in the order of the names; a page past the end is empty and keeps the total', async () => {
+  it('the pages hold every person once in the order of the names; a page past the end is the last page (LS-2)', async () => {
     const tag = `Seite${Date.now().toString(36)}`;
     const names = ['Adler', 'Bauer', 'Conrad', 'Dietz', 'Engel'].map((name) => `${tag}${name}`);
     for (const lastName of [...names].reverse()) await createEmployee(await laA(), newId(), person({ lastName }));
@@ -698,7 +718,8 @@ describe('review 03, employees: paging', () => {
     }
     expect(seen).toEqual(names);
     const beyond = await listEmployees(await laA(), { q: tag, page: 4, limit: 2 });
-    expect([beyond.items.length, beyond.pagination.total]).toEqual([0, 5]);
+    expect(beyond.pagination).toEqual({ page: 3, limit: 2, total: 5 });
+    expect(beyond.items.map((e) => e.lastName)).toEqual(names.slice(4));
     expect((await listEmployees(await laA(), { limit: 5000 })).pagination.limit).toBe(100);
   });
 });

@@ -17,3 +17,11 @@ export function setPaging(params: URLSearchParams, page: number, limit: number):
   if (limit !== DEFAULT_PAGE_SIZE) params.set('limit', String(limit));
   return params;
 }
+
+/**
+ * UI rule U-9: `sort` from a page's search parameters, if it names one of the list's columns (with or
+ * without `-` in front). Anything else is left out, and the list comes in its own order.
+ */
+export function sortParam(value: string | undefined, allowed: readonly string[]): string | undefined {
+  return value && allowed.includes(value.replace(/^-/, '')) ? value : undefined;
+}

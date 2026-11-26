@@ -9,6 +9,7 @@ export {
   reopenTask,
   reviewTask,
   startTask,
+  TASK_SORTS,
   TASK_TABS,
   updateTask,
 } from './tasks.service';

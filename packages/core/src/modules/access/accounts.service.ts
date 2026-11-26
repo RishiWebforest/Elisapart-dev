@@ -6,6 +6,7 @@ import { inOrder, withScope, type Tx } from '../../db/scope';
 import type { Prisma } from '../../generated/prisma/client';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
+import { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText } from '../../platform/lists';
 import { lockPerson } from '../../platform/locks';
 import { enqueue, QUEUES } from '../../platform/jobs';
 import { authorize, can } from '../../platform/rights/engine/authorize';
@@ -150,13 +151,21 @@ export interface AccountQuery {
   roleId?: string;
   unitId?: string;
   q?: string;
+  /** LS-1: one of `ACCOUNT_SORTS`, `-` in front for descending. */
+  sort?: string | null;
   page?: number;
   limit?: number;
 }
 
+/** LS-1: what the list can be sorted by. */
+export const ACCOUNT_SORTS = ['name', 'status', 'lastSignIn'] as const;
+export type AccountSort = (typeof ACCOUNT_SORTS)[number];
+
 export interface AccountList {
   accounts: AccountRow[];
   pagination: { page: number; limit: number; total: number };
+  /** The order the rows are in, as it stands in an address (LS-1). */
+  sort: string;
   /** For the subtitle: every account the person may see, and the units in their area. */
   totals: { accounts: number; hotels: number; central: boolean };
   roles: {
@@ -176,8 +185,13 @@ export interface AccountList {
 export async function listAccounts(ctx: AuthContext, query: AccountQuery = {}): Promise<AccountList> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
-    const page = Math.max(1, query.page ?? 1);
-    const limit = Math.min(Math.max(1, query.limit ?? 25), 100);
+    const asked = pageRequest(query);
+    const { limit } = asked;
+    const sort = sortOf(query.sort, ACCOUNT_SORTS, { key: 'name', desc: false });
+    const way = sort.desc ? ('desc' as const) : ('asc' as const);
+    const byName = [{ lastName: way }, { firstName: way }];
+    // An id that is not one names no role and no hotel: the filter then finds nobody (LS-2).
+    const nobody = { id: { in: [] as string[] } };
     const visible = { kind: { not: 'SYSTEM' as const }, ...visibleUsersWhere(ctx, VIEW, ctx.now) };
     const active = activeAssignment(ctx.now);
 
@@ -186,8 +200,9 @@ export async function listAccounts(ctx: AuthContext, query: AccountQuery = {}): 
     if (filter === 'EXTERNAL') conditions.push({ kind: { in: [...EXTERNAL_KINDS] } });
     if (filter === 'SUPPORT') conditions.push({ kind: 'SUPPORT' });
     if (filter === 'DEACTIVATED') conditions.push({ OR: [{ status: 'DEACTIVATED' }, { scheduledDeactivationOn: { not: null } }] });
-    if (query.roleId) conditions.push({ roleAssignments: { some: { ...active, roleId: query.roleId } } });
-    if (query.unitId) {
+    if (query.roleId) conditions.push(isUuid(query.roleId) ? { roleAssignments: { some: { ...active, roleId: query.roleId } } } : nobody);
+    if (query.unitId && !isUuid(query.unitId)) conditions.push(nobody);
+    else if (query.unitId) {
       const type = ctx.grants.unitTypes.get(query.unitId);
       conditions.push({
         roleAssignments: {
@@ -202,19 +217,28 @@ export async function listAccounts(ctx: AuthContext, query: AccountQuery = {}): 
         },
       });
     }
-    const q = query.q?.trim();
+    // The signs % and _ are searched for as they stand (review 03, F-12).
+    const q = likeText(query.q?.trim() ?? '');
     if (q)
       conditions.push({ OR: [{ displayName: { contains: q, mode: 'insensitive' } }, { email: { contains: q, mode: 'insensitive' } }] });
 
     const where = { AND: conditions };
-    const [total, all, users, roles, units, create, allHotels] = await inOrder([
-      () => tx.user.count({ where }),
+    const total = await tx.user.count({ where });
+    const page = pageWithin(asked.page, limit, total);
+    const [all, users, roles, units, create, allHotels] = await inOrder([
       () => tx.user.count({ where: visible }),
       () =>
         tx.user.findMany({
           where,
           include: accountInclude(ctx.now),
-          orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+          orderBy: [
+            ...(sort.key === 'status'
+              ? [{ status: way }, ...byName]
+              : sort.key === 'lastSignIn'
+                ? [{ lastLoginAt: { sort: way, nulls: 'last' as const } }, ...byName]
+                : byName),
+            { id: way },
+          ],
           skip: (page - 1) * limit,
           take: limit,
         }),
@@ -234,6 +258,7 @@ export async function listAccounts(ctx: AuthContext, query: AccountQuery = {}): 
     return {
       accounts: users.map(toRow),
       pagination: { page, limit, total },
+      sort: sortText(sort),
       totals: { accounts: all, hotels: units.filter((u) => u.type === 'HOTEL').length, central: units.some((u) => u.type === 'CENTRAL') },
       roles: roles.map((r) => ({ ...r, name: r.name as Record<string, string>, allowedAccountKinds: r.allowedAccountKinds as string[] })),
       units,

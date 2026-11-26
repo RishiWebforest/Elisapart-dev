@@ -9,6 +9,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { noErrors, selectClass, textareaClass } from '@/components/admin/form';
 import { PageHeader } from '@/components/admin/page-header';
 import { Switch } from '@/components/admin/switch';
+import { DateField, TimeField } from '@/components/ui/date-field';
 import { Alert } from '@/components/ui/alert';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -166,21 +167,19 @@ export function NewTask({
       </Field>
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <Field label={`${t('due-on')} *`} htmlFor="task-due" error={errors.fields.dueOn}>
-          <Input
+          <DateField
             id="task-due"
-            type="date"
             value={form.dueOn}
             invalid={Boolean(errors.fields.dueOn)}
-            onChange={(e) => change({ dueOn: e.target.value })}
+            onChange={(value) => change({ dueOn: value })}
           />
         </Field>
         <Field label={t('due-time')} htmlFor="task-due-time" error={errors.fields.dueTime} hint={t('due-time-hint')}>
-          <Input
+          <TimeField
             id="task-due-time"
-            type="time"
             value={form.dueTime}
             invalid={Boolean(errors.fields.dueTime)}
-            onChange={(e) => change({ dueTime: e.target.value })}
+            onChange={(value) => change({ dueTime: value })}
           />
         </Field>
       </div>

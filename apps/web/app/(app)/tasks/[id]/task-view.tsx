@@ -10,6 +10,7 @@ import { noErrors, selectClass, SheetFooter, textareaClass } from '@/components/
 import { PageHeader } from '@/components/admin/page-header';
 import { FieldRow, Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
+import { DateField, TimeField } from '@/components/ui/date-field';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -284,15 +285,14 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
             </Field>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label={t('due-on')} htmlFor="edit-due" error={errors.fields.dueOn}>
-                <Input id="edit-due" type="date" value={edit.dueOn} onChange={(e) => setEdit({ ...edit, dueOn: e.target.value })} />
+                <DateField id="edit-due" value={edit.dueOn} onChange={(value) => setEdit({ ...edit, dueOn: value })} />
               </Field>
               <Field label={t('due-time')} htmlFor="edit-due-time" error={errors.fields.dueTime} hint={t('due-time-hint')}>
-                <Input
+                <TimeField
                   id="edit-due-time"
-                  type="time"
                   value={edit.dueTime}
                   disabled={!edit.dueOn}
-                  onChange={(e) => setEdit({ ...edit, dueTime: e.target.value })}
+                  onChange={(value) => setEdit({ ...edit, dueTime: value })}
                 />
               </Field>
             </div>

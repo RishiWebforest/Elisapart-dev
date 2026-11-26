@@ -1,6 +1,7 @@
 // Users, rights and roles administration (SA-04, SA-05, SA-06).
 export {
   ACCOUNT_KINDS,
+  ACCOUNT_SORTS,
   createAccount,
   deactivateAccount,
   getAccount,
@@ -56,5 +57,13 @@ export type {
   OwnerMember,
   Reach,
 } from './group.service';
-export { endSupportAccess, expireSupportAccess, grantSupportAccess, SENSITIVE_AREA, supportAccess, supportAreas } from './support.service';
+export {
+  endSupportAccess,
+  expireSupportAccess,
+  grantSupportAccess,
+  SENSITIVE_AREA,
+  supportAccess,
+  supportAreas,
+  supportHistory,
+} from './support.service';
 export type { GrantSupportInput, SupportAccessView, SupportArea, SupportGrantState, SupportGrantView } from './support.service';

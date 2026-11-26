@@ -32,7 +32,7 @@ test('a task with a review goes from the admin to the employee and back', async 
   await page.getByLabel('Zuständig *').selectOption(employee.id);
   // A time is optional; with one the task is due at that moment instead of at the end of the day.
   // Due in three days, so the flow reads the same at any time of day (also across midnight).
-  await page.getByLabel('Fällig am *').fill(dueOn);
+  await page.getByLabel('Fällig am *').fill(dueLabel);
   await page.getByLabel('Uhrzeit (optional)').fill('09:30');
   await page.getByRole('switch', { name: /Prüfung erforderlich/ }).click();
   await shot(page, 'com11');

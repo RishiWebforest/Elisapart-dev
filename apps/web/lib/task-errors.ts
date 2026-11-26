@@ -26,6 +26,8 @@ export function taskErrors(error: unknown, say: Say): FormErrors {
       const field = (detail.field ?? '').replace(/^body\./, '').split('.')[0] ?? '';
       if (!field) continue;
       if (detail.code === 'same_as_assignee' || detail.code === 'same_as_reviewer') fields[field] = say('error-reviewer-same');
+      else if (detail.code === 'no_such_time') fields[field] = say('error-no-such-time');
+      else if (detail.code === 'needs_day') fields[field] = say('error-time-needs-day');
       else if (detail.code === 'too_big') fields[field] = say('too-long');
       else fields[field] = say('required');
     }

@@ -10,6 +10,7 @@ import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
+import { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type Sort } from '../../platform/lists';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
@@ -92,6 +93,8 @@ export interface EmployeeRow {
 export interface EmployeeList {
   items: EmployeeRow[];
   pagination: { page: number; limit: number; total: number };
+  /** The order the rows are in, as it stands in an address (LS-1). */
+  sort: string;
   counts: { active: number; exitScheduled: number; deactivated: number };
   departments: { id: string; name: string }[];
   may: { create: boolean };
@@ -146,14 +149,24 @@ async function loadEmployees(
   where: Record<string, unknown>,
   shown: Record<string, unknown>,
   paging?: { skip: number; take: number },
+  sort: Sort<EmployeeSort> = { key: 'name', desc: false },
 ) {
+  const way = sort.desc ? ('desc' as const) : ('asc' as const);
+  const byName = [{ lastName: way }, { firstName: way }];
   return tx.employee.findMany({
     where,
     include: { ...include, assignments: { ...include.assignments, where: shown } },
-    orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+    orderBy: [
+      ...(sort.key === 'number' ? [{ employeeNumber: way }] : sort.key === 'status' ? [{ lifecycleStatus: way }, ...byName] : byName),
+      { id: way },
+    ],
     ...paging,
   });
 }
+
+/** LS-1: what the list can be sorted by. */
+export const EMPLOYEE_SORTS = ['name', 'number', 'status'] as const;
+export type EmployeeSort = (typeof EMPLOYEE_SORTS)[number];
 
 /**
  * E-1: what makes a person visible to the reader. `shown`: the assignments of the hotels where the
@@ -237,14 +250,17 @@ export interface EmployeeQuery {
   status?: EmployeeStatus | null;
   showDeactivated?: boolean;
   q?: string | null;
+  /** LS-1: one of `EMPLOYEE_SORTS`, `-` in front for descending. */
+  sort?: string | null;
   page?: number;
   limit?: number;
 }
 
 /** ADM-19: the employees of the reader's hotels, or of one of them. */
 export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {}): Promise<EmployeeList> {
-  const page = Math.max(1, query.page ?? 1);
-  const limit = Math.min(100, Math.max(1, query.limit ?? 25));
+  const asked = pageRequest(query);
+  const { limit } = asked;
+  const sort = sortOf(query.sort, EMPLOYEE_SORTS, { key: 'name', desc: false });
   const unitId = query.unitId ?? null;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' });
@@ -253,11 +269,17 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
     const inArea = { assignments: { some: visible } };
     const conditions: Record<string, unknown>[] = [inArea];
     if (query.departmentId) {
-      conditions.push({ assignments: { some: { AND: [visible, { unitDepartment: { departmentId: query.departmentId } }] } } });
+      // An id that is not one names no department (LS-2). The department a person is in today, or will
+      // be in: someone who left it is not found under it any more (review 03, F-11).
+      const inDepartment = isUuid(query.departmentId)
+        ? { unitDepartment: { departmentId: query.departmentId }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: dateOnly(today) } }] }
+        : { id: { in: [] } };
+      conditions.push({ assignments: { some: { AND: [visible, inDepartment] } } });
     }
     if (query.status) conditions.push({ lifecycleStatus: query.status });
     else if (!query.showDeactivated) conditions.push({ lifecycleStatus: { not: 'DEACTIVATED' } });
-    for (const word of (query.q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5)) {
+    // F-12: the signs % and _ are searched for as they stand.
+    for (const word of (query.q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5).map(likeText)) {
       conditions.push({
         OR: [
           { firstName: { contains: word, mode: 'insensitive' } },
@@ -267,9 +289,10 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
       });
     }
     const where = { AND: conditions };
-    const [total, employees, grouped, departments, mayCreate] = await inOrder([
-      () => tx.employee.count({ where }),
-      () => loadEmployees(tx, where, shown, { skip: (page - 1) * limit, take: limit }),
+    const total = await tx.employee.count({ where });
+    const page = pageWithin(asked.page, limit, total);
+    const [employees, grouped, departments, mayCreate] = await inOrder([
+      () => loadEmployees(tx, where, shown, { skip: (page - 1) * limit, take: limit }, sort),
       () => tx.employee.groupBy({ by: ['lifecycleStatus'], where: inArea, _count: { _all: true } }),
       () =>
         tx.unitDepartment.findMany({
@@ -290,6 +313,7 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
     return {
       items: employees.map((employee) => rowOf(employee, today)),
       pagination: { page, limit, total },
+      sort: sortText(sort),
       counts: {
         active: countOf('ACTIVE') + countOf('ONBOARDING'),
         exitScheduled: countOf('EXIT_SCHEDULED'),
@@ -306,6 +330,7 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
 
 /** E-1: the employee if the reader may see one of the person's assignments; "not found" otherwise. */
 async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded> {
+  if (!isUuid(id)) throw notFound();
   const { shown, visible } = await visibleAssignments(tx, ctx);
   const [employee] = await loadEmployees(tx, { id, assignments: { some: visible } }, shown);
   if (!employee) throw notFound();

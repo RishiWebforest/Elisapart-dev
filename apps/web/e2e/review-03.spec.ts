@@ -31,8 +31,8 @@ async function asAdmin(page: Page): Promise<void> {
 
 const NOT_FOUND = 'Seite nicht gefunden';
 
-// KNOWN-ISSUE: 36 characters of letters a to f, digits or hyphens that are not an id pass the page's check and end in a database error (error page instead of "not found")
-test.fail('an address with something that only looks like an id shows "page not found"', async ({ page }) => {
+// Fixed with slice 2a (rule LS-2, review 03 F-15).
+test('an address with something that only looks like an id shows "page not found"', async ({ page }) => {
   await asAdmin(page);
   await page.goto(`/tasks/${'a'.repeat(36)}`);
   await expect(page.getByRole('heading', { name: NOT_FOUND })).toBeVisible({ timeout: 5000 });
@@ -40,15 +40,15 @@ test.fail('an address with something that only looks like an id shows "page not 
   await expect(page.getByRole('heading', { name: NOT_FOUND })).toBeVisible({ timeout: 5000 });
 });
 
-// KNOWN-ISSUE: a page number in the address that is larger than the database takes (20 digits) ends in a database error (error page instead of an empty page)
-test.fail('a page number of 20 digits in the address still shows the list', async ({ page }) => {
+// Fixed with slice 2a (rule LS-2, review 03 F-15).
+test('a page number of 20 digits in the address still shows the list', async ({ page }) => {
   await asAdmin(page);
   await page.goto('/admin/employees?page=100000000000000000000');
   await expect(page.getByRole('heading', { name: 'Mitarbeiter', exact: true })).toBeVisible({ timeout: 5000 });
 });
 
-// KNOWN-ISSUE: a page number past the last page shows "no accounts found" and, under it, a pager that counts accounts
-test.fail('a page number past the last page does not say "no accounts found" while accounts exist', async ({ page }) => {
+// Fixed with slice 2a (rule LS-2): a page past the end shows the last page.
+test('a page number past the last page does not say "no accounts found" while accounts exist', async ({ page }) => {
   await asAdmin(page);
   await page.goto('/settings/users?page=999');
   await expect(page.getByRole('heading', { name: /Benutzer/ }).first()).toBeVisible();

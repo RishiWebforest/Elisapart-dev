@@ -1,8 +1,8 @@
 // COM-09 My tasks (/tasks): the person's tasks by tab; for those who manage tasks also all of the hotel.
-import { listTasks, TASK_TABS } from '@elisapart/core';
+import { listTasks, TASK_SORTS, TASK_TABS } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
-import { pagingOf } from '@/lib/paging';
+import { pagingOf, sortParam } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
 import { requirePage } from '@/server/pages';
 import { TasksList } from './tasks-list';
@@ -23,6 +23,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       tab: TASK_TABS.find((tab) => tab === one('tab')) ?? 'today',
       scope: one('scope') === 'all' ? 'all' : 'mine',
       unitId: unit?.id ?? null,
+      sort: sortParam(one('sort'), TASK_SORTS),
       ...pagingOf(one),
     }),
   );

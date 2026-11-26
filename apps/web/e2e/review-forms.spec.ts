@@ -5,7 +5,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { config } from 'dotenv';
 import { resolve } from 'node:path';
 import pg from 'pg';
-import { ownerQuery, PASSWORD, signIn } from './helpers';
+import { fillMoment, ownerQuery, PASSWORD, signIn } from './helpers';
 
 config({ path: resolve(import.meta.dirname, '../../../.env.test'), quiet: true });
 
@@ -137,7 +137,7 @@ test('E3: cancelling the identity check gives the submit button back', async ({ 
   const until = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' })
     .format(new Date(Date.now() + 2 * 3_600_000))
     .replace(' ', 'T');
-  await sheet.getByLabel('Bis *').fill(until);
+  await fillMoment(sheet, 'Bis *', until);
   await sheet.getByLabel('Grund *').fill('Prüfung Abbrechen');
   // The identity check of the sign-in is long past.
   await ownerQuery(`UPDATE sessions SET step_up_at = now() - interval '1 day' WHERE user_id = $1 AND ended_at IS NULL`, [admin.id]);

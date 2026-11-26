@@ -1,7 +1,7 @@
 // Slice 1b-3 in a real browser: the group structure with its dialogs (SA-22), support access from
 // grant to end (SA-25), and a view as another person that cannot change anything (SA-14).
 import { expect, test } from '@playwright/test';
-import { fixtures, openMore, ownerQuery, shot, signIn } from './helpers';
+import { fillMoment, fixtures, openMore, ownerQuery, shot, signIn } from './helpers';
 
 test('group structure: an acting hotel director, a group manager and an extra right for the owner', async ({ page }) => {
   const { admin } = fixtures();
@@ -80,7 +80,7 @@ test('support access is granted for a time, lets the support account in, and end
   const until = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' })
     .format(new Date(Date.now() + 2 * 3_600_000))
     .replace(' ', 'T');
-  await sheet.getByLabel('Bis *').fill(until);
+  await fillMoment(sheet, 'Bis *', until);
   await sheet.getByLabel('Grund *').fill('Fehler beim Wochenkopieren prüfen');
   await shot(page, 'sa25-grant');
   await sheet.getByRole('button', { name: 'Zugang gewähren' }).click();

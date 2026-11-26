@@ -15,6 +15,7 @@ import { FieldRow, Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { DateField } from '@/components/ui/date-field';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import type { FormErrors, Say } from '@/lib/admin-errors';
@@ -255,7 +256,11 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
     required = true,
   ) => (
     <Field label={required ? `${label} *` : label} htmlFor={id} error={error}>
-      <Input id={id} type={type} value={current} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />
+      {type === 'date' ? (
+        <DateField id={id} value={current} invalid={Boolean(error)} onChange={onChange} />
+      ) : (
+        <Input id={id} type={type} value={current} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />
+      )}
     </Field>
   );
 

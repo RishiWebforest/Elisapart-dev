@@ -15,9 +15,9 @@ import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
 import { UsersTabs } from '@/components/admin/users-tabs';
+import { DateField } from '@/components/ui/date-field';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { api, ApiError } from '@/lib/api';
 import { formatDate, todayInBerlin } from '@/lib/format';
@@ -380,13 +380,12 @@ function OwnerRightSheet({
           htmlFor="owner-until"
           error={errors.fields.validTo}
         >
-          <Input
+          <DateField
             id="owner-until"
-            type="date"
             min={todayInBerlin()}
             value={validTo}
             invalid={Boolean(errors.fields.validTo)}
-            onChange={(e) => setValidTo(e.target.value)}
+            onChange={(value) => setValidTo(value)}
           />
         </Field>
         <Field label={`${t('field-reason')} *`} htmlFor="owner-reason" error={errors.fields.reason}>
@@ -450,13 +449,12 @@ function DirectorSheet({ view, hotel, onClose, onDone }: SheetProps & { hotel: H
           {tSystem('acting')}
         </label>
         <Field label={`${t('field-effective-from')} *`} htmlFor="director-from" error={errors.fields.effectiveFrom}>
-          <Input
+          <DateField
             id="director-from"
-            type="date"
             min={todayInBerlin()}
             value={effectiveFrom}
             invalid={Boolean(errors.fields.effectiveFrom)}
-            onChange={(e) => setEffectiveFrom(e.target.value)}
+            onChange={(value) => setEffectiveFrom(value)}
           />
         </Field>
         <p className="text-xs text-fg-muted">{tSystem('the-hotel-director-gets-the')}</p>

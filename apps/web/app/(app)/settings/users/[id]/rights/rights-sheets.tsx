@@ -8,6 +8,7 @@ import { useState, type FormEvent } from 'react';
 import { useFieldName, usePermissionName, useRoleName, useRowName, useScopeLabel } from '@/components/admin/access';
 import { checkClass, Choices, selectClass, SheetFooter, useSave } from '@/components/admin/form';
 import { Sheet } from '@/components/admin/sheet';
+import { DateField } from '@/components/ui/date-field';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -134,20 +135,19 @@ export function AddRightSheet({ view, open, onClose, onDone, catalogue }: SheetP
           </Field>
         )}
         <Field label={`${t('field-valid-from')} *`} htmlFor="grant-from" error={errors.fields.validFrom}>
-          <Input id="grant-from" type="date" min={todayInBerlin()} value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
+          <DateField id="grant-from" min={todayInBerlin()} value={validFrom} onChange={(value) => setValidFrom(value)} />
         </Field>
         <Field
           label={permission?.sensitive && effect === 'GRANT' ? `${t('field-valid-to')} *` : t('field-valid-to')}
           htmlFor="grant-to"
           error={errors.fields.validTo}
         >
-          <Input
+          <DateField
             id="grant-to"
-            type="date"
             min={validFrom || todayInBerlin()}
             value={validTo}
             invalid={Boolean(errors.fields.validTo)}
-            onChange={(e) => setValidTo(e.target.value)}
+            onChange={(value) => setValidTo(value)}
           />
         </Field>
         <Field
@@ -242,13 +242,7 @@ export function ChangeProfileSheet({ view, open, onClose, onDone }: SheetProps) 
           ))}
         </Choices>
         <Field label={`${t('field-valid-from')} *`} htmlFor="profile-date" error={errors.fields.effectiveFrom}>
-          <Input
-            id="profile-date"
-            type="date"
-            min={todayInBerlin()}
-            value={effectiveFrom}
-            onChange={(e) => setEffectiveFrom(e.target.value)}
-          />
+          <DateField id="profile-date" min={todayInBerlin()} value={effectiveFrom} onChange={(value) => setEffectiveFrom(value)} />
         </Field>
         <p className="text-xs text-fg-muted">{tSystem('the-new-profiles-rights-replace')}</p>
       </Sheet>
@@ -366,13 +360,12 @@ export function FieldRightSheet({ view, open, onClose, onDone }: SheetProps) {
         {granting && field?.sensitive ? (
           <>
             <Field label={`${t('field-valid-to')} *`} htmlFor="field-to" error={errors.fields.validTo}>
-              <Input
+              <DateField
                 id="field-to"
-                type="date"
                 min={todayInBerlin()}
                 value={validTo}
                 invalid={Boolean(errors.fields.validTo)}
-                onChange={(e) => setValidTo(e.target.value)}
+                onChange={(value) => setValidTo(value)}
               />
             </Field>
             <Field label={`${t('field-reason')} *`} htmlFor="field-reason" error={errors.fields.reason}>
@@ -469,7 +462,7 @@ export function AssignHotelsSheet({ view, open, onClose, onDone }: SheetProps) {
           </select>
         </Field>
         <Field label={t('field-valid-to')} htmlFor="hotels-to" error={errors.fields.validTo}>
-          <Input id="hotels-to" type="date" min={todayInBerlin()} value={validTo} onChange={(e) => setValidTo(e.target.value)} />
+          <DateField id="hotels-to" min={todayInBerlin()} value={validTo} onChange={(value) => setValidTo(value)} />
         </Field>
         <label className={`flex items-center gap-2 text-sm ${mayAll || allHotels ? '' : 'text-fg-muted'}`}>
           <input

@@ -1,5 +1,5 @@
 // SA-03 Hotel settings (/settings/hotels/[id]): master data, branding, module stages, go-live.
-import { getUnit } from '@elisapart/core';
+import { getUnit, isUuid } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
@@ -15,7 +15,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { session } = await requirePageSession();
-  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  if (!isUuid(id)) notFound();
   const ctx = await pageContext(session);
   // Another hotel, an unknown id, or no right to see settings: the page does not exist.
   const unit = await orNotFound(() => getUnit(ctx, id));

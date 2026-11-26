@@ -31,7 +31,26 @@ export function setShownView(viewId: string | null): void {
   shownView = viewId;
 }
 
-export async function api<T>(path: string, options: { method?: string; body?: unknown; background?: boolean } = {}): Promise<T> {
+/** What a list answers besides its rows: where it goes on ("more", rule LS-3) or which page it is (rule U-2). */
+export interface PageMeta {
+  nextCursor?: string | null;
+  pagination?: { page: number; limit: number; total: number };
+  [key: string]: unknown;
+}
+export interface Page<T> {
+  data: T;
+  meta: PageMeta;
+}
+
+type Options = { method?: string; body?: unknown; background?: boolean };
+
+/** The `data` of an answer. */
+export async function api<T>(path: string, options: Options = {}): Promise<T> {
+  return (await apiPage<T>(path, options)).data;
+}
+
+/** The `data` and the `meta` of an answer, for lists that page or load more. */
+export async function apiPage<T>(path: string, options: Options = {}): Promise<Page<T>> {
   const response = await fetch(`/api/v1${path}`, {
     method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
     headers: {
@@ -42,23 +61,24 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     credentials: 'same-origin',
   });
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204) return { data: undefined as T, meta: {} };
   const payload = (await response.json().catch(() => null)) as {
     data?: T;
+    meta?: PageMeta;
     error?: { code: string; message: string; details?: ErrorDetail[] };
   } | null;
   if (!response.ok || !payload || payload.error) {
     const error = payload?.error;
-    if (leavesForSignIn(error?.code, path, options)) return new Promise<T>(() => undefined);
+    if (leavesForSignIn(error?.code, path, options)) return new Promise<Page<T>>(() => undefined);
     if (error?.code === 'VIEW_AS_ENDED' && typeof window !== 'undefined') {
       // The view is over and nothing was changed: the overview says so, as the admin's own page.
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load: the whole frame changes back
       window.location.assign(`/settings/view-as${shownView ? `?ended=${shownView}` : ''}`);
-      return new Promise<T>(() => undefined);
+      return new Promise<Page<T>>(() => undefined);
     }
     throw new ApiError(error?.code ?? 'INTERNAL_ERROR', response.status, error?.message ?? response.statusText, error?.details ?? []);
   }
-  return payload.data as T;
+  return { data: payload.data as T, meta: payload.meta ?? {} };
 }
 
 /**

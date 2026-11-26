@@ -5,11 +5,13 @@
 import type { TaskList, TaskRow, TaskTab } from '@elisapart/core';
 import { CircleCheck, History, Plus } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { ListEmpty } from '@/components/admin/list-empty';
 import { ListToolbar } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
+import { SortSelect } from '@/components/admin/sort';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import { setPaging } from '@/lib/paging';
@@ -27,10 +29,14 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
     'for-review': t('for-review'),
     history: t('tab-history'),
   };
-  const href = (tab: TaskTab, scope = list.scope, page = 1, limit = list.pagination.limit) => {
+  const router = useRouter();
+  // U-9: the order goes along from page to page; a tab starts in its own order (the history by last change).
+  const ownOrder = (tab: TaskTab) => (tab === 'history' ? '-updated' : 'due');
+  const href = (tab: TaskTab, scope = list.scope, page = 1, limit = list.pagination.limit, sort = tab === list.tab ? list.sort : '') => {
     const params = new URLSearchParams();
     if (tab !== 'today') params.set('tab', tab);
     if (scope === 'all') params.set('scope', 'all');
+    if (sort && sort !== ownOrder(tab)) params.set('sort', sort);
     const suffix = setPaging(params, page, limit).toString();
     return suffix ? `/tasks?${suffix}` : '/tasks';
   };
@@ -115,6 +121,19 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
             ))}
           </ul>
         </nav>
+        {list.items.length > 1 ? (
+          <SortSelect
+            className="mt-3 justify-end"
+            sort={list.sort}
+            columns={[
+              { name: 'due', label: t('sort-due') },
+              { name: 'title', label: t('title') },
+              { name: 'created', label: t('sort-created') },
+              { name: 'updated', label: t('sort-updated') },
+            ]}
+            onChange={(sort) => router.push(href(list.tab, list.scope, 1, limit, sort))}
+          />
+        ) : null}
       </ListToolbar>
 
       {list.items.length === 0 ? (

@@ -17,9 +17,11 @@ import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
 import { SectionTabs } from '@/components/admin/section-tabs';
+import { SortHeading, SortSelect } from '@/components/admin/sort';
 import { Sheet } from '@/components/admin/sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { DateField } from '@/components/ui/date-field';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import type { FormErrors, Say } from '@/lib/admin-errors';
@@ -36,6 +38,7 @@ interface Query {
   status?: EmployeeRow['status'];
   showDeactivated: boolean;
   q?: string;
+  sort?: string;
   page: number;
   limit: number;
 }
@@ -120,6 +123,7 @@ export function EmployeesList({
     if (next.status) params.set('status', next.status);
     if (next.showDeactivated) params.set('showDeactivated', 'true');
     if (next.q) params.set('q', next.q);
+    if (next.sort && next.sort !== 'name') params.set('sort', next.sort);
     const suffix = setPaging(params, next.page, next.limit).toString();
     return suffix ? `/admin/employees?${suffix}` : '/admin/employees';
   }
@@ -169,13 +173,22 @@ export function EmployeesList({
   const hotelsOf = (row: EmployeeRow) => row.hotels.map((h) => h.shortName).join(', ') || '—';
   const text = (name: keyof typeof form, label: string, type = 'text') => (
     <Field label={`${label} *`} htmlFor={`emp-${name}`} error={errors.fields[name]}>
-      <Input
-        id={`emp-${name}`}
-        type={type}
-        value={form[name]}
-        invalid={Boolean(errors.fields[name])}
-        onChange={(e) => setForm({ ...form, [name]: e.target.value })}
-      />
+      {type === 'date' ? (
+        <DateField
+          id={`emp-${name}`}
+          value={form[name]}
+          invalid={Boolean(errors.fields[name])}
+          onChange={(value) => setForm({ ...form, [name]: value })}
+        />
+      ) : (
+        <Input
+          id={`emp-${name}`}
+          type={type}
+          value={form[name]}
+          invalid={Boolean(errors.fields[name])}
+          onChange={(e) => setForm({ ...form, [name]: e.target.value })}
+        />
+      )}
     </Field>
   );
 
@@ -248,6 +261,17 @@ export function EmployeesList({
             />
             {t('show-deactivated')}
           </label>
+          {/* U-9: the table's headings sort it; the phone's cards have none. */}
+          <SortSelect
+            className="md:hidden"
+            sort={list.sort}
+            columns={[
+              { name: 'name', label: tCommon('name') },
+              { name: 'number', label: t('employee-number') },
+              { name: 'status', label: tCommon('status') },
+            ]}
+            onChange={(sort) => go({ sort })}
+          />
         </form>
       </ListToolbar>
 
@@ -268,10 +292,19 @@ export function EmployeesList({
         <table className={cn('hidden w-full text-sm', list.items.length > 0 && 'md:table')}>
           <thead className={stickyHeadClass}>
             <tr>
-              <th className="px-3 py-2 text-start font-medium">{t('employee-no')}</th>
+              <SortHeading
+                name="name"
+                sort={list.sort}
+                href={(sort) => urlOf({ sort })}
+                also={{ name: 'number', label: t('number-short') }}
+              >
+                {t('employee')}
+              </SortHeading>
               <th className="px-3 py-2 text-start font-medium">{t('department')}</th>
               <th className="px-3 py-2 text-start font-medium">{t('function')}</th>
-              <th className="px-3 py-2 text-start font-medium">{tCommon('status')}</th>
+              <SortHeading name="status" sort={list.sort} href={(sort) => urlOf({ sort })}>
+                {tCommon('status')}
+              </SortHeading>
               <th className="px-3 py-2 text-start font-medium">{t('hotels')}</th>
               <th className="w-8" />
             </tr>
