@@ -1,0 +1,131 @@
+// Review 03 (25 Nov 2026): the points that only show on a screen. Each test asserts the correct
+// behaviour and is declared with `test.fail`, because it fails today for the defect named in the
+// KNOWN-ISSUE line above it (docs/KNOWN-ISSUES.md, "Review 03"). Fixtures of its own are made in the
+// tests; nothing here depends on another file.
+import { expect, test, type Page } from '@playwright/test';
+import { config } from 'dotenv';
+import { resolve } from 'node:path';
+import pg from 'pg';
+import { fixtures, signIn } from './helpers';
+
+config({ path: resolve(import.meta.dirname, '../../../.env.test'), quiet: true });
+
+async function rows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const client = new pg.Client({ connectionString: process.env.DATABASE_OWNER_URL });
+  await client.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.scope', 'system', true)`);
+    const result = await client.query(sql, params);
+    await client.query('COMMIT');
+    return result.rows as T[];
+  } finally {
+    await client.end();
+  }
+}
+
+async function asAdmin(page: Page): Promise<void> {
+  await signIn(page, fixtures().admin.email);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+}
+
+const NOT_FOUND = 'Seite nicht gefunden';
+
+// KNOWN-ISSUE: 36 characters of letters a to f, digits or hyphens that are not an id pass the page's check and end in a database error (error page instead of "not found")
+test.fail('an address with something that only looks like an id shows "page not found"', async ({ page }) => {
+  await asAdmin(page);
+  await page.goto(`/tasks/${'a'.repeat(36)}`);
+  await expect(page.getByRole('heading', { name: NOT_FOUND })).toBeVisible({ timeout: 5000 });
+  await page.goto(`/admin/employees/${'-'.repeat(36)}`);
+  await expect(page.getByRole('heading', { name: NOT_FOUND })).toBeVisible({ timeout: 5000 });
+});
+
+// KNOWN-ISSUE: a page number in the address that is larger than the database takes (20 digits) ends in a database error (error page instead of an empty page)
+test.fail('a page number of 20 digits in the address still shows the list', async ({ page }) => {
+  await asAdmin(page);
+  await page.goto('/admin/employees?page=100000000000000000000');
+  await expect(page.getByRole('heading', { name: 'Mitarbeiter', exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+// KNOWN-ISSUE: a page number past the last page shows "no accounts found" and, under it, a pager that counts accounts
+test.fail('a page number past the last page does not say "no accounts found" while accounts exist', async ({ page }) => {
+  await asAdmin(page);
+  await page.goto('/settings/users?page=999');
+  await expect(page.getByRole('heading', { name: /Benutzer/ }).first()).toBeVisible();
+  await expect(page.getByText('Keine Konten gefunden.')).toBeHidden({ timeout: 5000 });
+});
+
+// KNOWN-ISSUE: the end of an assignment is stored as the first day without it and printed as "bis <that day>": one day too late
+test.fail('an assignment that ends shows its last day, not the day after', async ({ page }) => {
+  const { hotel } = fixtures();
+  const tag = Date.now().toString(36).slice(-5).toUpperCase();
+  const [department] = await rows<{ id: string }>(
+    `INSERT INTO departments (id, code, name) VALUES (gen_random_uuid(), $1, $2) RETURNING id`,
+    [`RV${tag}`.replace(/[^A-Z0-9]/g, 'X'), `Abteilung ${tag}`],
+  );
+  const [unitDepartment] = await rows<{ id: string }>(
+    `INSERT INTO unit_departments (id, unit_id, department_id) VALUES (gen_random_uuid(), $1, $2) RETURNING id`,
+    [hotel, department?.id],
+  );
+  const [employee] = await rows<{ id: string }>(
+    `INSERT INTO employees (id, employee_number, first_name, last_name, email, phone, entry_date)
+     VALUES (gen_random_uuid(), $1, 'Greta', 'Bisdatum', $2, '+49 331 555 1', '2025-01-01') RETURNING id`,
+    [`R3-${tag}`, `greta-${tag.toLowerCase()}@example.test`],
+  );
+  await rows(
+    `INSERT INTO employee_units (id, unit_id, employee_id, effective_from, effective_to, is_home, unit_department_id, function_title)
+     VALUES (gen_random_uuid(), $1, $2, '2025-01-01', '2027-03-01', true, $3, 'Rezeption'),
+            (gen_random_uuid(), $1, $2, '2027-03-01', NULL, true, $3, 'Schichtleitung')`,
+    [hotel, employee?.id, unitDepartment?.id],
+  );
+  await asAdmin(page);
+  await page.goto(`/admin/employees/${employee?.id}`);
+  await expect(page.getByRole('heading', { name: 'Greta Bisdatum' })).toBeVisible();
+  // The new function counts from 01.03.2027, so the last day of the old one is 28.02.2027.
+  await expect(page.getByText('ab 01.03.2027')).toBeVisible();
+  await expect(page.getByText('bis 28.02.2027')).toBeVisible({ timeout: 5000 });
+});
+
+// KNOWN-ISSUE: if reloading the account fails after "someone else changed this", the open form keeps its old values and still gets the new version: Save again overwrites the other person's change (review 02, F-03, one path left)
+test.fail("after a conflict whose reload fails, Save again does not overwrite the other person's change", async ({ page }) => {
+  // A person of this test's own: the flows of other files look for the shared people by name.
+  const tag = Date.now().toString(36);
+  const [person] = await rows<{ id: string }>(
+    `INSERT INTO users (id, kind, email, first_name, last_name, display_name, status)
+     VALUES (gen_random_uuid(), 'INTERNAL', $1, 'Nora', 'Winter', 'Nora Winter', 'ACTIVE') RETURNING id`,
+    [`nora-${tag}@example.test`],
+  );
+  const id = person?.id as string;
+  await asAdmin(page);
+  await page.goto(`/settings/users/${id}/rights`);
+  await page.getByRole('button', { name: 'Konto bearbeiten' }).click();
+  await expect(page.locator('#account-first')).toHaveValue('Nora');
+
+  // Someone else changes the first name in the meantime (the same admin from another window).
+  const origin = new URL(page.url()).origin;
+  const url = `${origin}/api/v1/admin/users/${id}`;
+  const before = (await (await page.request.get(url)).json()) as { data: { version: number; lastName: string; email: string } };
+  const other = await page.request.patch(url, {
+    headers: { origin },
+    data: { version: before.data.version, firstName: 'Nora-Marie', lastName: before.data.lastName, email: before.data.email },
+  });
+  expect(other.status()).toBe(200);
+
+  // The reload after the conflict fails once (a network hiccup).
+  await page.route(`**/api/v1/admin/users/${id}`, (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '{}' }) : route.continue(),
+  );
+  await page.locator('#account-last').fill('Winter-Neu');
+  const first = page.waitForResponse((r) => r.url() === url && r.request().method() === 'PATCH');
+  await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+  expect((await first).status()).toBe(409);
+  await expect(page.locator('dialog[open]').getByText('Jemand anderes hat das inzwischen geändert')).toBeVisible();
+  // The page behind the form has refreshed by now; the person presses Save again.
+  await page.waitForTimeout(1500);
+  const second = page.waitForResponse((r) => r.url() === url && r.request().method() === 'PATCH');
+  await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await second;
+  await page.unroute(`**/api/v1/admin/users/${id}`);
+  const after = (await (await page.request.get(url)).json()) as { data: { firstName: string } };
+  expect(after.data.firstName).toBe('Nora-Marie');
+});
