@@ -25,6 +25,16 @@ export {
 export { notify, type FanoutJob, type NotifyInput, type Recipients } from './platform/notifications/notify';
 export { runFanout, type FanoutResult } from './platform/notifications/fanout.service';
 export {
+  changeNotificationSettings,
+  markPushReceived,
+  notificationSettings,
+  revokePushSubscription,
+  savePushSubscription,
+  type NotificationSettingsChange,
+  type NotificationSettingsView,
+} from './platform/notifications/preferences.service';
+export { sendDuePushes, type SendResult as PushSendResult } from './platform/notifications/send.service';
+export {
   infoBoard,
   markAllNotificationsRead,
   markNotificationRead,
@@ -72,7 +82,7 @@ export { ensureAuditPartitions } from './platform/audit/partitions';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
 export { changeSetting, type SettingChange } from './platform/settings/settings.admin';
-export { AUTH_SETTINGS, ADMIN_SETTINGS, ABSENCE_SETTINGS, RIGHTS_SETTINGS } from './platform/settings/catalogue';
+export { AUTH_SETTINGS, ADMIN_SETTINGS, ABSENCE_SETTINGS, NOTIFICATION_SETTINGS, RIGHTS_SETTINGS } from './platform/settings/catalogue';
 export { defineSetting } from './platform/settings/definition';
 export type { SettingDefinition, OverridePolicy } from './platform/settings/definition';
 export { allocateProcessNumber, PROCESS_TYPES } from './platform/numbering/numbering.service';
@@ -103,3 +113,4 @@ export {
 } from './modules/units/units.service';
 export { MODULE_ROWS, moduleRow, type ModuleRow } from './modules/units/module-rows';
 export { berlinDate, berlinDayEnd, berlinDayStart, berlinDayTime, berlinTime } from './platform/dates';
+export { releaseVersion } from './platform/release';

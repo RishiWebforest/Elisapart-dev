@@ -20,7 +20,8 @@
     "test:unit": "vitest run --config vitest.unit.config.ts",
     "cli": "dotenv run -q -f ../../.env.development -- tsx scripts/cli.ts",
     "cli:env": "tsx scripts/cli.ts",
-    "demo:setup": "dotenv run -q -f ../../.env.development -- tsx scripts/demo-setup.ts"
+    "demo:setup": "dotenv run -q -f ../../.env.development -- tsx scripts/demo-setup.ts",
+    "push:keys": "tsx scripts/push-keys.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",
@@ -31,6 +32,7 @@
     "pg-boss": "^12.38.2",
     "pino": "^10.4.0",
     "uuid": "^14.0.3",
+    "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

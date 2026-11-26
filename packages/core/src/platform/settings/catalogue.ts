@@ -138,6 +138,75 @@ export const ABSENCE_SETTINGS = {
   }),
 } as const;
 
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+/** Notifications and reminders (slice 2b; SA-11; spec §3.3, PLAT-17, PLAT-18, PLAT-21). Berlin time. */
+export const NOTIFICATION_SETTINGS = {
+  quietStart: defineSetting({
+    key: 'notifications.quietHours.start',
+    schema: clock,
+    default: '00:00',
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec §3.3 p. 6, PLAT-18',
+  }),
+  quietEnd: defineSetting({
+    key: 'notifications.quietHours.end',
+    schema: clock,
+    default: '06:00',
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec §3.3 p. 6, PLAT-18',
+  }),
+  defaultPushMode: defineSetting({
+    key: 'notifications.push.defaultMode',
+    schema: z.enum(['IMMEDIATE', 'BUNDLED']),
+    default: 'BUNDLED' as 'IMMEDIATE' | 'BUNDLED',
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec §3.3 p. 6: bundled for new accounts',
+  }),
+  bundleIntervalMinutes: defineSetting({
+    key: 'notifications.push.bundleIntervalMinutes',
+    schema: z.union([z.literal(30), z.literal(60), z.literal(90), z.literal(120), z.literal(180)]),
+    default: 180 as 30 | 60 | 90 | 120 | 180,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec §3.3 p. 6 (every 3 hours); decision D-2 of slice 2b',
+  }),
+  bundleAnchor: defineSetting({
+    key: 'notifications.push.bundleAnchor',
+    schema: clock,
+    default: '06:00',
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'data model proposal (slots 06, 09 … 21); decision D-2 of slice 2b',
+  }),
+  infoBoardKeepDays: defineSetting({
+    key: 'notifications.infoBoard.keepDays',
+    schema: z.number().int().min(7).max(730),
+    default: 90,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'data model proposal',
+  }),
+  standardOffsetsDays: defineSetting({
+    key: 'reminder.standard.offsetsDays',
+    schema: z.array(z.number().int().min(0).max(365)).min(1).max(6),
+    default: [7, 1, 0],
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec §3.3 "central configurable pre-due intervals"; data model proposal',
+  }),
+  taskOverdueHours: defineSetting({
+    key: 'reminder.task.overdueHours',
+    schema: z.number().int().min(1).max(168),
+    default: 24,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec §3.3 p. 6 and §12 p. 28 (+24 h)',
+  }),
+  taskAllDayAt: defineSetting({
+    key: 'reminder.task.allDayAt',
+    schema: clock,
+    default: '08:00',
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2b plan (RM-2): when a task without a time is reminded on its day',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
@@ -145,5 +214,6 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(ADMIN_SETTINGS),
     ...Object.values(RIGHTS_SETTINGS),
     ...Object.values(ABSENCE_SETTINGS),
+    ...Object.values(NOTIFICATION_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

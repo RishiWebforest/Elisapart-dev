@@ -12,7 +12,7 @@ const bin = (name) => resolve(web, 'node_modules/.bin', name);
 
 const server = spawn(bin('dotenv'), ['run', '-q', '-f', '../../.env.test', '--', bin('next'), 'start', '-p', String(PORT)], {
   cwd: web,
-  env: { ...process.env, APP_ORIGIN: ORIGIN, MAIL_TRANSPORT: 'memory', LOG_LEVEL: 'warn' },
+  env: { ...process.env, APP_ORIGIN: ORIGIN, MAIL_TRANSPORT: 'memory', PUSH_TRANSPORT: 'memory', LOG_LEVEL: 'warn' },
   detached: true, // own process group, so the whole tree can be stopped
   stdio: ['ignore', 'inherit', 'inherit'],
 });
@@ -26,7 +26,7 @@ const startWorker = () => {
   const workerDir = resolve(web, '../worker');
   worker = spawn(bin('dotenv'), ['run', '-q', '-f', '../../.env.test', '--', resolve(workerDir, 'node_modules/.bin/tsx'), 'src/main.ts'], {
     cwd: workerDir,
-    env: { ...process.env, WORKER_QUEUES: 'notifications.fanout', MAIL_TRANSPORT: 'memory', LOG_LEVEL: 'warn' },
+    env: { ...process.env, WORKER_QUEUES: 'notifications.fanout', MAIL_TRANSPORT: 'memory', PUSH_TRANSPORT: 'memory', LOG_LEVEL: 'warn' },
     detached: true,
     stdio: ['ignore', 'inherit', 'inherit'],
   });

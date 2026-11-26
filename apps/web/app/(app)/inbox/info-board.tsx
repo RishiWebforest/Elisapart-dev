@@ -147,6 +147,14 @@ export function InfoBoardView({ board, viewing }: { board: Board; viewing: boole
         }
       />
       {problem ? <Alert tone="danger" title={t('error')} /> : null}
+      {/* "Bundle pending" (frame 66:8557): pushes wait for their slot; the board shows the messages already. */}
+      {board.push.waiting > 0 && board.push.at ? (
+        <div data-bundle-pending>
+          <Alert tone="info" title={board.push.mode === 'BUNDLED' ? t('bundle-title') : t('quiet-title')}>
+            {t('bundle-text', { count: board.push.waiting, time: formatTime(new Date(board.push.at)) })}
+          </Alert>
+        </div>
+      ) : null}
       {empty ? <ListEmpty on="page" icon={Inbox} title={t('empty')} text={t('empty-text')} /> : null}
       {board.pinned.length > 0 ? <ul className="flex flex-col gap-2">{board.pinned.map(row)}</ul> : null}
       {days.map((day) => (

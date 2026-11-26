@@ -79,7 +79,11 @@ export async function deliverNotifications(): Promise<number> {
            SELECT id FROM pgboss.job WHERE name = 'notifications.fanout' AND state = 'created' ORDER BY created_on, id LIMIT 50)
          RETURNING id, data, created_on`,
       );
-      if (jobs.rowCount === 0) break;
+      if (jobs.rowCount === 0) {
+        // The sends these queued: tests run `sendDuePushes` themselves.
+        await pool.query(`DELETE FROM pgboss.job WHERE name = 'notifications.push' AND state = 'created'`);
+        break;
+      }
       // DELETE … RETURNING hands rows back in no fixed order: run them in the order they were made.
       for (const job of jobs.rows.sort((a, b) => a.created_on.getTime() - b.created_on.getTime())) {
         await runFanout(job.data as Parameters<typeof runFanout>[0]);

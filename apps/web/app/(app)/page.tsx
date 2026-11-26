@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import type { ReactNode } from 'react';
 import { ListEmpty } from '@/components/admin/list-empty';
+import { InstallHint } from '@/components/app/install-hint';
 import { buttonVariants } from '@/components/ui/button';
 import { pageContext, requirePageSession } from '@/server/session';
 import { DuePill } from './tasks/task-bits';
@@ -62,6 +63,8 @@ export default async function Home() {
   return (
     <div className="flex max-w-4xl flex-col gap-8">
       <h1 className="text-2xl font-semibold">{t('welcome', { name: overview.viewAs?.targetName ?? overview.user.displayName })}</h1>
+      {/* COM-05 install hint, once per device; not in a view as another person. */}
+      {overview.viewAs ? null : <InstallHint />}
 
       {today ? (
         <section className="flex flex-col gap-3">

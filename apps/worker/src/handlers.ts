@@ -8,6 +8,7 @@ import {
   expireSupportAccess,
   logger,
   runFanout,
+  sendDuePushes,
   sendAccountMail,
   timeoutViewAs,
   type AccountMailJob,
@@ -31,4 +32,6 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.supportExpire]: async () => expireSupportAccess(),
   [QUEUES.viewAsTimeout]: async () => timeoutViewAs(),
   [QUEUES.notificationsFanout]: async (job) => ({ ...(await runFanout(job.data as FanoutJob)) }),
+  [QUEUES.notificationsPush]: async (job) => ({ ...(await sendDuePushes({ userId: (job.data as { userId: string }).userId })) }),
+  [QUEUES.notificationsTick]: async () => ({ ...(await sendDuePushes()) }),
 };

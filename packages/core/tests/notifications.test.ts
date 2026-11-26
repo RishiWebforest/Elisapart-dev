@@ -260,12 +260,17 @@ describe('notifications: your account and security (mandatory)', () => {
       await system((tx) => writeSecurityEvent(tx, { type: 'ACCOUNT_TEMP_LOCKED', userId: person, suspicious: true, at: new Date() }));
     await deliverNotifications();
     const name = (await system((tx) => tx.user.findUniqueOrThrow({ where: { id: person } }))).displayName;
-    const forAdmin = (await titles(admin)).filter((title) => title === `Auffällige Anmeldung: ${name}`);
-    expect(forAdmin).toHaveLength(1);
-    expect((await titles(directorA)).filter((title) => title === `Auffällige Anmeldung: ${name}`)).toHaveLength(1);
+    // By the account the message points at: another test file's account can have the same made-up name.
+    const about = async (userId: string) => {
+      const board = await infoBoard(await as(userId), { limit: 100 });
+      return [...board.pinned, ...board.items].filter((item) => item.href === `/settings/users/${person}/sessions`);
+    };
+    const forAdmin = await about(admin);
+    expect(forAdmin.map((item) => item.title)).toEqual([`Auffällige Anmeldung: ${name}`]);
+    expect(await about(directorA)).toHaveLength(1);
     // A hotel director of another hotel does not see the account: nothing for him.
-    expect(await titles(directorB)).not.toContain(`Auffällige Anmeldung: ${name}`);
-    expect(await titles(person)).not.toContain(`Auffällige Anmeldung: ${name}`);
+    expect(await about(directorB)).toHaveLength(0);
+    expect(await about(person)).toHaveLength(0);
   });
 });
 

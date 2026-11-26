@@ -7,6 +7,7 @@ import { decodeCursor, encodeCursor, isUuid } from '../lists';
 import { scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { eventType, renderNotification, type NotificationGroup } from './events';
+import { waitingPushes } from './preferences.service';
 
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
 const readOnly = () => new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
@@ -31,6 +32,8 @@ export interface InfoBoard {
   items: InfoBoardItem[];
   nextCursor: string | null;
   counts: { unread: number; mandatory: number };
+  /** The person's push choice and what waits for a push (the "bundle pending" card, COM-07). */
+  push: { mode: 'IMMEDIATE' | 'BUNDLED'; waiting: number; at: string | null };
 }
 
 type Row = {
@@ -43,8 +46,8 @@ type Row = {
   createdAt: Date;
 };
 
-/** Where a message opens, by its event. */
-function hrefOf(row: Row): string | null {
+/** Where a message opens, by its event (the Info Board row and a tap on its push). */
+export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityId' | 'params'>): string | null {
   const params = (row.params ?? {}) as Record<string, string>;
   switch (row.eventTypeKey.split('.')[0]) {
     case 'tasks':
@@ -70,7 +73,7 @@ function itemOf(row: Row, locale: string): InfoBoardItem {
     module: event?.module ?? null,
     title: text.title,
     line: text.line,
-    href: hrefOf(row),
+    href: notificationHref(row),
     at: row.createdAt.toISOString(),
     read: row.readAt !== null,
     mandatory: row.mandatory,
@@ -89,6 +92,7 @@ export async function infoBoard(ctx: AuthContext, query: { cursor?: string | nul
   const limit = Math.min(Math.max(Math.floor(query.limit ?? 30), 1), 100);
   const after = query.cursor ? decodeCursor(query.cursor) : null;
   const locale = ctx.principal.locale ?? 'de';
+  const push = await waitingPushes(ctx);
   return withScope(scopeOf(ctx), async (tx) => {
     const pinnedWhere = { ...mine(ctx), mandatory: true, readAt: null };
     const pinned = after
@@ -114,6 +118,7 @@ export async function infoBoard(ctx: AuthContext, query: { cursor?: string | nul
       items: page.map((row) => itemOf(row, locale)),
       nextCursor: rows.length > limit && last ? encodeCursor(last.createdAt, last.id) : null,
       counts: { unread, mandatory },
+      push,
     };
   });
 }

@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./', import.meta.url)) } },
   test: {
-    env: { LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent', MAIL_TRANSPORT: 'memory' },
+    env: { LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent', MAIL_TRANSPORT: 'memory', PUSH_TRANSPORT: 'memory' },
     include: ['tests/**/*.test.ts'],
     // One shared test database, as in core: files run one after another. In parallel, a test that
     // changes all open sessions (the identity check in access-routes) breaks another file's sign-in.

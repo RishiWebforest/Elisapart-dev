@@ -50,7 +50,8 @@ const holdsIn = (ctx: AuthContext, right: string, unitId: string) => {
   const info = ctx.grants.units.get(unitId)?.get(right);
   return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
 };
-const holdsAnywhere = (ctx: AuthContext, right: string) => ctx.grants.unitIds.some((unitId) => holdsIn(ctx, right, unitId));
+/** Does the person hold the right in any hotel (who gets a group of messages at all)? */
+export const holdsAnywhere = (ctx: AuthContext, right: string) => ctx.grants.unitIds.some((unitId) => holdsIn(ctx, right, unitId));
 
 /** Accounts that may hold a right: a running role that contains it, or an individual grant of it. The engine decides. */
 async function candidatesFor(right: string, now: Date): Promise<string[]> {

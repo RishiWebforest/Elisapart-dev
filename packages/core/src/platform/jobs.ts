@@ -29,6 +29,10 @@ export const QUEUES = {
   viewAsTimeout: 'view-as.timeout',
   /** A change that tells people something: resolves who, writes the Info Board rows and deliveries (slice 2b, NT-1). */
   notificationsFanout: 'notifications.fanout',
+  /** Sends one person's pushes that are due now ("immediately", NT-6). */
+  notificationsPush: 'notifications.push',
+  /** Every minute: pushes whose time has come (end of the quiet period, a bundle slot, a retry). */
+  notificationsTick: 'notifications.tick',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -45,6 +49,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   // Every minute: an access or a view ends within a minute of its time.
   { queue: QUEUES.supportExpire, cron: '* * * * *' },
   { queue: QUEUES.viewAsTimeout, cron: '* * * * *' },
+  { queue: QUEUES.notificationsTick, cron: '* * * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

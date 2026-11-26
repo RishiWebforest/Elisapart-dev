@@ -5,6 +5,7 @@
 // this file only draws it. Search, Info Board and My Approvals are added by their slices (2f, 2b, 2e).
 import type { SessionOverview } from '@elisapart/core';
 import {
+  Bell,
   Building2,
   Check,
   Eye,
@@ -37,6 +38,7 @@ import { api, setShownView } from '@/lib/api';
 import { useDismiss } from '@/lib/use-dismiss';
 import { cn } from '@/lib/cn';
 import { Alert } from '@/components/ui/alert';
+import { AppRuntime, OfflineBand } from '@/components/app/app-runtime';
 
 type Theme = 'SYSTEM' | 'LIGHT' | 'DARK';
 const THEMES = [
@@ -454,6 +456,19 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                         </span>
                       </Link>
                     )}
+                    {view || restricted ? null : (
+                      <Link
+                        href="/account/notifications"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
+                      >
+                        <Bell aria-hidden className="size-4" />
+                        <span className="flex flex-col">
+                          {t('notifications')}
+                          <span className="text-xs text-fg-muted">{t('notifications-note')}</span>
+                        </span>
+                      </Link>
+                    )}
                     {mayFilter ? (
                       <MenuChoice label={t('display-filter')} Icon={Eye} note={t('display-filter-note')}>
                         {(['PERSONAL', 'ADMIN'] as const).map((value) => (
@@ -517,6 +532,8 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
             </div>
           </header>
         </div>
+        <OfflineBand />
+        <AppRuntime />
         {/* The phone's bottom bar is fixed, so the page ends above it. */}
         <main className="flex-1 p-4 pb-24 md:p-8">
           {switchProblem ? <Alert tone="danger" title={t('hotel-switch-failed')} className="mb-4" /> : null}

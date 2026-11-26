@@ -14,12 +14,13 @@ describe('worker handlers', () => {
     expect(Object.keys(handlers).sort()).toEqual(Object.values(QUEUES).sort());
   });
 
-  it('the recurring jobs are scheduled: heartbeat, log partitions, sign-in cleanup', () => {
+  it('the recurring jobs are scheduled: heartbeat, log partitions, sign-in cleanup, the notification tick', () => {
     expect(SCHEDULES.map((schedule) => schedule.queue).sort()).toEqual(
       [
         QUEUES.auditPartitionMaintenance,
         QUEUES.authCleanup,
         QUEUES.modulesActivateGoLive,
+        QUEUES.notificationsTick,
         QUEUES.supportExpire,
         QUEUES.systemHeartbeat,
         QUEUES.viewAsTimeout,

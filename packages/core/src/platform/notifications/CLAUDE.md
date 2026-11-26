@@ -18,9 +18,21 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 
 ## The worker's half (`fanout.service.ts`)
 
-`runFanout` resolves the recipients and, for each: skips the person who caused it (unless the event says `toSelf`), an account that is not active, one whose rights cannot be built, and anyone who may not see the record (X-11: `canSee`, the record's own check, e.g. `getTask` with the recipient's context; a hotel where the module is not usable for them fails that check). Then it writes the Info Board row (system scope, `createdAt` = the time of the change) and, from part 2b-2, the deliveries (`delivery.service.ts`).
+`runFanout` resolves the recipients and, for each: skips the person who caused it (unless the event says `toSelf`), an account that is not active, one whose rights cannot be built, and anyone who may not see the record (X-11: `canSee`, the record's own check, e.g. `getTask` with the recipient's context; a hotel where the module is not usable for them fails that check). Then it writes the Info Board row (system scope, `createdAt` = the time of the change) and the deliveries (`delivery.service.ts`).
 
 `deliverNotifications()` in `testing` runs the waiting jobs in tests. `pnpm e2e` starts a worker for this queue alone (`WORKER_QUEUES`), after Playwright's setup has rebuilt the database.
+
+## Push (part 2b-2)
+
+- **Settings** (`NOTIFICATION_SETTINGS` in `platform/settings/catalogue.ts`, central only): quiet period 00:00–06:00, default push mode `BUNDLED`, bundle interval 180 minutes from 06:00, Info Board keep days 90, and the reminder values of part 2b-3.
+- **A person's choice** (`preferences.service.ts`, COM-08): `notification_preferences` (push mode, groups switched off), made on the first change; until then the central default. `groupsFor` decides which groups a person sees (tasks and account for everyone, security alerts for holders of `admin.sessions_manage`, master data for its admins).
+- **Devices** (PS-1): `savePushSubscription` ties a browser's push address to the device of the current session; the same address again returns the row; a new one on the device ends the old (`replaced`). An address held by another account answers `PUSH_DEVICE_TAKEN` (409); the page then asks the browser for a fresh address.
+- **When** (`schedule.ts`, pure, Berlin wall clock): `planPush` gives `PENDING` (now), `HELD_QUIET_HOURS` (until the quiet period ends) or `QUEUED_BUNDLE` (the next slot; a slot in the quiet period gives way to its end). Only `breaksQuietHours` events go through at night (none in 2b).
+- **What** (`delivery.service.ts`): one `PUSH` delivery per device that allows push, none for a group switched off; a delivery due now queues `notifications.push` for the person.
+- **Sending** (`send.service.ts`, jobs `notifications.push` and the minute tick `notifications.tick`): claims due deliveries with `FOR UPDATE SKIP LOCKED`, checks PS-1 at that moment (account active, device not removed, an open session of the account on the device; signed out = skipped, the device keeps its permission), skips what was read meanwhile, sends one push per device (one message with its text, several as "n new messages"; a bundle row per person and slot), then records the answer outside the transaction: 404/410 ends the subscription, a failure retries after 1 and 5 minutes, then `FAILED`. At most once: a run that dies after the claim sends nothing for those rows.
+- **Adapter** (`push-transport.ts`): `memory` (tests: `sentPushes`, `pushAnswers`), `log` (development without keys), `webpush` with `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`pnpm push:keys <env file>`). Staging and production refuse to start sending without keys. The package `web-push` is loaded only when sending.
+- **Receipt** (PS-2): the service worker posts `/push/received`; `markPushReceived` turns the person's own `SENT` rows into `DELIVERED`.
+- **The app** (web): `/sw.js` (a route, so every release is a new worker and the page offers "New version available"), `app/manifest.ts`, icons in `public/icons/`, `/offline` (COM-23, cached by the worker; no person's page is cached), `lib/pwa.ts`, `lib/push.ts`, `components/app/`.
 
 ## Tables and their protection
 
@@ -34,6 +46,11 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 | NT-8: opening marks read; "mark all as read" up to the newest message the screen showed; another person's message is "not found"; nothing is marked in a view as another person | `markNotificationRead`, `markAllNotificationsRead` | `NOT_FOUND` 404, `VIEW_AS_READ_ONLY` 403 |
 | D-9: mandatory messages (groups `account`, `system`) are pinned on top until read | `infoBoard` | – |
 | NT-10: a suspicious sign-in tells the account's session admins once per account and hour | `writeSecurityEvent` (modules/auth/events.ts) | – |
+| NT-3: a mandatory group cannot be switched off; a group the person does not have is refused | `changeNotificationSettings` | `INVALID_STATE` 409, `VALIDATION_ERROR` 400 |
+| NT-5, NT-6: quiet period and bundles | `planPush`, `sendDuePushes` | – |
+| NT-7: the push shows only the event's push text (GENERIC events: only their kind) | `sendDuePushes` (`messageOf`) | – |
+| PS-1: push only to a device with an open session of the account; `https://` addresses only; one address per account | `savePushSubscription`, `sendDuePushes` | `VALIDATION_ERROR` 400, `PUSH_DEVICE_TAKEN` 409, `NOT_FOUND` 404 |
+| PS-2: received on the device | `markPushReceived` | – |
 
 ## Events of 2b and where they are raised
 
@@ -49,4 +66,4 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 
 ## Tests
 
-`packages/core/tests/notifications.test.ts`, `apps/web/e2e/info-board.spec.ts`.
+`packages/core/tests/notifications.test.ts`, `packages/core/tests/push.test.ts`, `packages/core/tests/unit/notification-schedule.test.ts` (the time table, both daylight-saving nights), `apps/web/e2e/info-board.spec.ts`, `apps/web/e2e/app-and-push.spec.ts`.
