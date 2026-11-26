@@ -58,6 +58,8 @@ export {
   createUser,
   createUserWithPassword,
   dayFromToday,
+  functionValue,
+  functionValues,
   system,
 } from './factories';
 export { VirtualAuthenticator } from './virtual-authenticator';

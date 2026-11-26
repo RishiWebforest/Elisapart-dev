@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState, type FormEvent } from 'react';
+import { PickerField, type PickLoader } from '@/components/ui/picker';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
 import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
 import { checkClass, Choices, noErrors, selectClass, SheetFooter, textareaClass } from '@/components/admin/form';
@@ -58,24 +59,24 @@ const lines = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-/** The active central values of a list, for "mapped to", "replaced by" and "merge into". */
-function useCentralValues(listKey: string | null, wanted: boolean): MasterValueRow[] | null {
-  const [loaded, setLoaded] = useState<{ key: string; rows: MasterValueRow[] } | null>(null);
-  useEffect(() => {
-    if (!wanted || !listKey) return;
-    let stale = false;
-    apiPage<{ items: MasterValueRow[] }>(`/master-lists/${listKey}/values?status=active&limit=100&sort=name`)
-      .then((page) => {
-        if (!stale) setLoaded({ key: listKey, rows: page.data.items.filter((value) => value.origin === 'CENTRAL') });
-      })
-      .catch(() => {
-        if (!stale) setLoaded({ key: listKey, rows: [] });
-      });
-    return () => {
-      stale = true;
+/**
+ * Reads one part of the active central values of a list, for "mapped to", "replaced by" and "merge
+ * into" (picker COM-30). The list of values pages; the marker is the page that comes next.
+ */
+function centralLoader(listKey: string, without?: string): PickLoader {
+  return async (q, cursor) => {
+    const page = Number(cursor ?? 1) || 1;
+    const params = new URLSearchParams({ status: 'active', sort: 'origin', limit: '20', page: String(page) });
+    if (q) params.set('q', q);
+    const answer = await apiPage<{ items: MasterValueRow[] }>(`/master-lists/${listKey}/values?${params.toString()}`);
+    const { total = 0, limit = 20 } = answer.meta.pagination ?? {};
+    return {
+      items: answer.data.items
+        .filter((value) => value.origin === 'CENTRAL' && value.id !== without)
+        .map((value) => ({ id: value.id, label: value.label, sub: value.labelEn })),
+      nextCursor: page * limit < total ? String(page + 1) : null,
     };
-  }, [listKey, wanted]);
-  return loaded && loaded.key === listKey ? loaded.rows : null;
+  };
 }
 
 export function MasterData({
@@ -378,10 +379,10 @@ function AddValue({
   const say: Say = (key, values) => t(key as never, values as never);
   // One id for the whole sheet: a second press creates the same value, not a second one.
   const [id] = useState(() => newId());
-  const [form, setForm] = useState({ label: '', labelEn: '', synonyms: '', centralMappingId: '' });
+  const [form, setForm] = useState({ label: '', labelEn: '', synonyms: '', centralMappingId: '', mappingName: '' });
+  const tPick = useTranslations('pickers');
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [busy, setBusy] = useState(false);
-  const central = useCentralValues(listKey, mode === 'local');
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -446,20 +447,16 @@ function AddValue({
         </Field>
       ) : (
         <Field label={`${t('field-mapping')} *`} htmlFor="value-mapping" error={errors.fields.centralMappingId} hint={t('mapping-hint')}>
-          <select
+          <PickerField
             id="value-mapping"
-            className={selectClass}
-            value={form.centralMappingId}
-            disabled={central === null}
-            onChange={(e) => setForm({ ...form, centralMappingId: e.target.value })}
-          >
-            <option value="">{t('choose')}</option>
-            {(central ?? []).map((value) => (
-              <option key={value.id} value={value.id}>
-                {value.label}
-              </option>
-            ))}
-          </select>
+            value={form.centralMappingId ? { id: form.centralMappingId, label: form.mappingName } : null}
+            invalid={Boolean(errors.fields.centralMappingId)}
+            title={tPick('choose-value')}
+            searchLabel={tPick('search-value')}
+            placeholder={t('choose')}
+            load={centralLoader(listKey)}
+            onChange={(item) => setForm({ ...form, centralMappingId: item?.id ?? '', mappingName: item?.label ?? '' })}
+          />
         </Field>
       )}
     </Sheet>
@@ -477,14 +474,17 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
     labelEn: value.labelEn ?? '',
     synonyms: value.synonyms.join('\n'),
     centralMappingId: value.centralMapping?.id ?? '',
+    mappingName: value.centralMapping?.label ?? '',
   });
+  const tPick = useTranslations('pickers');
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [busy, setBusy] = useState(false);
   const [deactivating, setDeactivating] = useState(false);
-  const [replacedById, setReplacedById] = useState('');
-  const [review, setReviewState] = useState<{ outcome: Outcome | ''; mergeIntoId: string; note: string }>({
+  const [replacement, setReplacement] = useState<{ id: string; label: string } | null>(null);
+  const [review, setReviewState] = useState<{ outcome: Outcome | ''; mergeIntoId: string; mergeIntoName: string; note: string }>({
     outcome: '',
     mergeIntoId: value.centralMapping?.id ?? '',
+    mergeIntoName: value.centralMapping?.label ?? '',
     note: '',
   });
   /** A changed answer takes its "required" away: the message is about what was missing when "Decide" was pressed. */
@@ -501,7 +501,6 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
   const [detail, setDetail] = useState<MasterValueDetail | null>(null);
   const local = value.origin === 'LOCAL';
   const editable = value.may.edit && value.active;
-  const central = useCentralValues(value.listKey, value.may.edit || value.may.review);
   useEffect(() => {
     let stale = false;
     api<MasterValueDetail>(`/master-values/${value.id}`)
@@ -564,8 +563,6 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
   }
 
   const activeLocals = value.mappedLocals.filter((mapped) => mapped.active);
-  // A central value is replaced by a central one; a hotel's value by a central one too.
-  const replacements = (central ?? []).filter((other) => other.id !== value.id);
   const reviewed =
     value.reviewStatus === 'MERGED'
       ? t('reviewed-merged')
@@ -638,23 +635,16 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
         </Field>
         {local ? (
           <Field label={t('field-mapping')} htmlFor="edit-mapping" error={errors.fields.centralMappingId} hint={t('mapping-hint')}>
-            <select
+            <PickerField
               id="edit-mapping"
-              className={selectClass}
-              value={form.centralMappingId}
-              disabled={!editable || central === null}
-              onChange={(e) => setForm({ ...form, centralMappingId: e.target.value })}
-            >
-              {/* The current mapping stays in the list while the central values load, or when it is deactivated. */}
-              {value.centralMapping && !(central ?? []).some((other) => other.id === value.centralMapping?.id) ? (
-                <option value={value.centralMapping.id}>{value.centralMapping.label}</option>
-              ) : null}
-              {(central ?? []).map((other) => (
-                <option key={other.id} value={other.id}>
-                  {other.label}
-                </option>
-              ))}
-            </select>
+              value={form.centralMappingId ? { id: form.centralMappingId, label: form.mappingName } : null}
+              invalid={Boolean(errors.fields.centralMappingId)}
+              disabled={!editable}
+              title={tPick('choose-value')}
+              searchLabel={tPick('search-value')}
+              load={centralLoader(value.listKey)}
+              onChange={(item) => (item ? setForm({ ...form, centralMappingId: item.id, mappingName: item.label }) : undefined)}
+            />
           </Field>
         ) : (
           <Field
@@ -727,20 +717,16 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
             </Choices>
             {review.outcome === 'MERGE' ? (
               <Field label={`${t('field-merge-into')} *`} htmlFor="review-merge-into" error={errors.fields.mergeIntoId}>
-                <select
+                <PickerField
                   id="review-merge-into"
-                  className={selectClass}
-                  value={review.mergeIntoId}
-                  disabled={central === null}
-                  onChange={(e) => setReview({ ...review, mergeIntoId: e.target.value })}
-                >
-                  <option value="">{t('choose')}</option>
-                  {(central ?? []).map((other) => (
-                    <option key={other.id} value={other.id}>
-                      {other.label}
-                    </option>
-                  ))}
-                </select>
+                  value={review.mergeIntoId ? { id: review.mergeIntoId, label: review.mergeIntoName } : null}
+                  invalid={Boolean(errors.fields.mergeIntoId)}
+                  title={tPick('choose-value')}
+                  searchLabel={tPick('search-value')}
+                  placeholder={t('choose')}
+                  load={centralLoader(value.listKey)}
+                  onChange={(item) => setReview({ ...review, mergeIntoId: item?.id ?? '', mergeIntoName: item?.label ?? '' })}
+                />
               </Field>
             ) : null}
             <Field label={`${t('field-review-note')} *`} htmlFor="review-note" error={errors.fields.note}>
@@ -812,7 +798,7 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
               disabled={busy}
               onClick={() =>
                 void run(() =>
-                  api(`/master-values/${value.id}/deactivate`, { body: { version: value.version, replacedById: replacedById || null } }),
+                  api(`/master-values/${value.id}/deactivate`, { body: { version: value.version, replacedById: replacement?.id ?? null } }),
                 )
               }
             >
@@ -835,20 +821,18 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
           htmlFor="deactivate-replacement"
           error={errors.fields.replacedById}
         >
-          <select
+          {/* A central value is replaced by a central one; a hotel's value by a central one too. */}
+          <PickerField
             id="deactivate-replacement"
-            className={selectClass}
-            value={replacedById}
-            disabled={central === null}
-            onChange={(e) => setReplacedById(e.target.value)}
-          >
-            <option value="">{t('no-replacement')}</option>
-            {replacements.map((other) => (
-              <option key={other.id} value={other.id}>
-                {other.label}
-              </option>
-            ))}
-          </select>
+            value={replacement}
+            invalid={Boolean(errors.fields.replacedById)}
+            clearable
+            title={tPick('choose-value')}
+            searchLabel={tPick('search-value')}
+            placeholder={t('no-replacement')}
+            load={centralLoader(value.listKey, value.id)}
+            onChange={(item) => setReplacement(item ? { id: item.id, label: item.label } : null)}
+          />
         </Field>
       </Dialog>
     </>

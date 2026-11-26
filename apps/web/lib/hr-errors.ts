@@ -1,6 +1,6 @@
 // Maps API errors of the employee screens to texts of the `employees` group. Field errors go next to
 // their field; the rest becomes one message above the form.
-import type { FormErrors, Say } from './admin-errors';
+import { notValid, type FormErrors, type Say } from './admin-errors';
 import { ApiError } from './api';
 
 const FORM: Record<string, string> = {
@@ -49,7 +49,7 @@ export function hrErrors(error: unknown, say: Say, shared: Say): FormErrors {
         else if (detail.code === 'too_big') fields[field] = shared('too-long-plain');
         else if (field === 'email') fields.email = shared('email-invalid');
         else if (field === 'code') fields.code = say('error-code-format');
-        else fields[field] = shared('required');
+        else fields[field] = shared(notValid(detail.code) ? 'not-valid' : 'required');
       }
       return Object.keys(fields).length > 0 ? { fields } : { form: shared('error'), fields: {} };
     }

@@ -1503,7 +1503,8 @@ model EmployeeUnit {
   isHome            Boolean   @default(false) @map("is_home")
   unitDepartmentId  String    @map("unit_department_id") @db.Uuid
   /// Free text until the central list of functions exists (master data, slice 2a).
-  functionTitle     String    @map("function_title")
+  /// The function: a value of the list `employee-function` (rule E-10).
+  functionValueId   String    @map("function_value_id") @db.Uuid
   homeOfficeAllowed Boolean   @default(false) @map("home_office_allowed")
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   createdById       String?   @map("created_by_id") @db.Uuid
@@ -1516,7 +1517,9 @@ model EmployeeUnit {
   unitDepartment UnitDepartment @relation(fields: [unitId, unitDepartmentId], references: [unitId, id], onDelete: NoAction, onUpdate: NoAction, map: "employee_units_unit_department_fkey")
   createdBy      User?          @relation("EmployeeUnitCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_units_created_by_id_fkey")
   updatedBy      User?          @relation("EmployeeUnitUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_units_updated_by_id_fkey")
+  functionValue  MasterValue    @relation(fields: [functionValueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_units_function_value_id_fkey")
 
+  @@index([functionValueId], map: "employee_units_function_value_idx")
   @@index([employeeId], map: "employee_units_employee_idx")
   @@index([unitId, unitDepartmentId], map: "employee_units_unit_department_idx")
   @@map("employee_units")
@@ -1658,16 +1661,17 @@ model MasterValue {
   updatedById      String?            @map("updated_by_id") @db.Uuid
   version          Int                @default(1)
 
-  list           MasterList    @relation(fields: [listKey], references: [listKey], onDelete: NoAction, onUpdate: NoAction, map: "master_values_list_key_fkey")
-  unit           Unit?         @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_unit_id_fkey")
-  centralMapping MasterValue?  @relation("MasterValueMapping", fields: [centralMappingId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_central_mapping_id_fkey")
-  mappedLocals   MasterValue[] @relation("MasterValueMapping")
-  replacedBy     MasterValue?  @relation("MasterValueReplacement", fields: [replacedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_replaced_by_id_fkey")
-  replaces       MasterValue[] @relation("MasterValueReplacement")
-  reviewedBy     User?         @relation("MasterValueReviewedBy", fields: [reviewedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_reviewed_by_id_fkey")
-  deactivatedBy  User?         @relation("MasterValueDeactivatedBy", fields: [deactivatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_deactivated_by_id_fkey")
-  createdBy      User?         @relation("MasterValueCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_created_by_id_fkey")
-  updatedBy      User?         @relation("MasterValueUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_updated_by_id_fkey")
+  list           MasterList     @relation(fields: [listKey], references: [listKey], onDelete: NoAction, onUpdate: NoAction, map: "master_values_list_key_fkey")
+  unit           Unit?          @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_unit_id_fkey")
+  centralMapping MasterValue?   @relation("MasterValueMapping", fields: [centralMappingId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_central_mapping_id_fkey")
+  mappedLocals   MasterValue[]  @relation("MasterValueMapping")
+  replacedBy     MasterValue?   @relation("MasterValueReplacement", fields: [replacedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_replaced_by_id_fkey")
+  replaces       MasterValue[]  @relation("MasterValueReplacement")
+  reviewedBy     User?          @relation("MasterValueReviewedBy", fields: [reviewedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_reviewed_by_id_fkey")
+  deactivatedBy  User?          @relation("MasterValueDeactivatedBy", fields: [deactivatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_deactivated_by_id_fkey")
+  createdBy      User?          @relation("MasterValueCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_created_by_id_fkey")
+  updatedBy      User?          @relation("MasterValueUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_updated_by_id_fkey")
+  employeeUnits  EmployeeUnit[]
 
   @@index([unitId], map: "master_values_unit_idx")
   @@index([centralMappingId], map: "master_values_mapping_idx")

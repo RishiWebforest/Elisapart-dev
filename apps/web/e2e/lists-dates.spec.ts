@@ -6,7 +6,7 @@ import { config } from 'dotenv';
 import { resolve } from 'node:path';
 import pg from 'pg';
 import { v7 } from 'uuid';
-import { dayFromToday, fixtures, PASSWORD, shot, signIn, typedDay } from './helpers';
+import { dayFromToday, fixtures, PASSWORD, pick, shot, signIn, typedDay } from './helpers';
 
 config({ path: resolve(import.meta.dirname, '../../../.env.test'), quiet: true });
 
@@ -143,7 +143,7 @@ test.describe('in an English browser', () => {
     await page.getByLabel('Titel *').fill(title);
     const hotelSelect = page.getByLabel('Hotel *');
     if (await hotelSelect.count()) await hotelSelect.selectOption(hotel);
-    await page.getByLabel('Zuständig *').selectOption(employee.id);
+    await pick(page, page.getByLabel('Zuständig *'), employee.name);
     await due.fill('28.03.2027');
     await time.fill('02:30');
     await page.getByRole('button', { name: 'Aufgabe anlegen' }).click();

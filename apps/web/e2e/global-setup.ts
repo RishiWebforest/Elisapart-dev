@@ -58,6 +58,16 @@ export default async function setup(): Promise<void> {
     }),
   );
 
-  writeFileSync(FIXTURES, JSON.stringify({ hotel, admin, employee, support, invitationLink: invited.admin?.invitationLink }));
+  // The functions the employee flows pick (rule E-10): values of the central list.
+  for (const label of ['Rezeption', 'Zimmerreinigung', 'Haustechnik']) await testing.functionValue(label);
+  // The name the employee is found under in a picker.
+  const employeeName = (
+    await testing.system((tx) => tx.user.findUniqueOrThrow({ where: { id: employee.id }, select: { displayName: true } }))
+  ).displayName;
+
+  writeFileSync(
+    FIXTURES,
+    JSON.stringify({ hotel, admin, employee: { ...employee, name: employeeName }, support, invitationLink: invited.admin?.invitationLink }),
+  );
   await core.disconnectDb();
 }

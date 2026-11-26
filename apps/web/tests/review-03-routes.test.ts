@@ -6,7 +6,7 @@
 // of the defect named in the KNOWN-ISSUE line above it (docs/KNOWN-ISSUES.md, "Review 03").
 import { disconnectDb, newId } from '@elisapart/core';
 import { stopSenderBoss } from '@elisapart/core/jobs';
-import { assignRole, createUnit, createUser, createUserWithPassword, system } from '@elisapart/core/testing';
+import { assignRole, createUnit, createUser, createUserWithPassword, functionValues, system } from '@elisapart/core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PATCH as patchPreferences } from '../app/api/v1/account/preferences/route';
 import { PUT as putDepartment, PATCH as patchDepartment } from '../app/api/v1/admin/departments/[id]/route';
@@ -112,7 +112,7 @@ const person = (overrides: Record<string, unknown> = {}) => ({
   entryDate: '2025-01-01',
   unitId: unitA,
   unitDepartmentId: unitDepartment,
-  functionTitle: 'Rezeption',
+  functionValueId: fn('Rezeption'),
   ...overrides,
 });
 const in30Days = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
@@ -141,7 +141,12 @@ async function createTask(cookie: string, overrides: Record<string, unknown> = {
   return data<{ id: string; version: number; dueOn: string | null; dueTime: string | null; description: string | null }>(response);
 }
 
+/** E-10: an employee's function is a value of the list `employee-function`; the ones this file uses, by name. */
+let functions: Record<string, string> = {};
+const fn = (label: string) => functions[label] as string;
+
 beforeAll(async () => {
+  functions = await functionValues(['Früher', 'Rezeption', 'Zweite Stelle']);
   unitA = await createUnit('RRA');
   unitB = await createUnit('RRB');
   admin = await signedIn('SA');
@@ -326,7 +331,8 @@ describe('review 03, routes: validation', () => {
       ['body.entryDate', { entryDate: '2025-1-1' }],
       ['body.unitId', { unitId: 'RRA' }],
       ['body.unitDepartmentId', { unitDepartmentId: null }],
-      ['body.functionTitle', { functionTitle: '' }],
+      ['body.functionValueId', { functionValueId: '' }],
+      ['body.functionValueId', { functionValueId: 'Rezeption' }],
     ];
     for (const [field, overrides] of cases) {
       const id = newId();
@@ -411,7 +417,7 @@ describe('review 03, routes: the declared errors and their HTTP status', () => {
     const made = await createEmployee();
     const home = made.assignments[0] as { id: string; version: number };
     const id = made.id;
-    const add = { unitId: unitA, unitDepartmentId: unitDepartment, functionTitle: 'Zweite Stelle', effectiveFrom: in30Days };
+    const add = { unitId: unitA, unitDepartmentId: unitDepartment, functionValueId: fn('Zweite Stelle'), effectiveFrom: in30Days };
     const byDirector = await putAssignment(request('PUT', '/x', { cookie: directorA.cookie, body: add }), params({ id, aid: newId() }));
     expect(await answerOf(byDirector)).toEqual([403, 'PERMISSION_DENIED']);
     const sameHotel = await putAssignment(request('PUT', '/x', { cookie: admin.cookie, body: add }), params({ id, aid: newId() }));
@@ -424,7 +430,7 @@ describe('review 03, routes: the declared errors and their HTTP status', () => {
     const before = await patchAssignment(
       request('PATCH', '/x', {
         cookie: directorA.cookie,
-        body: { version: home.version, effectiveFrom: '2024-06-01', unitDepartmentId: unitDepartment, functionTitle: 'Früher' },
+        body: { version: home.version, effectiveFrom: '2024-06-01', unitDepartmentId: unitDepartment, functionValueId: fn('Früher') },
       }),
       params({ id, aid: home.id }),
     );

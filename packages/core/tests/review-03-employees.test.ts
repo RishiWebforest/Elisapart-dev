@@ -33,7 +33,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
 
 const day = dayFromToday;
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 160)}`);
@@ -74,7 +74,7 @@ const person = (overrides: Partial<CreateEmployeeInput> = {}): CreateEmployeeInp
   entryDate: day(-400),
   unitId: unitA,
   unitDepartmentId: frontOfficeA,
-  functionTitle: 'Rezeption',
+  functionValueId: fn('Rezeption'),
   ...overrides,
 });
 
@@ -95,7 +95,7 @@ async function floater(from = day(-300)): Promise<{ employee: EmployeeDetail; ho
   const employee = await addAssignment(await sa(), created.id, further, {
     unitId: unitB,
     unitDepartmentId: frontOfficeB,
-    functionTitle: 'Springerin',
+    functionValueId: fn('Springerin'),
     effectiveFrom: from,
   });
   return { employee, home: created.assignments[0]?.id as string, further };
@@ -103,7 +103,36 @@ async function floater(from = day(-300)): Promise<{ employee: EmployeeDetail; ho
 
 const owner = ownerPool();
 
+/** E-10: an employee's function is a value of the list `employee-function`; the ones this file uses, by name. */
+let functions: Record<string, string> = {};
+const fn = (label: string) => functions[label] as string;
+
+/** Every part of a list to pick from (rule PK-1), one after the other. */
+async function everyone<T>(read: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
+  const all: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await read(cursor);
+    all.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return all;
+}
+
 beforeAll(async () => {
+  functions = await functionValues([
+    'Anders',
+    'Aushilfe',
+    'Leitung',
+    'Nachtdienst',
+    'Rezeption',
+    'Springerin',
+    'Wieder',
+    'Zimmer',
+    'Zimmerservice',
+    'Früh',
+    'Spät',
+  ]);
   unitA = await createUnit('RHA');
   unitB = await createUnit('RHB');
   superAdmin = await createUser();
@@ -141,7 +170,12 @@ describe('review 03, employees: a person who works in two hotels', () => {
     expect(await answer(linkAccount(await laB(), employee.id, { version: seen.version, userId: null }))).toBe('RECORD_OUT_OF_SCOPE');
     // The home hotel's row is not there for the second hotel: "not found", whatever is asked of it.
     const homeRow = employee.assignments.find((a) => a.id === home);
-    const change = { version: homeRow?.version as number, effectiveFrom: day(1), unitDepartmentId: frontOfficeB, functionTitle: 'Leitung' };
+    const change = {
+      version: homeRow?.version as number,
+      effectiveFrom: day(1),
+      unitDepartmentId: frontOfficeB,
+      functionValueId: fn('Leitung'),
+    };
     expect(await answer(changeAssignment(await laB(), employee.id, home, change))).toBe('NOT_FOUND');
     expect(await answer(endAssignment(await laB(), employee.id, home, { version: homeRow?.version as number, effectiveTo: day(1) }))).toBe(
       'NOT_FOUND',
@@ -161,7 +195,7 @@ describe('review 03, employees: a person who works in two hotels', () => {
       version: row?.version as number,
       effectiveFrom: row?.effectiveFrom as string,
       unitDepartmentId: frontOfficeB,
-      functionTitle: 'Nachtdienst',
+      functionValueId: fn('Nachtdienst'),
     });
     const mine = changed.assignments.find((a) => a.id === further);
     expect(mine?.functionTitle).toBe('Nachtdienst');
@@ -216,7 +250,7 @@ describe('review 03, employees: a person who works in two hotels', () => {
       version: row?.version as number,
       effectiveFrom: day(-100),
       unitDepartmentId: housekeepingA,
-      functionTitle: 'Zimmerservice',
+      functionValueId: fn('Zimmerservice'),
     });
     await answer(updateEmployee(await laA(), created.id, { ...master(changed), entryDate: day(-50) }));
     const after = await getEmployee(await laA(), created.id);
@@ -241,7 +275,12 @@ describe("review 03, employees: another hotel's ids in a request", () => {
   it('a change of department to another hotel\'s department is refused; every change on another hotel\'s person answers "not found"', async () => {
     const created = await createEmployee(await laA(), newId(), person());
     const row = created.assignments[0];
-    const change = { version: row?.version as number, effectiveFrom: day(1), unitDepartmentId: frontOfficeB, functionTitle: 'Rezeption' };
+    const change = {
+      version: row?.version as number,
+      effectiveFrom: day(1),
+      unitDepartmentId: frontOfficeB,
+      functionValueId: fn('Rezeption'),
+    };
     expect(await answer(changeAssignment(await laA(), created.id, row?.id as string, change))).toBe('DEPARTMENT_NOT_IN_HOTEL');
     const b = await laB();
     expect(await answer(getEmployee(b, created.id))).toBe('NOT_FOUND');
@@ -255,7 +294,7 @@ describe("review 03, employees: another hotel's ids in a request", () => {
     expect(await answer(linkAccount(b, created.id, { version: created.version, userId: null }))).toBe('NOT_FOUND');
     expect(await answer(listLinkableAccounts(b, created.id))).toBe('NOT_FOUND');
     // Hotel B cannot pull the person over either: adding a hotel needs to see the person first.
-    const add = { unitId: unitB, unitDepartmentId: frontOfficeB, functionTitle: 'Rezeption', effectiveFrom: day(1) };
+    const add = { unitId: unitB, unitDepartmentId: frontOfficeB, functionValueId: fn('Rezeption'), effectiveFrom: day(1) };
     expect(await answer(addAssignment(b, created.id, newId(), add))).toBe('NOT_FOUND');
     const after = await getEmployee(await laA(), created.id);
     expect([after.version, after.assignments.length]).toEqual([created.version, 1]);
@@ -287,7 +326,7 @@ describe("review 03, employees: another hotel's ids in a request", () => {
     await addAssignment(await sa(), created.id, inA, {
       unitId: unitA,
       unitDepartmentId: frontOfficeA,
-      functionTitle: 'Aushilfe',
+      functionValueId: fn('Aushilfe'),
       effectiveFrom: day(-10),
     });
     const reader = await createUser();
@@ -308,7 +347,7 @@ describe("review 03, employees: another hotel's ids in a request", () => {
       version: row?.version as number,
       effectiveFrom: day(-30),
       unitDepartmentId: housekeepingA,
-      functionTitle: 'Zimmerservice',
+      functionValueId: fn('Zimmerservice'),
     });
     expect((await listEmployees(await laA(), { departmentId: housekeeping, q: tag })).items.map((e) => e.id)).toEqual([created.id]);
     expect((await listEmployees(await laA(), { departmentId: frontOffice, q: tag })).items.map((e) => e.id)).toEqual([]);
@@ -375,7 +414,7 @@ describe('review 03, employees: who may change what', () => {
           version: row?.version as number,
           effectiveFrom: day(1),
           unitDepartmentId: housekeepingA,
-          functionTitle: 'Leitung',
+          functionValueId: fn('Leitung'),
         }),
       ),
     ).toBe('PERMISSION_DENIED');
@@ -399,7 +438,7 @@ describe('review 03, employees: who may change what', () => {
   it('a hotel director neither adds a hotel nor links an account (both are central rights), and the detail offers neither', async () => {
     const created = await createEmployee(await laA(), newId(), person());
     expect(created.may).toMatchObject({ edit: true, exit: true, addHotel: false, linkAccount: false });
-    const add = { unitId: unitA, unitDepartmentId: housekeepingA, functionTitle: 'Zimmer', effectiveFrom: day(1) };
+    const add = { unitId: unitA, unitDepartmentId: housekeepingA, functionValueId: fn('Zimmer'), effectiveFrom: day(1) };
     expect(await answer(addAssignment(await laA(), created.id, newId(), add))).toBe('PERMISSION_DENIED');
     const account = await createUser();
     await assignRole(account, 'EMP', unitA);
@@ -441,7 +480,9 @@ describe('review 03, employees: who may change what', () => {
     const account = await createUser();
     await assignRole(account, 'EMP', unitA);
     await system((tx) => tx.user.update({ where: { id: account }, data: { status: 'DEACTIVATED', deactivatedAt: new Date() } }));
-    expect((await listLinkableAccounts(await sa(), created.id)).map((a) => a.userId)).not.toContain(account);
+    expect((await everyone(async (cursor) => listLinkableAccounts(await sa(), created.id, { cursor }))).map((a) => a.userId)).not.toContain(
+      account,
+    );
     expect(await answer(linkAccount(await sa(), created.id, { version: created.version, userId: account }))).not.toBe('ok');
   });
 });
@@ -458,7 +499,7 @@ describe('review 03, employees: versions, states and day borders', () => {
     expect(await answer(setExitDate(c, employee.id, { version: stale, exitDate: day(20) }))).toBe('VERSION_CONFLICT');
     expect(await answer(cancelExit(c, employee.id, { version: stale }))).toBe('VERSION_CONFLICT');
     expect(await answer(linkAccount(c, employee.id, { version: stale, userId: null }))).toBe('VERSION_CONFLICT');
-    const change = { effectiveFrom: day(5), unitDepartmentId: frontOfficeB, functionTitle: 'Anders' };
+    const change = { effectiveFrom: day(5), unitDepartmentId: frontOfficeB, functionValueId: fn('Anders') };
     expect(await answer(changeAssignment(c, employee.id, further, { ...change, version: (row?.version as number) + 1 }))).toBe(
       'VERSION_CONFLICT',
     );
@@ -479,12 +520,17 @@ describe('review 03, employees: versions, states and day borders', () => {
     expect(await answer(endAssignment(c, employee.id, further, { version: endedRow?.version as number, effectiveTo: day(20) }))).toBe(
       'INVALID_STATE',
     );
-    const change = { version: endedRow?.version as number, effectiveFrom: day(5), unitDepartmentId: frontOfficeB, functionTitle: 'Anders' };
+    const change = {
+      version: endedRow?.version as number,
+      effectiveFrom: day(5),
+      unitDepartmentId: frontOfficeB,
+      functionValueId: fn('Anders'),
+    };
     expect(await answer(changeAssignment(c, employee.id, further, change))).toBe('INVALID_STATE');
     await ownerQuery(owner, `UPDATE employees SET lifecycle_status = 'DEACTIVATED' WHERE id = $1`, [employee.id]);
     expect(await answer(setExitDate(c, employee.id, { version: employee.version, exitDate: day(20) }))).toBe('INVALID_STATE');
     expect(await answer(cancelExit(c, employee.id, { version: employee.version }))).toBe('INVALID_STATE');
-    const add = { unitId: unitB, unitDepartmentId: frontOfficeB, functionTitle: 'Wieder', effectiveFrom: day(30) };
+    const add = { unitId: unitB, unitDepartmentId: frontOfficeB, functionValueId: fn('Wieder'), effectiveFrom: day(30) };
     expect(await answer(addAssignment(c, employee.id, newId(), add))).toBe('INVALID_STATE');
   });
 
@@ -509,7 +555,12 @@ describe('review 03, employees: versions, states and day borders', () => {
   it('a further hotel: not before the entry date; ends after its first day at the earliest; the same hotel again from the end day on, not a day earlier', async () => {
     const created = await createEmployee(await laA(), newId(), person({ entryDate: day(-100) }));
     const c = await sa();
-    const add = (effectiveFrom: string) => ({ unitId: unitB, unitDepartmentId: frontOfficeB, functionTitle: 'Aushilfe', effectiveFrom });
+    const add = (effectiveFrom: string) => ({
+      unitId: unitB,
+      unitDepartmentId: frontOfficeB,
+      functionValueId: fn('Aushilfe'),
+      effectiveFrom,
+    });
     expect(await answer(addAssignment(c, created.id, newId(), add(day(-101))))).toBe('VALIDATION_ERROR');
     const firstId = newId();
     const added = await addAssignment(c, created.id, firstId, add(day(-100)));
@@ -530,7 +581,7 @@ describe('review 03, employees: versions, states and day borders', () => {
   it('a change of department from a date: two rows that meet on that day, the home hotel stays the home hotel, the day before the start is refused', async () => {
     const created = await createEmployee(await laA(), newId(), person({ entryDate: day(-100) }));
     const row = created.assignments[0];
-    const input = { version: row?.version as number, unitDepartmentId: housekeepingA, functionTitle: 'Zimmerservice' };
+    const input = { version: row?.version as number, unitDepartmentId: housekeepingA, functionValueId: fn('Zimmerservice') };
     expect(await answer(changeAssignment(await laA(), created.id, row?.id as string, { ...input, effectiveFrom: day(-101) }))).toBe(
       'VALIDATION_ERROR',
     );
@@ -545,7 +596,7 @@ describe('review 03, employees: versions, states and day borders', () => {
       version: next?.version as number,
       effectiveFrom: day(20),
       unitDepartmentId: housekeepingA,
-      functionTitle: 'Zimmerservice',
+      functionValueId: fn('Zimmerservice'),
     });
     expect(same.assignments.length).toBe(2);
   });
@@ -573,7 +624,7 @@ describe('review 03, employees: requests at the same moment', () => {
         version: row?.version as number,
         effectiveFrom: day(3),
         unitDepartmentId: housekeepingA,
-        functionTitle,
+        functionValueId: fn(functionTitle),
       });
       const answers = await Promise.all([
         answer(changeAssignment(await laA(), created.id, row?.id as string, change('Früh'))),
@@ -673,7 +724,7 @@ describe('review 03, departments', () => {
       version: row?.version as number,
       effectiveFrom: day(30),
       unitDepartmentId: frontOfficeA,
-      functionTitle: 'Rezeption',
+      functionValueId: fn('Rezeption'),
     });
     const off = await setUnitDepartment(await laA(), unitA, departmentId, false);
     expect(off.inUnit?.active).toBe(false);

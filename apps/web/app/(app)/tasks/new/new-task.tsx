@@ -5,7 +5,7 @@ import type { Assignee } from '@elisapart/core';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { noErrors, selectClass, textareaClass } from '@/components/admin/form';
 import { PageHeader } from '@/components/admin/page-header';
 import { Switch } from '@/components/admin/switch';
@@ -14,29 +14,30 @@ import { Alert } from '@/components/ui/alert';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
+import { PickerField, type PickLoader } from '@/components/ui/picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
-import { api } from '@/lib/api';
+import { api, apiPage } from '@/lib/api';
 import { todayInBerlin } from '@/lib/format';
 import { newId } from '@/lib/ids';
 import { taskErrors } from '@/lib/task-errors';
 
-/** The people a task of one hotel can be given to; `null` while loading. */
-export function useAssignees(unitId: string): Assignee[] | null {
-  const [loaded, setLoaded] = useState<{ unitId: string; people: Assignee[] } | null>(null);
-  useEffect(() => {
-    if (!unitId) return;
-    let current = true;
-    const done = (people: Assignee[]) => {
-      if (current) setLoaded({ unitId, people });
+/**
+ * Reads one part of the people a task of one hotel can be given to (picker COM-30, rule K-2). `without`
+ * leaves one person out: the reviewer is never the responsible person.
+ */
+export function assigneeLoader(unitId: string, without?: string): PickLoader {
+  return async (q, cursor) => {
+    const params = new URLSearchParams({ unitId });
+    if (q) params.set('q', q);
+    if (cursor) params.set('cursor', cursor);
+    const page = await apiPage<Assignee[]>(`/task-assignees?${params.toString()}`);
+    return {
+      items: page.data
+        .filter((person) => person.userId !== without)
+        .map((person) => ({ id: person.userId, label: person.displayName, sub: person.departmentName })),
+      nextCursor: page.meta.nextCursor ?? null,
     };
-    api<Assignee[]>(`/task-assignees?unitId=${unitId}`)
-      .then(done)
-      .catch(() => done([]));
-    return () => {
-      current = false;
-    };
-  }, [unitId]);
-  return loaded?.unitId === unitId ? loaded.people : null;
+  };
 }
 
 export function NewTask({
@@ -56,32 +57,37 @@ export function NewTask({
     unitId,
     title: '',
     description: '',
-    assigneeUserId: '',
     dueOn: todayInBerlin(),
     dueTime: '',
     reviewRequired: false,
-    reviewerUserId: '',
   });
+  // The people are picked, not typed: the form keeps who was chosen, with the name for the field.
+  const [assignee, setAssignee] = useState<{ id: string; label: string } | null>(null);
+  const [chosenReviewer, setChosenReviewer] = useState<{ id: string; label: string } | null>(null);
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [busy, setBusy] = useState(false);
-  const people = useAssignees(form.unitId);
+  const tPick = useTranslations('pickers');
   /** A change to a field takes its message away. */
+  const clear = (...names: string[]) =>
+    setErrors((current) => ({ fields: Object.fromEntries(Object.entries(current.fields).filter(([field]) => !names.includes(field))) }));
   const change = (patch: Partial<typeof form>) => {
     setForm({ ...form, ...patch });
-    setErrors((current) => ({ fields: Object.fromEntries(Object.entries(current.fields).filter(([field]) => !(field in patch))) }));
+    clear(...Object.keys(patch));
+    // Another hotel has other people.
+    if (patch.unitId && patch.unitId !== form.unitId) {
+      setAssignee(null);
+      setChosenReviewer(null);
+    }
   };
-  const assigneeUserId = people?.some((p) => p.userId === form.assigneeUserId) ? form.assigneeUserId : '';
-  // The reviewer: the creator, unless they do the task themselves; then the person they choose.
-  const reviewers = (people ?? []).filter((p) => p.userId !== assigneeUserId);
-  const reviewerUserId = reviewers.some((p) => p.userId === form.reviewerUserId)
-    ? form.reviewerUserId
-    : assigneeUserId !== me.userId && reviewers.some((p) => p.userId === me.userId)
-      ? me.userId
-      : '';
-  const label = (p: Assignee) => {
-    const name = p.userId === me.userId ? t('reviewer-me', { name: p.displayName }) : p.displayName;
-    return p.departmentName ? t('person-department', { name, department: p.departmentName }) : name;
-  };
+  const assigneeUserId = assignee?.id ?? '';
+  // The reviewer: the person chosen; without a choice the creator, unless they do the task themselves.
+  const reviewer =
+    chosenReviewer && chosenReviewer.id !== assigneeUserId
+      ? chosenReviewer
+      : assigneeUserId !== me.userId
+        ? { id: me.userId, label: t('reviewer-me', { name: me.displayName }) }
+        : null;
+  const reviewerUserId = reviewer?.id ?? '';
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -150,20 +156,18 @@ export function NewTask({
         </Field>
       ) : null}
       <Field label={`${t('responsible')} *`} htmlFor="task-assignee" error={errors.fields.assigneeUserId}>
-        <select
+        <PickerField
           id="task-assignee"
-          className={selectClass}
-          value={assigneeUserId}
-          disabled={people === null}
-          onChange={(e) => change({ assigneeUserId: e.target.value })}
-        >
-          <option value="">—</option>
-          {(people ?? []).map((p) => (
-            <option key={p.userId} value={p.userId}>
-              {label(p)}
-            </option>
-          ))}
-        </select>
+          value={assignee}
+          invalid={Boolean(errors.fields.assigneeUserId)}
+          title={tPick('choose-responsible')}
+          searchLabel={tPick('search-name')}
+          load={assigneeLoader(form.unitId)}
+          onChange={(item) => {
+            setAssignee(item ? { id: item.id, label: item.label } : null);
+            clear('assigneeUserId');
+          }}
+        />
       </Field>
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <Field label={`${t('due-on')} *`} htmlFor="task-due" error={errors.fields.dueOn}>
@@ -189,19 +193,18 @@ export function NewTask({
       </label>
       {form.reviewRequired ? (
         <Field label={`${t('reviewer')} *`} htmlFor="task-reviewer" error={errors.fields.reviewerUserId}>
-          <select
+          <PickerField
             id="task-reviewer"
-            className={selectClass}
-            value={reviewerUserId}
-            onChange={(e) => change({ reviewerUserId: e.target.value })}
-          >
-            <option value="">—</option>
-            {reviewers.map((p) => (
-              <option key={p.userId} value={p.userId}>
-                {label(p)}
-              </option>
-            ))}
-          </select>
+            value={reviewer}
+            invalid={Boolean(errors.fields.reviewerUserId)}
+            title={tPick('choose-reviewer')}
+            searchLabel={tPick('search-name')}
+            load={assigneeLoader(form.unitId, assigneeUserId || undefined)}
+            onChange={(item) => {
+              setChosenReviewer(item ? { id: item.id, label: item.label } : null);
+              clear('reviewerUserId');
+            }}
+          />
         </Field>
       ) : null}
       <div className="flex flex-wrap gap-2">

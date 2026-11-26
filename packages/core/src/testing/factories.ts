@@ -114,3 +114,26 @@ export function dayFromToday(offset: number, from: Date = new Date()): string {
   day.setUTCDate(day.getUTCDate() + offset);
   return dayOf(day);
 }
+
+/**
+ * The id of the central value of the list `employee-function` with this name (rule E-10), made when it
+ * does not exist yet. Tests that create employees name their functions through it.
+ */
+export async function functionValue(label: string): Promise<string> {
+  return system(async (tx) => {
+    const existing = await tx.masterValue.findFirst({ where: { listKey: 'employee-function', unitId: null, label }, select: { id: true } });
+    if (existing) return existing.id;
+    const id = newId();
+    await tx.masterValue.create({
+      data: { id, listKey: 'employee-function', unitId: null, code: `t-${id.slice(-12)}`, label, isLocal: false },
+    });
+    return id;
+  });
+}
+
+/** Several of them at once: `{ Rezeption: '<id>', … }`. */
+export async function functionValues(labels: readonly string[]): Promise<Record<string, string>> {
+  const result: Record<string, string> = {};
+  for (const label of labels) result[label] = await functionValue(label);
+  return result;
+}

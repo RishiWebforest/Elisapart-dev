@@ -2,7 +2,7 @@
 // with a review; the employee finds it under "upcoming", starts it and hands it in; the admin sends it
 // back with a comment, the employee hands it in again, the admin approves.
 import { expect, test, type Page } from '@playwright/test';
-import { dayFromToday, fixtures, shot, signIn } from './helpers';
+import { dayFromToday, fixtures, pick, shot, signIn } from './helpers';
 
 async function openTask(page: Page, title: string, tab?: string) {
   await page.goto(tab ? `/tasks?tab=${tab}` : '/tasks');
@@ -28,8 +28,19 @@ test('a task with a review goes from the admin to the employee and back', async 
   await page.getByLabel('Beschreibung').fill('Alle Schlüssel gegen die Liste prüfen, fehlende sofort melden.');
   const hotelSelect = page.getByLabel('Hotel *');
   if (await hotelSelect.count()) await hotelSelect.selectOption(hotel);
-  await expect(page.locator('#task-assignee option', { hasText: 'Lea Brandt' })).toHaveCount(1);
-  await page.getByLabel('Zuständig *').selectOption(employee.id);
+  // The picker offers the hotel's people who can work tasks; the search narrows them down.
+  await page.getByLabel('Zuständig *').click();
+  const people = page
+    .locator('dialog[open]')
+    .filter({ has: page.locator('[data-picker]') })
+    .last();
+  await expect(people.locator('[data-pick]').filter({ hasText: 'Lea Brandt' })).toHaveCount(1);
+  await shot(page, 'com30');
+  await people.getByRole('searchbox').fill('gibt es nicht');
+  await expect(people.getByText('Nichts gefunden.')).toBeVisible();
+  await people.getByRole('button', { name: 'Abbrechen' }).click();
+  await pick(page, page.getByLabel('Zuständig *'), employee.name);
+  await expect(page.getByLabel('Zuständig *')).toContainText(employee.name);
   // A time is optional; with one the task is due at that moment instead of at the end of the day.
   // Due in three days, so the flow reads the same at any time of day (also across midnight).
   await page.getByLabel('Fällig am *').fill(dueLabel);

@@ -8,7 +8,7 @@ export const PASSWORD = 'e2e password long enough';
 export interface Fixtures {
   hotel: string;
   admin: { id: string; email: string };
-  employee: { id: string; email: string };
+  employee: { id: string; email: string; name: string };
   support: { id: string; email: string };
   invitationLink: string;
 }
@@ -79,4 +79,20 @@ export async function fillMoment(scope: Page | Locator, label: string, value: st
   await day.fill(typedDay(value));
   const id = await day.getAttribute('id');
   await scope.locator(`#${id}-time`).fill(value.slice(11, 16));
+}
+
+/**
+ * Picks a person or a value in a picker field (U-13): opens the field, types the search text into the
+ * sheet and takes the first result that carries it. `field` is the field's button, e.g.
+ * `page.getByLabel('Zuständig *')`.
+ */
+export async function pick(page: Page, field: Locator, text: string): Promise<void> {
+  await field.click();
+  const sheet = page
+    .locator('dialog[open]')
+    .filter({ has: page.locator('[data-picker]') })
+    .last();
+  await sheet.getByRole('searchbox').fill(text);
+  await sheet.locator('[data-pick]').filter({ hasText: text }).first().click();
+  await sheet.waitFor({ state: 'hidden' });
 }

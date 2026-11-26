@@ -26,7 +26,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
 
 const day = dayFromToday;
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 120)}`);
@@ -62,13 +62,30 @@ const person = (overrides: Partial<CreateEmployeeInput> = {}): CreateEmployeeInp
   entryDate: day(-400),
   unitId: unitA,
   unitDepartmentId: frontOfficeA,
-  functionTitle: 'Rezeption',
+  functionValueId: fn('Rezeption'),
   ...overrides,
 });
 
 const owner = ownerPool();
 
+/** E-10: an employee's function is a value of the list `employee-function`; the ones this file uses, by name. */
+let functions: Record<string, string> = {};
+const fn = (label: string) => functions[label] as string;
+
+/** Every part of a list to pick from (rule PK-1), one after the other. */
+async function everyone<T>(read: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
+  const all: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await read(cursor);
+    all.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return all;
+}
+
 beforeAll(async () => {
+  functions = await functionValues(['Housekeeping', 'Nachtrezeption', 'Rezeption', 'Springer']);
   unitA = await createUnit('HRA');
   unitB = await createUnit('HRB');
   superAdmin = await createUser();
@@ -148,7 +165,13 @@ describe('employees: create, read, hotels', () => {
     const created = await createEmployee(await laA(), newId(), input);
     expect(created).toMatchObject({ status: 'ACTIVE', employeeNumber: input.employeeNumber, account: null });
     expect(created.assignments).toHaveLength(1);
-    expect(created.assignments[0]).toMatchObject({ unitId: unitA, isHome: true, period: 'CURRENT', functionTitle: 'Rezeption' });
+    expect(created.assignments[0]).toMatchObject({
+      unitId: unitA,
+      isHome: true,
+      period: 'CURRENT',
+      functionValueId: fn('Rezeption'),
+      functionTitle: 'Rezeption',
+    });
     expect(created.history[0]).toMatchObject({ action: 'CREATE' });
     const list = await listEmployees(await laA(), { unitId: unitA, q: 'Erstling' });
     expect(list.items.map((row) => row.id)).toEqual([created.id]);
@@ -297,7 +320,7 @@ describe('employees: assignments to hotels', () => {
       version: row?.version as number,
       effectiveFrom: day(10),
       unitDepartmentId: housekeepingA,
-      functionTitle: 'Housekeeping',
+      functionValueId: fn('Housekeeping'),
     });
     expect(changed.assignments.map((a) => [a.departmentName, a.period, a.effectiveTo, a.isHome])).toEqual([
       ['Front Office (test)', 'CURRENT', day(10), true],
@@ -309,7 +332,7 @@ describe('employees: assignments to hotels', () => {
         version: (row?.version as number) + 1,
         effectiveFrom: day(20),
         unitDepartmentId: frontOfficeA,
-        functionTitle: 'Rezeption',
+        functionValueId: fn('Rezeption'),
       }),
     ).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
@@ -317,7 +340,7 @@ describe('employees: assignments to hotels', () => {
   it('a change on the first day of the row corrects it in place; an earlier day is refused', async () => {
     const created = await createEmployee(await laA(), newId(), person());
     const [row] = created.assignments;
-    const input = { version: row?.version as number, unitDepartmentId: frontOfficeA, functionTitle: 'Nachtrezeption' };
+    const input = { version: row?.version as number, unitDepartmentId: frontOfficeA, functionValueId: fn('Nachtrezeption') };
     await expect(
       changeAssignment(await laA(), created.id, row?.id as string, { ...input, effectiveFrom: day(-900) }),
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
@@ -328,7 +351,7 @@ describe('employees: assignments to hotels', () => {
 
   it('E-3: a further hotel needs the transfer right; the same hotel twice is refused, also at the same moment', async () => {
     const created = await createEmployee(await laA(), newId(), person());
-    const extra = { unitId: unitB, unitDepartmentId: frontOfficeB, functionTitle: 'Springer', effectiveFrom: day(-10) };
+    const extra = { unitId: unitB, unitDepartmentId: frontOfficeB, functionValueId: fn('Springer'), effectiveFrom: day(-10) };
     // A hotel director does not hold "hotel change or extra assignment".
     await expect(addAssignment(await laA(), created.id, newId(), extra)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     const answers = await Promise.all([
@@ -354,9 +377,9 @@ describe('employees: assignments to hotels', () => {
     await expect(
       ownerQuery(
         owner,
-        `INSERT INTO employee_units (id, unit_id, employee_id, effective_from, is_home, unit_department_id, function_title)
-         VALUES ($1, $2, $3, current_date, true, $4, 'x')`,
-        [newId(), unitB, created.id, frontOfficeB],
+        `INSERT INTO employee_units (id, unit_id, employee_id, effective_from, is_home, unit_department_id, function_value_id)
+         VALUES ($1, $2, $3, current_date, true, $4, $5)`,
+        [newId(), unitB, created.id, frontOfficeB, fn('Rezeption')],
       ),
     ).rejects.toThrow(/employee_units_one_home/);
   });
@@ -366,7 +389,7 @@ describe('employees: assignments to hotels', () => {
     await addAssignment(await sa(), created.id, newId(), {
       unitId: unitB,
       unitDepartmentId: frontOfficeB,
-      functionTitle: 'Springer',
+      functionValueId: fn('Springer'),
       effectiveFrom: day(-100),
     });
     // The home hotel: its own row, with buttons; nothing of the other hotel.
@@ -395,7 +418,7 @@ describe('employees: assignments to hotels', () => {
     const withExtra = await addAssignment(await sa(), created.id, extraId, {
       unitId: unitB,
       unitDepartmentId: frontOfficeB,
-      functionTitle: 'Springer',
+      functionValueId: fn('Springer'),
       effectiveFrom: day(-10),
     });
     const home = withExtra.assignments.find((a) => a.isHome);
@@ -434,11 +457,13 @@ describe('employees: the linked account', () => {
     await expect(linkAccount(await sa(), a.id, { version: a.version, userId: external })).rejects.toMatchObject({
       code: 'ACCOUNT_NOT_INTERNAL',
     });
-    expect((await listLinkableAccounts(await sa(), a.id)).map((u) => u.userId)).toContain(account);
+    expect((await everyone(async (cursor) => listLinkableAccounts(await sa(), a.id, { cursor }))).map((u) => u.userId)).toContain(account);
     const linked = await linkAccount(await sa(), a.id, { version: a.version, userId: account });
     expect(linked.account).toMatchObject({ userId: account, canOpen: true });
     expect(linked.history[0]).toMatchObject({ action: 'LINK' });
-    expect((await listLinkableAccounts(await sa(), b.id)).map((u) => u.userId)).not.toContain(account);
+    expect((await everyone(async (cursor) => listLinkableAccounts(await sa(), b.id, { cursor }))).map((u) => u.userId)).not.toContain(
+      account,
+    );
     await expect(linkAccount(await sa(), b.id, { version: b.version, userId: account })).rejects.toMatchObject({
       code: 'ACCOUNT_ALREADY_LINKED',
     });

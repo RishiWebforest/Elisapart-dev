@@ -18,6 +18,7 @@ import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
 import { SectionTabs } from '@/components/admin/section-tabs';
 import { SortHeading, SortSelect } from '@/components/admin/sort';
+import { ValuePickerField } from '@/components/masterdata/value-picker';
 import { Sheet } from '@/components/admin/sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -87,7 +88,9 @@ const blank = (number: string, unitId: string) => ({
   entryDate: todayInBerlin(),
   unitId,
   unitDepartmentId: '',
-  functionTitle: '',
+  // E-10: the function is picked from the list `employee-function`; the name is kept for the field.
+  functionValueId: '',
+  functionName: '',
 });
 
 export function EmployeesList({
@@ -104,6 +107,7 @@ export function EmployeesList({
   const t = useTranslations('employees');
   const tCommon = useTranslations('common');
   const tUsers = useTranslations('users');
+  const tPick = useTranslations('pickers');
   const router = useRouter();
   const statusLabel = useStatusLabel();
   const say: Say = (key, values) => t(key as never, values as never);
@@ -155,7 +159,9 @@ export function EmployeesList({
   async function create(event: FormEvent) {
     event.preventDefault();
     const fields: Record<string, string> = {};
-    const values = { ...form, unitDepartmentId };
+    // The function's name is for the field only; its id is what is sent.
+    const values: Record<string, string> = { ...form, unitDepartmentId };
+    delete values.functionName;
     for (const [name, value] of Object.entries(values)) if (!value.trim()) fields[name] = tUsers('required');
     if (form.email.trim() && !/^\S+@\S+\.\S+$/.test(form.email.trim())) fields.email = tUsers('email-invalid');
     if (Object.keys(fields).length > 0) return setErrors({ fields });
@@ -374,7 +380,7 @@ export function EmployeesList({
               id="emp-unitId"
               className={selectClass}
               value={form.unitId}
-              onChange={(e) => setForm({ ...form, unitId: e.target.value })}
+              onChange={(e) => setForm({ ...form, unitId: e.target.value, functionValueId: '', functionName: '' })}
             >
               {units.map((unit) => (
                 <option key={unit.id} value={unit.id}>
@@ -403,7 +409,17 @@ export function EmployeesList({
             </select>
           </Field>
         )}
-        {text('functionTitle', t('function'))}
+        <Field label={`${t('function')} *`} htmlFor="emp-function" error={errors.fields.functionValueId}>
+          <ValuePickerField
+            id="emp-function"
+            listKey="employee-function"
+            unitId={form.unitId}
+            title={tPick('choose-function')}
+            value={form.functionValueId ? { id: form.functionValueId, label: form.functionName } : null}
+            invalid={Boolean(errors.fields.functionValueId)}
+            onChange={(item) => setForm({ ...form, functionValueId: item?.id ?? '', functionName: item?.label ?? '' })}
+          />
+        </Field>
       </Sheet>
     </div>
   );

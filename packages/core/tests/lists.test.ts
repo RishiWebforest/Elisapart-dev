@@ -4,16 +4,32 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildAuthContext, disconnectDb, newId } from '../src';
 import { listAccounts } from '../src/modules/access/accounts.service';
 import { supportAccess, supportHistory } from '../src/modules/access/support.service';
+import { createDepartment, setUnitDepartment } from '../src/modules/hr/departments.service';
+import { createEmployee, linkAccount, listLinkableAccounts } from '../src/modules/hr/employees.service';
+import { listAssignees } from '../src/modules/tasks/tasks.service';
 import { listSecurityEvents, userSessions } from '../src/modules/auth/admin-sessions.service';
 import { listViewLog, viewAsPage } from '../src/modules/auth/view-as.service';
 import { stopSenderBoss } from '../src/platform/jobs';
+import { clearGrantCache } from '../src/platform/rights/engine/context';
+import { ownerPool, ownerQuery } from '../src/testing';
 import { signInWithPassword } from '../src/modules/auth/password.service';
-import { assignRole, createUnit, createUser, createUserWithPassword, system } from './helpers';
+import { assignRole, createUnit, createUser, createUserWithPassword, functionValue, system } from './helpers';
 
 const PASSWORD = 'a long test password 1';
 
 let unit: string;
 let admin: string;
+
+/** A statement as the owner in system scope: removing what a test put into a log others read. */
+async function asOwner(sql: string, params: unknown[]): Promise<void> {
+  const pool = ownerPool();
+  try {
+    await ownerQuery(pool, sql, params);
+  } finally {
+    await pool.end();
+  }
+}
+
 const sa = () => buildAuthContext(admin);
 
 beforeAll(async () => {
@@ -92,28 +108,33 @@ describe('lists: "more" on the lists that grow without end', () => {
         });
       }
     });
-    // Starts in 2031: these are the newest of the history, whatever other files left behind.
-    const first = await supportAccess(await sa());
-    const past = first.grants.filter((g) => g.state === 'ENDED' || g.state === 'EXPIRED');
-    expect(past).toHaveLength(20);
-    expect(first.nextCursor).not.toBeNull();
-    const seen = past.map((g) => g.id);
-    let cursor = first.nextCursor;
-    for (let rounds = 0; cursor && rounds < 3; rounds += 1) {
-      const next = await supportHistory(await sa(), { cursor });
-      seen.push(...next.grants.map((g) => g.id));
-      cursor = next.nextCursor;
+    try {
+      // Starts in 2031: these are the newest of the history, whatever other files left behind.
+      const first = await supportAccess(await sa());
+      const past = first.grants.filter((g) => g.state === 'ENDED' || g.state === 'EXPIRED');
+      expect(past).toHaveLength(20);
+      expect(first.nextCursor).not.toBeNull();
+      const seen = past.map((g) => g.id);
+      let cursor = first.nextCursor;
+      for (let rounds = 0; cursor && rounds < 3; rounds += 1) {
+        const next = await supportHistory(await sa(), { cursor });
+        seen.push(...next.grants.map((g) => g.id));
+        cursor = next.nextCursor;
+      }
+      const found = seen.filter((id) => mine.includes(id));
+      expect(found).toHaveLength(45);
+      expect(new Set(found).size).toBe(45);
+      // Newest start first: the last one made (the latest start) leads.
+      expect(seen.slice(0, 2).sort()).toEqual(mine.slice(-1).concat(mine.slice(-2, -1)).sort());
+      await expect(supportHistory(await sa(), { cursor: 'not-a-marker' })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+      // Someone without the right gets nothing of it.
+      const employee = await createUser();
+      await assignRole(employee, 'EMP', unit);
+      await expect(supportHistory(await buildAuthContext(employee))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    } finally {
+      // Other files look at the newest part of the history: nothing of this test stays in it.
+      await asOwner(`DELETE FROM support_access_grants WHERE id = ANY($1::uuid[])`, [mine]);
     }
-    const found = seen.filter((id) => mine.includes(id));
-    expect(found).toHaveLength(45);
-    expect(new Set(found).size).toBe(45);
-    // Newest start first: the last one made (the latest start) leads.
-    expect(seen.slice(0, 2).sort()).toEqual(mine.slice(-1).concat(mine.slice(-2, -1)).sort());
-    await expect(supportHistory(await sa(), { cursor: 'not-a-marker' })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
-    // Someone without the right gets nothing of it.
-    const employee = await createUser();
-    await assignRole(employee, 'EMP', unit);
-    await expect(supportHistory(await buildAuthContext(employee))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
   });
 
   it("an account's security log shows the newest 50 events and goes on from there", async () => {
@@ -173,10 +194,112 @@ describe('lists: "more" on the lists that grow without end', () => {
         });
       }
     });
-    const page = await viewAsPage(await sa());
-    expect(page.log).toHaveLength(20);
-    expect(page.log.map((entry) => entry.id)).toEqual([...mine].reverse().slice(0, 20));
-    const next = await listViewLog(await sa(), { cursor: page.nextCursor as string });
-    expect(next.log.slice(0, 3).map((entry) => entry.id)).toEqual([...mine].reverse().slice(20));
+    try {
+      const page = await viewAsPage(await sa());
+      expect(page.log).toHaveLength(20);
+      expect(page.log.map((entry) => entry.id)).toEqual([...mine].reverse().slice(0, 20));
+      const next = await listViewLog(await sa(), { cursor: page.nextCursor as string });
+      expect(next.log.slice(0, 3).map((entry) => entry.id)).toEqual([...mine].reverse().slice(20));
+    } finally {
+      // Other files look at the newest entries of the log.
+      await asOwner(`DELETE FROM view_as_sessions WHERE id = ANY($1::uuid[])`, [mine]);
+    }
+  });
+});
+
+describe('lists to pick from (rule PK-1): searched and handed out in parts, each with its own rule', () => {
+  const named = async (name: string, role: string | null, inUnit: string | null) => {
+    const id = await createUser();
+    const [firstName, ...rest] = name.split(' ');
+    await system((tx) => tx.user.update({ where: { id }, data: { firstName, lastName: rest.join(' '), displayName: name } }));
+    if (role) await assignRole(id, role, inUnit ?? undefined);
+    return id;
+  };
+
+  it('the people a task can be given to: every one once, K-2 still decides, nobody of another hotel', async () => {
+    const hotel = await createUnit('XLB');
+    const other = await createUnit('XLC');
+    const tag = `Wahl${Date.now().toString(36)}`;
+    const director = await named(`${tag} Leitung`, 'LA', hotel);
+    const staff: string[] = [];
+    for (let n = 1; n <= 23; n += 1) staff.push(await named(`${tag} Person ${String(n).padStart(2, '0')}`, 'EMP', hotel));
+    // A department head without the employee profile cannot work tasks yet (K-2); a person of another hotel is not here.
+    const headOnly = await named(`${tag} Nur Abteilungsleitung`, 'DH', hotel);
+    const elsewhere = await named(`${tag} Anderes Hotel`, 'EMP', other);
+    const ctx = () => buildAuthContext(director);
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let parts = 0;
+    do {
+      const page = await listAssignees(await ctx(), hotel, { q: tag, limit: 10, cursor });
+      expect(page.items.length).toBeLessThanOrEqual(10);
+      seen.push(...page.items.map((person) => person.userId));
+      cursor = page.nextCursor;
+      parts += 1;
+    } while (cursor && parts < 10);
+    expect(parts).toBeGreaterThanOrEqual(3);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect([...seen].sort()).toEqual([director, ...staff].sort());
+    expect(seen).not.toContain(headOnly);
+    expect(seen).not.toContain(elsewhere);
+    // In the order of the names, whatever the part.
+    const first = await listAssignees(await ctx(), hotel, { q: tag, limit: 3 });
+    expect(first.items.map((person) => person.displayName)).toEqual([`${tag} Leitung`, `${tag} Person 01`, `${tag} Person 02`]);
+    // The search is by name, with its signs as plain characters; a made-up marker is refused.
+    expect((await listAssignees(await ctx(), hotel, { q: `${tag} person 2` })).items.map((p) => p.displayName)).toEqual([
+      `${tag} Person 20`,
+      `${tag} Person 21`,
+      `${tag} Person 22`,
+      `${tag} Person 23`,
+    ]);
+    expect((await listAssignees(await ctx(), hotel, { q: '%' })).items).toEqual([]);
+    await expect(listAssignees(await ctx(), hotel, { cursor: 'not-a-marker' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      status: 400,
+    });
+    await expect(listAssignees(await ctx(), other)).rejects.toMatchObject({ code: 'UNIT_OUT_OF_SCOPE' });
+  });
+
+  it('the accounts an employee can be linked to: free internal accounts, found by name or address, in parts', async () => {
+    const hotel = await createUnit('XLD');
+    // The admin's rights were read before this hotel existed.
+    clearGrantCache();
+    const tag = `Konto${Date.now().toString(36)}`;
+    const department = await createDepartment(await sa(), newId(), {
+      code: `XL${Date.now().toString(36).slice(-4).toUpperCase()}`,
+      name: `Abteilung ${tag}`,
+    });
+    const inHotel = (await setUnitDepartment(await sa(), hotel, department.id, true)).inUnit?.unitDepartmentId as string;
+    const employee = await createEmployee(await sa(), newId(), {
+      employeeNumber: `XL${Date.now().toString(36)}`,
+      firstName: 'Lena',
+      lastName: 'Ohne Konto',
+      email: `lena-${newId()}@example.test`,
+      phone: '+49 331 555 5050',
+      entryDate: '2025-01-01',
+      unitId: hotel,
+      unitDepartmentId: inHotel,
+      functionValueId: await functionValue('Rezeption'),
+    });
+    const free: string[] = [];
+    for (let n = 1; n <= 12; n += 1) free.push(await named(`${tag} Frei ${String(n).padStart(2, '0')}`, 'EMP', hotel));
+    const first = await listLinkableAccounts(await sa(), employee.id, { q: tag, limit: 5 });
+    expect(first.items.map((account) => account.displayName)).toEqual([1, 2, 3, 4, 5].map((n) => `${tag} Frei 0${n}`));
+    const seen = [...first.items];
+    let cursor = first.nextCursor;
+    while (cursor) {
+      const page = await listLinkableAccounts(await sa(), employee.id, { q: tag, limit: 5, cursor });
+      seen.push(...page.items);
+      cursor = page.nextCursor;
+    }
+    expect(seen.map((account) => account.userId)).toEqual(free);
+    // Found by the address too; a linked account is no longer offered.
+    const one = seen[3] as { userId: string; email: string };
+    expect((await listLinkableAccounts(await sa(), employee.id, { q: one.email })).items.map((account) => account.userId)).toEqual([
+      one.userId,
+    ]);
+    await linkAccount(await sa(), employee.id, { version: employee.version, userId: one.userId });
+    expect((await listLinkableAccounts(await sa(), employee.id, { q: one.email })).items).toEqual([]);
   });
 });

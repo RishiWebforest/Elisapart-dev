@@ -3,17 +3,17 @@
 import { addAssignment, changeAssignment } from '@elisapart/core';
 import { z } from 'zod';
 import { day } from '@/server/admin-schemas';
-import { employeeAssignmentParams, functionTitle, newEmployeeAssignmentParams, version } from '@/server/hr-schemas';
+import { employeeAssignmentParams, functionValueId, newEmployeeAssignmentParams, version } from '@/server/hr-schemas';
 import { route } from '@/server/route';
 
-const add = z.object({ unitId: z.uuid(), unitDepartmentId: z.uuid(), functionTitle, effectiveFrom: day });
+const add = z.object({ unitId: z.uuid(), unitDepartmentId: z.uuid(), functionValueId, effectiveFrom: day });
 
 export const PUT = route({ auth: 'session', params: newEmployeeAssignmentParams, body: add }, async ({ ctx, params, body }) => ({
   data: await addAssignment(ctx, params.id, params.aid, body),
   status: 201,
 }));
 
-const change = z.object({ version, effectiveFrom: day, unitDepartmentId: z.uuid(), functionTitle });
+const change = z.object({ version, effectiveFrom: day, unitDepartmentId: z.uuid(), functionValueId });
 
 export const PATCH = route({ auth: 'session', params: employeeAssignmentParams, body: change }, async ({ ctx, params, body }) => ({
   data: await changeAssignment(ctx, params.id, params.aid, body),

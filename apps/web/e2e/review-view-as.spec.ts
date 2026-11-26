@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { config } from 'dotenv';
 import { resolve } from 'node:path';
 import pg from 'pg';
-import { PASSWORD, signIn } from './helpers';
+import { PASSWORD, pick, signIn } from './helpers';
 
 config({ path: resolve(import.meta.dirname, '../../../.env.test'), quiet: true });
 
@@ -80,7 +80,8 @@ async function startView(page: Page) {
   await signIn(page, admin.email);
   await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
   await page.goto('/settings/view-as');
-  await page.getByLabel('Person *').selectOption({ label: `Paula Probe · Mitarbeiter · ${code}` });
+  await pick(page, page.getByLabel('Person *'), 'Paula Probe');
+  await expect(page.getByLabel('Person *')).toHaveText(`Paula Probe · Mitarbeiter · ${code}`);
   await page.getByLabel('Grund *').fill('Prüfung der Banner');
   await page.getByRole('button', { name: 'Ansicht starten' }).click();
   await expect(banner(page)).toBeVisible();

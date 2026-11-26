@@ -1,7 +1,7 @@
 // Slice 1b-3 in a real browser: the group structure with its dialogs (SA-22), support access from
 // grant to end (SA-25), and a view as another person that cannot change anything (SA-14).
 import { expect, test } from '@playwright/test';
-import { fillMoment, fixtures, openMore, ownerQuery, shot, signIn } from './helpers';
+import { fillMoment, fixtures, openMore, ownerQuery, pick, shot, signIn } from './helpers';
 
 test('group structure: an acting hotel director, a group manager and an extra right for the owner', async ({ page }) => {
   const { admin } = fixtures();
@@ -20,7 +20,7 @@ test('group structure: an acting hotel director, a group manager and an extra ri
   await hotel.getByRole('button', { name: 'Bearbeiten' }).click();
   let sheet = page.getByRole('dialog');
   await expect(sheet.getByRole('heading', { name: 'Hotelleitung ändern' })).toBeVisible();
-  await sheet.getByLabel('Hotelleitung *').selectOption({ label: 'Lea Brandt' });
+  await pick(page, sheet.getByLabel('Hotelleitung *'), 'Lea Brandt');
   await sheet.getByRole('checkbox', { name: 'Kommissarisch' }).check();
   await shot(page, 'sa22-director');
   await sheet.getByRole('button', { name: 'Speichern' }).click();
@@ -32,7 +32,7 @@ test('group structure: an acting hotel director, a group manager and an extra ri
   sheet = page.getByRole('dialog');
   await sheet.getByRole('button', { name: 'Hinzufügen' }).click();
   await expect(sheet.getByText('Pflichtfeld')).toBeVisible();
-  await sheet.getByLabel('Person *').selectOption({ label: 'Mira Vogt' });
+  await pick(page, sheet.getByLabel('Person *'), 'Mira Vogt');
   await sheet.getByRole('checkbox', { name: 'Test POT' }).check();
   await shot(page, 'sa22-add-manager');
   await sheet.getByRole('button', { name: 'Hinzufügen' }).click();
@@ -120,7 +120,7 @@ test('view as a user: their menu, nothing can be changed, and the view is logged
 
   await page.getByRole('button', { name: 'Ansicht starten' }).click();
   await expect(page.getByText('Pflichtfeld').first()).toBeVisible();
-  await page.getByLabel('Person *').selectOption({ label: 'Jonas Richter · Mitarbeiter · POT' });
+  await pick(page, page.getByLabel('Person *'), 'Jonas Richter');
   await page.getByLabel('Grund *').fill('Frage zur Anzeige der Hoteleinstellungen');
   await page.getByRole('button', { name: 'Ansicht starten' }).click();
 
@@ -179,7 +179,7 @@ test('view as a user: a button pressed after the view has run out changes nothin
   await signIn(page, admin.email);
   await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
   await page.goto('/settings/view-as');
-  await page.getByLabel('Person *').selectOption({ label: 'Jonas Richter · Mitarbeiter · POT' });
+  await pick(page, page.getByLabel('Person *'), 'Jonas Richter');
   await page.getByLabel('Grund *').fill('Ablauf der Ansicht');
   await page.getByRole('button', { name: 'Ansicht starten' }).click();
   const banner = page.getByText('Sie sehen das Portal als Jonas Richter · nur ansehen · wird protokolliert');

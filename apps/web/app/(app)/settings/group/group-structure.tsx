@@ -19,6 +19,7 @@ import { DateField } from '@/components/ui/date-field';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/label';
+import { listLoader, PickerField } from '@/components/ui/picker';
 import { api, ApiError } from '@/lib/api';
 import { formatDate, todayInBerlin } from '@/lib/format';
 import { newId } from '@/lib/ids';
@@ -190,6 +191,7 @@ function ManagerSheet({ view, member, onClose, onDone }: SheetProps & { member: 
   const t = useTranslations('users');
   const tSystem = useTranslations('system');
   const tCommon = useTranslations('common');
+  const tPick = useTranslations('pickers');
   const { errors, setErrors, busy, save, stepUpDialog } = useSave(onDone);
   const [userId, setUserId] = useState(member?.user.id ?? '');
   const [allHotels, setAllHotels] = useState(member?.allHotels ?? false);
@@ -230,14 +232,16 @@ function ManagerSheet({ view, member, onClose, onDone }: SheetProps & { member: 
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
         {member ? null : (
           <Field label={`${t('field-person')} *`} htmlFor="manager-person" error={errors.fields.userId}>
-            <select id="manager-person" className={selectClass} value={userId} onChange={(e) => setUserId(e.target.value)}>
-              <option value="">{t('choose-person')}</option>
-              {candidates.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.displayName}
-                </option>
-              ))}
-            </select>
+            <PickerField
+              id="manager-person"
+              value={personOf(view, userId)}
+              invalid={Boolean(errors.fields.userId)}
+              title={tPick('choose-person')}
+              searchLabel={tPick('search-name')}
+              placeholder={t('choose-person')}
+              load={listLoader(candidates.map((p) => ({ id: p.id, label: p.displayName })))}
+              onChange={(item) => setUserId(item?.id ?? '')}
+            />
           </Field>
         )}
         <Choices legend={`${member ? tSystem('access-to') : t('field-hotels')} *`} error={errors.fields.unitIds}>
@@ -403,6 +407,7 @@ function DirectorSheet({ view, hotel, onClose, onDone }: SheetProps & { hotel: H
   const t = useTranslations('users');
   const tSystem = useTranslations('system');
   const tCommon = useTranslations('common');
+  const tPick = useTranslations('pickers');
   const { errors, setErrors, busy, save, stepUpDialog } = useSave(onDone);
   const current = hotel.directors.find((d) => d.state === 'ACTIVE');
   const [userId, setUserId] = useState(current?.user.id ?? '');
@@ -435,14 +440,16 @@ function DirectorSheet({ view, hotel, onClose, onDone }: SheetProps & { hotel: H
       >
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
         <Field label={`${t('group-director-field')} *`} htmlFor="director-person" error={errors.fields.userId}>
-          <select id="director-person" className={selectClass} value={userId} onChange={(e) => setUserId(e.target.value)}>
-            <option value="">{t('choose-person')}</option>
-            {view.people.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.displayName}
-              </option>
-            ))}
-          </select>
+          <PickerField
+            id="director-person"
+            value={personOf(view, userId)}
+            invalid={Boolean(errors.fields.userId)}
+            title={tPick('choose-person')}
+            searchLabel={tPick('search-name')}
+            placeholder={t('choose-person')}
+            load={listLoader(view.people.map((p) => ({ id: p.id, label: p.displayName })))}
+            onChange={(item) => setUserId(item?.id ?? '')}
+          />
         </Field>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" className={checkClass} checked={acting} onChange={(e) => setActing(e.target.checked)} />
@@ -462,4 +469,10 @@ function DirectorSheet({ view, hotel, onClose, onDone }: SheetProps & { hotel: H
       {stepUpDialog}
     </>
   );
+}
+
+/** The chosen person as the picker shows it: the id and the name from the page's list. */
+function personOf(view: GroupStructure, userId: string): { id: string; label: string } | null {
+  const person = view.people.find((p) => p.id === userId);
+  return person ? { id: person.id, label: person.displayName } : null;
 }

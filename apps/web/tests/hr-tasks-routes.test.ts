@@ -3,7 +3,7 @@
 // packages/core/tests/employees.test.ts and tasks.test.ts.
 import { disconnectDb, newId } from '@elisapart/core';
 import { stopSenderBoss } from '@elisapart/core/jobs';
-import { assignRole, createUnit, createUserWithPassword, dayFromToday } from '@elisapart/core/testing';
+import { assignRole, createUnit, createUserWithPassword, dayFromToday, functionValues } from '@elisapart/core/testing';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PUT as putDepartment } from '../app/api/v1/admin/departments/[id]/route';
@@ -60,11 +60,16 @@ const person = (overrides: Record<string, unknown> = {}) => ({
   entryDate: '2025-01-01',
   unitId: unitA,
   unitDepartmentId: unitDepartment,
-  functionTitle: 'Rezeption',
+  functionValueId: fn('Rezeption'),
   ...overrides,
 });
 
+/** E-10: an employee's function is a value of the list `employee-function`; the ones this file uses, by name. */
+let functions: Record<string, string> = {};
+const fn = (label: string) => functions[label] as string;
+
 beforeAll(async () => {
+  functions = await functionValues(['Rezeption']);
   unitA = await createUnit('HTA');
   unitB = await createUnit('HTB');
   admin = (await signedIn('SA')).cookie;
@@ -235,6 +240,20 @@ describe('task routes', () => {
     expect([foreign.status, await errorCode(foreign)]).toEqual([404, 'NOT_FOUND']);
     const people = await listAssignees(request('GET', `/api/v1/task-assignees?unitId=${unitA}`, { cookie: directorB }));
     expect([people.status, await errorCode(people)]).toEqual([403, 'UNIT_OUT_OF_SCOPE']);
+    // The people to pick from come in parts with a marker (rule PK-1); the request check names what is wrong.
+    const offered = await listAssignees(request('GET', `/api/v1/task-assignees?unitId=${unitA}&limit=1`, { cookie: directorA }));
+    const offeredBody = (await offered.json()) as { data: { userId: string }[]; meta: { nextCursor: string | null } };
+    expect(offeredBody.data).toHaveLength(1);
+    expect(offeredBody.meta.nextCursor).toEqual(expect.any(String));
+    const next = await listAssignees(
+      request('GET', `/api/v1/task-assignees?unitId=${unitA}&limit=1&cursor=${offeredBody.meta.nextCursor}`, { cookie: directorA }),
+    );
+    expect(((await next.json()) as typeof offeredBody).data[0]?.userId).not.toBe(offeredBody.data[0]?.userId);
+    for (const query of ['limit=0', 'limit=51', 'cursor=abc', `q=${'q'.repeat(101)}`])
+      expect(
+        (await listAssignees(request('GET', `/api/v1/task-assignees?unitId=${unitA}&${query}`, { cookie: directorA }))).status,
+        query,
+      ).toBe(400);
     expect((await listTasks(request('GET', '/api/v1/tasks?tab=everything', { cookie: directorA }))).status).toBe(400);
     const stranger = newId();
     const outside = await putTask(

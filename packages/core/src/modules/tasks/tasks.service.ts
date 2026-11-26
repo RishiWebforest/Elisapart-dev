@@ -6,7 +6,21 @@ import { inOrder, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, berlinDayEnd, berlinDayTime, berlinTime } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
-import { isUuid, pageRequest, pageWithin, sortOf, sortText, type Sort } from '../../platform/lists';
+import {
+  afterName,
+  decodeNameCursor,
+  encodeNameCursor,
+  isUuid,
+  likeText,
+  pageRequest,
+  pageWithin,
+  pickLimit,
+  sortOf,
+  sortText,
+  type PickPage,
+  type PickQuery,
+  type Sort,
+} from '../../platform/lists';
 import { allocateProcessNumber } from '../../platform/numbering/numbering.service';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { actorOf, coversOwnRecords, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
@@ -350,40 +364,67 @@ export interface Assignee extends Person {
   departmentName: string | null;
 }
 
-/** The people a task of this hotel can be given to (COM-11). */
-export async function listAssignees(ctx: AuthContext, unitId: string): Promise<Assignee[]> {
-  const candidates = await withScope(scopeOf(ctx), async (tx) => {
-    await authorize(tx, ctx, CREATE, { unitId, access: 'read' });
-    const today = new Date(`${berlinDate(ctx.now)}T00:00:00.000Z`);
-    const users = await tx.user.findMany({
-      where: await assignableWhere(tx, unitId, ctx.now),
-      orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
-      take: 300,
-      select: {
-        id: true,
-        displayName: true,
-        employee: {
-          select: {
-            assignments: {
-              where: { unitId, effectiveFrom: { lte: today }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }] },
-              select: { unitDepartment: { select: { department: { select: { name: true } } } } },
-              take: 1,
+/**
+ * The people a task of this hotel can be given to (COM-11, picker COM-30): searched by name and handed
+ * out in parts (rule PK-1). K-2 decides who is in it: the candidates come from the database in the
+ * order of their names, and each is kept only if they can see and work their own tasks here.
+ */
+export async function listAssignees(ctx: AuthContext, unitId: string, query: PickQuery = {}): Promise<PickPage<Assignee>> {
+  const limit = pickLimit(query.limit);
+  const q = likeText((query.q ?? '').trim());
+  let after = query.cursor ? decodeNameCursor(query.cursor) : null;
+  const items: Assignee[] = [];
+  const BATCH = 50;
+  // A bounded number of reads per request; a hotel where few of many accounts can work tasks goes on with "more".
+  for (let round = 0; round < 8; round += 1) {
+    const from = after;
+    const candidates = await withScope(scopeOf(ctx), async (tx) => {
+      await authorize(tx, ctx, CREATE, { unitId, access: 'read' });
+      const today = new Date(`${berlinDate(ctx.now)}T00:00:00.000Z`);
+      const users = await tx.user.findMany({
+        where: {
+          AND: [
+            await assignableWhere(tx, unitId, ctx.now),
+            ...(q ? [{ displayName: { contains: q, mode: 'insensitive' as const } }] : []),
+            ...(from ? [afterName('displayName', from)] : []),
+          ],
+        },
+        orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
+        take: BATCH,
+        select: {
+          id: true,
+          displayName: true,
+          employee: {
+            select: {
+              assignments: {
+                where: { unitId, effectiveFrom: { lte: today }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }] },
+                select: { unitDepartment: { select: { department: { select: { name: true } } } } },
+                take: 1,
+              },
             },
           },
         },
-      },
+      });
+      return users.map((user) => ({
+        userId: user.id,
+        displayName: user.displayName,
+        departmentName: user.employee?.assignments[0]?.unitDepartment.department.name ?? null,
+      }));
     });
-    return users.map((user) => ({
-      userId: user.id,
-      displayName: user.displayName,
-      departmentName: user.employee?.assignments[0]?.unitDepartment.department.name ?? null,
-    }));
-  });
-  // K-2: only people who can see and work their own tasks here. After the transaction, one after the
-  // other: each answer comes from the grant cache or from one read of that person's grants.
-  const able: Assignee[] = [];
-  for (const person of candidates) if (worksTasks(await grantsOfAccount(person.userId, ctx.now), unitId)) able.push(person);
-  return able;
+    // K-2: only people who can see and work their own tasks here. After the transaction, one after the
+    // other: each answer comes from the grant cache or from one read of that person's grants.
+    let examined = 0;
+    for (const person of candidates) {
+      examined += 1;
+      after = { name: person.displayName, id: person.userId };
+      if (worksTasks(await grantsOfAccount(person.userId, ctx.now), unitId)) items.push(person);
+      if (items.length === limit) break;
+    }
+    const exhausted = candidates.length < BATCH && examined === candidates.length;
+    if (exhausted) return { items, nextCursor: null };
+    if (items.length === limit) break;
+  }
+  return { items, nextCursor: after ? encodeNameCursor(after.name, after.id) : null };
 }
 
 /**

@@ -44,7 +44,8 @@ export const MASTER_LISTS: readonly MasterListDef[] = [
     storage: 'GENERIC',
     allowsLocal: true,
     reviewLocal: true,
-    uses: [],
+    // E-10: the function of an employee's assignment to a hotel.
+    uses: [{ table: 'employee_units', column: 'function_value_id', noun: 'employees' }],
   },
 ];
 

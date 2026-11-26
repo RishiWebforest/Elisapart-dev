@@ -2,7 +2,7 @@
 // an employee, changes the department from today, sets and cancels an exit date and links an account.
 // An employee without the right gets "not found" for someone else's record.
 import { expect, test } from '@playwright/test';
-import { fixtures, shot, signIn } from './helpers';
+import { fixtures, pick, shot, signIn } from './helpers';
 
 const inDays = (days: number) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date(Date.now() + days * 86_400_000));
@@ -52,7 +52,7 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await create.getByLabel('Telefon *').fill('+49 331 555 1005');
   await create.getByLabel('Eintritt *').fill('01.01.2025');
   await create.getByLabel('Abteilung *').selectOption({ label: 'Front Office' });
-  await create.getByLabel('Funktion *').fill('Rezeption');
+  await pick(page, create.getByLabel('Funktion *'), 'Rezeption');
   await shot(page, 'adm19-new');
   await create.getByRole('button', { name: 'Mitarbeiter anlegen' }).click();
 
@@ -65,7 +65,7 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await page.getByRole('button', { name: 'Ändern', exact: true }).click();
   const change = page.getByRole('dialog');
   await change.getByLabel('Abteilung *').selectOption({ label: 'Housekeeping' });
-  await change.getByLabel('Funktion *').fill('Zimmerreinigung');
+  await pick(page, change.getByLabel('Funktion *'), 'Zimmerreinigung');
   await change.getByRole('button', { name: 'Speichern' }).click();
   await expect(page.getByText('Housekeeping · Zimmerreinigung')).toBeVisible();
   await expect(page.getByText(/Abteilung: Front Office → Housekeeping/)).toBeVisible();
@@ -86,8 +86,7 @@ test('departments, a new employee, a change from today, exit date and linked acc
   // The account of the person: linked, with a way to its rights.
   await page.getByRole('button', { name: 'Konto verknüpfen' }).click();
   const link = page.getByRole('dialog');
-  const account = await link.locator('option', { hasText: 'Lea Brandt' }).getAttribute('value');
-  await link.getByLabel('Konto *').selectOption(account ?? '');
+  await pick(page, link.getByLabel('Konto *'), 'Lea Brandt');
   await link.getByRole('button', { name: 'Konto verknüpfen' }).click();
   await expect(page.getByRole('link', { name: 'Rechte öffnen' })).toBeVisible();
   await expect(page.getByText('Konto verknüpft', { exact: true })).toBeVisible();

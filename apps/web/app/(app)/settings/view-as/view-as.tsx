@@ -7,7 +7,6 @@ import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { useCellText, useRoleName, useRowName } from '@/components/admin/access';
-import { selectClass } from '@/components/admin/form';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { SectionTabs } from '@/components/admin/section-tabs';
@@ -17,6 +16,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
+import { listLoader, PickerField } from '@/components/ui/picker';
 import { userErrors, type FormErrors, type Say } from '@/lib/admin-errors';
 import { More, useMore } from '@/components/admin/more';
 import { api, apiPage } from '@/lib/api';
@@ -111,6 +111,8 @@ export function ViewAsStart({ page, ended }: { page: ViewAsPage; ended: ViewLogE
     const where = role ? (role.unit ?? (role.scopeType === 'ALL_HOTELS' ? t('scope-all-hotels') : t('scope-group'))) : null;
     return [target.displayName, role ? roleName(role, false) : null, where].filter(Boolean).join(' · ');
   };
+  const chosenTarget = page.targets.find((target) => target.id === targetUserId) ?? null;
+  const tPick = useTranslations('pickers');
   // U-10: the log shows its newest entries; "more" adds the ones before.
   const log = useMore(page.log, page.nextCursor, (cursor) =>
     apiPage<ViewLogEntry[]>(`/admin/view-as?cursor=${encodeURIComponent(cursor)}`),
@@ -165,14 +167,22 @@ export function ViewAsStart({ page, ended }: { page: ViewAsPage; ended: ViewLogE
           {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
           {page.targets.length === 0 ? <p className="text-sm text-fg-muted">{t('view-no-targets')}</p> : null}
           <Field label={`${t('field-person')} *`} htmlFor="view-target" error={errors.fields.targetUserId}>
-            <select id="view-target" className={selectClass} value={targetUserId} onChange={(e) => setTargetUserId(e.target.value)}>
-              <option value="">{t('choose-person')}</option>
-              {page.targets.map((target) => (
-                <option key={target.id} value={target.id}>
-                  {targetLabel(target)}
-                </option>
-              ))}
-            </select>
+            <PickerField
+              id="view-target"
+              value={chosenTarget ? { id: chosenTarget.id, label: targetLabel(chosenTarget) } : null}
+              invalid={Boolean(errors.fields.targetUserId)}
+              title={tPick('choose-person')}
+              searchLabel={tPick('search-name')}
+              placeholder={t('choose-person')}
+              load={listLoader(
+                page.targets.map((target) => ({
+                  id: target.id,
+                  label: target.displayName,
+                  sub: targetLabel(target).replace(`${target.displayName} · `, ''),
+                })),
+              )}
+              onChange={(item) => setTargetUserId(item?.id ?? '')}
+            />
           </Field>
           <Field label={`${t('field-reason')} *`} htmlFor="view-reason" error={errors.fields.reason}>
             <Input

@@ -41,7 +41,7 @@ export {
   type ReviewMasterValueInput,
   type UpdateMasterValueInput,
 } from './platform/masterdata/masterdata.service';
-export { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type Sort } from './platform/lists';
+export { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type PickPage, type PickQuery, type Sort } from './platform/lists';
 export { logger } from './platform/logger';
 export { runWithContext, currentContext, extendContext } from './platform/context';
 export type { RequestContext } from './platform/context';

@@ -3,14 +3,14 @@
 import { createEmployee, getEmployee, updateEmployee } from '@elisapart/core';
 import { z } from 'zod';
 import { idParams, newIdParams } from '@/server/auth-schemas';
-import { employeeMasterData, functionTitle, version } from '@/server/hr-schemas';
+import { employeeMasterData, functionValueId, version } from '@/server/hr-schemas';
 import { route } from '@/server/route';
 
 export const dynamic = 'force-dynamic';
 
 export const GET = route({ auth: 'session', params: idParams }, async ({ ctx, params }) => ({ data: await getEmployee(ctx, params.id) }));
 
-const create = z.object({ ...employeeMasterData, unitId: z.uuid(), unitDepartmentId: z.uuid(), functionTitle });
+const create = z.object({ ...employeeMasterData, unitId: z.uuid(), unitDepartmentId: z.uuid(), functionValueId });
 
 export const PUT = route({ auth: 'session', params: newIdParams, body: create }, async ({ ctx, params, body }) => ({
   data: await createEmployee(ctx, params.id, body),

@@ -1,6 +1,6 @@
 // The shared screen rules (AGENT.md §13), checked in the source so a new screen cannot drift from them:
 // U-1 dropdown arrow, U-2 one pager, U-3 filter rows that stay in place, U-4 rows that open,
-// U-5 create buttons, U-6 empty lists, U-7 search first, U-9 sorting, U-10 "more", U-11 date and time fields.
+// U-5 create buttons, U-6 empty lists, U-7 search first, U-9 sorting, U-10 "more", U-11 date and time fields, U-12 bottom sheet, U-13 picker.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -140,10 +140,28 @@ describe('U-9: a list is sorted through the shared headings and dropdown', () =>
 });
 
 describe('U-10: a list that goes on is continued with "more"', () => {
-  it('a screen that gets a marker for older entries shows them with useMore', () => {
+  it('a screen that gets a marker for older entries shows them with useMore, or hands them to a picker', () => {
     const offenders = files
-      .filter((f) => !f.path.endsWith('components/admin/more.tsx'))
-      .filter((f) => /[nN]extCursor\b/.test(f.text) && !f.text.includes('useMore('))
+      .filter((f) => !f.path.endsWith('components/admin/more.tsx') && !f.path.endsWith('components/ui/picker.tsx'))
+      .filter((f) => /[nN]extCursor\b/.test(f.text) && !f.text.includes('useMore(') && !/\bPickLoader\b|<PickerField/.test(f.text))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('U-13: a person or a value is picked in the shared picker', () => {
+  it('a field that reads people or list values to choose from uses PickerField', () => {
+    const offenders = files
+      .filter((f) => /task-assignees|linkable-accounts|pick\/values/.test(f.text) && !/PickerField|PickLoader/.test(f.text))
+      .map((f) => f.path);
+    expect(offenders).toEqual([]);
+    expect(files.filter((f) => /<PickerField|<ValuePickerField/.test(f.text)).length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('only the bottom sheet and the picker draw a sheet that comes up from the bottom edge', () => {
+    const offenders = files
+      .filter((f) => !f.path.endsWith('components/ui/bottom-sheet.tsx'))
+      .filter((f) => /rounded-t-2xl/.test(f.text))
       .map((f) => f.path);
     expect(offenders).toEqual([]);
   });

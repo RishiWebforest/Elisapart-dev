@@ -7,6 +7,8 @@ export {
   createUser,
   createUserWithPassword,
   dayFromToday,
+  functionValue,
+  functionValues,
   system,
 } from '../src/testing/factories';
 export { VirtualAuthenticator } from '../src/testing/virtual-authenticator';

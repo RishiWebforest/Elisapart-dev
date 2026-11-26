@@ -9,7 +9,7 @@ First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap 
 | `departments` | The group (no `unit_id`, no row-level security) | Central list: code, name, `active` (in the list or taken out, rule E-11). Listed in master data (SA-08) as a list with a table of its own |
 | `unit_departments` | A hotel | Which departments the hotel has switched on |
 | `employees` | The group (no `unit_id`, no row-level security) | Master data. **Never read it without `visibleAssignments`** (see E-1 and E-8) |
-| `employee_units` | A hotel | Effective-dated `[effective_from, effective_to)`: hotel, department, function; one row is the home hotel |
+| `employee_units` | A hotel | Effective-dated `[effective_from, effective_to)`: hotel, department, function (a master value, E-10); one row is the home hotel |
 
 `users.employee_id` links an account to its employee (foreign key since this slice; the database allows it for internal accounts only). The rights engine reads it as `principal.employeeId`.
 
@@ -28,6 +28,7 @@ First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap 
 | E-6: an account belongs to at most one employee, and only an internal one that is not deactivated. Linking and removing the link both need the account in the actor's area (`admin.users_manage`) | `linkAccount`, `users_employee_id_key`, `users_employee_only_internal` | `ACCOUNT_ALREADY_LINKED` 409, `ACCOUNT_NOT_INTERNAL` 422, `ACCOUNT_NOT_ACTIVE` 422, `NOT_FOUND` 404 |
 | E-7: a department with current or future employees cannot be switched off for the hotel | `switchInUnit` | `DEPARTMENT_IN_USE` 409 |
 | Department code unique | unique index | `DEPARTMENT_CODE_TAKEN` 409 |
+| E-10 (slice 2a, decision D-7): an employee's function is a value of the master list `employee-function` (`employee_units.function_value_id`): a central value or one of the assignment's hotel, active when it is chosen. A value the assignment already has stays when something else changes, also after it was deactivated. Requests send `functionValueId`; answers carry it and the name as `functionTitle`; the history names functions by name | `assertValueUsable` (it takes the list's lock shared, after the employee and the hotel) in `createEmployee`, `changeAssignment`, `addAssignment` | `VALIDATION_ERROR` 400 (field `functionValueId`, reason `not_in_list` or `not_active`) |
 | E-11 (slice 2a, decision D-8): a department is taken out of the central list, or back into it, with `admin.master_data_central` and a view of the employees of every hotel. Out is refused while a hotel has it switched on with current or future employees; hotels that had it switched on without anyone lose it in the same step; a department that is out cannot be switched on | `setDepartmentActive`; routes `admin/departments/:id/deactivate`, `reactivate` | `DEPARTMENT_IN_USE` 409 (detail: how many hotels), `INVALID_STATE` 409, `PERMISSION_DENIED` 403 |
 
 Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee_edit`, `hr.offboarding_manage` (exit date), `hr.unit_transfer` (add a hotel), `admin.master_data_central` (add, rename a department), `admin.master_data_local` (switch per hotel), `admin.users_manage` (link an account).
@@ -50,10 +51,14 @@ Every change to one employee starts with `lockEmployee` (row lock on `employees`
 
 `assignmentSpan(tx, employeeId)` in `shared.ts` (E-9) counts the person's assignments in all hotels and returns the earliest start. It switches the caller's transaction to system scope for that single query and back, because the home hotel does not see the other hotels' rows and the employee is locked in that transaction. It hands out a count and a date, never a row. Approved with the fix plan for review 03; do not copy the pattern without asking (`AGENT.md` §9).
 
+## Picking
+
+`listLinkableAccounts(ctx, employeeId, { q, cursor, limit })` answers a part of the free internal accounts with `nextCursor` (rule PK-1); it searches name and address.
+
 ## Not built yet (step 3)
 
-Salary, bank details, working conditions, time-clock PIN, personnel file, onboarding, offboarding with the deactivation job (an employee past their exit date stays "exit scheduled"), change of home hotel, department heads (the engine's `headedDepartments` is still empty, so a department head sees only their own record), changes made by the employee, the function as a central list value (free text now), local departments of a hotel.
+Salary, bank details, working conditions, time-clock PIN, personnel file, onboarding, offboarding with the deactivation job (an employee past their exit date stays "exit scheduled"), change of home hotel, department heads (the engine's `headedDepartments` is still empty, so a department head sees only their own record), changes made by the employee, local departments of a hotel.
 
 ## Tests
 
-`tests/employees.test.ts` (25), `tests/review-03-employees.test.ts` (31). Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.
+`tests/employees.test.ts`, `tests/review-03-employees.test.ts`; the function as a list value and the migration that made it one in `tests/masterdata.test.ts`. A test names a function with `functionValue('Rezeption')` from the factories. Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.

@@ -10,7 +10,22 @@ import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
-import { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type Sort } from '../../platform/lists';
+import { assertValueUsable } from '../../platform/masterdata/masterdata.service';
+import {
+  afterName,
+  decodeNameCursor,
+  encodeNameCursor,
+  isUuid,
+  likeText,
+  pageRequest,
+  pageWithin,
+  pickLimit,
+  sortOf,
+  sortText,
+  type PickPage,
+  type PickQuery,
+  type Sort,
+} from '../../platform/lists';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
@@ -27,6 +42,8 @@ import {
   type HistoryEntry,
 } from './shared';
 
+/** E-10: the list an employee's function is a value of. */
+const FUNCTION_LIST = 'employee-function';
 const VIEW = 'hr.employee_view';
 const CREATE = 'hr.employee_create';
 const EDIT = 'hr.employee_edit';
@@ -65,6 +82,8 @@ export interface EmployeeAssignment {
   unitDepartmentId: string;
   departmentId: string;
   departmentName: string;
+  /** The function: a value of the list `employee-function` (E-10), and its name. */
+  functionValueId: string;
   functionTitle: string;
   isHome: boolean;
   effectiveFrom: string;
@@ -136,6 +155,7 @@ const include = {
     include: {
       unit: { select: { id: true, name: true, shortName: true } },
       unitDepartment: { select: { id: true, departmentId: true, department: { select: { name: true } } } },
+      functionValue: { select: { id: true, label: true } },
     },
   },
 };
@@ -201,7 +221,8 @@ function assignmentView(row: LoadedAssignment, today: string, mayEdit = false): 
     unitDepartmentId: row.unitDepartmentId,
     departmentId: row.unitDepartment.departmentId,
     departmentName: row.unitDepartment.department.name,
-    functionTitle: row.functionTitle,
+    functionValueId: row.functionValueId,
+    functionTitle: row.functionValue.label,
     isHome: row.isHome,
     effectiveFrom: dayOf(row.effectiveFrom),
     effectiveTo: row.effectiveTo ? dayOf(row.effectiveTo) : null,
@@ -235,7 +256,7 @@ function rowOf(employee: Loaded, today: string): EmployeeRow {
     status: employee.lifecycleStatus,
     exitDate: employee.exitDate ? dayOf(employee.exitDate) : null,
     departmentName: main?.unitDepartment.department.name ?? null,
-    functionTitle: main?.functionTitle ?? null,
+    functionTitle: main?.functionValue.label ?? null,
     hotels: [...hotels].map(([unitId, shortName]) => ({ unitId, shortName })),
     hasAccount: employee.user !== null,
   };
@@ -417,7 +438,8 @@ export interface CreateEmployeeInput extends EmployeeMasterData {
   /** The home hotel, with department and function from the entry date. */
   unitId: string;
   unitDepartmentId: string;
-  functionTitle: string;
+  /** E-10: an active value of the list `employee-function` the hotel may use. */
+  functionValueId: string;
 }
 
 const clean = (value: string | null | undefined) => value?.trim() || null;
@@ -453,6 +475,7 @@ export async function createEmployee(ctx: AuthContext, id: string, input: Create
     }
     await lockUnit(tx, input.unitId);
     await activeDepartment(tx, input.unitId, input.unitDepartmentId);
+    const functionName = await assertValueUsable(tx, FUNCTION_LIST, input.unitId, input.functionValueId, 'functionValueId');
     const data = masterData(input);
     if (await tx.employee.findUnique({ where: { employeeNumber: data.employeeNumber }, select: { id: true } })) throw numberTaken();
     const by = ctx.principal.userId;
@@ -465,7 +488,7 @@ export async function createEmployee(ctx: AuthContext, id: string, input: Create
         effectiveFrom: data.entryDate,
         isHome: true,
         unitDepartmentId: input.unitDepartmentId,
-        functionTitle: input.functionTitle.trim(),
+        functionValueId: input.functionValueId,
         createdById: by,
         updatedById: by,
       },
@@ -480,6 +503,7 @@ export async function createEmployee(ctx: AuthContext, id: string, input: Create
         { field: 'employeeNumber', old: null, new: data.employeeNumber },
         { field: 'name', old: null, new: `${data.firstName} ${data.lastName}` },
         { field: 'entryDate', old: null, new: input.entryDate },
+        { field: 'function', old: null, new: functionName },
       ],
     });
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
@@ -659,7 +683,7 @@ export interface ChangeAssignmentInput {
   /** The day the new department or function counts from; the assignment's own first day corrects it in place. */
   effectiveFrom: string;
   unitDepartmentId: string;
-  functionTitle: string;
+  functionValueId: string;
 }
 
 /** "Change department or function from a date": the running row ends on that day and a new one starts. */
@@ -681,20 +705,30 @@ export async function changeAssignment(
     if (from < row.effectiveFrom) throw validation('effectiveFrom', 'before_start', 'The date is before the start of this assignment.');
     await lockUnit(tx, row.unitId);
     await activeDepartment(tx, row.unitId, input.unitDepartmentId);
-    const functionTitle = input.functionTitle.trim();
+    // E-10: a new function is an active value the hotel may use. The one the row has stays, also when
+    // it was deactivated since: a deactivated value stays on old records.
+    const functionName =
+      input.functionValueId === row.functionValueId
+        ? row.functionValue.label
+        : await assertValueUsable(tx, FUNCTION_LIST, row.unitId, input.functionValueId, 'functionValueId');
     const by = ctx.principal.userId;
     const changes: { field: string; old: unknown; new: unknown }[] = [
       ...(input.unitDepartmentId !== row.unitDepartmentId
         ? [{ field: 'department', old: row.unitDepartment.department.name, new: await departmentName(tx, input.unitDepartmentId) }]
         : []),
-      ...(functionTitle !== row.functionTitle ? [{ field: 'function', old: row.functionTitle, new: functionTitle }] : []),
+      ...(input.functionValueId !== row.functionValueId ? [{ field: 'function', old: row.functionValue.label, new: functionName }] : []),
     ];
     if (changes.length === 0) return detailOf(tx, ctx, employee);
     changes.push({ field: 'effectiveFrom', old: null, new: input.effectiveFrom });
     if (from.getTime() === row.effectiveFrom.getTime()) {
       await tx.employeeUnit.update({
         where: { id: row.id },
-        data: { unitDepartmentId: input.unitDepartmentId, functionTitle, version: { increment: 1 }, updatedById: by },
+        data: {
+          unitDepartmentId: input.unitDepartmentId,
+          functionValueId: input.functionValueId,
+          version: { increment: 1 },
+          updatedById: by,
+        },
       });
       await auditAssignment(tx, ctx, employeeId, row.unitId, row.id, 'UPDATE', changes);
     } else {
@@ -708,7 +742,7 @@ export async function changeAssignment(
           effectiveFrom: from,
           isHome: row.isHome,
           unitDepartmentId: input.unitDepartmentId,
-          functionTitle,
+          functionValueId: input.functionValueId,
           homeOfficeAllowed: row.homeOfficeAllowed,
           createdById: by,
           updatedById: by,
@@ -731,7 +765,7 @@ async function departmentName(tx: Tx, unitDepartmentId: string): Promise<string 
 export interface AddAssignmentInput {
   unitId: string;
   unitDepartmentId: string;
-  functionTitle: string;
+  functionValueId: string;
   effectiveFrom: string;
 }
 
@@ -752,6 +786,7 @@ export async function addAssignment(
     if (from < employee.entryDate) throw validation('effectiveFrom', 'before_entry', 'The date is before the entry date.');
     await lockUnit(tx, input.unitId);
     await activeDepartment(tx, input.unitId, input.unitDepartmentId);
+    const functionName = await assertValueUsable(tx, FUNCTION_LIST, input.unitId, input.functionValueId, 'functionValueId');
     const taken = await tx.employeeUnit.findFirst({
       where: { employeeId, unitId: input.unitId, OR: [{ effectiveTo: null }, { effectiveTo: { gt: from } }] },
       select: { id: true },
@@ -766,7 +801,7 @@ export async function addAssignment(
         effectiveFrom: from,
         isHome: false,
         unitDepartmentId: input.unitDepartmentId,
-        functionTitle: input.functionTitle.trim(),
+        functionValueId: input.functionValueId,
         createdById: by,
         updatedById: by,
       },
@@ -774,7 +809,7 @@ export async function addAssignment(
     await auditAssignment(tx, ctx, employeeId, input.unitId, assignmentId, 'CREATE', [
       { field: 'hotel', old: null, new: input.unitId },
       { field: 'department', old: null, new: await departmentName(tx, input.unitDepartmentId) },
-      { field: 'function', old: null, new: input.functionTitle.trim() },
+      { field: 'function', old: null, new: functionName },
       { field: 'effectiveFrom', old: null, new: input.effectiveFrom },
     ]);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
@@ -828,19 +863,49 @@ export interface LinkableAccount {
   email: string;
 }
 
-/** Internal accounts the actor may see that belong to no employee yet. */
-export async function listLinkableAccounts(ctx: AuthContext, employeeId: string): Promise<LinkableAccount[]> {
+/**
+ * Internal accounts the actor may see that belong to no employee yet (picker COM-30): searched by name
+ * or address and handed out in parts (rule PK-1).
+ */
+export async function listLinkableAccounts(
+  ctx: AuthContext,
+  employeeId: string,
+  query: PickQuery = {},
+): Promise<PickPage<LinkableAccount>> {
+  const limit = pickLimit(query.limit);
+  const q = likeText((query.q ?? '').trim());
+  const after = query.cursor ? decodeNameCursor(query.cursor) : null;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
     await loadVisible(tx, ctx, employeeId);
     await authorize(tx, ctx, USERS_MANAGE, { unitId: 'ANY', access: 'read' });
     const users = await tx.user.findMany({
-      where: { kind: 'INTERNAL', employeeId: null, status: { not: 'DEACTIVATED' }, ...visibleUsersWhere(ctx, USERS_MANAGE, ctx.now) },
+      where: {
+        AND: [
+          { kind: 'INTERNAL', employeeId: null, status: { not: 'DEACTIVATED' }, ...visibleUsersWhere(ctx, USERS_MANAGE, ctx.now) },
+          ...(q
+            ? [
+                {
+                  OR: [
+                    { displayName: { contains: q, mode: 'insensitive' as const } },
+                    { email: { contains: q, mode: 'insensitive' as const } },
+                  ],
+                },
+              ]
+            : []),
+          ...(after ? [afterName('displayName', after)] : []),
+        ],
+      },
       orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
-      take: 200,
+      take: limit + 1,
       select: { id: true, displayName: true, email: true },
     });
-    return users.map((user) => ({ userId: user.id, displayName: user.displayName, email: user.email }));
+    const page = users.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      items: page.map((user) => ({ userId: user.id, displayName: user.displayName, email: user.email })),
+      nextCursor: users.length > limit && last ? encodeNameCursor(last.displayName, last.id) : null,
+    };
   });
 }
 

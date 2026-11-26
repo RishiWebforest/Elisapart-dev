@@ -65,3 +65,39 @@ export function decodeCursor(cursor: string): { at: Date; id: string } {
     ]);
   return { at, id };
 }
+
+/**
+ * PK-1: a list of people or values to pick from is searched and handed out in parts, in the order of
+ * their names. The marker names the last one handed out: its name and, for equal names, its id.
+ */
+export interface PickQuery {
+  q?: string | null;
+  cursor?: string | null;
+  limit?: number;
+}
+
+export interface PickPage<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export const pickLimit = (limit: number | undefined): number => Math.min(Math.max(Math.floor(limit ?? 20), 1), 50);
+
+export const encodeNameCursor = (name: string, id: string): string => Buffer.from(JSON.stringify([name, id])).toString('base64url');
+
+export function decodeNameCursor(cursor: string): { name: string; id: string } {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString());
+    if (Array.isArray(parsed) && typeof parsed[0] === 'string' && isUuid(parsed[1])) return { name: parsed[0], id: parsed[1] };
+  } catch {
+    // falls through to the refusal below
+  }
+  throw new AppError('VALIDATION_ERROR', 400, 'The cursor is not valid.', [
+    { field: 'query.cursor', code: 'invalid', message: 'Not valid' },
+  ]);
+}
+
+/** The Prisma condition "comes after the marker" for a list ordered by `field`, then `id`. */
+export const afterName = (field: string, after: { name: string; id: string }): Record<string, unknown> => ({
+  OR: [{ [field]: { gt: after.name } }, { [field]: after.name, id: { gt: after.id } }],
+});

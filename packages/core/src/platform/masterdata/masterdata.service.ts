@@ -840,12 +840,18 @@ export async function pickMasterValues(
   });
 }
 
-/** For a module that stores a value on a record (E-10): the value must be active and usable in the hotel. */
-export async function assertValueUsable(tx: Tx, listKey: string, unitId: string, valueId: string, field: string): Promise<void> {
+/**
+ * For a module that stores a value on a record (E-10): the value must be active and usable in the hotel
+ * (a central value, or the hotel's own). Takes the list's lock shared first, so the choice does not pass
+ * a merge of that value. Returns the value's name, for the record's history.
+ */
+export async function assertValueUsable(tx: Tx, listKey: string, unitId: string, valueId: string, field: string): Promise<string> {
+  await lockMasterList(tx, listKey, 'shared');
   const value = isUuid(valueId)
-    ? await tx.masterValue.findUnique({ where: { id: valueId }, select: { listKey: true, unitId: true, active: true } })
+    ? await tx.masterValue.findUnique({ where: { id: valueId }, select: { listKey: true, unitId: true, active: true, label: true } })
     : null;
   if (!value || value.listKey !== listKey || (value.unitId !== null && value.unitId !== unitId))
     throw validation(field, 'not_in_list', 'Not a value of this list for this hotel');
   if (!value.active) throw validation(field, 'not_active', 'This value is deactivated');
+  return value.label;
 }

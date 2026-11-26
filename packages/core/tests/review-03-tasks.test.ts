@@ -65,6 +65,18 @@ const task = (overrides: Partial<CreateTaskInput> = {}): CreateTaskInput => ({
 
 const owner = ownerPool();
 
+/** Every part of a list to pick from (rule PK-1), one after the other. */
+async function everyone<T>(read: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
+  const all: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await read(cursor);
+    all.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return all;
+}
+
 beforeAll(async () => {
   unitA = await createUnit('RTA');
   unitB = await createUnit('RTB');
@@ -360,7 +372,7 @@ describe('review 03, tasks: who can be responsible', () => {
       });
       await tx.user.update({ where: { id: deactivated }, data: { status: 'DEACTIVATED', deactivatedAt: new Date(now - 1000) } });
     });
-    const offered = (await listAssignees(await as(ben), unitA)).map((p) => p.userId);
+    const offered = (await everyone(async (cursor) => listAssignees(await as(ben), unitA, { cursor }))).map((p) => p.userId);
     for (const user of [ended, planned, ranOut, deactivated]) {
       expect(offered).not.toContain(user);
       expect(await answer(createTask(await as(ben), newId(), task({ assigneeUserId: user })))).toBe('ASSIGNEE_NOT_IN_HOTEL');
@@ -379,7 +391,7 @@ describe('review 03, tasks: who can be responsible', () => {
   it('K-2: whoever can be made responsible for a task can open it', async () => {
     const head = await createUser();
     await assignRole(head, 'DH', unitA);
-    expect((await listAssignees(await as(ben), unitA)).map((p) => p.userId)).not.toContain(head);
+    expect((await everyone(async (cursor) => listAssignees(await as(ben), unitA, { cursor }))).map((p) => p.userId)).not.toContain(head);
     expect(await answer(createTask(await as(ben), newId(), task({ assigneeUserId: head })))).toBe('ASSIGNEE_NOT_IN_HOTEL');
     expect(await answer(createTask(await as(ben), newId(), task({ reviewRequired: true, reviewerUserId: head })))).toBe(
       'ASSIGNEE_NOT_IN_HOTEL',
@@ -387,7 +399,7 @@ describe('review 03, tasks: who can be responsible', () => {
 
     await assignRole(head, 'EMP', unitA);
     clearGrantCache();
-    expect((await listAssignees(await as(ben), unitA)).map((p) => p.userId)).toContain(head);
+    expect((await everyone(async (cursor) => listAssignees(await as(ben), unitA, { cursor }))).map((p) => p.userId)).toContain(head);
     await createTask(await as(ben), newId(), task({ assigneeUserId: head, title: 'Für die Abteilungsleitung', dueOn: day(3) }));
     const mine = await listTasks(await as(head), { tab: 'upcoming', limit: 100 }).then(
       (list) => list.items.map((t) => t.title),

@@ -1,5 +1,5 @@
 // Maps API errors of the task screens to texts of the `tasks` group.
-import type { FormErrors, Say } from './admin-errors';
+import { notValid, type FormErrors, type Say } from './admin-errors';
 import { ApiError } from './api';
 
 const FORM: Record<string, string> = {
@@ -29,7 +29,7 @@ export function taskErrors(error: unknown, say: Say): FormErrors {
       else if (detail.code === 'no_such_time') fields[field] = say('error-no-such-time');
       else if (detail.code === 'needs_day') fields[field] = say('error-time-needs-day');
       else if (detail.code === 'too_big') fields[field] = say('too-long');
-      else fields[field] = say('required');
+      else fields[field] = say(notValid(detail.code) ? 'not-valid' : 'required');
     }
     if (Object.keys(fields).length > 0) return { fields };
   }

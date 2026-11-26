@@ -16,6 +16,7 @@ import {
   createDepartment,
   createEmployee,
   createHotel,
+  createMasterValue,
   createTask,
   getEmployee,
   grantRight,
@@ -142,6 +143,31 @@ export async function seedDemo(): Promise<DemoSummary> {
     }
   }
 
+  // ── Functions: central values of the list `employee-function` (E-10), made as they are first used ──
+  const functions = new Map<string, string>();
+  const ENGLISH: Record<string, string> = {
+    Rezeption: 'Reception',
+    Nachtrezeption: 'Night reception',
+    Haustechnik: 'Maintenance',
+    Abteilungsleitung: 'Department head',
+    Hoteldirektor: 'Hotel director',
+    Frühstücksservice: 'Breakfast service',
+    Wäscherei: 'Laundry',
+  };
+  const SYNONYMS: Record<string, string[]> = { Rezeption: ['Empfang', 'Front Desk'], Haustechnik: ['Hausmeister', 'Technik'] };
+  const functionValue = async (label: string): Promise<string> => {
+    const known = functions.get(label);
+    if (known) return known;
+    const made = await createMasterValue(await sa(), newId(), {
+      listKey: 'employee-function',
+      label,
+      labelEn: ENGLISH[label] ?? null,
+      synonyms: SYNONYMS[label] ?? [],
+    });
+    functions.set(label, made.id);
+    return made.id;
+  };
+
   // ── Employees, each with the account and the profile that fits ─────────────
   let number = 1000;
   const employees = new Map<string, { id: string; userId: string | null }>();
@@ -175,7 +201,7 @@ export async function seedDemo(): Promise<DemoSummary> {
       entryDate,
       unitId,
       unitDepartmentId: inHotel.get(`${unitId}:${department}`) as string,
-      functionTitle,
+      functionValueId: await functionValue(functionTitle),
     });
     if (user) await linkAccount(await sa(), id, { version: created.version, userId: user.id });
     employees.set(name, { id, userId: user?.id ?? null });
@@ -215,7 +241,7 @@ export async function seedDemo(): Promise<DemoSummary> {
   await addAssignment(await sa(), lea.id, newId(), {
     unitId: werder,
     unitDepartmentId: inHotel.get(`${werder}:FO`) as string,
-    functionTitle: 'Rezeption (Springer)',
+    functionValueId: await functionValue('Rezeption (Springer)'),
     effectiveFrom: day(-60),
   });
   {
@@ -225,7 +251,17 @@ export async function seedDemo(): Promise<DemoSummary> {
       version: row?.version as number,
       effectiveFrom: day(14),
       unitDepartmentId: inHotel.get(`${potsdam}:HK`) as string,
-      functionTitle: 'Stellv. Abteilungsleitung',
+      functionValueId: await functionValue('Stellv. Abteilungsleitung'),
+    });
+    // Master data to try (SA-08, ADM-79): a central value nobody uses yet, and a hotel's own value that
+    // waits for Central's review, mapped to "Rezeption".
+    await functionValue('Hausdame');
+    await createMasterValue(await sa(), newId(), {
+      listKey: 'employee-function',
+      label: 'Schlossführung',
+      labelEn: 'Palace tours',
+      unitId: potsdam,
+      centralMappingId: await functionValue('Rezeption'),
     });
     const leaving = await getEmployee(await sa(), karim.id);
     await setExitDate(await sa(), karim.id, { version: leaving.version, exitDate: day(45) });

@@ -6,7 +6,7 @@ import type { HistoryEntry, TaskDetail } from '@elisapart/core';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
-import { noErrors, selectClass, SheetFooter, textareaClass } from '@/components/admin/form';
+import { noErrors, SheetFooter, textareaClass } from '@/components/admin/form';
 import { PageHeader } from '@/components/admin/page-header';
 import { FieldRow, Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
@@ -15,11 +15,12 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
+import { PickerField } from '@/components/ui/picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { taskErrors } from '@/lib/task-errors';
-import { useAssignees } from '../new/new-task';
+import { assigneeLoader } from '../new/new-task';
 import { TaskStatus, useDueLabel, useDueMoment } from '../task-bits';
 
 type SheetKind = 'return' | 'reopen' | 'cancel' | 'edit';
@@ -43,8 +44,9 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
     dueOn: task.dueOn ?? '',
     dueTime: task.dueTime ?? '',
     assigneeUserId: task.assignee.userId,
+    assigneeName: task.assignee.displayName,
   });
-  const people = useAssignees(sheet === 'edit' ? task.unitId : '');
+  const tPick = useTranslations('pickers');
 
   function open(kind: SheetKind) {
     setErrors(noErrors);
@@ -56,6 +58,7 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
       dueOn: task.dueOn ?? '',
       dueTime: task.dueTime ?? '',
       assigneeUserId: task.assignee.userId,
+      assigneeName: task.assignee.displayName,
     });
     setSheet(kind);
   }
@@ -269,19 +272,15 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
               />
             </Field>
             <Field label={t('responsible')} htmlFor="edit-assignee" error={errors.fields.assigneeUserId}>
-              <select
+              <PickerField
                 id="edit-assignee"
-                className={selectClass}
-                value={edit.assigneeUserId}
-                disabled={people === null}
-                onChange={(e) => setEdit({ ...edit, assigneeUserId: e.target.value })}
-              >
-                {(people ?? [{ userId: task.assignee.userId, displayName: task.assignee.displayName, departmentName: null }]).map((p) => (
-                  <option key={p.userId} value={p.userId}>
-                    {p.departmentName ? t('person-department', { name: p.displayName, department: p.departmentName }) : p.displayName}
-                  </option>
-                ))}
-              </select>
+                value={{ id: edit.assigneeUserId, label: edit.assigneeName }}
+                invalid={Boolean(errors.fields.assigneeUserId)}
+                title={tPick('choose-responsible')}
+                searchLabel={tPick('search-name')}
+                load={assigneeLoader(task.unitId)}
+                onChange={(item) => (item ? setEdit({ ...edit, assigneeUserId: item.id, assigneeName: item.label }) : undefined)}
+              />
             </Field>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label={t('due-on')} htmlFor="edit-due" error={errors.fields.dueOn}>

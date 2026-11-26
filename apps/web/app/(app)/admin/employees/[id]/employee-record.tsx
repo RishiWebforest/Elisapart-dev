@@ -18,8 +18,10 @@ import { Button } from '@/components/ui/button';
 import { DateField } from '@/components/ui/date-field';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
+import { PickerField } from '@/components/ui/picker';
+import { ValuePickerField } from '@/components/masterdata/value-picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
-import { api } from '@/lib/api';
+import { api, apiPage } from '@/lib/api';
 import { dayBefore, formatDateTime, formatDay, todayInBerlin } from '@/lib/format';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
@@ -60,10 +62,17 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [master, setMaster] = useState(() => masterOf(employee));
-  const [assignment, setAssignment] = useState({ unitId: '', unitDepartmentId: '', functionTitle: '', date: todayInBerlin() });
+  // E-10: the function is a value of the list `employee-function`; its name is kept for the field.
+  const [assignment, setAssignment] = useState({
+    unitId: '',
+    unitDepartmentId: '',
+    functionValueId: '',
+    functionName: '',
+    date: todayInBerlin(),
+  });
   const [exitDate, setExitDate] = useState(employee.exitDate ?? '');
-  const [accounts, setAccounts] = useState<LinkableAccount[] | null>(null);
-  const [accountId, setAccountId] = useState('');
+  const [account, setAccount] = useState<{ id: string; label: string } | null>(null);
+  const tPick = useTranslations('pickers');
 
   const name = `${employee.firstName} ${employee.lastName}`;
   const shown = employee.assignments.filter((a) => a.period !== 'ENDED');
@@ -88,24 +97,16 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
       setAssignment({
         unitId: next.row.unitId,
         unitDepartmentId: next.row.unitDepartmentId,
-        functionTitle: next.row.functionTitle,
+        functionValueId: next.row.functionValueId,
+        functionName: next.row.functionTitle,
         date: start,
       });
     }
     if (next.kind === 'add-hotel')
-      setAssignment({ unitId: freeUnits[0]?.id ?? '', unitDepartmentId: '', functionTitle: '', date: todayInBerlin() });
+      setAssignment({ unitId: freeUnits[0]?.id ?? '', unitDepartmentId: '', functionValueId: '', functionName: '', date: todayInBerlin() });
     if (next.kind === 'end') setAssignment((a) => ({ ...a, date: todayInBerlin() }));
     if (next.kind === 'exit') setExitDate(employee.exitDate ?? '');
-    if (next.kind === 'link') {
-      setAccounts(null);
-      setAccountId('');
-      api<LinkableAccount[]>(`/admin/employees/${employee.id}/linkable-accounts`)
-        .then((list) => {
-          setAccounts(list);
-          setAccountId(list[0]?.userId ?? '');
-        })
-        .catch(() => setAccounts([]));
-    }
+    if (next.kind === 'link') setAccount(null);
     setSheet(next);
   }
 
@@ -154,20 +155,20 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
         version: employee.version,
       });
     } else if (sheet.kind === 'change') {
-      if (!need({ unitDepartmentId, functionTitle: assignment.functionTitle, effectiveFrom: assignment.date }))
+      if (!need({ unitDepartmentId, functionValueId: assignment.functionValueId, effectiveFrom: assignment.date }))
         return setErrors({ fields });
       void send(`${base}/assignments/${sheet.row.id}`, 'PATCH', {
         version: sheet.row.version,
         effectiveFrom: assignment.date,
         unitDepartmentId,
-        functionTitle: assignment.functionTitle,
+        functionValueId: assignment.functionValueId,
       });
     } else if (sheet.kind === 'add-hotel') {
       if (
         !need({
           unitId: assignment.unitId,
           unitDepartmentId,
-          functionTitle: assignment.functionTitle,
+          functionValueId: assignment.functionValueId,
           effectiveFrom: assignment.date,
         })
       )
@@ -175,7 +176,7 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
       void send(`${base}/assignments/${newId()}`, 'PUT', {
         unitId: assignment.unitId,
         unitDepartmentId,
-        functionTitle: assignment.functionTitle,
+        functionValueId: assignment.functionValueId,
         effectiveFrom: assignment.date,
       });
     } else if (sheet.kind === 'end') {
@@ -185,8 +186,8 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
       if (!need({ exitDate })) return setErrors({ fields });
       void send(`${base}/exit`, 'POST', { version: employee.version, exitDate });
     } else {
-      if (!need({ userId: accountId })) return setErrors({ fields });
-      void send(`${base}/account`, 'PUT', { version: employee.version, userId: accountId });
+      if (!need({ userId: account?.id ?? '' })) return setErrors({ fields });
+      void send(`${base}/account`, 'PUT', { version: employee.version, userId: account?.id });
     }
   }
 
@@ -464,7 +465,7 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
         subtitle={subtitle}
         closeLabel={tUsers('close')}
         onSubmit={submit}
-        footer={<SheetFooter onClose={close} busy={busy || (sheet?.kind === 'link' && accounts?.length === 0)} label={action} />}
+        footer={<SheetFooter onClose={close} busy={busy} label={action} />}
       >
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
         {sheet?.kind === 'edit' ? (
@@ -535,7 +536,7 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
               id="rec-unit"
               className={selectClass}
               value={assignment.unitId}
-              onChange={(e) => setAssignment({ ...assignment, unitId: e.target.value })}
+              onChange={(e) => setAssignment({ ...assignment, unitId: e.target.value, functionValueId: '', functionName: '' })}
             >
               {freeUnits.map((unit) => (
                 <option key={unit.id} value={unit.id}>
@@ -548,13 +549,17 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
         {sheet?.kind === 'change' || sheet?.kind === 'add-hotel' ? (
           <>
             {departments?.length === 0 ? <Alert tone="warning" title={tEmployees('no-departments-in-hotel')} /> : departmentSelect}
-            {input(
-              'rec-function',
-              tEmployees('function'),
-              assignment.functionTitle,
-              (v) => setAssignment({ ...assignment, functionTitle: v }),
-              errors.fields.functionTitle,
-            )}
+            <Field label={`${tEmployees('function')} *`} htmlFor="rec-function" error={errors.fields.functionValueId}>
+              <ValuePickerField
+                id="rec-function"
+                listKey="employee-function"
+                unitId={unitForDepartments}
+                title={tPick('choose-function')}
+                value={assignment.functionValueId ? { id: assignment.functionValueId, label: assignment.functionName } : null}
+                invalid={Boolean(errors.fields.functionValueId)}
+                onChange={(item) => setAssignment({ ...assignment, functionValueId: item?.id ?? '', functionName: item?.label ?? '' })}
+              />
+            </Field>
             {input(
               'rec-from',
               t('effective-from'),
@@ -577,25 +582,26 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
           : null}
         {sheet?.kind === 'exit' ? input('rec-exit', t('exit-date'), exitDate, setExitDate, errors.fields.exitDate, 'date') : null}
         {sheet?.kind === 'link' ? (
-          accounts?.length === 0 ? (
-            <Alert tone="neutral" title={t('no-linkable')} />
-          ) : (
-            <Field label={`${t('account')} *`} htmlFor="rec-account" error={errors.fields.userId}>
-              <select
-                id="rec-account"
-                className={selectClass}
-                value={accountId}
-                disabled={accounts === null}
-                onChange={(e) => setAccountId(e.target.value)}
-              >
-                {(accounts ?? []).map((account) => (
-                  <option key={account.userId} value={account.userId}>
-                    {account.displayName} · {account.email}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )
+          <Field label={`${t('account')} *`} htmlFor="rec-account" error={errors.fields.userId}>
+            <PickerField
+              id="rec-account"
+              value={account}
+              invalid={Boolean(errors.fields.userId)}
+              title={tPick('choose-account')}
+              searchLabel={tPick('search-name-email')}
+              load={async (q, cursor) => {
+                const params = new URLSearchParams();
+                if (q) params.set('q', q);
+                if (cursor) params.set('cursor', cursor);
+                const page = await apiPage<LinkableAccount[]>(`/admin/employees/${employee.id}/linkable-accounts?${params.toString()}`);
+                return {
+                  items: page.data.map((found) => ({ id: found.userId, label: found.displayName, sub: found.email })),
+                  nextCursor: page.meta.nextCursor ?? null,
+                };
+              }}
+              onChange={(item) => setAccount(item ? { id: item.id, label: item.label } : null)}
+            />
+          </Field>
         ) : null}
       </Sheet>
     </div>

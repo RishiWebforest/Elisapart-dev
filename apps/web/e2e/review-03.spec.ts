@@ -75,11 +75,24 @@ test('an assignment that ends shows its last day, not the day after', async ({ p
      VALUES (gen_random_uuid(), $1, 'Greta', 'Bisdatum', $2, '+49 331 555 1', '2025-01-01') RETURNING id`,
     [`R3-${tag}`, `greta-${tag.toLowerCase()}@example.test`],
   );
+  // The function is a value of the central list (rule E-10): the two this person has, made if missing.
+  const functionValue = async (label: string) => {
+    const [found] = await rows<{ id: string }>(
+      `SELECT id FROM master_values WHERE list_key = 'employee-function' AND unit_id IS NULL AND lower(btrim(label)) = lower($1)`,
+      [label],
+    );
+    if (found) return found.id;
+    const [made] = await rows<{ id: string }>(
+      `INSERT INTO master_values (id, list_key, code, label, is_local) VALUES (gen_random_uuid(), 'employee-function', $1, $2, false) RETURNING id`,
+      [`e2e-${label.toLowerCase()}-${tag.toLowerCase()}`, label],
+    );
+    return made?.id;
+  };
   await rows(
-    `INSERT INTO employee_units (id, unit_id, employee_id, effective_from, effective_to, is_home, unit_department_id, function_title)
-     VALUES (gen_random_uuid(), $1, $2, '2025-01-01', $4::date, true, $3, 'Rezeption'),
-            (gen_random_uuid(), $1, $2, $4::date, NULL, true, $3, 'Schichtleitung')`,
-    [hotel, employee?.id, unitDepartment?.id, change],
+    `INSERT INTO employee_units (id, unit_id, employee_id, effective_from, effective_to, is_home, unit_department_id, function_value_id)
+     VALUES (gen_random_uuid(), $1, $2, '2025-01-01', $4::date, true, $3, $5),
+            (gen_random_uuid(), $1, $2, $4::date, NULL, true, $3, $6)`,
+    [hotel, employee?.id, unitDepartment?.id, change, await functionValue('Rezeption'), await functionValue('Schichtleitung')],
   );
   await asAdmin(page);
   await page.goto(`/admin/employees/${employee?.id}`);

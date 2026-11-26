@@ -16,6 +16,12 @@ function tooLong(detail: { message: string }, say: Say): string {
   return max ? say('too-long', { max }) : say('too-long-plain');
 }
 
+/**
+ * A field that holds something, but not something valid (a date typed as 31.02., an address that is no
+ * id): the form says "not valid", not "required" (known issue of 26 Nov 2026).
+ */
+export const notValid = (code: string): boolean => code === 'invalid_format' || code === 'invalid_value' || code === 'custom';
+
 export function adminErrors(error: unknown, say: Say, example = 'POT'): FormErrors {
   if (!(error instanceof ApiError)) return { form: say('error'), fields: {} };
   switch (error.code) {
@@ -39,7 +45,7 @@ export function adminErrors(error: unknown, say: Say, example = 'POT'): FormErro
         else if (field === 'code') fields.code = say('code-format', { example });
         else if (field === 'effectiveDate') fields.effectiveDate = say('date-past');
         else if (field.startsWith('parallelRun.plannedEndOn')) fields.plannedEndOn = say('end-before-start');
-        else if (field) fields[field.split('.')[0] ?? field] = say('required');
+        else if (field) fields[field.split('.')[0] ?? field] = say(notValid(detail.code) ? 'not-valid' : 'required');
       }
       return Object.keys(fields).length > 0 ? { fields } : { form: say('error'), fields: {} };
     }
@@ -99,7 +105,7 @@ export function userErrors(error: unknown, say: Say): FormErrors {
         else if (field === 'assignments') fields.units = say('choose-unit');
         else if (field === 'unitIds') fields.unitIds = say('group-choose-hotel');
         else if (field === 'areas') fields.areas = say('support-choose-area');
-        else fields[field] = say('required');
+        else fields[field] = say(notValid(detail.code) ? 'not-valid' : 'required');
       }
       return Object.keys(fields).length > 0 ? { fields } : { form: say('error'), fields: {} };
     }

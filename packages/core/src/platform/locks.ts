@@ -34,6 +34,10 @@ export async function lockRole(tx: Tx, roleId: string, mode: 'shared' | 'exclusi
  * a change that touches two values (merge, replacement) read both without a second lock. An advisory
  * lock, because the app role may not lock the rows of `master_lists`, which it only reads.
  */
-export async function lockMasterList(tx: Tx, listKey: string): Promise<void> {
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`master-list:${listKey}`}, 0))::text AS locked`;
+export async function lockMasterList(tx: Tx, listKey: string, mode: 'exclusive' | 'shared' = 'exclusive'): Promise<void> {
+  // Shared: a record takes a value of the list (E-10). Many may at once; none passes a change to the
+  // list, such as a merge that moves the records of a value.
+  if (mode === 'shared')
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${`master-list:${listKey}`}, 0))::text AS locked`;
+  else await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`master-list:${listKey}`}, 0))::text AS locked`;
 }

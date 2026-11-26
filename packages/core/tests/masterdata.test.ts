@@ -1,10 +1,12 @@
 // Slice 2a part 3: master data (rules MD-1 to MD-9; PLAT-61, PLAT-62, PLAT-63). Central values, a
 // hotel's local values with their mapping and review, the synonym check, and "never deleted"; and
 // taking a department out of the central list (E-11).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppError, buildAuthContext, disconnectDb, newId } from '../src';
 import { createDepartment, listDepartments, setDepartmentActive, setUnitDepartment } from '../src/modules/hr/departments.service';
-import { createEmployee } from '../src/modules/hr/employees.service';
+import { changeAssignment, createEmployee, getEmployee } from '../src/modules/hr/employees.service';
 import { stopSenderBoss } from '../src/platform/jobs';
 import {
   createMasterValue,
@@ -18,7 +20,8 @@ import {
   updateMasterValue,
 } from '../src/platform/masterdata/masterdata.service';
 import { clearGrantCache } from '../src/platform/rights/engine/context';
-import { assignRole, createUnit, createUser, system } from './helpers';
+import { ownerPool } from '../src/testing';
+import { assignRole, createUnit, createUser, functionValues, system } from './helpers';
 
 const LIST = 'employee-function';
 let unitA: string;
@@ -48,7 +51,12 @@ const central = async (label = name('Zentral'), extra: { synonyms?: string[]; la
 const local = async (centralId: string, label = name('Lokal'), ctx = laA, unitId = unitA) =>
   createMasterValue(await ctx(), newId(), { listKey: LIST, label, unitId, centralMappingId: centralId });
 
+/** E-10: an employee's function is a value of the list `employee-function`; the ones this file uses, by name. */
+let functions: Record<string, string> = {};
+const fn = (label: string) => functions[label] as string;
+
 beforeAll(async () => {
+  functions = await functionValues(['Rezeption']);
   unitA = await createUnit('XMA');
   unitB = await createUnit('XMB');
   admin = await createUser();
@@ -526,7 +534,7 @@ describe('departments: out of the central list and back (E-11)', () => {
       entryDate: today(),
       unitId: unitB,
       unitDepartmentId: inB.inUnit?.unitDepartmentId as string,
-      functionTitle: 'Rezeption',
+      functionValueId: fn('Rezeption'),
     });
     await expect(setDepartmentActive(await sa(), made.id, { version: made.version, active: false })).rejects.toMatchObject({
       code: 'DEPARTMENT_IN_USE',
@@ -551,6 +559,210 @@ describe('departments: out of the central list and back (E-11)', () => {
       );
       // Either it stayed in the list (a hotel came first; Central is asked to look again), or it is out and no hotel has it.
       if (!row?.active) expect(row?.units, `round ${round}`).toEqual([]);
+    }
+  });
+});
+
+describe('the employee function is a value of the list (E-10, decision D-7)', () => {
+  let department: string;
+  const person = (overrides: Record<string, unknown> = {}) => ({
+    employeeNumber: `XF${Date.now().toString(36)}${(counter += 1)}`,
+    firstName: 'Mara',
+    lastName: 'Funktion',
+    email: `mara-${newId()}@example.test`,
+    phone: '+49 331 555 3030',
+    entryDate: '2025-01-01',
+    unitId: unitA,
+    unitDepartmentId: department,
+    functionValueId: fn('Rezeption'),
+    ...overrides,
+  });
+
+  beforeAll(async () => {
+    const made = await createDepartment(await sa(), newId(), {
+      code: `XF${Date.now().toString(36).slice(-4).toUpperCase()}`,
+      name: name('Abteilung F'),
+    });
+    department = (await setUnitDepartment(await laA(), unitA, made.id, true)).inUnit?.unitDepartmentId as string;
+  });
+
+  it('an employee gets a central value or one of the own hotel; a deactivated one, one of another hotel or of another list is refused', async () => {
+    const parent = await central();
+    const mine = await local(parent.id);
+    const theirs = await local(parent.id, name('Lokal B'), laB, unitB);
+    const gone = await central();
+    await deactivateMasterValue(await sa(), gone.id, { version: gone.version });
+    const created = await createEmployee(await laA(), newId(), person({ functionValueId: mine.id }));
+    expect(created.assignments[0]).toMatchObject({ functionValueId: mine.id, functionTitle: mine.label });
+    expect(created.history.find((entry) => entry.action === 'CREATE')?.changes).toContainEqual({
+      field: 'function',
+      old: null,
+      new: mine.label,
+    });
+    for (const functionValueId of [theirs.id, gone.id, newId(), 'x'])
+      await expect(createEmployee(await laA(), newId(), person({ functionValueId })), functionValueId).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+        details: [{ field: 'functionValueId' }],
+      });
+    // Changing the function: the same rule; the history names both functions.
+    const row = created.assignments[0];
+    const change = { version: row?.version as number, effectiveFrom: row?.effectiveFrom as string, unitDepartmentId: department };
+    expect(await answer(changeAssignment(await laA(), created.id, row?.id as string, { ...change, functionValueId: gone.id }))).toBe(
+      'VALIDATION_ERROR',
+    );
+    const changed = await changeAssignment(await laA(), created.id, row?.id as string, { ...change, functionValueId: parent.id });
+    expect(changed.assignments[0]?.functionTitle).toBe(parent.label);
+    expect(changed.history[0]?.changes).toContainEqual({ field: 'function', old: mine.label, new: parent.label });
+  });
+
+  it('"used" counts the assignments that carry a value, and a deactivated value stays on the record', async () => {
+    const value = await central();
+    const first = await createEmployee(await laA(), newId(), person({ functionValueId: value.id }));
+    await createEmployee(await laA(), newId(), person({ functionValueId: value.id }));
+    const seen = await getMasterValue(await sa(), value.id);
+    expect(seen.used).toBe(2);
+    expect(seen.usedIn).toEqual([{ noun: 'employees', count: 2 }]);
+    expect((await listMasterValues(await sa(), LIST, { q: value.label })).items[0]?.used).toBe(2);
+    // Another hotel's director sees the value, but not this hotel's people: nothing of them is counted for him.
+    expect((await getMasterValue(await laB(), value.id)).used).toBe(0);
+    const off = await deactivateMasterValue(await sa(), value.id, { version: seen.version });
+    expect(off.used).toBe(2);
+    const record = await getEmployee(await laA(), first.id);
+    expect(record.assignments[0]?.functionTitle).toBe(value.label);
+    // The department can still be changed while the old function stays: a deactivated value stays on old records.
+    const other = await createDepartment(await sa(), newId(), {
+      code: `XG${Date.now().toString(36).slice(-4).toUpperCase()}`,
+      name: name('Abteilung G'),
+    });
+    const otherInA = (await setUnitDepartment(await laA(), unitA, other.id, true)).inUnit?.unitDepartmentId as string;
+    const row = record.assignments[0];
+    const moved = await changeAssignment(await laA(), first.id, row?.id as string, {
+      version: row?.version as number,
+      effectiveFrom: row?.effectiveFrom as string,
+      unitDepartmentId: otherInA,
+      functionValueId: value.id,
+    });
+    expect(moved.assignments[0]).toMatchObject({ unitDepartmentId: otherInA, functionValueId: value.id });
+  });
+
+  it("a merge moves the hotel's employees to the central value", async () => {
+    const parent = await central();
+    const mine = await local(parent.id);
+    const created = await createEmployee(await laA(), newId(), person({ functionValueId: mine.id }));
+    expect((await getMasterValue(await laA(), mine.id)).used).toBe(1);
+    const merged = await reviewMasterValue(await sa(), mine.id, { version: mine.version, outcome: 'MERGE', note: 'Zentral vorhanden.' });
+    expect(merged.used).toBe(0);
+    expect((await getMasterValue(await sa(), parent.id)).used).toBe(1);
+    expect((await getEmployee(await laA(), created.id)).assignments[0]).toMatchObject({
+      functionValueId: parent.id,
+      functionTitle: parent.label,
+    });
+  });
+
+  it('a merge and "give someone this function" at the same moment: nobody is left on the merged value', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const parent = await central();
+      const mine = await local(parent.id);
+      const results = await Promise.all([
+        answer(reviewMasterValue(await sa(), mine.id, { version: mine.version, outcome: 'MERGE', note: 'x' })),
+        answer(createEmployee(await laA(), newId(), person({ functionValueId: mine.id }))),
+        answer(createEmployee(await laA(), newId(), person({ functionValueId: mine.id }))),
+      ]);
+      expect(results[0], `round ${round}`).toBe('ok');
+      // Each of the two came first (and was moved) or came after (and is told the value is out of use).
+      for (const result of results.slice(1)) expect(['ok', 'VALIDATION_ERROR']).toContain(result);
+      expect(await system((tx) => tx.employeeUnit.count({ where: { functionValueId: mine.id } })), `round ${round}`).toBe(0);
+    }
+  });
+});
+
+describe('the migration employee_function_value (D-7)', () => {
+  it("turns every function text into one central value and keeps everybody's function", async () => {
+    // The two statements of the migration that do the work, taken from its file and run on texts put
+    // back for the test, in a transaction that is rolled back.
+    const file = readFileSync(
+      join(import.meta.dirname, '../prisma/migrations/20261126130000_employee_function_value/migration.sql'),
+      'utf8',
+    );
+    const insert = /WITH texts AS[\s\S]*?FROM numbered;/.exec(file)?.[0];
+    const update = /UPDATE employee_units eu[\s\S]*?;/.exec(file)?.[0];
+    expect(insert && update).toBeTruthy();
+
+    const made = await createDepartment(await sa(), newId(), {
+      code: `XH${Date.now().toString(36).slice(-4).toUpperCase()}`,
+      name: name('Abteilung H'),
+    });
+    const department = (await setUnitDepartment(await laA(), unitA, made.id, true)).inUnit?.unitDepartmentId as string;
+    const tag = Date.now().toString(36);
+    const texts = [`Küche ${tag}`, ` küche ${tag} `, `Kueche ${tag}`, `Bar/Lounge ${tag}`, `!!! ${tag} ???`, 'Rezeption'];
+    const people: string[] = [];
+    for (const [index] of texts.entries()) {
+      const created = await createEmployee(await laA(), newId(), {
+        employeeNumber: `XI${tag}${index}`,
+        firstName: 'Mia',
+        lastName: `Migration ${index}`,
+        email: `mia-${newId()}@example.test`,
+        phone: '+49 331 555 4040',
+        entryDate: '2025-01-01',
+        unitId: unitA,
+        unitDepartmentId: department,
+        functionValueId: fn('Rezeption'),
+      });
+      people.push(created.id);
+    }
+
+    const pool = ownerPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.scope', 'system', true)`);
+      // The state before the migration: the text is there, the value is not.
+      await client.query(`ALTER TABLE employee_units ADD COLUMN function_title text`);
+      await client.query(`ALTER TABLE employee_units ALTER COLUMN function_value_id DROP NOT NULL`);
+      await client.query(`UPDATE employee_units SET function_title = 'Rezeption'`);
+      for (const [index, text] of texts.entries())
+        await client.query(`UPDATE employee_units SET function_title = $1, function_value_id = NULL WHERE employee_id = $2`, [
+          text,
+          people[index],
+        ]);
+      await client.query(`UPDATE employee_units SET function_value_id = NULL`);
+      const before = await client.query(
+        `SELECT count(*)::int AS n FROM master_values WHERE list_key = 'employee-function' AND unit_id IS NULL`,
+      );
+
+      await client.query(insert as string);
+      await client.query(update as string);
+
+      // Everybody has a value, and its name is the text they had (case and outer spaces aside).
+      const wrong = await client.query(
+        `SELECT eu.function_title, v.label FROM employee_units eu LEFT JOIN master_values v ON v.id = eu.function_value_id
+          WHERE v.id IS NULL OR lower(btrim(v.label)) <> lower(btrim(eu.function_title)) OR v.unit_id IS NOT NULL OR v.list_key <> 'employee-function'`,
+      );
+      expect(wrong.rows).toEqual([]);
+      // Texts that differ only in case or outer spaces share one value; "Kueche" is a word of its own.
+      const mine = await client.query(
+        `SELECT eu.employee_id, v.id, v.code, v.label FROM employee_units eu JOIN master_values v ON v.id = eu.function_value_id WHERE eu.employee_id = ANY($1::uuid[])`,
+        [people],
+      );
+      const of = (index: number) =>
+        mine.rows.find((row: { employee_id: string }) => row.employee_id === people[index]) as { id: string; code: string; label: string };
+      expect(of(0).id).toBe(of(1).id);
+      expect(of(2).id).not.toBe(of(0).id);
+      // Two names that end in the same code get a number; a name without a letter still gets a code.
+      expect(new Set([of(0).code, of(2).code]).size).toBe(2);
+      expect([of(0).code, of(2).code].sort()[0]).toBe(`kueche-${tag}`);
+      expect(of(3).code).toBe(`bar-lounge-${tag}`);
+      expect(of(4).code).toBe(tag);
+      // "Rezeption" existed as a central value: it is used, not made a second time.
+      expect(of(5).id).toBe(fn('Rezeption'));
+      const after = await client.query(
+        `SELECT count(*)::int AS n FROM master_values WHERE list_key = 'employee-function' AND unit_id IS NULL`,
+      );
+      expect(after.rows[0].n - before.rows[0].n).toBe(4);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+      await pool.end();
     }
   });
 });

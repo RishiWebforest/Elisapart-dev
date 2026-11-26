@@ -2,7 +2,7 @@
 // adds values with synonyms; a hotel adds its own value, mapped and marked for review, and is told when
 // its word is a central one; Central reviews it; a value is deactivated and comes back. Nothing is deleted.
 import { expect, test } from '@playwright/test';
-import { fixtures, shot, signIn } from './helpers';
+import { fixtures, pick, shot, signIn } from './helpers';
 
 test('central and local master data: add, the synonym check, review, deactivate and reactivate', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1024 });
@@ -54,7 +54,7 @@ test('central and local master data: add, the synonym check, review, deactivate 
   const localSheet = page.getByRole('dialog', { name: 'Lokalen Wert hinzufügen' });
   // A synonym of a central value, in other letters: the answer names the central value.
   await localSheet.getByLabel('Name (Deutsch) *').fill(`fo-leitung ${tag}`);
-  await localSheet.getByLabel('Zentrale Zuordnung *').selectOption({ label: reception });
+  await pick(page, localSheet.getByLabel('Zentrale Zuordnung *'), reception);
   await localSheet.getByRole('button', { name: 'Hinzufügen', exact: true }).click();
   await expect(localSheet.getByText(`Dafür gibt es den zentralen Wert „${reception}“.`, { exact: false })).toBeVisible();
   await shot(page, 'adm79-synonym');
@@ -81,7 +81,8 @@ test('central and local master data: add, the synonym check, review, deactivate 
   await review.getByRole('button', { name: 'Entscheiden' }).click();
   await expect(review.getByText('Pflichtfeld').first()).toBeVisible();
   await review.getByRole('radio', { name: /Mit einem zentralen Wert zusammenführen/ }).check();
-  await expect(review.getByLabel('Zentraler Wert *')).toHaveValue(/.+/);
+  // The value it is mapped to is proposed; another one can be picked.
+  await expect(review.getByLabel('Zentraler Wert *')).toHaveText(reception);
   await review.getByLabel('Begründung *').fill('Dasselbe wie die Empfangsleitung.');
   await shot(page, 'sa08-review');
   await review.getByRole('button', { name: 'Entscheiden' }).click();
@@ -105,7 +106,7 @@ test('central and local master data: add, the synonym check, review, deactivate 
   await page.getByRole('dialog', { name: housekeeping }).getByRole('button', { name: 'Deaktivieren' }).click();
   const confirm = page.getByRole('dialog', { name: 'Wert deaktivieren?' });
   await expect(confirm.getByText('Nichts wird gelöscht.', { exact: false })).toBeVisible();
-  await confirm.getByLabel('Neue Datensätze stattdessen unter').selectOption({ label: reception });
+  await pick(page, confirm.getByLabel('Neue Datensätze stattdessen unter'), reception);
   await shot(page, 'sa08-deactivate');
   await confirm.getByRole('button', { name: 'Deaktivieren' }).click();
   const off = page.getByRole('row').filter({ hasText: housekeeping });

@@ -54,6 +54,18 @@ const task = (overrides: Partial<CreateTaskInput> = {}): CreateTaskInput => ({
 
 const owner = ownerPool();
 
+/** Every part of a list to pick from (rule PK-1), one after the other. */
+async function everyone<T>(read: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
+  const all: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await read(cursor);
+    all.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return all;
+}
+
 beforeAll(async () => {
   unitA = await createUnit('TKA');
   unitB = await createUnit('TKB');
@@ -126,7 +138,7 @@ describe('tasks: create and see', () => {
     await expect(createTask(await as(directorA), newId(), task({ assigneeUserId: external }))).rejects.toMatchObject({
       code: 'ASSIGNEE_NOT_IN_HOTEL',
     });
-    const people = (await listAssignees(await as(directorA), unitA)).map((p) => p.userId);
+    const people = (await everyone(async (cursor) => listAssignees(await as(directorA), unitA, { cursor }))).map((p) => p.userId);
     expect(people).toEqual(expect.arrayContaining([anna, ben, cara, directorA, superAdmin]));
     expect(people).not.toContain(dirk);
     expect(people).not.toContain(external);
@@ -340,7 +352,7 @@ describe('tasks: states', () => {
   it('K-2: a person whose right to work tasks was taken away is neither offered nor accepted, as responsible or as reviewer', async () => {
     const person = await createUser();
     await assignRole(person, 'EMP', unitA);
-    const offered = async () => (await listAssignees(await as(ben), unitA)).map((p) => p.userId);
+    const offered = async () => (await everyone(async (cursor) => listAssignees(await as(ben), unitA, { cursor }))).map((p) => p.userId);
     expect(await offered()).toContain(person);
     await system((tx) =>
       tx.permissionOverride.create({

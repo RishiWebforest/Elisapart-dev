@@ -50,15 +50,16 @@ Checks: local means "has a hotel"; a local value has a mapping, a central one ha
 
 - Every change writes an audit entry (`MasterValue`): a central value group-level, a hotel's value in the hotel's name, so the hotel reads a review and its reason in the value's history.
 - `seedCatalogue` (deploy) writes `master_lists`.
-- The employee function uses the list `employee-function` from slice 2a part 4 (rule E-10).
+- The employee function is the first user of a list (rule E-10 in `modules/hr`): `employee_units.function_value_id`, named in the list's `uses`. "Used" on a value counts assignments; a merge moves them. The migration `employee_function_value` made one central value of every function text that existed.
 
 ## Tests
 
-`packages/core/tests/masterdata.test.ts` (23, with the departments rule E-11), `apps/web/tests/masterdata-routes.test.ts` (6), `apps/web/e2e/master-data.spec.ts` (2 browser flows).
+`packages/core/tests/masterdata.test.ts` (28: the rules, the departments rule E-11, the function as a value, the migration's own statements on sample texts), `apps/web/tests/masterdata-routes.test.ts` (6), `apps/web/e2e/master-data.spec.ts` (2 browser flows).
 
 ## Pitfalls
 
 - "Used" and a merge see the rows the actor's scope sees. The central right is held group-wide by the Super Admin, who sees every hotel; a custom holder with fewer hotels would count and move only those.
 - When a value is adopted as central, another hotel may hold a local value of the same name: it stays, and that hotel is not told (notifications come with 2b).
+- `assertValueUsable` takes the list's lock shared; a caller that holds other locks takes them first (employee, hotel, …, then the list).
 - `LOCAL_NOT_ALLOWED` has no test: no generic list without local values exists yet.
 - Not built: telling the hotel about a review (2b), "My Approvals" listing the reviews (2e), the date a value was last used (needs each module's records), a central admin adding a value for one hotel from SA-08 (the hotel adds it under "Hotel settings").
