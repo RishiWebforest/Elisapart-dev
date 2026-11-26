@@ -12,6 +12,7 @@ import {
   Ellipsis,
   History,
   House,
+  Inbox,
   Languages,
   ListTree,
   LogOut,
@@ -156,6 +157,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
     .filter((group) => group.items.length > 0);
   const create = restricted ? [] : (overview.create ?? []).flatMap((key) => (CREATE[key] ? [{ key, ...CREATE[key] }] : []));
   const due = overview.taskCount ?? 0;
+  const unread = overview.unreadCount ?? 0;
 
   // An entry stays marked on its sub-pages and on the addresses that belong to it.
   const isActive = (entry: { href: string; also?: readonly string[] }) =>
@@ -382,6 +384,27 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
               </div>
             ) : null}
             <div className="ms-auto flex items-center gap-1 md:gap-2">
+              {/* COM-07: the Info Board, always in reach (MGMT-20), on the phone too. */}
+              {restricted ? null : (
+                <Link
+                  href="/inbox"
+                  title={t('info-board')}
+                  aria-current={pathname === '/inbox' ? 'page' : undefined}
+                  className="relative flex size-10 items-center justify-center rounded-full text-fg hover:bg-muted"
+                >
+                  <Inbox aria-hidden className="size-5" />
+                  <span className="sr-only">{unread > 0 ? t('info-board-unread', { count: unread }) : t('info-board')}</span>
+                  {unread > 0 ? (
+                    <span
+                      aria-hidden
+                      data-unread
+                      className="absolute -end-0.5 -top-0.5 min-w-5 rounded-full bg-secondary px-1 text-center text-xs font-medium text-fg-on-brand"
+                    >
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  ) : null}
+                </Link>
+              )}
               {/* My Tasks, always in reach (MGMT-20); on the phone the bottom bar carries it. */}
               {entries.some((entry) => entry.key === 'tasks') ? (
                 <Link

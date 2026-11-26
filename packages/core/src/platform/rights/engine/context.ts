@@ -107,9 +107,12 @@ export async function buildViewAsContext(admin: AuthContext, view: { id: string;
   };
 }
 
-/** The database scope of the request: the units the person's grants cover. */
+/**
+ * The database scope of the request: the units the person's grants cover, and the person (their own
+ * rows: messages, push devices; slice 2b). In a view as another person that is the viewed person.
+ */
 export function scopeOf(ctx: AuthContext): Scope {
-  return { kind: 'units', unitIds: ctx.grants.unitIds, groupLevel: ctx.grants.groupLevel };
+  return { kind: 'units', unitIds: ctx.grants.unitIds, groupLevel: ctx.grants.groupLevel, userId: ctx.principal.userId };
 }
 
 /**

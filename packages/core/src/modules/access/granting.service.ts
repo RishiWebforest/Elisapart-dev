@@ -18,6 +18,8 @@ import { loadGrantInputs } from '../../platform/rights/engine/load';
 import type { AuthContext, GrantInfo } from '../../platform/rights/engine/types';
 import { assertUserVisible } from '../../platform/rights/visibility';
 import { requireStepUp } from '../auth/session.service';
+import { currentContext } from '../../platform/context';
+import { notify } from '../../platform/notifications/notify';
 
 export const RIGHTS_MANAGE = 'admin.rights_manage';
 export const CROSS_PROPERTY = 'admin.rights_cross_property';
@@ -58,6 +60,33 @@ const centralOnly = () =>
   new AppError('CROSS_PROPERTY_CENTRAL_ONLY', 403, 'Only Central grants rights beyond one hotel and central rights.');
 
 /** G-1, G-2: the right to grant in the scope. */
+/**
+ * Tells the person that their rights changed (slice 2b, G-18 and the dialogs' "the person is notified").
+ * Several changes in one request are one message; a new sensitive right is a message of its own, with
+ * its end date. Rights a support access gives are told by the access itself.
+ */
+async function tellRightsChanged(tx: Tx, ctx: AuthContext, userId: string, sensitiveUntil?: Date | null): Promise<void> {
+  const request = currentContext()?.requestId ?? ctx.now.toISOString();
+  await notify(tx, {
+    event: sensitiveUntil !== undefined ? 'account.rights.sensitive-granted' : 'account.rights.changed',
+    recordType: 'User',
+    recordId: userId,
+    unitId: null,
+    recipients: { users: [userId] },
+    actorUserId: ctx.principal.userId,
+    params: {
+      actor: ctx.principal.displayName,
+      until: sensitiveUntil
+        ? berlinDate(new Date(sensitiveUntil.getTime() - 1))
+            .split('-')
+            .reverse()
+            .join('.')
+        : null,
+    },
+    dedupeKey: `${sensitiveUntil !== undefined ? 'sensitive' : 'rights'}:${userId}:${request}`,
+  });
+}
+
 async function assertScope(tx: Tx, ctx: AuthContext, scope: ScopeInput): Promise<void> {
   if (scope.scopeType === 'UNIT') {
     if (!scope.scopeUnitId) throw invalid('scopeUnitId', 'required', 'Choose a hotel');
@@ -239,6 +268,7 @@ export async function assignRoleTx(
     ],
     reason: input.reason?.trim() || undefined,
   });
+  await tellRightsChanged(tx, ctx, target.id);
   return assignmentResult(row);
 }
 
@@ -310,6 +340,7 @@ export async function endAssignmentTx(tx: Tx, ctx: AuthContext, userId: string, 
     changes: [{ field: 'endedAt', old: assignment.endedAt?.toISOString() ?? null, new: endAt.toISOString() }],
     reason,
   });
+  await tellRightsChanged(tx, ctx, userId);
   return updated;
 }
 
@@ -537,6 +568,9 @@ async function grantRightTx(
     ],
     reason: reason ?? undefined,
   });
+  // G-18: a new sensitive right is told with its end date; any other change as "your rights changed".
+  const sensitiveGrant = input.effect === 'GRANT' && definitions.some((p) => p.sensitive);
+  await tellRightsChanged(tx, ctx, target.id, sensitiveGrant ? validTo : undefined);
   return overrideResult(row);
 }
 
@@ -567,6 +601,7 @@ async function revokeTx(tx: Tx, ctx: AuthContext, userId: string, override: Over
     changes: [{ field: 'revoked', old: null, new: override.permissionKey ?? `${override.module}.*` }],
     reason,
   });
+  await tellRightsChanged(tx, ctx, userId);
   return overrideResult(updated);
 }
 

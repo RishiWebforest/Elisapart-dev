@@ -16,6 +16,22 @@ export {
 } from './platform/registry/record-types';
 export { MASTER_LISTS, masterList, type MasterListDef } from './platform/masterdata/lists';
 export {
+  EVENT_TYPES,
+  NOTIFICATION_GROUPS,
+  renderNotification,
+  type EventTypeDef,
+  type NotificationGroup,
+} from './platform/notifications/events';
+export { notify, type FanoutJob, type NotifyInput, type Recipients } from './platform/notifications/notify';
+export { runFanout, type FanoutResult } from './platform/notifications/fanout.service';
+export {
+  infoBoard,
+  markAllNotificationsRead,
+  markNotificationRead,
+  type InfoBoard,
+  type InfoBoardItem,
+} from './platform/notifications/infoboard.service';
+export {
   createMasterValue,
   deactivateMasterValue,
   getMasterValue,

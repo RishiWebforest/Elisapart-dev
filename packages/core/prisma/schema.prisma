@@ -85,6 +85,8 @@ model Unit {
   employeeUnits            EmployeeUnit[]
   tasks                    Task[]
   masterValues             MasterValue[]
+  reminders                Reminder[]
+  notifications            Notification[]
 
   @@map("units")
   @@schema("public")
@@ -254,6 +256,13 @@ model User {
   masterValuesDeactivated    MasterValue[]           @relation("MasterValueDeactivatedBy")
   masterValuesCreated        MasterValue[]           @relation("MasterValueCreatedBy")
   masterValuesUpdated        MasterValue[]           @relation("MasterValueUpdatedBy")
+  notificationPreference     NotificationPreference?
+  pushSubscriptions          PushSubscription[]
+  pushBundles                PushBundle[]
+  remindersReceived          Reminder[]              @relation("ReminderRecipient")
+  notificationsReceived      Notification[]          @relation("NotificationRecipient")
+  notificationsCaused        Notification[]          @relation("NotificationActor")
+  notificationDeliveries     NotificationDelivery[]
 
   @@map("users")
   @@schema("public")
@@ -354,8 +363,9 @@ model Device {
   user      User  @relation("DeviceUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "devices_user_id_fkey")
   revokedBy User? @relation("DeviceRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "devices_revoked_by_id_fkey")
 
-  sessions       Session[]
-  securityEvents SecurityEvent[]
+  sessions          Session[]
+  securityEvents    SecurityEvent[]
+  pushSubscriptions PushSubscription[]
 
   @@unique([userId, deviceKeyHash], map: "devices_user_key_hash_key")
   @@map("devices")
@@ -1677,5 +1687,223 @@ model MasterValue {
   @@index([centralMappingId], map: "master_values_mapping_idx")
   @@index([replacedById], map: "master_values_replaced_by_idx")
   @@map("master_values")
+  @@schema("public")
+}
+
+enum NotificationPushKind {
+  FULL
+  GENERIC
+
+  @@map("notification_push_kind")
+  @@schema("public")
+}
+
+enum NotificationPushMode {
+  IMMEDIATE
+  BUNDLED
+
+  @@map("notification_push_mode")
+  @@schema("public")
+}
+
+enum NotificationChannel {
+  PUSH
+  EMAIL
+
+  @@map("notification_channel")
+  @@schema("public")
+}
+
+enum NotificationDeliveryState {
+  PENDING
+  HELD_QUIET_HOURS
+  QUEUED_BUNDLE
+  SENT
+  DELIVERED
+  FAILED
+  SKIPPED
+
+  @@map("notification_delivery_state")
+  @@schema("public")
+}
+
+enum ReminderState {
+  SCHEDULED
+  SENT
+  CANCELLED
+  SUPERSEDED
+  SKIPPED
+
+  @@map("reminder_state")
+  @@schema("public")
+}
+
+/// The kinds of message (slice 2b). PLAT-16, PLAT-19 · COM-08, SA-11. Group table, filled from code
+/// (platform/notifications/events.ts) when migrations run; the app role only reads it.
+model NotificationEventType {
+  key              String               @id
+  groupKey         String               @map("group_key")
+  module           ModuleKey
+  mandatory        Boolean
+  breaksQuietHours Boolean              @map("breaks_quiet_hours")
+  pushKind         NotificationPushKind @map("push_kind")
+  emailOffices     Boolean              @default(false) @map("email_offices")
+  sortOrder        Int                  @default(0) @map("sort_order")
+
+  notifications Notification[]
+
+  @@map("notification_event_types")
+  @@schema("public")
+}
+
+/// A person's push choices (slice 2b). PLAT-17 · COM-08. One row per person, made when first needed.
+/// Row-level security on the person.
+model NotificationPreference {
+  userId        String               @id @map("user_id") @db.Uuid
+  pushMode      NotificationPushMode @map("push_mode")
+  pushOffGroups String[]             @default([]) @map("push_off_groups")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version       Int                  @default(1)
+
+  user User @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notification_preferences_user_id_fkey")
+
+  @@map("notification_preferences")
+  @@schema("public")
+}
+
+/// A device that allows push (slice 2b, rule PS-1). PLAT-45 · COM-08. Row-level security on the person.
+model PushSubscription {
+  id            String    @id @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  deviceId      String    @map("device_id") @db.Uuid
+  endpoint      String    @unique(map: "push_subscriptions_endpoint_key")
+  /// The device's public key and shared secret for encrypting a push. Never handed out.
+  p256dh        String
+  authSecret    String    @map("auth_secret")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSuccessAt DateTime? @map("last_success_at") @db.Timestamptz(6)
+  failureCount  Int       @default(0) @map("failure_count")
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokeReason  String?   @map("revoke_reason")
+
+  user       User                   @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "push_subscriptions_user_id_fkey")
+  device     Device                 @relation(fields: [deviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "push_subscriptions_device_id_fkey")
+  deliveries NotificationDelivery[]
+
+  @@index([userId], map: "push_subscriptions_user_idx")
+  @@index([deviceId], map: "push_subscriptions_device_idx")
+  @@map("push_subscriptions")
+  @@schema("public")
+}
+
+/// One bundled push (slice 2b, NT-6). Append-only. Row-level security on the person.
+model PushBundle {
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  slotAt    DateTime @map("slot_at") @db.Timestamptz(6)
+  itemCount Int      @map("item_count")
+  sentAt    DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+
+  user       User                   @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "push_bundles_user_id_fkey")
+  deliveries NotificationDelivery[]
+
+  @@unique([userId, slotAt], map: "push_bundles_user_slot_key")
+  @@map("push_bundles")
+  @@schema("public")
+}
+
+/// A planned reminder of a record (slice 2b, RM-1). PLAT-20, PLAT-21, OPS-06. Hotel table.
+model Reminder {
+  id              String        @id @db.Uuid
+  unitId          String        @map("unit_id") @db.Uuid
+  entityType      String        @map("entity_type")
+  entityId        String        @map("entity_id") @db.Uuid
+  template        String
+  purpose         String
+  position        Int
+  anchorAt        DateTime      @map("anchor_at") @db.Timestamptz(6)
+  fireAt          DateTime      @map("fire_at") @db.Timestamptz(6)
+  recipientUserId String        @map("recipient_user_id") @db.Uuid
+  generation      Int
+  state           ReminderState @default(SCHEDULED)
+  cancelReason    String?       @map("cancel_reason")
+  sentAt          DateTime?     @map("sent_at") @db.Timestamptz(6)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  unit          Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "reminders_unit_id_fkey")
+  recipient     User           @relation("ReminderRecipient", fields: [recipientUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "reminders_recipient_user_id_fkey")
+  notifications Notification[]
+
+  @@unique([entityType, entityId, purpose, position, generation], map: "reminders_series_key")
+  @@index([entityType, entityId], map: "reminders_entity_idx")
+  @@index([unitId], map: "reminders_unit_idx")
+  @@map("reminders")
+  @@schema("public")
+}
+
+/// One message to one person: the Info Board row (slice 2b). PLAT-16, PLAT-19 · COM-07, MGMT-16.
+/// Row-level security on the person. Never deleted by the app.
+model Notification {
+  id              String    @id @db.Uuid
+  recipientUserId String    @map("recipient_user_id") @db.Uuid
+  /// The hotel of the record, or none for group-level events.
+  unitId          String?   @map("unit_id") @db.Uuid
+  eventTypeKey    String    @map("event_type_key")
+  /// A registered record type (rule X-10).
+  entityType      String    @map("entity_type")
+  entityId        String    @map("entity_id") @db.Uuid
+  /// Values for the text; never a value the recipient may not see (X-12).
+  params          Json      @default("{}")
+  mandatory       Boolean
+  emergency       Boolean
+  readAt          DateTime? @map("read_at") @db.Timestamptz(6)
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz(6)
+  reminderId      String?   @map("reminder_id") @db.Uuid
+  actorUserId     String?   @map("actor_user_id") @db.Uuid
+  dedupeKey       String?   @map("dedupe_key")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  recipient  User                   @relation("NotificationRecipient", fields: [recipientUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notifications_recipient_user_id_fkey")
+  actor      User?                  @relation("NotificationActor", fields: [actorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notifications_actor_user_id_fkey")
+  unit       Unit?                  @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notifications_unit_id_fkey")
+  eventType  NotificationEventType  @relation(fields: [eventTypeKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "notifications_event_type_key_fkey")
+  reminder   Reminder?              @relation(fields: [reminderId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notifications_reminder_id_fkey")
+  deliveries NotificationDelivery[]
+
+  @@index([recipientUserId, createdAt(sort: Desc), id(sort: Desc)], map: "notifications_recipient_idx")
+  @@index([entityType, entityId], map: "notifications_entity_idx")
+  @@map("notifications")
+  @@schema("public")
+}
+
+/// One delivery of a message on one channel and device (slice 2b). Row-level security on the person.
+model NotificationDelivery {
+  id                 String                    @id @db.Uuid
+  notificationId     String                    @map("notification_id") @db.Uuid
+  userId             String                    @map("user_id") @db.Uuid
+  channel            NotificationChannel
+  state              NotificationDeliveryState @default(PENDING)
+  dueAt              DateTime                  @map("due_at") @db.Timestamptz(6)
+  pushSubscriptionId String?                   @map("push_subscription_id") @db.Uuid
+  pushBundleId       String?                   @map("push_bundle_id") @db.Uuid
+  toAddress          String?                   @map("to_address") @db.Citext
+  sentAt             DateTime?                 @map("sent_at") @db.Timestamptz(6)
+  deliveredAt        DateTime?                 @map("delivered_at") @db.Timestamptz(6)
+  attempts           Int                       @default(0)
+  lastError          String?                   @map("last_error")
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  notification     Notification      @relation(fields: [notificationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notification_deliveries_notification_id_fkey")
+  user             User              @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notification_deliveries_user_id_fkey")
+  pushSubscription PushSubscription? @relation(fields: [pushSubscriptionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notification_deliveries_push_subscription_id_fkey")
+  pushBundle       PushBundle?       @relation(fields: [pushBundleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notification_deliveries_push_bundle_id_fkey")
+
+  @@index([state, dueAt], map: "notification_deliveries_due_idx")
+  @@index([notificationId], map: "notification_deliveries_notification_idx")
+  @@index([userId, state], map: "notification_deliveries_user_idx")
+  @@map("notification_deliveries")
   @@schema("public")
 }

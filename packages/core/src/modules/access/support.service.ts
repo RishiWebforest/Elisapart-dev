@@ -5,6 +5,8 @@
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { SYSTEM_ACTOR } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
+import { berlinDate, berlinTime } from '../../platform/dates';
+import { notify } from '../../platform/notifications/notify';
 import { AppError } from '../../platform/errors';
 import { decodeCursor, encodeCursor } from '../../platform/lists';
 import { lockPerson } from '../../platform/locks';
@@ -112,6 +114,29 @@ function stateOf(grant: { startsAt: Date; endsAt: Date; endedAt: Date | null }, 
   if (grant.endedAt && grant.endedAt < grant.endsAt) return 'ENDED';
   if (grant.endsAt <= now) return 'EXPIRED';
   return grant.startsAt > now ? 'PLANNED' : 'ACTIVE';
+}
+
+/** "15.03.2027 09:30" in Berlin time, the same in every language. */
+const moment = (at: Date) => `${berlinDate(at).split('-').reverse().join('.')} ${berlinTime(at)}`;
+
+/** Tells the support account about its access (slice 2b; SA-25 "the person is notified"). */
+async function tellSupport(
+  tx: Tx,
+  event: 'account.support.started' | 'account.support.ended',
+  grant: { id: string; supportUserId: string; scopeUnitId: string | null; startsAt: Date; endsAt: Date },
+  actor: { userId: string; name: string } | null,
+): Promise<void> {
+  const unit = grant.scopeUnitId ? await tx.unit.findUnique({ where: { id: grant.scopeUnitId }, select: { shortName: true } }) : null;
+  await notify(tx, {
+    event,
+    recordType: 'User',
+    recordId: grant.supportUserId,
+    unitId: null,
+    recipients: { users: [grant.supportUserId] },
+    actorUserId: actor?.userId ?? null,
+    params: { unit: unit?.shortName ?? '', from: moment(grant.startsAt), until: moment(grant.endsAt), actor: actor?.name ?? null },
+    dedupeKey: `${event}:${grant.id}`,
+  });
 }
 
 async function toViews(tx: Tx, rows: GrantRow[], now: Date): Promise<SupportGrantView[]> {
@@ -379,6 +404,7 @@ export async function grantSupportAccess(
       reason,
     });
     const created = await tx.supportAccessGrant.findUniqueOrThrow({ where: { id }, include: grantInclude });
+    await tellSupport(tx, 'account.support.started', created, { userId: ctx.principal.userId, name: ctx.principal.displayName });
     return (await toViews(tx, [created], now))[0] as SupportGrantView;
   });
 }
@@ -438,6 +464,7 @@ export async function endSupportAccess(ctx: AuthContext, grantId: string, client
       action: 'UPDATE',
       changes: [{ field: 'endedAt', old: null, new: now.toISOString() }],
     });
+    await tellSupport(tx, 'account.support.ended', grant, { userId: ctx.principal.userId, name: ctx.principal.displayName });
     const ended = await tx.supportAccessGrant.findUniqueOrThrow({ where: { id: grantId }, include: grantInclude });
     return (await toViews(tx, [ended], now))[0] as SupportGrantView;
   });
@@ -465,6 +492,7 @@ export async function expireSupportAccess(now: Date = new Date()): Promise<{ exp
         action: 'UPDATE',
         changes: [{ field: 'endedAt', old: null, new: grant.endsAt.toISOString() }],
       });
+      await tellSupport(tx, 'account.support.ended', grant, null);
     }
     return { expired: due.length };
   });

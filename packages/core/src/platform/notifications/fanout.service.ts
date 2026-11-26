@@ -1,0 +1,152 @@
+// The worker's half of a notification (slice 2b, rule NT-2): who gets it, may they see the record,
+// and the Info Board rows. Runs as the job `notifications.fanout`, outside any transaction of the
+// change that caused it, so each recipient's rights are read fresh (never a second connection inside
+// a transaction, AGENT.md §4).
+import { systemScope, withScope } from '../../db/scope';
+import { getMasterValue } from '../masterdata/masterdata.service';
+import { logger } from '../logger';
+import { newId } from '../ids';
+import { buildAuthContext } from '../rights/engine/context';
+import { scopeOf } from '../rights/engine/context';
+import type { AuthContext } from '../rights/engine/types';
+import { activeAssignment, assertUserVisible, openGrant } from '../rights/visibility';
+import { isAppError } from '../errors';
+import { eventType, NOTIFICATION_GROUPS } from './events';
+import type { FanoutJob, Recipients } from './notify';
+import { planDeliveries } from './delivery.service';
+
+const SESSIONS = 'admin.sessions_manage';
+
+/**
+ * May this person see the record the message points at (X-11)? The check is the record's own, as its
+ * screen makes it: a person who cannot open the record gets no message about it.
+ */
+async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
+  try {
+    if (job.recordType === 'Task') {
+      // Imported here: tasks notify, and the fan-out reads tasks (no import cycle at load time).
+      const { getTask } = await import('../../modules/tasks/tasks.service');
+      await getTask(ctx, job.recordId);
+      return true;
+    }
+    if (job.recordType === 'MasterValue') {
+      await getMasterValue(ctx, job.recordId);
+      return true;
+    }
+    if (job.recordType === 'User') {
+      if (job.recordId === ctx.principal.userId) return true;
+      // Someone else's account: only who manages its sessions and may see it (security alerts).
+      await withScope(scopeOf(ctx), (tx) => assertUserVisible(tx, ctx, SESSIONS, job.recordId, 'read'));
+      return true;
+    }
+    return false;
+  } catch (error) {
+    if (isAppError(error)) return false;
+    throw error;
+  }
+}
+
+const holdsIn = (ctx: AuthContext, right: string, unitId: string) => {
+  const info = ctx.grants.units.get(unitId)?.get(right);
+  return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+};
+const holdsAnywhere = (ctx: AuthContext, right: string) => ctx.grants.unitIds.some((unitId) => holdsIn(ctx, right, unitId));
+
+/** Accounts that may hold a right: a running role that contains it, or an individual grant of it. The engine decides. */
+async function candidatesFor(right: string, now: Date): Promise<string[]> {
+  const rows = await withScope(systemScope('notifications: who may hold a right'), (tx) =>
+    tx.user.findMany({
+      where: {
+        status: 'ACTIVE',
+        kind: 'INTERNAL',
+        OR: [
+          { roleAssignments: { some: { AND: [activeAssignment(now), { role: { permissions: { some: { permissionKey: right } } } }] } } },
+          { permissionOverrides: { some: { AND: [openGrant(now), { permissionKey: right }, { validFrom: { lte: now } }] } } },
+        ],
+      },
+      select: { id: true },
+    }),
+  );
+  return rows.map((row) => row.id);
+}
+
+async function resolve(recipients: Recipients, now: Date): Promise<{ ids: string[]; check?: (ctx: AuthContext) => boolean }> {
+  if ('users' in recipients) return { ids: [...new Set(recipients.users)] };
+  if ('holders' in recipients) {
+    const { right, unitId } = recipients.holders;
+    return { ids: await candidatesFor(right, now), check: (ctx) => holdsIn(ctx, right, unitId) };
+  }
+  return { ids: await candidatesFor(SESSIONS, now), check: (ctx) => holdsAnywhere(ctx, SESSIONS) };
+}
+
+export interface FanoutResult {
+  recipients: number;
+  written: number;
+  skipped: number;
+}
+
+/** The job `notifications.fanout`. Safe to run twice: the key against doubles keeps one row per person. */
+export async function runFanout(job: FanoutJob): Promise<FanoutResult> {
+  const event = eventType(job.event);
+  if (!event) throw new Error(`notification event "${job.event}" is not in the catalogue`);
+  const now = new Date();
+  const { ids, check } = await resolve(job.recipients, now);
+  let written = 0;
+  let skipped = 0;
+  for (const userId of ids) {
+    // NT-2: nobody is told about their own action (the test push is the exception).
+    if (userId === job.actorUserId && !event.toSelf) {
+      skipped += 1;
+      continue;
+    }
+    const account = await withScope(systemScope('notifications: recipient'), (tx) =>
+      tx.user.findUnique({ where: { id: userId }, select: { status: true, kind: true } }),
+    );
+    // Only an account that can sign in is told: an invited one has no board yet, a deactivated one none any more.
+    if (!account || account.status !== 'ACTIVE' || account.kind === 'SYSTEM') {
+      skipped += 1;
+      continue;
+    }
+    // An account whose rights cannot be built (a support account without a running access) cannot see anything.
+    const ctx = await buildAuthContext(userId, { now }).catch((error: unknown) => {
+      if (isAppError(error)) return null;
+      throw error;
+    });
+    if (!ctx) {
+      skipped += 1;
+      continue;
+    }
+    if ((check && !check(ctx)) || !(await canSee(ctx, job))) {
+      skipped += 1;
+      continue;
+    }
+    const id = newId();
+    const created = await withScope(systemScope('notifications: write'), async (tx) => {
+      const made = await tx.notification.createMany({
+        data: {
+          id,
+          recipientUserId: userId,
+          unitId: job.unitId,
+          eventTypeKey: event.key,
+          entityType: job.recordType,
+          entityId: job.recordId,
+          params: job.params,
+          mandatory: NOTIFICATION_GROUPS[event.group].mandatory,
+          emergency: event.breaksQuietHours,
+          reminderId: job.reminderId ?? null,
+          actorUserId: job.actorUserId,
+          dedupeKey: job.dedupeKey,
+          // The time of the change, not of the worker: the board follows when things happened.
+          createdAt: new Date(job.at),
+        },
+        skipDuplicates: true,
+      });
+      if (made.count === 0) return false;
+      await planDeliveries(tx, { notificationId: id, userId, event, now });
+      return true;
+    });
+    if (created) written += 1;
+  }
+  logger.debug({ event: job.event, recipients: ids.length, written, skipped }, 'notifications fanned out');
+  return { recipients: ids.length, written, skipped };
+}

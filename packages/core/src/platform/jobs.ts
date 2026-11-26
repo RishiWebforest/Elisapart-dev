@@ -27,6 +27,8 @@ export const QUEUES = {
   supportExpire: 'support.expire',
   /** "View as user" sessions past their longest duration end (V-5). */
   viewAsTimeout: 'view-as.timeout',
+  /** A change that tells people something: resolves who, writes the Info Board rows and deliveries (slice 2b, NT-1). */
+  notificationsFanout: 'notifications.fanout',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];

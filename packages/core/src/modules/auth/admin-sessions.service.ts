@@ -6,6 +6,7 @@ import { inOrder, withScope, type Tx } from '../../db/scope';
 import { lockPerson } from '../../platform/locks';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
+import { notify } from '../../platform/notifications/notify';
 import { decodeCursor, encodeCursor } from '../../platform/lists';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { assertUserVisible, managedUnits as unitsManaged, visibleUsersWhere } from '../../platform/rights/visibility';
@@ -201,7 +202,19 @@ export async function adminEndAllSessions(
       client,
       now: ctx.now,
     });
-    if (ended > 0) await audit(tx, ctx, userId, 'all sessions ended', { ended }, reason);
+    if (ended > 0) {
+      await audit(tx, ctx, userId, 'all sessions ended', { ended }, reason);
+      // SA-07 "the person is notified" (slice 2b); not when the admin ends their own other sessions.
+      await notify(tx, {
+        event: 'account.sessions.ended',
+        recordType: 'User',
+        recordId: userId,
+        unitId: null,
+        recipients: { users: [userId] },
+        actorUserId: ctx.principal.userId,
+        params: { actor: ctx.principal.displayName },
+      });
+    }
     return { ended };
   });
 }

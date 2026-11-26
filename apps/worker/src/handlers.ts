@@ -7,9 +7,11 @@ import {
   ensureAuditPartitions,
   expireSupportAccess,
   logger,
+  runFanout,
   sendAccountMail,
   timeoutViewAs,
   type AccountMailJob,
+  type FanoutJob,
 } from '@elisapart/core';
 import { QUEUES, type QueueName } from '@elisapart/core/jobs';
 import type { Job } from 'pg-boss';
@@ -28,4 +30,5 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.modulesActivateGoLive]: async () => activateDueGoLives(),
   [QUEUES.supportExpire]: async () => expireSupportAccess(),
   [QUEUES.viewAsTimeout]: async () => timeoutViewAs(),
+  [QUEUES.notificationsFanout]: async (job) => ({ ...(await runFanout(job.data as FanoutJob)) }),
 };

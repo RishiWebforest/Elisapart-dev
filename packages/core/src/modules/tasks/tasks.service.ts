@@ -21,6 +21,7 @@ import {
   type PickQuery,
   type Sort,
 } from '../../platform/lists';
+import { notify } from '../../platform/notifications/notify';
 import { allocateProcessNumber } from '../../platform/numbering/numbering.service';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { actorOf, coversOwnRecords, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
@@ -549,6 +550,8 @@ export async function createTask(ctx: AuthContext, id: string, input: CreateTask
       { field: 'dueOn', old: null, new: input.dueOn ?? null },
       ...(input.dueTime ? [{ field: 'dueTime', old: null, new: input.dueTime }] : []),
     ]);
+    const made = { id, unitId: input.unitId, title: input.title.trim(), ...dueColumns(input.dueOn, input.dueTime) };
+    await tell(tx, ctx, made, 'tasks.task.assigned', input.assigneeUserId);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
   }).catch(async (error: unknown) => {
     if (!isUniqueViolation(error)) throw error;
@@ -576,6 +579,46 @@ async function forChange(tx: Tx, ctx: AuthContext, id: string, version: number):
 async function allow(tx: Tx, ctx: AuthContext, task: Loaded, roles: Roles, key: string, mine: boolean): Promise<void> {
   await authorize(tx, ctx, roles.manage ? MANAGE : key, { unitId: task.unitId, access: 'write' });
   if (!roles.manage && !mine) throw notYours();
+}
+
+/** "15.03.2027" or "15.03.2027 09:30": how a due moment reads in a message, the same in every language. */
+function dueText(task: { dueAt: Date | null; allDay: boolean }): string | null {
+  const { dueOn, dueTime } = dueOf(task);
+  if (!dueOn) return null;
+  const day = dueOn.split('-').reverse().join('.');
+  return dueTime ? `${day} ${dueTime}` : day;
+}
+
+type TaskEvent = 'tasks.task.assigned' | 'tasks.task.for-review' | 'tasks.task.returned' | 'tasks.task.cancelled' | 'tasks.task.reopened';
+
+/**
+ * Tells one person about this task (slice 2b, NT-9), in the transaction of the change. The worker checks
+ * that they may see it; nobody is told about their own action.
+ */
+async function tell(
+  tx: Tx,
+  ctx: AuthContext,
+  task: { id: string; unitId: string; title: string; dueAt: Date | null; allDay: boolean },
+  event: TaskEvent,
+  recipient: string | null,
+  extra: { comment?: string; reason?: string } = {},
+): Promise<void> {
+  if (!recipient) return;
+  await notify(tx, {
+    event,
+    recordType: 'Task',
+    recordId: task.id,
+    unitId: task.unitId,
+    recipients: { users: [recipient] },
+    actorUserId: ctx.principal.userId,
+    params: {
+      title: task.title,
+      actor: ctx.principal.displayName,
+      due: dueText(task),
+      comment: extra.comment ?? null,
+      reason: extra.reason ?? null,
+    },
+  });
 }
 
 async function move(
@@ -613,6 +656,7 @@ export async function completeTask(ctx: AuthContext, id: string, input: { versio
     if (!open(task.status)) throw invalidState('This task is not open.');
     // K-4: the task keeps who handed it in; that person does not approve it.
     if (task.reviewRequired) {
+      await tell(tx, ctx, task, 'tasks.task.for-review', task.reviewerUserId);
       return move(tx, ctx, task, 'FOR_REVIEW', { returnedAt: null, completedById: ctx.principal.userId }, 'STATUS_CHANGE');
     }
     return move(tx, ctx, task, 'COMPLETED', { completedAt: ctx.now, completedById: ctx.principal.userId }, 'STATUS_CHANGE');
@@ -639,6 +683,7 @@ export async function reviewTask(
       return move(tx, ctx, task, 'COMPLETED', { completedAt: ctx.now, completedById: doneById }, 'APPROVE', comment);
     }
     if (!comment) throw validation('comment', 'required', 'Say what is missing.');
+    await tell(tx, ctx, task, 'tasks.task.returned', task.assigneeUserId, { comment });
     return move(tx, ctx, task, 'IN_PROGRESS', { returnedAt: ctx.now, completedById: null }, 'RETURN', comment);
   });
 }
@@ -649,6 +694,7 @@ export async function reopenTask(ctx: AuthContext, id: string, input: { version:
     const { task, roles } = await forChange(tx, ctx, id, input.version);
     await allow(tx, ctx, task, roles, CREATE, roles.creator);
     if (task.status !== 'COMPLETED') throw invalidState('Only a completed task can be reopened.');
+    await tell(tx, ctx, task, 'tasks.task.reopened', task.assigneeUserId, { reason: input.reason.trim() });
     return move(tx, ctx, task, 'IN_PROGRESS', { completedAt: null, completedById: null, returnedAt: null }, 'REOPEN', input.reason.trim());
   });
 }
@@ -660,6 +706,7 @@ export async function cancelTask(ctx: AuthContext, id: string, input: { version:
     await allow(tx, ctx, task, roles, CREATE, roles.creator);
     if (task.status === 'COMPLETED' || task.status === 'CANCELLED') throw invalidState('This task is closed already.');
     const reason = input.reason.trim();
+    await tell(tx, ctx, task, 'tasks.task.cancelled', task.assigneeUserId, { reason });
     return move(tx, ctx, task, 'CANCELLED', { cancelReason: reason, completedById: null }, 'STATUS_CHANGE', reason);
   });
 }
@@ -709,6 +756,9 @@ export async function updateTask(ctx: AuthContext, id: string, input: Partial<Ta
       },
     });
     await audit(tx, ctx, task, 'UPDATE', changes);
+    // A task given to someone else: they are told, as at its creation.
+    if (next.assigneeUserId !== task.assigneeUserId)
+      await tell(tx, ctx, { id, unitId: task.unitId, title: next.title, ...due }, 'tasks.task.assigned', next.assigneeUserId);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
   });
 }

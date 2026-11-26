@@ -63,3 +63,31 @@ export {
   system,
 } from './factories';
 export { VirtualAuthenticator } from './virtual-authenticator';
+
+/**
+ * Runs the notification jobs that are waiting, as the worker would (slice 2b), and removes them. Tests
+ * call it after a change that notifies; the worker is not running in tests.
+ */
+export async function deliverNotifications(): Promise<number> {
+  const { runFanout } = await import('../platform/notifications/fanout.service');
+  const pool = ownerPool();
+  let done = 0;
+  try {
+    for (;;) {
+      const jobs = await pool.query<{ id: string; data: unknown; created_on: Date }>(
+        `DELETE FROM pgboss.job WHERE id IN (
+           SELECT id FROM pgboss.job WHERE name = 'notifications.fanout' AND state = 'created' ORDER BY created_on, id LIMIT 50)
+         RETURNING id, data, created_on`,
+      );
+      if (jobs.rowCount === 0) break;
+      // DELETE … RETURNING hands rows back in no fixed order: run them in the order they were made.
+      for (const job of jobs.rows.sort((a, b) => a.created_on.getTime() - b.created_on.getTime())) {
+        await runFanout(job.data as Parameters<typeof runFanout>[0]);
+        done += 1;
+      }
+    }
+  } finally {
+    await pool.end();
+  }
+  return done;
+}

@@ -1,0 +1,148 @@
+// COM-07 Info Board (slice 2b): a person's own messages, across all their hotels and the group-level
+// ones. Row-level security on the person decides what is read (the scope carries the person). In a view
+// as another person the board shows that person's messages and marks nothing read (NT-8, X-15).
+import { withScope, type Tx } from '../../db/scope';
+import { AppError } from '../errors';
+import { decodeCursor, encodeCursor, isUuid } from '../lists';
+import { scopeOf } from '../rights/engine/context';
+import type { AuthContext } from '../rights/engine/types';
+import { eventType, renderNotification, type NotificationGroup } from './events';
+
+const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
+const readOnly = () => new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+
+export interface InfoBoardItem {
+  id: string;
+  event: string;
+  group: NotificationGroup | null;
+  module: string | null;
+  title: string;
+  line: string;
+  /** Where the message leads; null when there is no page for it. */
+  href: string | null;
+  at: string;
+  read: boolean;
+  mandatory: boolean;
+}
+
+export interface InfoBoard {
+  /** Mandatory messages not yet read: pinned on top, all of them (D-9). */
+  pinned: InfoBoardItem[];
+  items: InfoBoardItem[];
+  nextCursor: string | null;
+  counts: { unread: number; mandatory: number };
+}
+
+type Row = {
+  id: string;
+  eventTypeKey: string;
+  entityId: string;
+  params: unknown;
+  readAt: Date | null;
+  mandatory: boolean;
+  createdAt: Date;
+};
+
+/** Where a message opens, by its event. */
+function hrefOf(row: Row): string | null {
+  const params = (row.params ?? {}) as Record<string, string>;
+  switch (row.eventTypeKey.split('.')[0]) {
+    case 'tasks':
+      return `/tasks/${row.entityId}`;
+    case 'masterdata':
+      return `/admin/master-data?q=${encodeURIComponent(params.label ?? '')}`;
+    case 'security':
+      return `/settings/users/${row.entityId}/sessions`;
+    case 'system':
+      return '/settings/notifications';
+    default:
+      return row.eventTypeKey === 'account.sessions.ended' ? '/account/security' : null;
+  }
+}
+
+function itemOf(row: Row, locale: string): InfoBoardItem {
+  const event = eventType(row.eventTypeKey);
+  const text = renderNotification(row.eventTypeKey, (row.params ?? {}) as Record<string, unknown>, locale);
+  return {
+    id: row.id,
+    event: row.eventTypeKey,
+    group: event?.group ?? null,
+    module: event?.module ?? null,
+    title: text.title,
+    line: text.line,
+    href: hrefOf(row),
+    at: row.createdAt.toISOString(),
+    read: row.readAt !== null,
+    mandatory: row.mandatory,
+  };
+}
+
+const select = { id: true, eventTypeKey: true, entityId: true, params: true, readAt: true, mandatory: true, createdAt: true } as const;
+const mine = (ctx: AuthContext) => ({ recipientUserId: ctx.principal.userId, archivedAt: null });
+
+/** The number on the Info Board icon: unread messages. Read inside the caller's transaction. */
+export async function countUnread(tx: Tx, ctx: AuthContext): Promise<number> {
+  return tx.notification.count({ where: { ...mine(ctx), readAt: null } });
+}
+
+export async function infoBoard(ctx: AuthContext, query: { cursor?: string | null; limit?: number } = {}): Promise<InfoBoard> {
+  const limit = Math.min(Math.max(Math.floor(query.limit ?? 30), 1), 100);
+  const after = query.cursor ? decodeCursor(query.cursor) : null;
+  const locale = ctx.principal.locale ?? 'de';
+  return withScope(scopeOf(ctx), async (tx) => {
+    const pinnedWhere = { ...mine(ctx), mandatory: true, readAt: null };
+    const pinned = after
+      ? []
+      : await tx.notification.findMany({ where: pinnedWhere, select, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    const rows = await tx.notification.findMany({
+      where: {
+        AND: [
+          mine(ctx),
+          { NOT: pinnedWhere },
+          ...(after ? [{ OR: [{ createdAt: { lt: after.at } }, { createdAt: after.at, id: { lt: after.id } }] }] : []),
+        ],
+      },
+      select,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    const [unread, mandatory] = [await countUnread(tx, ctx), await tx.notification.count({ where: pinnedWhere })];
+    return {
+      pinned: pinned.map((row) => itemOf(row, locale)),
+      items: page.map((row) => itemOf(row, locale)),
+      nextCursor: rows.length > limit && last ? encodeCursor(last.createdAt, last.id) : null,
+      counts: { unread, mandatory },
+    };
+  });
+}
+
+/** Opening a message marks it read (NT-8). Another person's message is "not found". */
+export async function markNotificationRead(ctx: AuthContext, id: string): Promise<InfoBoardItem> {
+  if (ctx.viewAs) throw readOnly();
+  if (!isUuid(id)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const row = await tx.notification.findFirst({ where: { id, ...mine(ctx) }, select });
+    if (!row) throw notFound();
+    if (row.readAt) return itemOf(row, ctx.principal.locale ?? 'de');
+    // Conditional: a second "read" at the same moment keeps the first time.
+    await tx.notification.updateMany({ where: { id, readAt: null }, data: { readAt: ctx.now } });
+    return itemOf({ ...row, readAt: ctx.now }, ctx.principal.locale ?? 'de');
+  });
+}
+
+/**
+ * "Mark all as read" (D-10): the messages the person saw, up to the newest one the screen showed. A
+ * message that arrived after it stays unread.
+ */
+export async function markAllNotificationsRead(ctx: AuthContext, before: Date): Promise<{ marked: number }> {
+  if (ctx.viewAs) throw readOnly();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const done = await tx.notification.updateMany({
+      where: { ...mine(ctx), readAt: null, createdAt: { lte: before } },
+      data: { readAt: ctx.now },
+    });
+    return { marked: done.count };
+  });
+}

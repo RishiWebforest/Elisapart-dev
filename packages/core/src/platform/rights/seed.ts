@@ -1,12 +1,13 @@
 // Deploy-time seed (scripts/migrate.ts, after `prisma migrate deploy`): writes the code catalogue
-// into permissions, protected_fields, roles and role_permissions, and the catalogue of master lists
-// into master_lists. Runs as the owner, because the app
+// into permissions, protected_fields, roles and role_permissions, the catalogue of master lists
+// into master_lists and the kinds of message into notification_event_types. Runs as the owner, because the app
 // role may only read these tables. Idempotent: a second run changes nothing, so rights_version is
 // bumped only when a profile really changed.
 import pg from 'pg';
 import { SYSTEM_USER_ID } from '../actor';
 import { newId } from '../ids';
 import { MASTER_LISTS } from '../masterdata/lists';
+import { EVENT_TYPES, NOTIFICATION_GROUPS } from '../notifications/events';
 import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
 import { SEEDED_CUSTOM_ROLES, STANDARD_ROLES, type RoleDef } from './catalogue/roles';
 import type { Profile, RecordScope } from './catalogue/types';
@@ -194,6 +195,27 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
          ON CONFLICT (list_key) DO UPDATE SET label = EXCLUDED.label, module = EXCLUDED.module, storage = EXCLUDED.storage,
            allows_local = EXCLUDED.allows_local, review_local = EXCLUDED.review_local, sort_order = EXCLUDED.sort_order`,
         [list.key, JSON.stringify(list.label), list.module, list.storage, list.allowsLocal, list.reviewLocal, (index + 1) * 10],
+      );
+    }
+
+    // ── notification event types (platform/notifications/events.ts) ──
+    for (const [index, event] of EVENT_TYPES.entries()) {
+      await client.query(
+        `INSERT INTO notification_event_types (key, group_key, module, mandatory, breaks_quiet_hours, push_kind, email_offices, sort_order)
+         VALUES ($1, $2, $3::module_key, $4, $5, $6::notification_push_kind, $7, $8)
+         ON CONFLICT (key) DO UPDATE SET group_key = EXCLUDED.group_key, module = EXCLUDED.module, mandatory = EXCLUDED.mandatory,
+           breaks_quiet_hours = EXCLUDED.breaks_quiet_hours, push_kind = EXCLUDED.push_kind, email_offices = EXCLUDED.email_offices,
+           sort_order = EXCLUDED.sort_order`,
+        [
+          event.key,
+          event.group,
+          event.module,
+          NOTIFICATION_GROUPS[event.group].mandatory,
+          event.breaksQuietHours,
+          event.pushKind,
+          event.emailOffices,
+          (index + 1) * 10,
+        ],
       );
     }
 

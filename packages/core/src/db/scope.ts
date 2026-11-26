@@ -11,7 +11,13 @@ export type Scope =
    * A signed-in actor: the units their rights cover (resolved once per request by the rights engine).
    * groupLevel = the actor holds a GROUP_WIDE grant and may read and write central rows (unit_id null).
    */
-  | { kind: 'units'; unitIds: readonly string[]; groupLevel?: boolean }
+  | {
+      kind: 'units';
+      unitIds: readonly string[];
+      groupLevel?: boolean;
+      /** The person the request acts as: their own rows (messages, push devices) are visible (slice 2b). */
+      userId?: string;
+    }
   /** Jobs, migrations, health checks: sees every unit. Name the reason; it goes to logs and audit. */
   | { kind: 'system'; reason: string };
 
@@ -27,10 +33,11 @@ export async function withScope<T>(scope: Scope, fn: (tx: Tx) => Promise<T>, opt
   const unitIds = scope.kind === 'units' ? unitIdsSchema.parse(scope.unitIds) : [];
   const unitIdsLiteral = `{${unitIds.join(',')}}`;
   const groupLevel = scope.kind === 'units' && scope.groupLevel === true ? 'true' : 'false';
+  const userId = scope.kind === 'units' && scope.userId ? z.uuid().parse(scope.userId) : '';
   return db().$transaction(
     async (tx) => {
       // `true` = transaction-local: the pooled connection forgets the scope at commit or rollback.
-      await tx.$executeRaw`SELECT set_config('app.scope', ${scope.kind}, true), set_config('app.unit_ids', ${unitIdsLiteral}, true), set_config('app.group_level', ${groupLevel}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.scope', ${scope.kind}, true), set_config('app.unit_ids', ${unitIdsLiteral}, true), set_config('app.group_level', ${groupLevel}, true), set_config('app.user_id', ${userId}, true)`;
       return fn(tx);
     },
     { timeout: options.timeout ?? 15_000, isolationLevel: options.isolationLevel },

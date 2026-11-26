@@ -1,0 +1,322 @@
+// The kinds of message (slice 2b, rule NT-9; PLAT-16, PLAT-19). Code is the source: the rows of
+// `notification_event_types` are written from here when migrations run (`seedCatalogue`), and the app
+// role only reads them. A module that wants to tell people something adds its event here, with its
+// texts in German and English, and calls `notify` (notify.ts) in the transaction of its change.
+//
+// Texts are rendered in the recipient's language when they are read (Info Board) or sent (push,
+// e-mail), from the values stored with the message. A value the recipient may not see is never stored
+// (X-12): the module puts in only what the text needs.
+import type { RecordType } from '../registry/record-types';
+
+/** The groups a person switches push on or off for (COM-08). A mandatory group cannot be switched off. */
+export const NOTIFICATION_GROUPS = {
+  tasks: { mandatory: false },
+  account: { mandatory: true },
+  security: { mandatory: false },
+  masterdata: { mandatory: false },
+  system: { mandatory: true },
+} as const;
+export type NotificationGroup = keyof typeof NOTIFICATION_GROUPS;
+
+type Locale = 'de' | 'en';
+type Text = Record<Locale, string>;
+
+export interface EventTypeDef {
+  key: string;
+  group: NotificationGroup;
+  module: 'platform' | 'admin' | 'tasks';
+  /** Breaks the quiet period (NT-5, decision D-1): emergencies only, none in 2b. Fixed in code. */
+  breaksQuietHours: boolean;
+  /**
+   * What a push may show on a locked phone (NT-7, decision D-3): FULL = the title; GENERIC = only the
+   * kind ("Your access has changed").
+   */
+  pushKind: 'FULL' | 'GENERIC';
+  /** Also sent by e-mail to payroll and tax office accounts (NT-4). None in 2b. */
+  emailOffices: boolean;
+  /** The kind of record the message points at. */
+  recordType: RecordType;
+  /** The message tells the person about their own action too (the test push). Otherwise never (NT-2). */
+  toSelf?: boolean;
+  title: Text;
+  /** The second line on the Info Board. */
+  line: Text;
+  /** The push text on a locked phone when `pushKind` is GENERIC. */
+  generic?: Text;
+}
+
+const both = (de: string, en: string): Text => ({ de, en });
+
+export const EVENT_TYPES: readonly EventTypeDef[] = [
+  // ── Tasks ─────────────────────────────────────────────────────────────────
+  {
+    key: 'tasks.task.assigned',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Neue Aufgabe: {title}', 'New task: {title}'),
+    line: both('Von {actor}{due, select, none {} other { · fällig {due}}}', 'From {actor}{due, select, none {} other { · due {due}}}'),
+  },
+  {
+    key: 'tasks.task.for-review',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Zur Prüfung: {title}', 'For your review: {title}'),
+    line: both('{actor} hat die Aufgabe erledigt und wartet auf deine Prüfung.', '{actor} has done the task and waits for your review.'),
+  },
+  {
+    key: 'tasks.task.returned',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Zurückgegeben: {title}', 'Returned: {title}'),
+    line: both('{actor}: {comment}', '{actor}: {comment}'),
+  },
+  {
+    key: 'tasks.task.cancelled',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Abgebrochen: {title}', 'Cancelled: {title}'),
+    line: both('Von {actor}. Du musst sie nicht mehr erledigen.', 'By {actor}. You no longer need to do it.'),
+  },
+  {
+    key: 'tasks.task.reopened',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Wieder geöffnet: {title}', 'Reopened: {title}'),
+    line: both('Von {actor}: {reason}', 'By {actor}: {reason}'),
+  },
+  {
+    key: 'tasks.task.due',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Fällig: {title}', 'Due: {title}'),
+    line: both('Fällig {due}', 'Due {due}'),
+  },
+  {
+    key: 'tasks.task.overdue',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Überfällig: {title}', 'Overdue: {title}'),
+    line: both('Fällig war {due}. Das ist die letzte Erinnerung.', 'It was due {due}. This is the last reminder.'),
+  },
+  // ── Your account & security (mandatory) ───────────────────────────────────
+  {
+    key: 'account.rights.changed',
+    group: 'account',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'User',
+    title: both('Deine Zugriffsrechte wurden geändert', 'Your access rights have changed'),
+    line: both('Geändert von {actor}.', 'Changed by {actor}.'),
+    generic: both('Deine Zugriffsrechte wurden geändert', 'Your access rights have changed'),
+  },
+  {
+    key: 'account.rights.sensitive-granted',
+    group: 'account',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'User',
+    title: both('Du darfst jetzt vertrauliche Daten sehen', 'You may now see confidential data'),
+    line: both(
+      'Erteilt von {actor}{until, select, none {} other {, bis {until}}}. Jeder Zugriff wird protokolliert.',
+      'Granted by {actor}{until, select, none {} other {, until {until}}}. Every access is logged.',
+    ),
+    generic: both('Deine Zugriffsrechte wurden geändert', 'Your access rights have changed'),
+  },
+  {
+    key: 'account.sessions.ended',
+    group: 'account',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'User',
+    title: both('Du wurdest auf allen Geräten abgemeldet', 'You were signed out on all devices'),
+    line: both(
+      'Von {actor}. Wenn du das nicht erwartet hast, melde dich bei der Systemverwaltung.',
+      'By {actor}. If you did not expect this, contact system administration.',
+    ),
+    generic: both('Hinweis zu deinem Konto', 'A notice about your account'),
+  },
+  {
+    key: 'account.support.started',
+    group: 'account',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'User',
+    title: both('Support-Zugang für {unit}', 'Support access for {unit}'),
+    line: both('Von {from} bis {until}, erteilt von {actor}.', 'From {from} until {until}, granted by {actor}.'),
+    generic: both('Hinweis zu deinem Konto', 'A notice about your account'),
+  },
+  {
+    key: 'account.support.ended',
+    group: 'account',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'User',
+    title: both('Support-Zugang für {unit} beendet', 'Support access for {unit} ended'),
+    line: both(
+      '{actor, select, none {Die Zeit ist abgelaufen.} other {Beendet von {actor}.}}',
+      '{actor, select, none {The time is over.} other {Ended by {actor}.}}',
+    ),
+    generic: both('Hinweis zu deinem Konto', 'A notice about your account'),
+  },
+  // ── Security alerts (holders of admin.sessions_manage) ────────────────────
+  {
+    key: 'security.sign-in.suspicious',
+    group: 'security',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'User',
+    title: both('Auffällige Anmeldung: {name}', 'Suspicious sign-in: {name}'),
+    line: both('Prüfe die Sitzungen und Geräte des Kontos.', "Check the account's sessions and devices."),
+    generic: both('Auffällige Anmeldung', 'Suspicious sign-in'),
+  },
+  // ── Master data (a hotel's local value reviewed by Central) ───────────────
+  {
+    key: 'masterdata.value.reviewed',
+    group: 'masterdata',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'MasterValue',
+    title: both('Lokaler Wert geprüft: {label}', 'Local value reviewed: {label}'),
+    line: both(
+      '{outcome, select, MERGE {Zusammengeführt mit „{target}“} KEEP_LOCAL {Als lokaler Wert bestätigt} other {Als zentraler Wert übernommen}} · {note}',
+      '{outcome, select, MERGE {Merged into "{target}"} KEEP_LOCAL {Confirmed as a local value} other {Adopted as a central value}} · {note}',
+    ),
+  },
+  // ── System ────────────────────────────────────────────────────────────────
+  {
+    key: 'system.push.test',
+    group: 'system',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'User',
+    toSelf: true,
+    title: both('Test-Push von Elisapart', 'Test push from Elisapart'),
+    line: both('Wenn du das liest, kommen Nachrichten an.', 'If you read this, messages arrive.'),
+  },
+];
+
+export const eventType = (key: string): EventTypeDef | undefined => EVENT_TYPES.find((event) => event.key === key);
+
+export type EventKey = (typeof EVENT_TYPES)[number]['key'];
+
+/**
+ * Fills a text with its values. `{name}` is replaced by the value; `{name, select, a {…} other {…}}`
+ * picks a branch by the value (`none` stands for an empty value). Values are plain text.
+ */
+export function fill(template: string, params: Record<string, unknown>): string {
+  let out = '';
+  let i = 0;
+  while (i < template.length) {
+    const open = template.indexOf('{', i);
+    if (open < 0) {
+      out += template.slice(i);
+      break;
+    }
+    out += template.slice(i, open);
+    // Find the matching close brace.
+    let depth = 0;
+    let close = open;
+    for (; close < template.length; close += 1) {
+      if (template[close] === '{') depth += 1;
+      if (template[close] === '}') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    const inner = template.slice(open + 1, close);
+    const comma = inner.indexOf(',');
+    if (comma < 0) {
+      const value = params[inner.trim()];
+      out += value === undefined || value === null ? '' : String(value);
+    } else {
+      const name = inner.slice(0, comma).trim();
+      const raw = params[name];
+      const value = raw === undefined || raw === null || raw === '' ? 'none' : String(raw);
+      const branches = inner.slice(inner.indexOf(',', comma + 1) + 1);
+      const options = new Map<string, string>();
+      let j = 0;
+      while (j < branches.length) {
+        const start = branches.indexOf('{', j);
+        if (start < 0) break;
+        const label = branches.slice(j, start).trim();
+        let d = 0;
+        let end = start;
+        for (; end < branches.length; end += 1) {
+          if (branches[end] === '{') d += 1;
+          if (branches[end] === '}') {
+            d -= 1;
+            if (d === 0) break;
+          }
+        }
+        options.set(label, branches.slice(start + 1, end));
+        j = end + 1;
+      }
+      out += fill(options.get(value) ?? options.get('other') ?? '', params);
+    }
+    i = close + 1;
+  }
+  return out;
+}
+
+export interface RenderedNotification {
+  title: string;
+  line: string;
+  /** What a push shows on a locked phone. */
+  push: string;
+}
+
+export function renderNotification(key: string, params: Record<string, unknown>, locale: string): RenderedNotification {
+  const event = eventType(key);
+  if (!event) return { title: key, line: '', push: key };
+  const lang: Locale = locale === 'en' ? 'en' : 'de';
+  const title = fill(event.title[lang], params);
+  return {
+    title,
+    line: fill(event.line[lang], params),
+    push: event.pushKind === 'GENERIC' ? (event.generic?.[lang] ?? title) : title,
+  };
+}

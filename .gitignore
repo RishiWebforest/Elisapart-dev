@@ -18,5 +18,6 @@ packages/core/src/generated/
 
 # end-to-end fixtures and results
 apps/web/e2e/.fixtures.json
+apps/web/e2e/.setup-done
 apps/web/test-results/
 apps/web/playwright-report/

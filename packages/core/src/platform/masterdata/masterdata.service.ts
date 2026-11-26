@@ -9,6 +9,7 @@ import { diffChanges, writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
 import { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type Sort } from '../lists';
 import { lockMasterList } from '../locks';
+import { notify } from '../notifications/notify';
 import { authorize, can } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
@@ -717,11 +718,13 @@ export async function reviewMasterValue(ctx: AuthContext, id: string, input: Rev
     const { value, list } = await forChange(tx, ctx, id, input.version, 'central');
     if (!value.unitId || value.reviewStatus !== 'PENDING' || !value.active) throw invalidState('This value is not waiting for a review.');
     if (!note) throw validation('note', 'required', 'Required');
+    let mergedInto: string | null = null;
     const reviewed = { reviewedAt: ctx.now, reviewedById: ctx.principal.userId, reviewNote: note, updatedById: ctx.principal.userId };
     if (input.outcome === 'KEEP_LOCAL') {
       await tx.masterValue.update({ where: { id }, data: { ...reviewed, reviewStatus: 'KEPT_LOCAL', version: { increment: 1 } } });
     } else if (input.outcome === 'MERGE') {
       const target = await centralTarget(tx, list.key, input.mergeIntoId ?? value.centralMappingId ?? '', 'mergeIntoId');
+      mergedInto = target.label;
       // MD-9: the records that carried the local value carry the central one from now on.
       for (const use of list.uses)
         await tx.$executeRaw(
@@ -786,6 +789,25 @@ export async function reviewMasterValue(ctx: AuthContext, id: string, input: Rev
       ],
       note,
     );
+    // The hotel is told how Central decided (2a D-9, slice 2b): its master data admins and whoever added it.
+    const hotel = value.unitId as string;
+    // One key for both calls: someone who is both an admin and the one who added it is told once.
+    const tell = {
+      recordType: 'MasterValue' as const,
+      recordId: id,
+      unitId: hotel,
+      actorUserId: ctx.principal.userId,
+      dedupeKey: `masterdata.value.reviewed:${id}:${ctx.now.toISOString()}`,
+    };
+    const params = { label: value.label, outcome: input.outcome, target: mergedInto, note };
+    await notify(tx, { ...tell, event: 'masterdata.value.reviewed', recipients: { holders: { right: LOCAL, unitId: hotel } }, params });
+    if (value.createdById)
+      await notify(tx, {
+        ...tell,
+        event: 'masterdata.value.reviewed',
+        recipients: { users: [value.createdById] },
+        params,
+      });
     return detailOf(tx, ctx, await loadVisible(tx, id));
   }).catch(fromDatabase);
 }

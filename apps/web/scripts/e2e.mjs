@@ -1,7 +1,8 @@
-// Runs the end-to-end suite: starts the built app on port 3918 against the test database, waits for
-// it, runs Playwright, and always stops exactly the server it started (process group), never anything
-// else on that port. Usage: pnpm e2e (builds first).
+// Runs the end-to-end suite: starts the built app on port 3918 against the test database and a worker
+// for the notification queue, waits for the app, runs Playwright, and always stops exactly the two
+// processes it started (process groups), never anything else on that port. Usage: pnpm e2e (builds first).
 import { spawn } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const PORT = 3918;
@@ -15,11 +16,36 @@ const server = spawn(bin('dotenv'), ['run', '-q', '-f', '../../.env.test', '--',
   detached: true, // own process group, so the whole tree can be stopped
   stdio: ['ignore', 'inherit', 'inherit'],
 });
+// The worker, for the notification queue only (slice 2b): messages reach the Info Board as they would
+// in use, and no timed job of the real schedule touches the tests' data. It starts once Playwright's
+// global setup has rebuilt the database (the setup writes SETUP_DONE), in a process group of its own.
+const SETUP_DONE = resolve(web, 'e2e/.setup-done');
+rmSync(SETUP_DONE, { force: true });
+let worker = null;
+const startWorker = () => {
+  const workerDir = resolve(web, '../worker');
+  worker = spawn(bin('dotenv'), ['run', '-q', '-f', '../../.env.test', '--', resolve(workerDir, 'node_modules/.bin/tsx'), 'src/main.ts'], {
+    cwd: workerDir,
+    env: { ...process.env, WORKER_QUEUES: 'notifications.fanout', MAIL_TRANSPORT: 'memory', LOG_LEVEL: 'warn' },
+    detached: true,
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+};
+const waitForSetup = setInterval(() => {
+  if (existsSync(SETUP_DONE)) {
+    clearInterval(waitForSetup);
+    startWorker();
+  }
+}, 200);
+
 const stop = () => {
-  try {
-    process.kill(-server.pid, 'SIGTERM');
-  } catch {
-    // already gone
+  clearInterval(waitForSetup);
+  for (const child of [server, worker].filter(Boolean)) {
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      // already gone
+    }
   }
 };
 process.on('exit', stop);

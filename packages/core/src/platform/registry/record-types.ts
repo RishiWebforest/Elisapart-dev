@@ -60,6 +60,8 @@ export const RECORD_TYPE_COLUMNS = [
   { table: 'audit.entries', column: 'root_entity_type', constraint: 'entries_root_entity_type_registered', nullable: false },
   { table: 'audit.sensitive_access', column: 'entity_type', constraint: 'sensitive_access_entity_type_registered', nullable: true },
   { table: 'process_numbers', column: 'entity_type', constraint: 'process_numbers_entity_type_registered', nullable: false },
+  { table: 'notifications', column: 'entity_type', constraint: 'notifications_entity_type_registered', nullable: false },
+  { table: 'reminders', column: 'entity_type', constraint: 'reminders_entity_type_registered', nullable: false },
 ] as const;
 
 /** The check of one column, as the migration writes it. */

@@ -2,6 +2,7 @@
 // session end, passkey and password change. Append-only; "suspicious" is decided here, at writing.
 import type { Tx } from '../../db/scope';
 import { newId } from '../../platform/ids';
+import { notify } from '../../platform/notifications/notify';
 
 export type SecurityEventType =
   | 'LOGIN_SUCCEEDED'
@@ -59,4 +60,20 @@ export async function writeSecurityEvent(tx: Tx, input: SecurityEventInput): Pro
       detail: (input.detail ?? {}) as object,
     },
   });
+  // NT-10 (slice 2b; AUTH-05, S-6): a suspicious mark tells the admins who manage the account's
+  // sessions, once per account and hour; the worker checks each may see the account.
+  if (input.suspicious && input.userId) {
+    const at = input.at ?? new Date();
+    const user = await tx.user.findUnique({ where: { id: input.userId }, select: { displayName: true } });
+    await notify(tx, {
+      event: 'security.sign-in.suspicious',
+      recordType: 'User',
+      recordId: input.userId,
+      unitId: null,
+      recipients: { accountAdmins: input.userId },
+      actorUserId: input.userId,
+      params: { name: user?.displayName ?? '' },
+      dedupeKey: `suspicious:${input.userId}:${at.toISOString().slice(0, 13)}`,
+    });
+  }
 }

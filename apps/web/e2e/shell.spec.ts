@@ -94,7 +94,11 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
   // and takes no right: the page still opens by its address.
   try {
     await page.getByRole('button', { name: 'Konto-Menü' }).click();
-    await page.locator('#account-menu').getByRole('button', { name: 'Persönlich' }).click();
+    // The choice is saved in the background; wait for it before leaving the page.
+    await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith('/api/v1/account/preferences') && response.ok()),
+      page.locator('#account-menu').getByRole('button', { name: 'Persönlich' }).click(),
+    ]);
     await expect(menu.getByRole('link')).toHaveCount(2);
     await shot(page, 'com05-filter-personal');
     expect((await page.goto('/settings/users'))?.status()).toBe(200);

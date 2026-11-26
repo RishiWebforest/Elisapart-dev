@@ -9,6 +9,7 @@ import type { AuthContext } from '../../platform/rights/engine/types';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { countDueTasks } from '../tasks/tasks.service';
+import { countUnread } from '../../platform/notifications/infoboard.service';
 import { authTx, type SessionState } from './session.service';
 import { activeView, contextForSession } from './view-as.service';
 
@@ -49,6 +50,8 @@ export interface SessionOverview {
   createIn?: Record<string, string[]>;
   /** N-2: the person's open tasks due today or overdue, in the hotel they look at. */
   taskCount?: number;
+  /** Unread messages on the person's Info Board (COM-07, slice 2b). */
+  unreadCount?: number;
   /**
    * Set while the person views as someone else (SA-14): units, permissions and modules above are then
    * what that person sees, and nothing can be changed.
@@ -79,7 +82,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
   const context = ctx ?? (await contextForSession(session));
   const view = context.viewAs ? await activeView(session) : null;
   const activeUnitId = view ? view.activeUnitId : session.activeUnitId;
-  const { units, stages, navigation, taskCount } = await withScope(scopeOf(context), async (tx) => {
+  const { units, stages, navigation, taskCount, unreadCount } = await withScope(scopeOf(context), async (tx) => {
     const units = await tx.unit.findMany({
       select: { id: true, code: true, shortName: true, type: true },
       orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
@@ -89,7 +92,8 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     // One hotel only: that one, whatever the switcher says (as the task and employee pages do).
     const lookingAt = units.length === 1 ? (units[0]?.id ?? null) : (activeUnitId ?? null);
     const taskCount = navigation.menu.includes('tasks') ? await countDueTasks(tx, context, lookingAt) : 0;
-    return { units, stages, navigation, taskCount };
+    const unreadCount = await countUnread(tx, context);
+    return { units, stages, navigation, taskCount, unreadCount };
   });
   // The person's own appearance (light, dark or the system's); user-level, so read without a hotel scope.
   const preference = await authTx((tx) =>
@@ -125,6 +129,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     create: navigation.create,
     createIn: navigation.createIn,
     taskCount,
+    unreadCount,
     ...(view ? { viewAs: { id: view.id, targetName: view.target.displayName, startedAt: view.startedAt, endsAt: view.endsAt } } : {}),
   };
 }

@@ -69,5 +69,7 @@ export default async function setup(): Promise<void> {
     FIXTURES,
     JSON.stringify({ hotel, admin, employee: { ...employee, name: employeeName }, support, invitationLink: invited.admin?.invitationLink }),
   );
+  // scripts/e2e.mjs starts the notification worker once this file exists: the database is ready.
+  writeFileSync(resolve(import.meta.dirname, '.setup-done'), new Date().toISOString());
   await core.disconnectDb();
 }
