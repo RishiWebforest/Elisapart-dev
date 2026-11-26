@@ -7,7 +7,7 @@ import { enqueue, QUEUES } from '../jobs';
 import { NOTIFICATION_SETTINGS } from '../settings/catalogue';
 import { getSetting } from '../settings/settings.service';
 import { NOTIFICATION_GROUPS, type EventTypeDef } from './events';
-import { planPush, type BundleRule, type PushMode, type QuietPeriod } from './schedule';
+import { inQuietPeriod, planPush, quietPeriodEnd, type BundleRule, type PushMode, type QuietPeriod } from './schedule';
 
 export interface DeliveryRules {
   quiet: QuietPeriod;
@@ -46,15 +46,39 @@ export interface PlanDeliveriesInput {
   now: Date;
 }
 
+/** The accounts that also get e-mail (NT-4, decision D-6): the payroll and tax offices. */
+const EMAIL_KINDS = new Set(['PAYROLL_OFFICE', 'TAX_OFFICE']);
+
 /** Writes the deliveries of one message and queues the send of those due now. Returns how many. */
 export async function planDeliveries(tx: Tx, input: PlanDeliveriesInput): Promise<number> {
   const { event, userId, now } = input;
   const rules = await deliveryRules(tx, now);
+  let made = 0;
+  // NT-4: an e-mail for the office accounts, by the event type; the quiet period holds it, bundles do not.
+  if (event.emailOffices) {
+    const account = await tx.user.findUnique({ where: { id: userId }, select: { kind: true, email: true } });
+    if (account && EMAIL_KINDS.has(account.kind)) {
+      const held = !event.breaksQuietHours && inQuietPeriod(now, rules.quiet);
+      await tx.notificationDelivery.create({
+        data: {
+          id: newId(),
+          notificationId: input.notificationId,
+          userId,
+          channel: 'EMAIL',
+          state: held ? 'HELD_QUIET_HOURS' : 'PENDING',
+          dueAt: held ? quietPeriodEnd(now, rules.quiet) : now,
+          toAddress: account.email,
+        },
+      });
+      if (!held) await enqueue(tx, QUEUES.notificationsPush, { userId });
+      made += 1;
+    }
+  }
   const choice = await pushChoiceOf(tx, userId, rules);
   // NT-3: a group the person switched off gets the Info Board only; a mandatory group cannot be off.
-  if (!NOTIFICATION_GROUPS[event.group].mandatory && choice.offGroups.includes(event.group)) return 0;
+  if (!NOTIFICATION_GROUPS[event.group].mandatory && choice.offGroups.includes(event.group)) return made;
   const devices = await tx.pushSubscription.findMany({ where: { userId, revokedAt: null }, select: { id: true } });
-  if (devices.length === 0) return 0;
+  if (devices.length === 0) return made;
   const plan = planPush({ now, mode: choice.mode, breaksQuiet: event.breaksQuietHours, quiet: rules.quiet, bundle: rules.bundle });
   await tx.notificationDelivery.createMany({
     data: devices.map((device) => ({
@@ -69,5 +93,5 @@ export async function planDeliveries(tx: Tx, input: PlanDeliveriesInput): Promis
   });
   // Due now: sent by its own job at once; the rest waits for the minute tick.
   if (plan.state === 'PENDING') await enqueue(tx, QUEUES.notificationsPush, { userId });
-  return devices.length;
+  return made + devices.length;
 }

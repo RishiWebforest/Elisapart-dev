@@ -34,6 +34,14 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 - **Receipt** (PS-2): the service worker posts `/push/received`; `markPushReceived` turns the person's own `SENT` rows into `DELIVERED`.
 - **The app** (web): `/sw.js` (a route, so every release is a new worker and the page offers "New version available"), `app/manifest.ts`, icons in `public/icons/`, `/offline` (COM-23, cached by the worker; no person's page is cached), `lib/pwa.ts`, `lib/push.ts`, `components/app/`.
 
+## Reminders, e-mail and the central rules (part 2b-3)
+
+- **Reminders** (`reminders.service.ts`, RM-1): `scheduleReminders(tx, series, now)` supersedes the record's planned rows and writes a new generation; a moment in the quiet period moves to its end; a moment already past is not made. `cancelReminders` ends them with a reason. The minute tick runs `fireDueReminders`: rows due are locked (`SKIP LOCKED`), the record's module answers whether the reminder is still relevant (`sourceFor`: Task → `modules/tasks/task-reminders.ts`), then `notify` (key `reminder:<id>`, no actor) and `SENT`, or `SKIPPED` with the reason.
+- **Task reminders** (RM-2, D-5): at the due moment, or for a task without a time on its day at `reminder.task.allDayAt` (08:00); the second `reminder.task.overdueHours` (24) after the first; never more. Planned on create, a new due date, a new person, returned from review and reopen; ended on done, handed in and cancelled.
+- **Standard template** (RM-3): `reminder.standard.offsetsDays` [7, 1, 0], changed on SA-11; no module uses it yet.
+- **E-mail** (NT-4, D-6): an event with `emailOffices` gives the payroll and tax office accounts an `EMAIL` delivery (held by the quiet period, never bundled); `sendDueEmails` sends it through the mail transport in the account's language with a link to the record. No event of 2b has `emailOffices`; payroll (step 9) adds the first.
+- **SA-11** (`rules.service.ts`, SA-1): `notificationRules`, `changeNotificationRules` (holders of `admin.settings_central`; from today or a later day, one setting row per changed value, the history and planned changes shown), `sendTestPush` (`system.push.test` to oneself). Menu entry "Rules" (`/settings/notifications`).
+
 ## Tables and their protection
 
 `notifications`, `notification_deliveries`, `push_subscriptions`, `push_bundles`, `notification_preferences` belong to one person: row-level security on the person (`app.is_me`, the scope's `userId`; the explicit yes of 26 Nov 2026). `scopeOf(ctx)` carries the person; in a view as another person that is the viewed person. `reminders` belongs to the hotel of its record. `notification_event_types` is written from `events.ts` by `seedCatalogue`; the app only reads it. Messages are never deleted by the app.

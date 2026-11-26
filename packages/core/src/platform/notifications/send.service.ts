@@ -248,3 +248,91 @@ export async function sendDuePushes(options: { userId?: string; now?: Date } = {
   if (result.pushes > 0) logger.debug({ ...result, transport: transport.name }, 'pushes sent');
   return result;
 }
+
+// ── E-mail for the office accounts (NT-4) ──────────────────────────────────
+
+const mailText = {
+  de: (p: { name: string; title: string; line: string; link: string }) => ({
+    subject: `ELISAPART: ${p.title}`,
+    text: `Hallo ${p.name},\n\n${p.title}\n${p.line}\n\nIm Portal ansehen:\n${p.link}\n\nDiese Nachricht steht auch im Info Board des Portals.\n\nELISAPART Portal`,
+  }),
+  en: (p: { name: string; title: string; line: string; link: string }) => ({
+    subject: `ELISAPART: ${p.title}`,
+    text: `Hello ${p.name},\n\n${p.title}\n${p.line}\n\nOpen it in the portal:\n${p.link}\n\nThis message is also on the portal's Info Board.\n\nELISAPART portal`,
+  }),
+};
+
+const origin = () => (process.env.APP_ORIGIN ?? 'http://localhost:3000').replace(/\/$/, '');
+
+/** Sends the due e-mails, of one person or of everyone: claimed and marked sent first, then sent; a failure retries, then FAILED. */
+export async function sendDueEmails(
+  options: { userId?: string; now?: Date } = {},
+): Promise<{ sent: number; failed: number; retry: number; skipped: number }> {
+  const now = options.now ?? new Date();
+  const result = { sent: 0, failed: 0, retry: 0, skipped: 0 };
+  for (;;) {
+    const claimed = await withScope(systemScope('notifications: send e-mails'), async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM notification_deliveries
+         WHERE channel = 'EMAIL' AND state IN ('PENDING', 'HELD_QUIET_HOURS') AND due_at <= ${now}
+           ${options.userId ? Prisma.sql`AND user_id = ${options.userId}::uuid` : Prisma.empty}
+         ORDER BY due_at, id
+         LIMIT ${BATCH}
+           FOR UPDATE SKIP LOCKED`;
+      const rows = await tx.notificationDelivery.findMany({
+        where: { id: { in: locked.map((row) => row.id) } },
+        select: {
+          id: true,
+          toAddress: true,
+          notification: { select: { eventTypeKey: true, entityId: true, params: true } },
+          user: { select: { status: true, locale: true, displayName: true } },
+        },
+      });
+      const mails: Array<{ id: string; to: string; subject: string; text: string }> = [];
+      for (const row of rows) {
+        if (row.user.status !== 'ACTIVE' || !row.toAddress) {
+          await skip(tx, [row.id], 'account not active');
+          result.skipped += 1;
+          continue;
+        }
+        const lang = row.user.locale === 'en' ? 'en' : 'de';
+        const text = renderNotification(row.notification.eventTypeKey, (row.notification.params ?? {}) as Record<string, unknown>, lang);
+        const mail = mailText[lang]({
+          name: row.user.displayName,
+          title: text.title,
+          line: text.line,
+          link: `${origin()}${notificationHref(row.notification) ?? '/inbox'}`,
+        });
+        await tx.notificationDelivery.update({ where: { id: row.id }, data: { state: 'SENT', sentAt: now, attempts: { increment: 1 } } });
+        mails.push({ id: row.id, to: row.toAddress, ...mail });
+      }
+      return { count: locked.length, mails };
+    });
+    if (claimed.count === 0) break;
+    const { mailTransport } = await import('../mail/transport');
+    const transport = mailTransport();
+    for (const mail of claimed.mails) {
+      try {
+        await transport.send({ to: mail.to, subject: mail.subject, text: mail.text });
+        result.sent += 1;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await withScope(systemScope('notifications: send e-mails'), async (tx) => {
+          const row = await tx.notificationDelivery.findUniqueOrThrow({ where: { id: mail.id }, select: { attempts: true } });
+          if (row.attempts >= MAX_ATTEMPTS) {
+            await tx.notificationDelivery.update({ where: { id: mail.id }, data: { state: 'FAILED', lastError: message } });
+            result.failed += 1;
+          } else {
+            const wait = RETRY_MINUTES[row.attempts - 1] ?? RETRY_MINUTES[RETRY_MINUTES.length - 1] ?? 5;
+            await tx.notificationDelivery.update({
+              where: { id: mail.id },
+              data: { state: 'PENDING', sentAt: null, dueAt: new Date(now.getTime() + wait * 60_000), lastError: message },
+            });
+            result.retry += 1;
+          }
+        });
+      }
+    }
+  }
+  return result;
+}

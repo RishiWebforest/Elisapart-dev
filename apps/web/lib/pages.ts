@@ -9,6 +9,7 @@ const LABELS: Record<string, string> = {
   users: 'users-rights',
   'hotel-settings': 'hotel-settings',
   'master-data': 'master-data',
+  rules: 'rules',
   audit: 'audit-support',
 };
 

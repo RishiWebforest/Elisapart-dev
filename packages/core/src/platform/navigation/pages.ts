@@ -51,6 +51,8 @@ export const PAGES: readonly PageDef[] = [
   },
   // SA-08: the central lists.
   { key: 'master-data', href: '/settings/master-data', section: 'system', module: 'admin', groupRight: 'admin.master_data_central' },
+  // SA-11 (slice 2b): the central rules; its first tab is notifications and reminders.
+  { key: 'rules', href: '/settings/notifications', section: 'system', module: 'admin', groupRight: 'admin.settings_central' },
   { key: 'audit', href: '/settings/view-as', section: 'system', module: 'admin', groupRight: 'admin.view_as' },
 ];
 

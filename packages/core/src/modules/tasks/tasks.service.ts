@@ -28,6 +28,8 @@ import { actorOf, coversOwnRecords, grantsOfAccount, scopeOf } from '../../platf
 import type { AuthContext, EffectiveGrants } from '../../platform/rights/engine/types';
 import { activeAssignment } from '../../platform/rights/visibility';
 import { recordHistory, type HistoryEntry } from '../hr/shared';
+import { dueOf, dueText } from './due';
+import { endTaskReminders, planTaskReminders } from './task-reminders';
 
 const VIEW = 'tasks.view';
 const CREATE = 'tasks.create_assign';
@@ -148,16 +150,6 @@ type Loaded = Awaited<ReturnType<typeof loadTasks>>[number];
 
 const person = (user: { id: string; displayName: string }): Person => ({ userId: user.id, displayName: user.displayName });
 const open = (status: TaskStatus) => status === 'OPEN' || status === 'IN_PROGRESS';
-
-/**
- * The day and clock time a task shows. A task without a time is due at the end of its day, so the day
- * it shows is the one before that instant; a task with a time shows that instant.
- */
-function dueOf(task: { dueAt: Date | null; allDay: boolean }): { dueOn: string | null; dueTime: string | null } {
-  if (!task.dueAt) return { dueOn: null, dueTime: null };
-  if (task.allDay) return { dueOn: berlinDate(new Date(task.dueAt.getTime() - 1)), dueTime: null };
-  return { dueOn: berlinDate(task.dueAt), dueTime: berlinTime(task.dueAt) };
-}
 
 function rowOf(task: Loaded, now: Date): TaskRow {
   return {
@@ -552,6 +544,7 @@ export async function createTask(ctx: AuthContext, id: string, input: CreateTask
     ]);
     const made = { id, unitId: input.unitId, title: input.title.trim(), ...dueColumns(input.dueOn, input.dueTime) };
     await tell(tx, ctx, made, 'tasks.task.assigned', input.assigneeUserId);
+    await planTaskReminders(tx, { ...made, assigneeUserId: input.assigneeUserId }, ctx.now);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
   }).catch(async (error: unknown) => {
     if (!isUniqueViolation(error)) throw error;
@@ -579,14 +572,6 @@ async function forChange(tx: Tx, ctx: AuthContext, id: string, version: number):
 async function allow(tx: Tx, ctx: AuthContext, task: Loaded, roles: Roles, key: string, mine: boolean): Promise<void> {
   await authorize(tx, ctx, roles.manage ? MANAGE : key, { unitId: task.unitId, access: 'write' });
   if (!roles.manage && !mine) throw notYours();
-}
-
-/** "15.03.2027" or "15.03.2027 09:30": how a due moment reads in a message, the same in every language. */
-function dueText(task: { dueAt: Date | null; allDay: boolean }): string | null {
-  const { dueOn, dueTime } = dueOf(task);
-  if (!dueOn) return null;
-  const day = dueOn.split('-').reverse().join('.');
-  return dueTime ? `${day} ${dueTime}` : day;
 }
 
 type TaskEvent = 'tasks.task.assigned' | 'tasks.task.for-review' | 'tasks.task.returned' | 'tasks.task.cancelled' | 'tasks.task.reopened';
@@ -655,6 +640,8 @@ export async function completeTask(ctx: AuthContext, id: string, input: { versio
     await allow(tx, ctx, task, roles, WORK, roles.assignee);
     if (!open(task.status)) throw invalidState('This task is not open.');
     // K-4: the task keeps who handed it in; that person does not approve it.
+    // Handed in or done: the reminders of the task will not come (RM-1).
+    await endTaskReminders(tx, task.id, task.reviewRequired ? 'handed in' : 'done');
     if (task.reviewRequired) {
       await tell(tx, ctx, task, 'tasks.task.for-review', task.reviewerUserId);
       return move(tx, ctx, task, 'FOR_REVIEW', { returnedAt: null, completedById: ctx.principal.userId }, 'STATUS_CHANGE');
@@ -684,6 +671,7 @@ export async function reviewTask(
     }
     if (!comment) throw validation('comment', 'required', 'Say what is missing.');
     await tell(tx, ctx, task, 'tasks.task.returned', task.assigneeUserId, { comment });
+    await planTaskReminders(tx, task, ctx.now);
     return move(tx, ctx, task, 'IN_PROGRESS', { returnedAt: ctx.now, completedById: null }, 'RETURN', comment);
   });
 }
@@ -695,6 +683,7 @@ export async function reopenTask(ctx: AuthContext, id: string, input: { version:
     await allow(tx, ctx, task, roles, CREATE, roles.creator);
     if (task.status !== 'COMPLETED') throw invalidState('Only a completed task can be reopened.');
     await tell(tx, ctx, task, 'tasks.task.reopened', task.assigneeUserId, { reason: input.reason.trim() });
+    await planTaskReminders(tx, task, ctx.now);
     return move(tx, ctx, task, 'IN_PROGRESS', { completedAt: null, completedById: null, returnedAt: null }, 'REOPEN', input.reason.trim());
   });
 }
@@ -707,6 +696,7 @@ export async function cancelTask(ctx: AuthContext, id: string, input: { version:
     if (task.status === 'COMPLETED' || task.status === 'CANCELLED') throw invalidState('This task is closed already.');
     const reason = input.reason.trim();
     await tell(tx, ctx, task, 'tasks.task.cancelled', task.assigneeUserId, { reason });
+    await endTaskReminders(tx, task.id, 'cancelled');
     return move(tx, ctx, task, 'CANCELLED', { cancelReason: reason, completedById: null }, 'STATUS_CHANGE', reason);
   });
 }
@@ -759,6 +749,9 @@ export async function updateTask(ctx: AuthContext, id: string, input: Partial<Ta
     // A task given to someone else: they are told, as at its creation.
     if (next.assigneeUserId !== task.assigneeUserId)
       await tell(tx, ctx, { id, unitId: task.unitId, title: next.title, ...due }, 'tasks.task.assigned', next.assigneeUserId);
+    // A new due date or another person: the reminders are planned again, the old ones superseded (RM-1).
+    if (next.assigneeUserId !== task.assigneeUserId || due.dueAt?.getTime() !== task.dueAt?.getTime() || due.allDay !== task.allDay)
+      await planTaskReminders(tx, { id, unitId: task.unitId, assigneeUserId: next.assigneeUserId, ...due }, ctx.now);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
   });
 }

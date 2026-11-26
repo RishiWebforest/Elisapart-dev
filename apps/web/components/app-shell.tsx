@@ -20,6 +20,7 @@ import {
   Monitor,
   Moon,
   Plus,
+  Scale,
   ShieldCheck,
   SlidersHorizontal,
   Sun,
@@ -83,6 +84,7 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
     also: ['/settings/roles', '/settings/group', '/settings/support'],
   },
   'master-data': { href: '/settings/master-data', section: 'system', label: 'master-data', Icon: ListTree },
+  rules: { href: '/settings/notifications', section: 'system', label: 'rules', Icon: Scale },
   audit: { href: '/settings/view-as', section: 'system', label: 'audit-support', Icon: History },
 };
 /** What "New" can start (core `CREATE_TYPES`), with its text in the `shell` group. */

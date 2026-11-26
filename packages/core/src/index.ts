@@ -33,7 +33,16 @@ export {
   type NotificationSettingsChange,
   type NotificationSettingsView,
 } from './platform/notifications/preferences.service';
-export { sendDuePushes, type SendResult as PushSendResult } from './platform/notifications/send.service';
+export { sendDueEmails, sendDuePushes, type SendResult as PushSendResult } from './platform/notifications/send.service';
+export { fireDueReminders } from './platform/notifications/reminders.service';
+export {
+  changeNotificationRules,
+  notificationRules,
+  sendTestPush,
+  type NotificationRulesChange,
+  type NotificationRulesView,
+  type RuleValues,
+} from './platform/notifications/rules.service';
 export {
   infoBoard,
   markAllNotificationsRead,

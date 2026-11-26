@@ -9,6 +9,8 @@ import {
   logger,
   runFanout,
   sendDuePushes,
+  sendDueEmails,
+  fireDueReminders,
   sendAccountMail,
   timeoutViewAs,
   type AccountMailJob,
@@ -32,6 +34,14 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.supportExpire]: async () => expireSupportAccess(),
   [QUEUES.viewAsTimeout]: async () => timeoutViewAs(),
   [QUEUES.notificationsFanout]: async (job) => ({ ...(await runFanout(job.data as FanoutJob)) }),
-  [QUEUES.notificationsPush]: async (job) => ({ ...(await sendDuePushes({ userId: (job.data as { userId: string }).userId })) }),
-  [QUEUES.notificationsTick]: async () => ({ ...(await sendDuePushes()) }),
+  [QUEUES.notificationsPush]: async (job) => {
+    const { userId } = job.data as { userId: string };
+    return { push: await sendDuePushes({ userId }), email: await sendDueEmails({ userId }) };
+  },
+  // Every minute: reminders whose time has come, then what waited (quiet period, bundles, retries).
+  [QUEUES.notificationsTick]: async () => ({
+    reminders: await fireDueReminders(),
+    push: await sendDuePushes(),
+    email: await sendDueEmails(),
+  }),
 };
