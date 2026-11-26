@@ -13,6 +13,9 @@ const nextConfig: NextConfig = {
   transpilePackages: ['@elisapart/core'],
   serverExternalPackages: ['pg', 'pg-boss', 'pino', '@node-rs/argon2'],
   poweredByHeader: false,
+  // `forbidden()` from a page (server/pages.ts): a refused page of the menu answers 403 and renders
+  // app/(app)/forbidden.tsx. The switch is marked experimental in Next.js 16.
+  experimental: { authInterrupts: true },
   // `next dev` would write an AGENTS.md into this folder on every start; our rules are in AGENT.md.
   agentRules: false,
   // Static security headers on every response. HSTS is set by the reverse proxy in front (Caddy).

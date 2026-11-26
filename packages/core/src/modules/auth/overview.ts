@@ -2,10 +2,13 @@
 // (GET /auth/session). A locked session shows only the name for the lock screen.
 import { withScope } from '../../db/scope';
 import { AppError } from '../../platform/errors';
+import { CREATE_TYPES, navigationFor, pageAccess, pageForPath, PAGES, type PageAccess } from '../../platform/navigation/pages';
+import { moduleAvailability, type ModuleAvailability } from '../../platform/rights/engine/authorize';
 import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
+import { countDueTasks } from '../tasks/tasks.service';
 import { authTx, type SessionState } from './session.service';
 import { activeView, contextForSession } from './view-as.service';
 
@@ -27,6 +30,13 @@ export interface SessionOverview {
   permissions?: Record<string, string[]>;
   /** Stage of each switchable module per unit; a module without an entry is off. */
   modules?: Record<string, Record<string, string>>;
+  /** N-1: the pages the menu shows (keys of `PAGES`) and what "New" offers (keys of `CREATE_TYPES`). */
+  menu?: string[];
+  create?: string[];
+  /** Per type of "New": the hotels where the person may start one (the module usable for them there). */
+  createIn?: Record<string, string[]>;
+  /** N-2: the person's open tasks due today or overdue, in the hotel they look at. */
+  taskCount?: number;
   /**
    * Set while the person views as someone else (SA-14): units, permissions and modules above are then
    * what that person sees, and nothing can be changed.
@@ -56,13 +66,19 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
   }
   const context = ctx ?? (await contextForSession(session));
   const view = context.viewAs ? await activeView(session) : null;
-  const { units, stages } = await withScope(scopeOf(context), async (tx) => ({
-    units: await tx.unit.findMany({
+  const activeUnitId = view ? view.activeUnitId : session.activeUnitId;
+  const { units, stages, navigation, taskCount } = await withScope(scopeOf(context), async (tx) => {
+    const units = await tx.unit.findMany({
       select: { id: true, code: true, shortName: true, type: true },
       orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
-    }),
-    stages: await tx.unitModule.findMany({ select: { unitId: true, module: true, stage: true } }),
-  }));
+    });
+    const stages = await tx.unitModule.findMany({ select: { unitId: true, module: true, stage: true } });
+    const navigation = await navigationFor(tx, context);
+    // One hotel only: that one, whatever the switcher says (as the task and employee pages do).
+    const lookingAt = units.length === 1 ? (units[0]?.id ?? null) : (activeUnitId ?? null);
+    const taskCount = navigation.menu.includes('tasks') ? await countDueTasks(tx, context, lookingAt) : 0;
+    return { units, stages, navigation, taskCount };
+  });
   // The person's own appearance (light, dark or the system's); user-level, so read without a hotel scope.
   const preference = await authTx((tx) => tx.userPreference.findUnique({ where: { userId: session.userId }, select: { theme: true } }));
 
@@ -82,7 +98,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     session: {
       locked: false,
       authMethod: session.authMethod,
-      activeUnitId: view ? view.activeUnitId : session.activeUnitId,
+      activeUnitId,
       lockAfterMinutes: session.lockAfterMinutes,
       restricted: session.restricted,
       viewAs: view !== null,
@@ -90,8 +106,44 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     units,
     permissions,
     modules,
+    menu: navigation.menu,
+    create: navigation.create,
+    createIn: navigation.createIn,
+    taskCount,
     ...(view ? { viewAs: { id: view.id, targetName: view.target.displayName, startedAt: view.startedAt, endsAt: view.endsAt } } : {}),
   };
+}
+
+/**
+ * N-1, the guard side: may this person open the page an address belongs to, looking at one hotel or
+ * all of theirs? `page: null` when the address belongs to no page of the list (the guard then leaves
+ * the decision to the page itself).
+ */
+export interface PathAccess {
+  /** Key of the page in `PAGES` or `CREATE_TYPES`; null: the address belongs to none of them. */
+  page: string | null;
+  /** Key of the menu entry the page belongs to ("New task" belongs to Tasks), for its name. */
+  entry: string | null;
+  module: string | null;
+  access: PageAccess;
+  /** With `access: 'module'`: what the module is for this person in the hotel they look at. */
+  state?: ModuleAvailability;
+}
+
+export async function accessToPath(ctx: AuthContext, path: string, unitId: string | null): Promise<PathAccess> {
+  const page = pageForPath(path);
+  if (!page) return { page: null, entry: null, module: null, access: 'ok' };
+  const lookingAt = ctx.grants.unitIds.length === 1 ? (ctx.grants.unitIds[0] ?? null) : unitId;
+  const entry = CREATE_TYPES.includes(page)
+    ? (PAGES.find((p) => p.module === page.module && p.section === page.section)?.key ?? page.key)
+    : page.key;
+  return withScope(scopeOf(ctx), async (tx) => {
+    const access = await pageAccess(tx, ctx, page, lookingAt);
+    const base = { page: page.key, entry, module: page.module, access };
+    if (access !== 'module') return base;
+    const unit = lookingAt ?? ctx.grants.unitIds[0];
+    return unit ? { ...base, state: await moduleAvailability(tx, ctx, page.module, unit) } : base;
+  });
 }
 
 /** The hotel switcher. null = "All Hotels", for people with at least two units. */

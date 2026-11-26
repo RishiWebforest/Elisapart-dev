@@ -182,6 +182,19 @@ function mineWhere(tab: TaskTab, userId: string): Record<string, unknown> {
   return { assigneeUserId: userId };
 }
 
+/**
+ * N-2: the number on "Tasks" in the menu: the person's own open tasks that are due today or overdue,
+ * in one hotel or in all of theirs. Read inside the caller's transaction; a person without the right
+ * to see tasks anywhere gets 0.
+ */
+export async function countDueTasks(tx: Tx, ctx: AuthContext, unitId: string | null): Promise<number> {
+  const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE, unitId ? [unitId] : undefined);
+  const end = berlinDayEnd(berlinDate(ctx.now));
+  return tx.task.count({
+    where: { AND: [visible, { assigneeUserId: ctx.principal.userId, status: { in: ['OPEN', 'IN_PROGRESS'] }, dueAt: { lte: end } }] },
+  });
+}
+
 export interface TaskQuery {
   tab?: TaskTab;
   /** 'all': every task of the hotel the reader may see, for those who manage tasks. */

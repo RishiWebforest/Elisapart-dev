@@ -5,7 +5,7 @@ import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { pagingOf } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
-import { pageContext, requirePageSession } from '@/server/session';
+import { requirePage } from '@/server/pages';
 import { Departments } from './departments';
 import { EmployeesList } from './employees-list';
 
@@ -19,8 +19,7 @@ const uuid = (value: string | undefined) => (value && /^[0-9a-f-]{36}$/i.test(va
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const raw = await searchParams;
   const one = (name: string) => (typeof raw[name] === 'string' ? raw[name] : undefined);
-  const { session, overview } = await requirePageSession();
-  const ctx = await pageContext(session);
+  const { overview, ctx } = await requirePage();
   const units = overview.units ?? [];
   // One hotel only: that one, whatever the switcher says. Several: the active one, or all.
   const unit = units.length === 1 ? units[0] : units.find((u) => u.id === overview.session.activeUnitId);

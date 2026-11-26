@@ -3,7 +3,7 @@ import { listUnits, rollout } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { orNotFound } from '@/server/admin-page';
-import { pageContext, requirePageSession } from '@/server/session';
+import { requirePage } from '@/server/pages';
 import { HotelsList } from './hotels-list';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -12,8 +12,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function Page() {
-  const { session } = await requirePageSession();
-  const ctx = await pageContext(session);
+  const { ctx } = await requirePage();
   const [list, view] = await orNotFound(() => Promise.all([listUnits(ctx), rollout(ctx)]));
   return <HotelsList list={JSON.parse(JSON.stringify(list))} rollout={JSON.parse(JSON.stringify(view))} />;
 }

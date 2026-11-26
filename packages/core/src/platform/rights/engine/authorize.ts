@@ -66,22 +66,35 @@ async function stagesOf(tx: Tx, ctx: AuthContext): Promise<NonNullable<AuthConte
   return stages;
 }
 
-/** Step 2: is the module available in this unit for this person? Returns true when it is history only. */
-async function checkModule(tx: Tx, ctx: AuthContext, module: ModuleKey, unitId: string, access: Target['access']): Promise<boolean> {
-  if (ALWAYS_ON_MODULES.includes(module)) return false;
+export type ModuleAvailability = 'usable' | 'off' | 'not-live' | 'pilot-closed';
+
+/**
+ * What a module is for this person in this unit: usable (live, or in Test or Pilot and they are part
+ * of it), switched off, not live yet, or in a pilot they are not part of. The one place that knows;
+ * the rights check below and the menu (platform/navigation) both ask here.
+ */
+export async function moduleAvailability(tx: Tx, ctx: AuthContext, module: ModuleKey, unitId: string): Promise<ModuleAvailability> {
+  if (ALWAYS_ON_MODULES.includes(module)) return 'usable';
   const row = (await stagesOf(tx, ctx)).get(unitId)?.get(module);
   const stage = row?.stage ?? (NEVER_OFF_MODULES.includes(module) ? 'PRODUCTION' : 'OFF');
   const managesModules = effective(ctx.grants.units.get(unitId)?.get('admin.modules_manage'));
-  if (stage === 'PRODUCTION') return false;
-  if (stage === 'OFF') {
+  if (stage === 'PRODUCTION') return 'usable';
+  if (stage === 'OFF') return 'off';
+  if (stage === 'TEST' && !managesModules) return 'not-live';
+  if (stage === 'PILOT' && row?.pilotRestricted && !row.participant && !managesModules) return 'pilot-closed';
+  return 'usable';
+}
+
+/** Step 2: is the module available in this unit for this person? Returns true when it is history only. */
+async function checkModule(tx: Tx, ctx: AuthContext, module: ModuleKey, unitId: string, access: Target['access']): Promise<boolean> {
+  const availability = await moduleAvailability(tx, ctx, module, unitId);
+  if (availability === 'usable') return false;
+  if (availability === 'off') {
     if (access === 'read') return true;
     throw new AppError('MODULE_DISABLED', 409, 'This module is switched off for this hotel.');
   }
-  if (stage === 'TEST' && !managesModules) throw new AppError('MODULE_NOT_LIVE', 403, 'This module is not live for this hotel yet.');
-  if (stage === 'PILOT' && row?.pilotRestricted && !row.participant && !managesModules) {
-    throw new AppError('MODULE_NOT_LIVE', 403, 'This module is in a pilot you are not part of.');
-  }
-  return false;
+  if (availability === 'not-live') throw new AppError('MODULE_NOT_LIVE', 403, 'This module is not live for this hotel yet.');
+  throw new AppError('MODULE_NOT_LIVE', 403, 'This module is in a pilot you are not part of.');
 }
 
 /** Step 4: does any granted scope accept this record? Without record facts only the unit-level check runs. */

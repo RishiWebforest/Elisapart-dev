@@ -1,18 +1,21 @@
 'use client';
-// A minimal shell for build step 1 (foundation plan decision 17): charcoal sidebar with the
-// navigation the person's rights allow, a top bar with the hotel switcher and the account menu.
-// The full shell (COM-05: new-item menu, search, notifications, bottom bar) comes in step 2.
+// COM-05, the frame around every signed-in page (slice 2a): the menu in sections, the hotel chip, "New",
+// the count of due tasks and the account menu; on the phone a bottom bar with "More". What the menu
+// holds is worked out on the server from the one list of pages (rule N-1, core platform/navigation):
+// this file only draws it. Search, Info Board and My Approvals are added by their slices (2f, 2b, 2e).
 import type { SessionOverview } from '@elisapart/core';
 import {
   Building2,
   Check,
   Contact,
+  Ellipsis,
   History,
   House,
   Languages,
   LogOut,
   Monitor,
   Moon,
+  Plus,
   ShieldCheck,
   Sun,
   Users,
@@ -21,10 +24,10 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { selectClass } from '@/components/admin/form';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useEndView } from '@/components/admin/use-end-view';
-import { Button } from '@/components/ui/button';
+import { BottomSheet } from '@/components/ui/bottom-sheet';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { LOCALES, type AppLocale } from '@/i18n/locales';
 import { api, setShownView } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -51,6 +54,65 @@ const initials = (name: string) =>
     .map((part) => part[0]?.toUpperCase())
     .join('');
 
+type Section = 'areas' | 'administration' | 'system' | 'group';
+const SECTIONS: readonly Section[] = ['areas', 'administration', 'system', 'group'];
+
+/**
+ * How each page of the list (core `PAGES`) is drawn: its section, its text in the `nav` group and its
+ * icon. `also`: addresses on which the entry stays marked. A key the server sends that is not here is
+ * not drawn, so a page is added in both places.
+ */
+const ENTRIES: Record<string, { href: string; section: Section; label: string; Icon: LucideIcon; also?: readonly string[] }> = {
+  home: { href: '/', section: 'areas', label: 'home', Icon: House },
+  tasks: { href: '/tasks', section: 'areas', label: 'tasks', Icon: Check },
+  employees: { href: '/admin/employees', section: 'administration', label: 'employees', Icon: Contact },
+  hotels: { href: '/settings/hotels', section: 'system', label: 'hotels-central', Icon: Building2, also: ['/settings/rollout'] },
+  users: {
+    href: '/settings/users',
+    section: 'system',
+    label: 'users-rights',
+    Icon: Users,
+    also: ['/settings/roles', '/settings/group', '/settings/support'],
+  },
+  audit: { href: '/settings/view-as', section: 'system', label: 'audit-support', Icon: History },
+};
+/** What "New" can start (core `CREATE_TYPES`), with its text in the `shell` group. */
+const CREATE: Record<string, { href: string; label: string }> = { task: { href: '/tasks/new', label: 'task' } };
+/** The phone's bottom bar holds these; everything else is in the "More" sheet. */
+const BAR: readonly string[] = ['home', 'tasks'];
+
+/** A menu that closes on a click or tap beside it and on Esc. */
+function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void): void {
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) close();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+    // `close` is a state setter wrapped per render; the effect follows `open` alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, ref]);
+}
+
+/**
+ * "Open" that ends by itself when the page changes: the state remembers the address it was opened on,
+ * so no effect has to close it.
+ */
+function useOpenHere(pathname: string): [boolean, (next: boolean | ((was: boolean) => boolean)) => void] {
+  const [at, setAt] = useState<string | null>(null);
+  const set = (next: boolean | ((was: boolean) => boolean)) =>
+    setAt((before) => ((typeof next === 'function' ? next(before === pathname) : next) ? pathname : null));
+  return [at === pathname, set];
+}
+
 export function AppShell({ overview, children }: { overview: SessionOverview; children: ReactNode }) {
   const t = useTranslations('shell');
   const tNav = useTranslations('nav');
@@ -64,7 +126,10 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const router = useRouter();
   const pathname = usePathname();
   const [activeUnit, setActiveUnit] = useState(overview.session.activeUnitId ?? '');
-  const [menuOpen, setMenuOpen] = useState(false);
+  // A page change closes whatever was open.
+  const [menuOpen, setMenuOpen] = useOpenHere(pathname);
+  const [createOpen, setCreateOpen] = useOpenHere(pathname);
+  const [moreOpen, setMoreOpen] = useOpenHere(pathname);
   const [switchProblem, setSwitchProblem] = useState(false);
   const [languageProblem, setLanguageProblem] = useState(false);
   const [themeProblem, setThemeProblem] = useState(false);
@@ -73,37 +138,38 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const units = overview.units ?? [];
   // While the person views as someone else (SA-14), hotels, rights and so the menu are that person's.
   const view = overview.viewAs;
+  // A session that must still add a passkey can open the security page only (known issue of 25 Nov:
+  // language and appearance answered "not allowed" there).
+  const restricted = overview.session.restricted === true;
   // Every call from this page names the view it shows (V-11).
   useEffect(() => {
     setShownView(view?.id ?? null);
     return () => setShownView(null);
   }, [view?.id]);
-  const holdsInAnyUnit = (key: string) =>
-    Object.entries(overview.permissions ?? {}).some(([scope, keys]) => scope !== 'group' && keys.includes(key));
-  const nav = [
-    { href: '/', label: tNav('home'), Icon: House },
-    // One's own security settings are not part of a view of someone else's portal.
-    ...(view ? [] : [{ href: '/account/security', label: tAuth('security'), Icon: ShieldCheck }]),
-    ...(holdsInAnyUnit('tasks.view') ? [{ href: '/tasks', label: tNav('tasks'), Icon: Check }] : []),
-    // Employees (ADM-19) for those who manage them; a person's own record comes with "my data" (COM-20).
-    ...(holdsInAnyUnit('hr.employee_edit') ? [{ href: '/admin/employees', label: tNav('employees'), Icon: Contact }] : []),
-    // System section (foundation-1b.md row 36): the admin screens that exist, by right.
-    ...(holdsInAnyUnit('admin.settings_view') ? [{ href: '/settings/hotels', label: tNav('hotels-central'), Icon: Building2 }] : []),
-    ...(holdsInAnyUnit('admin.users_view') ? [{ href: '/settings/users', label: tNav('users-rights'), Icon: Users }] : []),
-    ...(overview.permissions?.group?.includes('admin.view_as')
-      ? [{ href: '/settings/view-as', label: tNav('audit-support'), Icon: History }]
-      : []),
-  ];
 
-  // An entry stays highlighted on its sub-pages; Rollout & go-live belongs to Hotels & Central,
-  // Roles & profiles to Users & Rights.
-  const isActive = (href: string) =>
-    href === '/'
+  // N-1: the server says which pages this person may open; this file knows how each one looks.
+  const entries = restricted
+    ? []
+    : (overview.menu ?? []).flatMap((key) => {
+        const entry = ENTRIES[key];
+        return entry ? [{ key, ...entry }] : [];
+      });
+  const sections = SECTIONS.map((section) => ({ section, items: entries.filter((entry) => entry.section === section) })).filter(
+    (group) => group.items.length > 0,
+  );
+  const inBar = entries.filter((entry) => BAR.includes(entry.key));
+  const inMore = sections
+    .map((group) => ({ ...group, items: group.items.filter((entry) => !BAR.includes(entry.key)) }))
+    .filter((group) => group.items.length > 0);
+  const create = restricted ? [] : (overview.create ?? []).flatMap((key) => (CREATE[key] ? [{ key, ...CREATE[key] }] : []));
+  const due = overview.taskCount ?? 0;
+
+  // An entry stays marked on its sub-pages and on the addresses that belong to it.
+  const isActive = (entry: { href: string; also?: readonly string[] }) =>
+    entry.href === '/'
       ? pathname === '/'
-      : pathname === href ||
-        pathname.startsWith(`${href}/`) ||
-        (href === '/settings/hotels' && pathname.startsWith('/settings/rollout')) ||
-        (href === '/settings/users' && ['/settings/roles', '/settings/group', '/settings/support'].some((p) => pathname.startsWith(p)));
+      : [entry.href, ...(entry.also ?? [])].some((href) => pathname === href || pathname.startsWith(`${href}/`));
+  const moreActive = inMore.some((group) => group.items.some(isActive));
 
   async function switchUnit(unitId: string) {
     const before = activeUnit;
@@ -119,24 +185,10 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
     }
   }
 
-  // The account menu closes on a click or tap beside it and on Esc (manual test of 25 Nov 2026, point K).
   const accountMenu = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!accountMenu.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointer);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onPointer);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [menuOpen]);
-
+  useDismiss(accountMenu, menuOpen, () => setMenuOpen(false));
+  const createMenu = useRef<HTMLDivElement>(null);
+  useDismiss(createMenu, createOpen, () => setCreateOpen(false));
   // U-3: how tall the fixed top is, for the filter rows that stay in place below it (ListToolbar).
   const topBar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -188,30 +240,66 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
     router.replace('/login');
   }
 
+  const activeName = units.find((unit) => unit.id === activeUnit);
+  const place = units.length === 1 ? units[0]?.shortName : (activeName?.shortName ?? (units.length > 1 ? tSystem('all-hotels') : ''));
+  const count = (
+    <span className="ms-auto rounded-full bg-black/40 px-2 py-0.5 text-xs font-medium text-fg-on-sidebar" aria-hidden>
+      {due}
+    </span>
+  );
+
   return (
     <div className="flex min-h-dvh">
-      <aside className="hidden w-60 shrink-0 flex-col gap-6 overflow-y-auto bg-sidebar p-4 text-fg-on-sidebar md:sticky md:top-0 md:flex md:h-dvh">
+      <aside className="hidden w-64 shrink-0 flex-col overflow-y-auto bg-sidebar px-3 py-4 text-fg-on-sidebar md:sticky md:top-0 md:flex md:h-dvh">
         {/* eslint-disable-next-line @next/next/no-img-element -- fixed SVG */}
-        <img src="/brand/elisapart-logo-on-dark.svg" alt="elisapart" width={140} height={42} className="h-10 w-auto self-start" />
-        <nav aria-label={t('main-navigation')} className="flex flex-col gap-1">
-          {nav.map(({ href, label, Icon }) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={isActive(href) ? 'page' : undefined}
-              className={cn(
-                'flex items-center gap-3 rounded-sm px-3 py-2 text-sm text-fg-on-sidebar-muted hover:bg-white/10',
-                isActive(href) && 'bg-white/10 font-medium text-fg-on-sidebar',
-              )}
-            >
-              <Icon aria-hidden className="size-5" />
-              {label}
-            </Link>
+        <img src="/brand/elisapart-logo-on-dark.svg" alt="elisapart" width={140} height={42} className="mb-4 ms-2 h-10 w-auto self-start" />
+        <nav aria-label={t('main-navigation')} className="flex flex-1 flex-col gap-4">
+          {sections.map(({ section, items }) => (
+            <div key={section} className="flex flex-col gap-0.5">
+              <p className="px-3 pb-1 text-xs tracking-wide text-fg-on-sidebar-muted">{tNav(section)}</p>
+              {items.map((entry) => (
+                <Link
+                  key={entry.key}
+                  href={entry.href}
+                  aria-current={isActive(entry) ? 'page' : undefined}
+                  className={cn(
+                    'flex items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-white/10',
+                    isActive(entry) && 'bg-primary font-medium text-fg-on-action hover:bg-primary',
+                  )}
+                >
+                  <entry.Icon aria-hidden className="size-5 shrink-0" />
+                  {tNav(entry.label as never)}
+                  {entry.key === 'tasks' && due > 0 ? (
+                    <>
+                      {count}
+                      <span className="sr-only">{t('tasks-due', { count: due })}</span>
+                    </>
+                  ) : null}
+                </Link>
+              ))}
+            </div>
           ))}
         </nav>
+        {/* The person, and the way out. */}
+        <div className="mt-4 flex items-center gap-3 rounded-md border border-white/15 px-3 py-2">
+          <span
+            aria-hidden
+            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-subtle text-xs font-medium text-fg-brand"
+          >
+            {initials(overview.user.displayName)}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm">{overview.user.displayName}</span>
+            {place ? <span className="block truncate text-xs text-fg-on-sidebar-muted">{place}</span> : null}
+          </span>
+          <button type="button" onClick={signOut} title={tCommon('sign-out')} className="rounded-sm p-1.5 hover:bg-white/10">
+            <LogOut aria-hidden className="size-4" />
+            <span className="sr-only">{tCommon('sign-out')}</span>
+          </button>
+        </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* U-3: the view banner, the top bar and the phone menu stay in place while the page scrolls. */}
+        {/* U-3: the view banner and the top bar stay in place while the page scrolls. */}
         <div ref={topBar} className="sticky top-0 z-20">
           {view ? (
             <div
@@ -226,15 +314,22 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
               </Button>
             </div>
           ) : null}
-          <header className="flex h-14 items-center justify-between gap-3 border-b border-border bg-surface px-4">
+          <header className="flex h-16 items-center gap-2 border-b border-border bg-surface px-4 md:gap-3 md:px-8">
+            {/* eslint-disable-next-line @next/next/no-img-element -- fixed SVG; the phone has no sidebar to carry the logo */}
+            <img src="/brand/elisapart-logo.svg" alt="elisapart" width={96} height={29} className="h-7 w-auto md:hidden" />
+            {/* The hotel chip: only for people with several hotels (the page names the hotel otherwise). The
+                browser's own dropdown in the shape of the design's chip, tinted for "all hotels". */}
             {units.length > 1 ? (
-              <label className="flex items-center gap-2 text-sm">
+              <label className="min-w-0">
                 <span className="sr-only">{t('switch-hotel')}</span>
                 <select
                   value={activeUnit}
                   disabled={Boolean(view)}
                   onChange={(e) => switchUnit(e.target.value)}
-                  className={cn(selectClass, 'h-10 w-auto md:h-10')}
+                  className={cn(
+                    'h-9 max-w-[11rem] truncate rounded-full border-0 py-0 ps-3 text-sm font-medium md:max-w-none',
+                    activeUnit ? 'bg-muted text-fg' : 'bg-primary-subtle text-fg-brand',
+                  )}
                 >
                   <option value="">{tSystem('all-hotels')}</option>
                   {units.map((unit) => (
@@ -244,103 +339,219 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                   ))}
                 </select>
               </label>
-            ) : (
-              <span className="text-sm font-medium">{units[0] ? `${units[0].shortName} · ${units[0].code}` : ''}</span>
-            )}
-            <div className="relative" ref={accountMenu}>
-              <button
-                type="button"
-                aria-label={t('account-menu')}
-                aria-expanded={menuOpen}
-                aria-controls="account-menu"
-                onClick={() => setMenuOpen((open) => !open)}
-                className="flex size-10 items-center justify-center rounded-full bg-primary-subtle text-sm font-medium text-fg-brand"
-              >
-                {initials(overview.user.displayName)}
-              </button>
-              {menuOpen ? (
-                <div
-                  id="account-menu"
-                  className="absolute end-0 z-10 mt-2 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg"
+            ) : null}
+            {/* "New": only what the person may create. With one type the button starts it directly. */}
+            {create.length === 1 && create[0] ? (
+              <Link href={create[0].href} className={cn(buttonVariants({ size: 'small' }), 'md:h-10 md:px-4')}>
+                <Plus aria-hidden />
+                {tCommon('new')}
+                <span className="sr-only">: {t(create[0].label as never)}</span>
+              </Link>
+            ) : create.length > 1 ? (
+              <div className="relative" ref={createMenu}>
+                <Button
+                  size="small"
+                  className="md:h-10 md:px-4"
+                  aria-expanded={createOpen}
+                  aria-controls="create-menu"
+                  onClick={() => setCreateOpen((open) => !open)}
                 >
-                  <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
-                  {view ? null : (
-                    <Link
-                      href="/account/security"
-                      onClick={() => setMenuOpen(false)}
-                      className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
-                    >
-                      <ShieldCheck aria-hidden className="size-4" />
-                      {t('passkeys-password-sessions')}
-                    </Link>
-                  )}
-                  {/* Each language under its own name. Not in a view: the language belongs to the person's own account. */}
-                  {view ? null : (
-                    <MenuChoice label={tAccount('language')} Icon={Languages}>
-                      {LOCALES.map((code) => (
-                        <button
-                          key={code}
-                          type="button"
-                          lang={code}
-                          aria-pressed={locale === code}
-                          onClick={() => void switchLanguage(code)}
-                          className={segmentClass(locale === code)}
-                        >
-                          <span className="truncate">{new Intl.DisplayNames([code], { type: 'language' }).of(code)}</span>
-                        </button>
-                      ))}
-                    </MenuChoice>
-                  )}
-                  {view ? null : (
-                    <MenuChoice label={tAccount('appearance')} Icon={Monitor}>
-                      {THEMES.map(({ value, Icon, label }) => (
-                        <button
-                          key={value}
-                          type="button"
-                          aria-pressed={theme === value}
-                          onClick={() => void switchTheme(value)}
-                          className={segmentClass(theme === value)}
-                        >
-                          <Icon aria-hidden className="size-4 shrink-0" />
-                          <span className="truncate">{t(label)}</span>
-                        </button>
-                      ))}
-                    </MenuChoice>
-                  )}
-                  <button
-                    type="button"
-                    onClick={signOut}
-                    className="flex items-center gap-2 rounded-sm px-3 py-2 text-start text-sm hover:bg-muted"
+                  <Plus aria-hidden />
+                  {tCommon('new')}
+                </Button>
+                {createOpen ? (
+                  <div
+                    id="create-menu"
+                    className="absolute start-0 z-10 mt-2 flex w-64 flex-col rounded-md border border-border bg-raised p-2 shadow-lg"
                   >
-                    <LogOut aria-hidden className="size-4" />
-                    {tCommon('sign-out')}
-                  </button>
-                </div>
+                    {create.map((type) => (
+                      <Link key={type.key} href={type.href} className="rounded-sm px-3 py-2 text-sm hover:bg-muted">
+                        {t(type.label as never)}
+                      </Link>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="ms-auto flex items-center gap-1 md:gap-2">
+              {/* My Tasks, always in reach (MGMT-20); on the phone the bottom bar carries it. */}
+              {entries.some((entry) => entry.key === 'tasks') ? (
+                <Link
+                  href="/tasks"
+                  title={tNav('tasks')}
+                  className="relative hidden size-10 items-center justify-center rounded-full text-fg hover:bg-muted md:flex"
+                >
+                  <Check aria-hidden className="size-5" />
+                  <span className="sr-only">{due > 0 ? t('tasks-due', { count: due }) : tNav('tasks')}</span>
+                  {due > 0 ? (
+                    <span
+                      aria-hidden
+                      className="absolute -end-0.5 -top-0.5 min-w-5 rounded-full bg-secondary px-1 text-center text-xs font-medium text-fg-on-brand"
+                    >
+                      {due}
+                    </span>
+                  ) : null}
+                </Link>
               ) : null}
+              <div className="relative" ref={accountMenu}>
+                <button
+                  type="button"
+                  aria-label={t('account-menu')}
+                  aria-expanded={menuOpen}
+                  aria-controls="account-menu"
+                  onClick={() => setMenuOpen((open) => !open)}
+                  className="flex size-10 items-center justify-center rounded-full bg-primary-subtle text-sm font-medium text-fg-brand"
+                >
+                  {initials(overview.user.displayName)}
+                </button>
+                {menuOpen ? (
+                  <div
+                    id="account-menu"
+                    className="absolute end-0 z-10 mt-2 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg"
+                  >
+                    <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
+                    {view ? null : (
+                      <Link
+                        href="/account/security"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
+                      >
+                        <ShieldCheck aria-hidden className="size-4" />
+                        <span className="flex flex-col">
+                          {tAuth('security')}
+                          <span className="text-xs text-fg-muted">{t('passkeys-password-sessions')}</span>
+                        </span>
+                      </Link>
+                    )}
+                    {/* Each language under its own name. Not in a view: the language belongs to the person's own
+                        account. Not for a session that must still add a passkey: it may change nothing yet. */}
+                    {view || restricted ? null : (
+                      <MenuChoice label={tAccount('language')} Icon={Languages}>
+                        {LOCALES.map((code) => (
+                          <button
+                            key={code}
+                            type="button"
+                            lang={code}
+                            aria-pressed={locale === code}
+                            onClick={() => void switchLanguage(code)}
+                            className={segmentClass(locale === code)}
+                          >
+                            <span className="truncate">{new Intl.DisplayNames([code], { type: 'language' }).of(code)}</span>
+                          </button>
+                        ))}
+                      </MenuChoice>
+                    )}
+                    {view || restricted ? null : (
+                      <MenuChoice label={tAccount('appearance')} Icon={Monitor}>
+                        {THEMES.map(({ value, Icon, label }) => (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={theme === value}
+                            onClick={() => void switchTheme(value)}
+                            className={segmentClass(theme === value)}
+                          >
+                            <Icon aria-hidden className="size-4 shrink-0" />
+                            <span className="truncate">{t(label)}</span>
+                          </button>
+                        ))}
+                      </MenuChoice>
+                    )}
+                    <button
+                      type="button"
+                      onClick={signOut}
+                      className="flex items-center gap-2 rounded-sm px-3 py-2 text-start text-sm text-status-danger-fg hover:bg-muted"
+                    >
+                      <LogOut aria-hidden className="size-4" />
+                      {tCommon('sign-out')}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             </div>
           </header>
-          <nav aria-label={t('main-navigation')} className="flex gap-1 overflow-x-auto border-b border-border bg-surface px-2 md:hidden">
-            {nav.map(({ href, label }) => (
-              <Link
-                key={href}
-                href={href}
-                aria-current={isActive(href) ? 'page' : undefined}
-                className={cn(
-                  'whitespace-nowrap px-3 py-3 text-sm text-fg-muted',
-                  isActive(href) && 'border-b-2 border-primary font-medium text-fg',
-                )}
-              >
-                {label}
-              </Link>
-            ))}
-          </nav>
         </div>
-        <main className="flex-1 p-4 md:p-8">
+        {/* The phone's bottom bar is fixed, so the page ends above it. */}
+        <main className="flex-1 p-4 pb-24 md:p-8">
           {switchProblem ? <Alert tone="danger" title={t('hotel-switch-failed')} className="mb-4" /> : null}
           {languageProblem ? <Alert tone="danger" title={t('language-switch-failed')} className="mb-4" /> : null}
           {themeProblem ? <Alert tone="danger" title={t('theme-switch-failed')} className="mb-4" /> : null}
           {children}
         </main>
+        {/* The phone's menu: the entries everyone uses most, and "More" for the rest. */}
+        {entries.length > 0 ? (
+          <nav
+            aria-label={t('main-navigation')}
+            className="fixed inset-x-0 bottom-0 z-20 flex bg-sidebar pb-[env(safe-area-inset-bottom)] text-fg-on-sidebar md:hidden"
+          >
+            {inBar.map((entry) => (
+              <Link
+                key={entry.key}
+                href={entry.href}
+                aria-current={isActive(entry) ? 'page' : undefined}
+                className={cn(
+                  'relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs',
+                  isActive(entry) && 'bg-primary font-medium text-fg-on-action',
+                )}
+              >
+                <entry.Icon aria-hidden className="size-5" />
+                {tNav(entry.label as never)}
+                {entry.key === 'tasks' && due > 0 ? (
+                  <>
+                    <span
+                      aria-hidden
+                      className="absolute end-[calc(50%-1.5rem)] top-1.5 min-w-4 rounded-full bg-secondary px-1 text-center text-[0.65rem] font-medium text-fg-on-brand"
+                    >
+                      {due}
+                    </span>
+                    <span className="sr-only">{t('tasks-due', { count: due })}</span>
+                  </>
+                ) : null}
+              </Link>
+            ))}
+            {inMore.length > 0 ? (
+              <button
+                type="button"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen(true)}
+                className={cn(
+                  'flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs',
+                  moreActive && 'bg-primary font-medium text-fg-on-action',
+                )}
+              >
+                <Ellipsis aria-hidden className="size-5" />
+                {tCommon('more')}
+              </button>
+            ) : null}
+          </nav>
+        ) : null}
+        <BottomSheet
+          open={moreOpen}
+          onClose={() => setMoreOpen(false)}
+          title={tCommon('more')}
+          subtitle={[overview.user.displayName, place].filter(Boolean).join(' · ')}
+          closeLabel={tCommon('close')}
+        >
+          {inMore.map(({ section, items }) => (
+            <div key={section} className="flex flex-col gap-2">
+              <p className="text-xs tracking-wide text-fg-muted">{tNav(section)}</p>
+              {items.map((entry) => (
+                <Link
+                  key={entry.key}
+                  href={entry.href}
+                  aria-current={isActive(entry) ? 'page' : undefined}
+                  className={cn(
+                    'flex items-center gap-3 rounded-md border border-border px-4 py-3 text-sm hover:bg-muted',
+                    isActive(entry) && 'border-primary font-medium',
+                  )}
+                >
+                  <entry.Icon aria-hidden className="size-5 shrink-0 text-fg-muted" />
+                  {tNav(entry.label as never)}
+                </Link>
+              ))}
+            </div>
+          ))}
+        </BottomSheet>
       </div>
     </div>
   );

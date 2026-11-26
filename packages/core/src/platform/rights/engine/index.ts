@@ -1,5 +1,5 @@
-export { authorize, can, scopeFilter, recordPasses } from './authorize';
-export type { EntityRule } from './authorize';
+export { authorize, can, moduleAvailability, scopeFilter, recordPasses } from './authorize';
+export type { EntityRule, ModuleAvailability } from './authorize';
 export { computeEffectiveGrants, intersectGrants } from './compute';
 export type { GrantInputs, GrantSource, AssignmentRow, OverrideRow } from './compute';
 export { buildAuthContext, buildViewAsContext, scopeOf, actorOf, clearGrantCache, coversOwnRecords, grantsOfAccount } from './context';

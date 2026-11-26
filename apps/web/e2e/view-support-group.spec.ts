@@ -1,7 +1,7 @@
 // Slice 1b-3 in a real browser: the group structure with its dialogs (SA-22), support access from
 // grant to end (SA-25), and a view as another person that cannot change anything (SA-14).
 import { expect, test } from '@playwright/test';
-import { fixtures, ownerQuery, shot, signIn } from './helpers';
+import { fixtures, openMore, ownerQuery, shot, signIn } from './helpers';
 
 test('group structure: an acting hotel director, a group manager and an extra right for the owner', async ({ page }) => {
   const { admin } = fixtures();
@@ -130,8 +130,9 @@ test('view as a user: their menu, nothing can be changed, and the view is logged
   await shot(page, 'sa14-active');
 
   // The menu is the person's: the hotel settings they were given, not the admin's user administration.
-  await expect(page.locator('a:visible', { hasText: 'Hotels & Zentrale' })).toBeVisible();
-  await expect(page.locator('a:visible', { hasText: 'Benutzer & Rechte' })).toHaveCount(0);
+  const more = await openMore(page);
+  await expect(more.getByRole('link', { name: 'Hotels & Zentrale' })).toBeVisible();
+  await expect(more.getByRole('link', { name: 'Benutzer & Rechte' })).toHaveCount(0);
   await page.goto(`/settings/hotels/${hotel}`);
   await expect(page.getByRole('heading', { name: 'Hoteleinstellungen' })).toBeVisible();
   await expect(banner).toBeVisible();
@@ -165,7 +166,9 @@ test('view as a user: their menu, nothing can be changed, and the view is logged
   await expect(page.getByText('Ansicht beendet')).toBeVisible();
   await expect(banner).toHaveCount(0);
   await expect(page.getByText(/Jonas Richter · .*Grund: Frage zur Anzeige der Hoteleinstellungen · protokolliert\./)).toBeVisible();
-  await expect(page.locator('a:visible', { hasText: 'Benutzer & Rechte' })).toBeVisible();
+  // The admin's own menu is back (on the phone in the "More" sheet).
+  await expect((await openMore(page)).getByRole('link', { name: 'Benutzer & Rechte' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await shot(page, 'sa14-ended');
 });
 

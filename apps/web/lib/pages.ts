@@ -1,0 +1,15 @@
+// The name of each page of the menu (core `PAGES`), as a key of the `nav` text group. The shell draws
+// the entries; the "no access" and "module not enabled" pages name the section with the same word.
+const LABELS: Record<string, string> = {
+  home: 'home',
+  tasks: 'tasks',
+  task: 'tasks',
+  employees: 'employees',
+  hotels: 'hotels-central',
+  users: 'users-rights',
+  audit: 'audit-support',
+};
+
+export function pageLabel(key: string | null): string | null {
+  return key ? (LABELS[key] ?? null) : null;
+}

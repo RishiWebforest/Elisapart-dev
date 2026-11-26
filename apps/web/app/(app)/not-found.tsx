@@ -1,17 +1,26 @@
-// "Not found" inside the portal (COM-23): an address that does not exist, or a page or record this
-// account may not open. The menu around it stays, so the person can go on.
+// "Not found" inside the portal (COM-23, rule EP-1): an address that does not exist, or a single record
+// this account may not open; the page never says which. The menu around it stays.
+import { Search } from 'lucide-react';
 import { getTranslations } from 'next-intl/server';
 import Link from 'next/link';
+import { ErrorState } from '@/components/errors/error-state';
+import { buttonVariants } from '@/components/ui/button';
 
 export default async function NotFound() {
   const t = await getTranslations('errors');
+  const tCommon = await getTranslations('common');
   return (
-    <div className="flex max-w-[36rem] flex-col gap-3">
-      <h1 className="text-2xl font-semibold">{t('page-not-found')}</h1>
-      <p className="text-fg-muted">{t('page-not-found-text')}</p>
-      <Link href="/" className="self-start text-sm font-medium text-fg-brand underline underline-offset-4">
-        {t('to-home')}
-      </Link>
-    </div>
+    <ErrorState
+      heading={t('page-not-found')}
+      kind={t('error-404')}
+      icon={Search}
+      title={t('page-not-found-404')}
+      text={t('page-not-found-text')}
+      action={
+        <Link href="/" className={buttonVariants({ variant: 'outline', size: 'small' })}>
+          {tCommon('go-to-home')}
+        </Link>
+      }
+    />
   );
 }

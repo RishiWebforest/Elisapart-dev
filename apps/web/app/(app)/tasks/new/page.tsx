@@ -2,7 +2,7 @@
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
-import { requirePageSession } from '@/server/session';
+import { requirePage } from '@/server/pages';
 import { NewTask } from './new-task';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -11,9 +11,11 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function Page() {
-  const { overview } = await requirePageSession();
+  const { overview } = await requirePage();
   // In a view as another person nothing is created; the page is the person's, the button is refused.
-  const units = (overview.units ?? []).filter((unit) => overview.permissions?.[unit.id]?.includes('tasks.create_assign'));
+  // The hotels where the person may create tasks and Tasks is usable for them (N-1; review 03, F-21).
+  const allowed = overview.createIn?.task ?? [];
+  const units = (overview.units ?? []).filter((unit) => allowed.includes(unit.id));
   if (units.length === 0) notFound();
   const active = units.find((unit) => unit.id === overview.session.activeUnitId) ?? units[0];
   return (

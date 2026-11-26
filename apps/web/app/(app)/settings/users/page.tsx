@@ -4,7 +4,8 @@ import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { pagingOf } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
-import { holdsGroupRight, pageContext, requirePageSession, SUPPORT_RIGHT } from '@/server/session';
+import { requirePage } from '@/server/pages';
+import { holdsGroupRight, SUPPORT_RIGHT } from '@/server/session';
 import { UsersList } from './users-list';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -25,8 +26,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     q: one('q')?.slice(0, 100),
     ...pagingOf(one),
   };
-  const { session, overview } = await requirePageSession();
-  const ctx = await pageContext(session);
+  const { overview, ctx } = await requirePage();
   const list = await orNotFound(() => listAccounts(ctx, query));
   return <UsersList list={JSON.parse(JSON.stringify(list))} query={query} supportTab={holdsGroupRight(overview, SUPPORT_RIGHT)} />;
 }

@@ -1,0 +1,123 @@
+// The one list of pages (rule N-1, slice 2a): each page of the menu with the right and the module it
+// needs. The menu, the "New" menu and the guard of each page all ask here, so the menu never offers a
+// page that then refuses. A module adds its pages to this list; nothing else decides what the menu shows.
+import type { Tx } from '../../db/scope';
+import type { ModuleKey } from '../rights/catalogue/types';
+import { moduleAvailability } from '../rights/engine/authorize';
+import type { AuthContext, GrantInfo } from '../rights/engine/types';
+
+export type PageSection = 'areas' | 'administration' | 'system' | 'group';
+
+export interface PageDef {
+  key: string;
+  href: string;
+  section: PageSection;
+  /** The module the page belongs to; its stage in a hotel decides with the right. */
+  module: ModuleKey;
+  /** A right held in a hotel. Absent with `groupRight`; absent on both: everyone signed in. */
+  right?: string;
+  /** A group-level right (no hotel). */
+  groupRight?: string;
+  /**
+   * The right must reach beyond the person's own records: all records, or a department they head.
+   * An employee who may view only their own record gets no list of employees (decision D-4).
+   */
+  beyondOwn?: boolean;
+  /** Further addresses that belong to this entry: it stays marked there, and they answer like it. */
+  also?: readonly string[];
+}
+
+export const PAGES: readonly PageDef[] = [
+  { key: 'home', href: '/', section: 'areas', module: 'platform' },
+  { key: 'tasks', href: '/tasks', section: 'areas', module: 'tasks', right: 'tasks.view' },
+  { key: 'employees', href: '/admin/employees', section: 'administration', module: 'hr', right: 'hr.employee_view', beyondOwn: true },
+  {
+    key: 'hotels',
+    href: '/settings/hotels',
+    section: 'system',
+    module: 'admin',
+    right: 'admin.settings_view',
+    also: ['/settings/rollout'],
+  },
+  {
+    key: 'users',
+    href: '/settings/users',
+    section: 'system',
+    module: 'admin',
+    right: 'admin.users_view',
+    also: ['/settings/roles', '/settings/group', '/settings/support'],
+  },
+  { key: 'audit', href: '/settings/view-as', section: 'system', module: 'admin', groupRight: 'admin.view_as' },
+];
+
+/** What "New" can start. A module adds its type here; the same check as for a page decides. */
+export const CREATE_TYPES: readonly PageDef[] = [
+  { key: 'task', href: '/tasks/new', section: 'areas', module: 'tasks', right: 'tasks.create_assign' },
+];
+
+const effective = (info: GrantInfo | undefined): info is GrantInfo =>
+  info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+
+function holdsIn(ctx: AuthContext, page: PageDef, unitId: string): boolean {
+  if (!page.right) return true;
+  const info = ctx.grants.units.get(unitId)?.get(page.right);
+  if (!effective(info)) return false;
+  if (!page.beyondOwn) return true;
+  return info.scopes.includes('ALL') || (info.scopes.includes('DEPARTMENT') && (ctx.headedDepartments.get(unitId)?.length ?? 0) > 0);
+}
+
+/** `ok`, or why not: the module is off or not live for the person (`module`), or they hold no right for it (`no-access`). */
+export type PageAccess = 'ok' | 'module' | 'no-access';
+
+/**
+ * May the person open this page, looking at one hotel (`unitId`) or at all their hotels (null)?
+ * With one hotel chosen the answer is about that hotel: a person of two hotels gets "module not
+ * enabled" for the one where it is still in Test, and the page for the other.
+ */
+export async function pageAccess(tx: Tx, ctx: AuthContext, page: PageDef, unitId: string | null): Promise<PageAccess> {
+  if (page.groupRight) return effective(ctx.grants.group.get(page.groupRight)) ? 'ok' : 'no-access';
+  if (!page.right) return 'ok';
+  const units = unitId ? ctx.grants.unitIds.filter((id) => id === unitId) : ctx.grants.unitIds;
+  const holding = units.filter((id) => holdsIn(ctx, page, id));
+  if (holding.length === 0) return 'no-access';
+  for (const id of holding) if ((await moduleAvailability(tx, ctx, page.module, id)) === 'usable') return 'ok';
+  return 'module';
+}
+
+export interface Navigation {
+  /** Keys of the pages the menu shows, in the order of `PAGES`. */
+  menu: string[];
+  /** Keys of what "New" offers. */
+  create: string[];
+  /** Per type of "New": the hotels where the person may create it and the module is usable for them. */
+  createIn: Record<string, string[]>;
+}
+
+/** The hotels in which the person holds the page's right and its module is usable for them. */
+async function unitsFor(tx: Tx, ctx: AuthContext, page: PageDef): Promise<string[]> {
+  const units: string[] = [];
+  for (const id of ctx.grants.unitIds) {
+    if (holdsIn(ctx, page, id) && (await moduleAvailability(tx, ctx, page.module, id)) === 'usable') units.push(id);
+  }
+  return units;
+}
+
+/** The menu of a person: every page they may open in at least one of their hotels. */
+export async function navigationFor(tx: Tx, ctx: AuthContext): Promise<Navigation> {
+  const menu: string[] = [];
+  for (const page of PAGES) if ((await pageAccess(tx, ctx, page, null)) === 'ok') menu.push(page.key);
+  const createIn: Record<string, string[]> = {};
+  for (const type of CREATE_TYPES) {
+    const units = await unitsFor(tx, ctx, type);
+    if (units.length > 0) createIn[type.key] = units;
+  }
+  return { menu, create: Object.keys(createIn), createIn };
+}
+
+/** The page an address belongs to (its own address, a sub-page, or one of its `also` addresses). */
+export function pageForPath(path: string): PageDef | null {
+  const clean = path.split('?')[0] ?? '/';
+  const under = (href: string) => clean === href || clean.startsWith(`${href}/`);
+  if (clean === '/') return PAGES[0] ?? null;
+  return [...CREATE_TYPES, ...PAGES].find((page) => page.href !== '/' && (under(page.href) || (page.also ?? []).some(under))) ?? null;
+}

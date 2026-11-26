@@ -57,3 +57,12 @@ export function dayFromToday(offset: number): string {
   day.setUTCDate(day.getUTCDate() + offset);
   return day.toISOString().slice(0, 10);
 }
+
+/**
+ * The phone's menu (COM-05): Home and Tasks are in the bottom bar, every other entry is in the "More"
+ * sheet. Opens the sheet and returns it; a person with nothing beyond the bar has no "More" button.
+ */
+export async function openMore(page: Page) {
+  await page.getByRole('button', { name: 'Mehr', exact: true }).click();
+  return page.getByRole('dialog', { name: 'Mehr' });
+}

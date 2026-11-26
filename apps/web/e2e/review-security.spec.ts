@@ -282,7 +282,10 @@ test('a person with rights in one hotel sees only that hotel, and the other hote
   await expect(page.getByText(`Test ${codeB}`)).toHaveCount(0);
 });
 
-test('an employee without administration rights gets "not found" for every administration address', async ({ page }) => {
+// Changed with slice 2a (rule EP-1, decision D-5): a section of the menu the person holds no right for
+// answers "no access" (403) and names the section, never a record; every single record and every
+// other address stays "not found".
+test('an employee without administration rights gets "no access" for a section and "not found" for everything else', async ({ page }) => {
   const { admin: superAdmin } = fixtures();
   await signIn(page, employee.email);
   await welcome(page);
@@ -303,7 +306,7 @@ test('an employee without administration rights gets "not found" for every admin
   for (const address of addresses) {
     const response = await page.goto(address);
     seen.push(`${address} ${response?.status()}`);
-    expect.soft(response?.status(), address).toBe(404);
+    expect.soft(response?.status(), address).toBe(['/settings/hotels', '/settings/users'].includes(address) ? 403 : 404);
     // Nothing of another person's data reaches the page.
     expect.soft(await page.content(), address).not.toContain(superAdmin.email);
   }

@@ -121,7 +121,8 @@ test('during a view the banner stays on a page the person cannot open', async ({
   await startView(page);
   try {
     const response = await page.goto('/settings/users');
-    expect(response?.status()).toBe(404);
+    // A section the viewed person has no right for: "no access" (403) since slice 2a.
+    expect(response?.status()).toBe(403);
     console.log(`view-as not-found page: banner shown ${await banner(page).count()}`);
     await expect(banner(page)).toBeVisible({ timeout: 3_000 });
   } finally {

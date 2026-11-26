@@ -1,7 +1,7 @@
 // Slice 1b-2 in a real browser: a Super Admin creates an account, gives a person a time-limited
 // right on SA-05 and that person sees the new menu entry; a custom role is created on SA-06.
 import { expect, test } from '@playwright/test';
-import { fixtures, shot, signIn } from './helpers';
+import { fixtures, openMore, shot, signIn } from './helpers';
 
 const inDays = (days: number) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date(Date.now() + days * 86_400_000));
@@ -49,6 +49,8 @@ test('a time-limited right is granted and the person sees the new menu entry', a
   await signIn(employeeBefore, employee.email);
   await expect(employeeBefore.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
   await expect(employeeBefore.getByRole('link', { name: 'Hotels & Zentrale' })).toHaveCount(0);
+  // Nothing beyond Home and Tasks: the phone's bottom bar has no "More".
+  await expect(employeeBefore.getByRole('button', { name: 'Mehr', exact: true })).toHaveCount(0);
   await before.close();
 
   await signIn(page, admin.email);
@@ -78,7 +80,8 @@ test('a time-limited right is granted and the person sees the new menu entry', a
   const employeeAfter = await after.newPage();
   await signIn(employeeAfter, employee.email);
   await expect(employeeAfter.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
-  await expect(employeeAfter.getByRole('link', { name: 'Hotels & Zentrale' }).first()).toBeVisible();
+  // On the phone the administration entries are in the "More" sheet, which now exists for this person.
+  await expect((await openMore(employeeAfter)).getByRole('link', { name: 'Hotels & Zentrale' })).toBeVisible();
   await after.close();
 
   // Revoking takes it away again.
