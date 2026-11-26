@@ -2,6 +2,7 @@
 // Everything here acts on the signed-in person's own account, so no permission is involved: the
 // session is the authority, and critical changes also need a recent check (step-up).
 import { inOrder, type Tx } from '../../db/scope';
+import { lockPerson } from '../../platform/locks';
 import { AppError } from '../../platform/errors';
 import { enqueue, QUEUES } from '../../platform/jobs';
 import type { AuthContext } from '../../platform/rights/engine/types';
@@ -88,6 +89,8 @@ export async function renamePasskey(session: SessionState, id: string, name: str
 /** Removing the last passkey is allowed for internal accounts and refused where a passkey is required (A-19). */
 export async function removePasskey(session: SessionState, id: string, client: ClientInfo, now: Date = new Date()): Promise<void> {
   await authTx(async (tx) => {
+    // Lock, then read: two passkeys removed at the same moment cannot both be "not the last one".
+    await lockPerson(tx, session.userId);
     await requireStepUp(tx, session, now);
     const passkey = await ownPasskey(tx, session, id);
     if (!passkey) throw notFound();
@@ -120,6 +123,9 @@ export async function changePassword(
   // A wrong guess must be counted even though the call fails: the transaction returns the error and
   // commits, and the error is thrown afterwards (as sign-in and the lock screen do).
   const outcome = await authTx(async (tx): Promise<{ error: AppError } | { endedSessions: number }> => {
+    // The person before the session (platform/locks.ts): two windows of one person, or this and an
+    // admin who ends all sessions, then wait for each other instead of ending in a deadlock (review 03, F-19).
+    await lockPerson(tx, session.userId);
     const credential = await tx.passwordCredential.findUnique({ where: { userId: session.userId } });
     if (credential) {
       // T-5 (review 02, F-02): one check at a time per session, and none once it has ended.
@@ -187,7 +193,7 @@ export async function endOtherSessions(session: SessionState, client: ClientInfo
   }));
 }
 
-/** Forgets a device: its sessions end and its key no longer identifies it (S-4). */
+/** Forgets a device: its sessions end and its key no longer identifies it (S-4). The caller holds the person's lock. */
 export async function revokeDevice(
   tx: Tx,
   deviceId: string,
@@ -203,6 +209,7 @@ export async function revokeDevice(
 
 export async function removeOwnDevice(session: SessionState, id: string, client: ClientInfo, now: Date = new Date()): Promise<void> {
   await authTx(async (tx) => {
+    await lockPerson(tx, session.userId);
     const device = await tx.device.findFirst({ where: { id, userId: session.userId, revokedAt: null }, select: { id: true } });
     if (!device) throw notFound();
     await revokeDevice(tx, id, session.userId, client, now);

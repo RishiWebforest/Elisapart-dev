@@ -39,6 +39,10 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
   const [latest, setLatest] = useState<AccountRow | null>(null);
   const current = latest && latest.version > account.version ? latest : account;
   const [form, setForm] = useState({ firstName: account.firstName, lastName: account.lastName, email: account.email });
+  // The version the values in the form were read from. A save always sends this one, never a newer
+  // one the page has learned of since: old values with a new version would overwrite someone else's
+  // change (review 03, F-16: the case where the reload after a conflict fails).
+  const [formVersion, setFormVersion] = useState(account.version);
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,6 +73,7 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
       if (now) {
         setLatest(now);
         setForm({ firstName: now.firstName, lastName: now.lastName, email: now.email });
+        setFormVersion(now.version);
       }
       setErrors({ form: t(now ? 'conflict-form' : 'conflict'), fields: {} });
       router.refresh();
@@ -82,7 +87,7 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
     if (!form.lastName.trim()) fields.lastName = t('required');
     if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) fields.email = t('email-invalid');
     if (Object.keys(fields).length > 0) return setErrors({ fields });
-    void run(() => api(`/admin/users/${account.id}`, { method: 'PATCH', body: { version: current.version, ...form } }));
+    void run(() => api(`/admin/users/${account.id}`, { method: 'PATCH', body: { version: formVersion, ...form } }));
   }
 
   function saveStatus(event: FormEvent) {
@@ -127,6 +132,7 @@ export function AccountPanel({ account, mayManage }: { account: AccountRow; mayM
               size="small"
               onClick={() => {
                 setForm({ firstName: current.firstName, lastName: current.lastName, email: current.email });
+                setFormVersion(current.version);
                 setDialog('edit');
               }}
             >

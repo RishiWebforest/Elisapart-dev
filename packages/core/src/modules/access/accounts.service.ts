@@ -6,6 +6,7 @@ import { inOrder, withScope, type Tx } from '../../db/scope';
 import type { Prisma } from '../../generated/prisma/client';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
+import { lockPerson } from '../../platform/locks';
 import { enqueue, QUEUES } from '../../platform/jobs';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
@@ -358,6 +359,8 @@ export interface UpdateAccountInput {
 export async function updateAccount(ctx: AuthContext, userId: string, input: UpdateAccountInput): Promise<AccountRow> {
   return withScope(scopeOf(ctx), async (tx) => {
     await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    // Lock, then read (platform/locks.ts): two changes to one account see each other.
+    await lockPerson(tx, userId);
     const user = await loadAccount(tx, userId, ctx.now);
     if (user.version !== input.version) {
       throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this account in the meantime. Please reload.');
@@ -419,6 +422,8 @@ export async function deactivateAccount(
 ): Promise<AccountRow> {
   return withScope(scopeOf(ctx), async (tx) => {
     await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    // Lock, then read (platform/locks.ts): two changes to one account see each other.
+    await lockPerson(tx, userId);
     const reason = input.reason.trim();
     if (!reason) throw reasonRequired();
     if (userId === ctx.principal.userId) throw invalidState('You cannot deactivate your own account.');
@@ -479,6 +484,8 @@ export async function reactivateAccount(
 ): Promise<AccountRow> {
   return withScope(scopeOf(ctx), async (tx) => {
     await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    // Lock, then read (platform/locks.ts): two changes to one account see each other.
+    await lockPerson(tx, userId);
     const reason = input.reason.trim();
     if (!reason) throw reasonRequired();
     const user = await loadAccount(tx, userId, ctx.now);
@@ -516,6 +523,8 @@ export async function reactivateAccount(
 export async function resendInvitation(ctx: AuthContext, userId: string): Promise<void> {
   await withScope(scopeOf(ctx), async (tx) => {
     await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    // Lock, then read (platform/locks.ts): two changes to one account see each other.
+    await lockPerson(tx, userId);
     const user = await loadAccount(tx, userId, ctx.now);
     if (user.status !== 'INVITED') throw invalidState('Only an invited account can be invited again.');
     const cooldownSeconds = await getSetting(tx, AUTH_SETTINGS.tokenResendCooldownSeconds);
@@ -542,6 +551,8 @@ export async function resendInvitation(ctx: AuthContext, userId: string): Promis
 export async function sendPasswordResetLink(ctx: AuthContext, userId: string, client?: ClientInfo): Promise<void> {
   await withScope(scopeOf(ctx), async (tx) => {
     await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
+    // Lock, then read (platform/locks.ts): two changes to one account see each other.
+    await lockPerson(tx, userId);
     const user = await loadAccount(tx, userId, ctx.now);
     if (user.status !== 'ACTIVE') throw invalidState('Only an active account can get a reset link.');
     await enqueue(tx, QUEUES.mailSend, { kind: 'PASSWORD_RESET', userId, requestedIp: client?.ip ?? null });

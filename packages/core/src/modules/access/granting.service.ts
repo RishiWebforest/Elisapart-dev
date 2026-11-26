@@ -7,6 +7,7 @@ import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, berlinDayEnd, berlinDayStart } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
+import { lockPerson, lockRole } from '../../platform/locks';
 import { newId } from '../../platform/ids';
 import { CATALOGUE, permissionByKey, PROTECTED_FIELDS } from '../../platform/rights/catalogue';
 import type { ModuleKey, PermissionDef, RecordScope } from '../../platform/rights/catalogue/types';
@@ -80,14 +81,6 @@ const supportOnlyByAccess = () =>
 /** P-8: what a support access gave ends with the access, never on its own. */
 const endsWithAccess = () => new AppError('INVALID_STATE', 409, 'This belongs to a support access; end the access instead.');
 
-/**
- * C-4 (review 01, F-13): changes to one person's roles and rights happen one after the other, so the
- * "do they hold this already?" checks see each other's result. Held until the transaction ends.
- */
-async function lockPerson(tx: Tx, userId: string): Promise<void> {
-  await tx.$queryRaw`SELECT 1 AS locked FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
-}
-
 /** G-5 and visibility: nobody changes their own rights, and only accounts in the actor's area. */
 export async function loadTarget(tx: Tx, ctx: AuthContext, userId: string, options: { allowSelf?: boolean } = {}): Promise<TargetUser> {
   if (userId === ctx.principal.userId && !options.allowSelf) {
@@ -160,13 +153,18 @@ export async function assignRoleTx(
   /** `from` and `until` are exact instants (change profile carries them over); else the input's days count. */
   options: { from?: Date; until?: Date | null } = {},
 ): Promise<AssignmentResult> {
+  // C-4: the person first, also before "was this request sent already?", so the same request sent twice
+  // at the same moment finds the first one's row. Then the role (the order of platform/locks.ts), locked
+  // shared: a deactivation at the same moment either sees this holder or makes this request find the
+  // role inactive.
+  await lockPerson(tx, target.id);
   const existing = await tx.roleAssignment.findUnique({ where: { id } });
   if (existing) {
     if (existing.userId !== target.id) throw notFound();
     return assignmentResult(existing);
   }
   if (target.kind === 'SUPPORT') throw supportOnlyByAccess();
-  await lockPerson(tx, target.id);
+  await lockRole(tx, input.roleId, 'shared');
   const role = await tx.role.findUnique({ where: { id: input.roleId }, include: { permissions: { select: { permissionKey: true } } } });
   if (!role) throw invalid('roleId', 'unknown', 'Unknown role');
   if (!role.active) throw new AppError('ROLE_INACTIVE', 409, 'This role is no longer assigned to new people.');
@@ -351,6 +349,12 @@ export async function changeProfile(
     if (from.source === 'SUPPORT_GRANT') throw endsWithAccess();
     if (from.roleId === input.roleId) throw new AppError('INVALID_STATE', 409, 'The person already has this profile.');
     const chosen = startOf(input.effectiveFrom, ctx.now, 'effectiveFrom');
+    // G-26 (review 03, F-05): a role that already has an end, set by an earlier profile change or with
+    // "ends on", is not changed again. The new role would start beside the one already planned (two
+    // profiles from that day on), or run on past the end that was set. The planned role is changed instead.
+    if (from.endedAt) {
+      throw new AppError('INVALID_STATE', 409, 'This role already has an end. Change the role that follows it, or give a new one.');
+    }
     // G-25 (review 01, F-19): a planned role is replaced from its planned day, not from today; the
     // new one keeps the old one's end date and its "acting" label.
     const at = from.validFrom > chosen ? from.validFrom : chosen;
@@ -424,13 +428,13 @@ async function grantRightTx(
   id: string,
   input: GrantRightInput,
 ): Promise<OverrideResult> {
+  await lockPerson(tx, target.id);
   const existing = await tx.permissionOverride.findUnique({ where: { id } });
   if (existing) {
     if (existing.userId !== target.id) throw notFound();
     return overrideResult(existing);
   }
   if (target.kind === 'SUPPORT') throw supportOnlyByAccess();
-  await lockPerson(tx, target.id);
   if ((input.permissionKey === undefined) === (input.module === undefined)) {
     throw invalid('permissionKey', 'one_of', 'Name one right or one module');
   }
@@ -575,6 +579,7 @@ export async function revokeRight(
 ): Promise<OverrideResult> {
   return withScope(scopeOf(ctx), async (tx) => {
     await loadTarget(tx, ctx, userId);
+    await lockPerson(tx, userId);
     const override = await tx.permissionOverride.findUnique({ where: { id: overrideId } });
     if (!override || override.userId !== userId) throw notFound();
     if (override.source !== 'MANUAL') throw new AppError('INVALID_STATE', 409, 'This right ends with the access it belongs to.');
@@ -596,6 +601,8 @@ export async function restoreDefaultProfile(
     await loadTarget(tx, ctx, userId);
     const reason = input.reason.trim();
     if (!reason) throw reasonRequired();
+    // Lock, then read: a right given at the same moment is either seen here or given after the restore.
+    await lockPerson(tx, userId);
     const open = await tx.permissionOverride.findMany({
       where: {
         userId,
@@ -641,6 +648,7 @@ export async function setFieldVisibility(
   return withScope(scopeOf(ctx), async (tx) => {
     const target = await loadTarget(tx, ctx, userId);
     if (target.kind === 'SUPPORT') throw supportOnlyByAccess();
+    await lockPerson(tx, userId);
     const scope: ScopeInput = { scopeType: 'UNIT', scopeUnitId: input.unitId };
     await assertScope(tx, ctx, scope);
     const held = (await targetGrants(tx, userId, ctx.now)).units.get(input.unitId);

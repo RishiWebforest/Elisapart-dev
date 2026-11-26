@@ -3,6 +3,7 @@
 // (non-sensitive) permissions that starts from a profile. Roles are never deleted, only deactivated.
 import { isUniqueViolation } from '../../db/conflicts';
 import { withScope, type Tx } from '../../db/scope';
+import { lockRole } from '../../platform/locks';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
 import { permissionByKey, PROTECTED_FIELDS } from '../../platform/rights/catalogue';
@@ -301,6 +302,8 @@ export async function setRolePermissions(
   input: { version: number; permissionKeys: string[] },
 ): Promise<RoleDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
+    // Lock, then read: of two changes with the same version one counts, the other is told of the conflict.
+    await lockRole(tx, roleId, 'exclusive');
     const role = await customRole(tx, ctx, roleId, input.version);
     const have = new Map(role.permissions.map((p) => [p.permissionKey, p.recordScope]));
     const base = new Map([...(role.basedOn?.permissions ?? []).map((p) => [p.permissionKey, p.recordScope] as const), ...have]);
@@ -332,6 +335,9 @@ export async function setRolePermissions(
  */
 export async function deactivateRole(ctx: AuthContext, roleId: string): Promise<RoleDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
+    // Lock, then read (review 03, F-18): nobody is given the role between the count of its holders and
+    // the switch. Giving a role takes the same lock shared (`assignRoleTx`).
+    await lockRole(tx, roleId, 'exclusive');
     const role = await customRole(tx, ctx, roleId);
     // G-24 (review 01, F-19): everyone who holds it without an end counts, also from a future day and
     // on a deactivated account (reactivating the account would bring the role back). A holder whose
@@ -373,6 +379,7 @@ export async function deactivateRole(ctx: AuthContext, roleId: string): Promise<
 /** Makes a deactivated custom role assignable again. */
 export async function reactivateRole(ctx: AuthContext, roleId: string): Promise<RoleDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
+    await lockRole(tx, roleId, 'exclusive');
     const role = await customRole(tx, ctx, roleId);
     if (!role.active) {
       await tx.role.update({ where: { id: roleId }, data: { active: true, version: { increment: 1 }, updatedById: ctx.principal.userId } });

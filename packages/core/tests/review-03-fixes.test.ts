@@ -86,8 +86,7 @@ async function profilesAt(userId: string, at: Date): Promise<string[]> {
 }
 
 describe('review 03, the fix for review 02 F-05: one profile after a change of profile', () => {
-  // KNOWN-ISSUE: a profile change planned for a later day does not stop a second change of the same role from an earlier day: from the later day on the person holds both new profiles
-  it.fails('a second change of the same role, from an earlier day than a change already planned, never leaves two profiles', async () => {
+  it('a second change of the same role, from an earlier day than a change already planned, never leaves two profiles', async () => {
     const person = await createUser();
     const first = await grantRole(await sa(), stale, person, newId(), { roleId: role('EMP'), scopeType: 'UNIT', scopeUnitId: unitA });
     await changeProfile(await sa(), fresh(), person, { fromAssignmentId: first.id, roleId: role('DH'), effectiveFrom: day(7) });
@@ -109,31 +108,26 @@ describe('review 03, the fix for review 02 F-05: one profile after a change of p
 describe('review 03, the person lock of review 02 F-05 and F-06: no database error where two changes meet', () => {
   const ROUNDS = 6;
 
-  // KNOWN-ISSUE: two Super Admins who end each other's role at the same moment: one of them gets a database error (deadlock); the lock on the person, added for review 02, waits for the actor's own row
-  it.fails(
-    "two Super Admins end each other's role at the same moment",
-    async () => {
-      const failures: string[] = [];
-      for (let round = 0; round < ROUNDS; round += 1) {
-        const [a, b] = [await createUser(), await createUser()];
-        await assignRole(a, 'SA');
-        await assignRole(b, 'SA');
-        const rows = await system((tx) =>
-          tx.roleAssignment.findMany({ where: { userId: { in: [a, b] } }, select: { id: true, userId: true } }),
-        );
-        const of = (userId: string) => rows.find((row) => row.userId === userId)?.id as string;
-        clearGrantCache();
-        const [asA, asB] = [await buildAuthContext(a), await buildAuthContext(b)];
-        const answers = await Promise.all([
-          answer(endRoleAssignment(asA, b, of(b), { reason: 'review 03' })),
-          answer(endRoleAssignment(asB, a, of(a), { reason: 'review 03' })),
-        ]);
-        failures.push(...databaseErrors(answers).map((a_) => `round ${round}: ${a_}`));
-      }
-      expect(failures).toEqual([]);
-    },
-    60_000,
-  );
+  it("two Super Admins end each other's role at the same moment", async () => {
+    const failures: string[] = [];
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const [a, b] = [await createUser(), await createUser()];
+      await assignRole(a, 'SA');
+      await assignRole(b, 'SA');
+      const rows = await system((tx) =>
+        tx.roleAssignment.findMany({ where: { userId: { in: [a, b] } }, select: { id: true, userId: true } }),
+      );
+      const of = (userId: string) => rows.find((row) => row.userId === userId)?.id as string;
+      clearGrantCache();
+      const [asA, asB] = [await buildAuthContext(a), await buildAuthContext(b)];
+      const answers = await Promise.all([
+        answer(endRoleAssignment(asA, b, of(b), { reason: 'review 03' })),
+        answer(endRoleAssignment(asB, a, of(a), { reason: 'review 03' })),
+      ]);
+      failures.push(...databaseErrors(answers).map((a_) => `round ${round}: ${a_}`));
+    }
+    expect(failures).toEqual([]);
+  }, 60_000);
 
   it('a hotel director is named "acting" while the same person\'s director role is ended', async () => {
     const failures: string[] = [];
@@ -154,63 +148,53 @@ describe('review 03, the person lock of review 02 F-05 and F-06: no database err
     expect(failures).toEqual([]);
   }, 60_000);
 
-  // KNOWN-ISSUE: a custom role deactivated in the same moment it is given to someone ends up inactive with a holder who has no end (neither side locks the role)
-  it.fails(
-    'a custom role is deactivated while it is given to someone: never an inactive role with a holder who has no end',
-    async () => {
-      const broken: string[] = [];
-      for (let round = 0; round < ROUNDS; round += 1) {
-        const id = newId();
-        await createRole(await sa(), id, {
-          name: `R03 Rolle ${id.slice(-8)}`,
-          basedOnRoleId: role('AST'),
-          permissionKeys: ['technology.ticket_view'],
-        });
-        const person = await createUser();
-        await assignRole(person, 'EMP', unitA);
-        const [one, two] = [await sa(), await sa()];
-        const answers = await Promise.all([
-          answer(deactivateRole(one, id)),
-          answer(grantRole(two, stale, person, newId(), { roleId: id, scopeType: 'UNIT', scopeUnitId: unitA })),
-        ]);
-        const state = await system(async (tx) => ({
-          active: (await tx.role.findUniqueOrThrow({ where: { id } })).active,
-          holders: await tx.roleAssignment.count({ where: { roleId: id, endedAt: null, validTo: null } }),
-        }));
-        if (!state.active && state.holders > 0) broken.push(`round ${round}: ${answers.join()}`);
-        expect(databaseErrors(answers)).toEqual([]);
-      }
-      expect(broken).toEqual([]);
-    },
-    60_000,
-  );
+  it('a custom role is deactivated while it is given to someone: never an inactive role with a holder who has no end', async () => {
+    const broken: string[] = [];
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const id = newId();
+      await createRole(await sa(), id, {
+        name: `R03 Rolle ${id.slice(-8)}`,
+        basedOnRoleId: role('AST'),
+        permissionKeys: ['technology.ticket_view'],
+      });
+      const person = await createUser();
+      await assignRole(person, 'EMP', unitA);
+      const [one, two] = [await sa(), await sa()];
+      const answers = await Promise.all([
+        answer(deactivateRole(one, id)),
+        answer(grantRole(two, stale, person, newId(), { roleId: id, scopeType: 'UNIT', scopeUnitId: unitA })),
+      ]);
+      const state = await system(async (tx) => ({
+        active: (await tx.role.findUniqueOrThrow({ where: { id } })).active,
+        holders: await tx.roleAssignment.count({ where: { roleId: id, endedAt: null, validTo: null } }),
+      }));
+      if (!state.active && state.holders > 0) broken.push(`round ${round}: ${answers.join()}`);
+      expect(databaseErrors(answers)).toEqual([]);
+    }
+    expect(broken).toEqual([]);
+  }, 60_000);
 
-  // KNOWN-ISSUE: "Edit hotel set" sent twice at the same moment for one person leaves both sets: the current assignments are read before any lock
-  it.fails(
-    '"Edit hotel set" for one group manager twice at the same moment: the person ends with exactly one of the two sets',
-    async () => {
-      const broken: string[] = [];
-      for (let round = 0; round < ROUNDS; round += 1) {
-        const person = await createUser();
-        await setGroupManager(await sa(), fresh(), person, { unitIds: [unitA], allHotels: false, reason: 'review 03' });
-        const [one, two] = [await sa(), await sa()];
-        const answers = await Promise.all([
-          answer(setGroupManager(one, fresh(), person, { unitIds: [unitB], allHotels: false, reason: 'review 03' })),
-          answer(setGroupManager(two, fresh(), person, { unitIds: [unitC], allHotels: false, reason: 'review 03' })),
-        ]);
-        const held = await system((tx) =>
-          tx.roleAssignment.findMany({
-            where: { userId: person, roleId: role('GROUP_MANAGER'), endedAt: null },
-            select: { scopeUnitId: true },
-          }),
-        );
-        if (held.length !== 1) broken.push(`round ${round}: ${answers.join()} → ${held.length} hotels`);
-        expect(databaseErrors(answers)).toEqual([]);
-      }
-      expect(broken).toEqual([]);
-    },
-    60_000,
-  );
+  it('"Edit hotel set" for one group manager twice at the same moment: the person ends with exactly one of the two sets', async () => {
+    const broken: string[] = [];
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const person = await createUser();
+      await setGroupManager(await sa(), fresh(), person, { unitIds: [unitA], allHotels: false, reason: 'review 03' });
+      const [one, two] = [await sa(), await sa()];
+      const answers = await Promise.all([
+        answer(setGroupManager(one, fresh(), person, { unitIds: [unitB], allHotels: false, reason: 'review 03' })),
+        answer(setGroupManager(two, fresh(), person, { unitIds: [unitC], allHotels: false, reason: 'review 03' })),
+      ]);
+      const held = await system((tx) =>
+        tx.roleAssignment.findMany({
+          where: { userId: person, roleId: role('GROUP_MANAGER'), endedAt: null },
+          select: { scopeUnitId: true },
+        }),
+      );
+      if (held.length !== 1) broken.push(`round ${round}: ${answers.join()} → ${held.length} hotels`);
+      expect(databaseErrors(answers)).toEqual([]);
+    }
+    expect(broken).toEqual([]);
+  }, 60_000);
 });
 
 describe('review 03, the session lock of review 02 F-02 (rule T-5)', () => {
@@ -222,58 +206,48 @@ describe('review 03, the session lock of review 02 F-02 (rule T-5)', () => {
     return { ...user, states: [await authenticateSession(first.sessionToken), await authenticateSession(second.sessionToken)] as const };
   }
 
-  // KNOWN-ISSUE: a password changed in two windows of the same person at the same moment: one window gets a database error (deadlock between the two session locks)
-  it.fails(
-    'the password is changed in two windows at the same moment with the same current password: one counts, the other is told it is wrong',
-    async () => {
-      const outcomes: string[] = [];
-      for (let round = 0; round < 4; round += 1) {
-        const user = await twoSessions();
-        const answers = await Promise.all(
-          user.states.map((state, index) =>
-            answer(
-              changePassword(
-                state,
-                {
-                  currentPassword: PASSWORD,
-                  password: `a new long password ${round} ${index}`,
-                  passwordRepeat: `a new long password ${round} ${index}`,
-                },
-                client,
-              ),
-            ),
-          ),
-        );
-        outcomes.push(answers.slice().sort().join('+'));
-      }
-      expect(outcomes.filter((o) => o.includes('non-app-error') || o === 'ok+ok')).toEqual([]);
-    },
-    120_000,
-  );
-
-  // KNOWN-ISSUE: a password change that meets "end all sessions" by an admin: one of the two gets a database error (deadlock on the session rows)
-  it.fails(
-    'the password is changed while an admin ends all sessions of the person: never a database error',
-    async () => {
-      const failures: string[] = [];
-      for (let round = 0; round < 5; round += 1) {
-        const user = await twoSessions();
-        const answers = await Promise.all([
+  it('the password is changed in two windows at the same moment with the same current password: one counts, the other is told it is wrong', async () => {
+    const outcomes: string[] = [];
+    for (let round = 0; round < 4; round += 1) {
+      const user = await twoSessions();
+      const answers = await Promise.all(
+        user.states.map((state, index) =>
           answer(
             changePassword(
-              user.states[1],
-              { currentPassword: PASSWORD, password: `another long password ${round}`, passwordRepeat: `another long password ${round}` },
+              state,
+              {
+                currentPassword: PASSWORD,
+                password: `a new long password ${round} ${index}`,
+                passwordRepeat: `a new long password ${round} ${index}`,
+              },
               client,
             ),
           ),
-          answer(adminEndAllSessions(await sa(), user.id, client, 'review 03')),
-        ]);
-        failures.push(...databaseErrors(answers).map((a_) => `round ${round}: ${a_}`));
-      }
-      expect(failures).toEqual([]);
-    },
-    120_000,
-  );
+        ),
+      );
+      outcomes.push(answers.slice().sort().join('+'));
+    }
+    expect(outcomes.filter((o) => o.includes('non-app-error') || o === 'ok+ok')).toEqual([]);
+  }, 120_000);
+
+  it('the password is changed while an admin ends all sessions of the person: never a database error', async () => {
+    const failures: string[] = [];
+    for (let round = 0; round < 5; round += 1) {
+      const user = await twoSessions();
+      const answers = await Promise.all([
+        answer(
+          changePassword(
+            user.states[1],
+            { currentPassword: PASSWORD, password: `another long password ${round}`, passwordRepeat: `another long password ${round}` },
+            client,
+          ),
+        ),
+        answer(adminEndAllSessions(await sa(), user.id, client, 'review 03')),
+      ]);
+      failures.push(...databaseErrors(answers).map((a_) => `round ${round}: ${a_}`));
+    }
+    expect(failures).toEqual([]);
+  }, 120_000);
 });
 
 describe('review 03, cancelled parallel runs (review 01 F-12, closed in 74eb73d)', () => {

@@ -89,8 +89,8 @@ test('an assignment that ends shows its last day, not the day after', async ({ p
   await expect(page.getByText(`bis ${shown(dayFromToday(59))}`)).toBeVisible({ timeout: 5000 });
 });
 
-// KNOWN-ISSUE: if reloading the account fails after "someone else changed this", the open form keeps its old values and still gets the new version: Save again overwrites the other person's change (review 02, F-03, one path left)
-test.fail("after a conflict whose reload fails, Save again does not overwrite the other person's change", async ({ page }) => {
+// Fixed with the review 03 fix round (F-16): a save sends the version the form's values were read from.
+test("after a conflict whose reload fails, Save again does not overwrite the other person's change", async ({ page }) => {
   // A person of this test's own: the flows of other files look for the shared people by name.
   const tag = Date.now().toString(36);
   const [person] = await rows<{ id: string }>(

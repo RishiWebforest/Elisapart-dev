@@ -3,6 +3,7 @@
 // central areas. It is a view of role assignments, and its dialogs write role assignments through
 // the granting rules of granting.service.ts. Unit groups are not used (D-10).
 import { withScope } from '../../db/scope';
+import { lockPerson } from '../../platform/locks';
 import { AppError } from '../../platform/errors';
 import { newId } from '../../platform/ids';
 import { authorize, can } from '../../platform/rights/engine/authorize';
@@ -214,6 +215,8 @@ export async function setGroupManager(
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, HIERARCHY, { unitId: null, access: 'write' });
     const target = await loadTarget(tx, ctx, userId);
+    // Lock, then read (review 03, F-18): the second of two "edit hotel set" for one person sees the first.
+    await lockPerson(tx, userId);
     const role = await tx.role.findUnique({ where: { key: GROUP_MANAGER }, select: { id: true } });
     if (!role) throw new AppError('NOT_FOUND', 404, 'The group manager role does not exist.');
     const units = await tx.unit.findMany({

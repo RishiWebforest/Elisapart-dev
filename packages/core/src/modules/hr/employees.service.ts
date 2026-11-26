@@ -8,6 +8,7 @@ import { inOrder, withScope, type Tx } from '../../db/scope';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
+import { lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
@@ -834,7 +835,7 @@ export async function linkAccount(
     if (current === input.userId) return detailOf(tx, ctx, employee);
     if (input.userId) {
       if (current) throw alreadyLinked();
-      await tx.$queryRaw`SELECT 1 AS locked FROM users WHERE id = ${input.userId}::uuid FOR UPDATE`;
+      await lockPerson(tx, input.userId);
       const user = await tx.user.findFirst({
         where: { id: input.userId, ...visibleUsersWhere(ctx, USERS_MANAGE, ctx.now) },
         select: { id: true, kind: true, employeeId: true, status: true },

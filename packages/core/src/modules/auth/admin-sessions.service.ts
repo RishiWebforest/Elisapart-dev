@@ -3,6 +3,7 @@
 // units where they hold that right. Accounts with wider grants (a unit group, all hotels, group-wide)
 // or with no grant at all are visible at group level only. An admin never sees or sends a password.
 import { inOrder, withScope, type Tx } from '../../db/scope';
+import { lockPerson } from '../../platform/locks';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
 import { authorize, can } from '../../platform/rights/engine/authorize';
@@ -214,6 +215,7 @@ export async function adminRevokeDevice(ctx: AuthContext, deviceId: string, clie
     const device = await tx.device.findFirst({ where: { id: deviceId, revokedAt: null }, select: { userId: true, label: true } });
     if (!device) throw notFound();
     await assertVisible(tx, ctx, device.userId, 'write');
+    await lockPerson(tx, device.userId);
     await revokeDevice(tx, deviceId, ctx.principal.userId, client, ctx.now);
     await audit(tx, ctx, device.userId, 'device removed', { deviceId, label: device.label });
   });

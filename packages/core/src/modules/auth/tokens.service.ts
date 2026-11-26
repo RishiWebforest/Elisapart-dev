@@ -4,6 +4,7 @@
 import type { RegistrationResponseJSON } from '@simplewebauthn/server';
 import type { Tx } from '../../db/scope';
 import { AppError } from '../../platform/errors';
+import { lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
 import { enqueue, QUEUES } from '../../platform/jobs';
 import { mailTransport } from '../../platform/mail/transport';
@@ -148,13 +149,19 @@ export async function setPassword(tx: Tx, userId: string, password: string, now:
   await invalidateAccountTokens(tx, userId, now, 'PASSWORD_RESET');
 }
 
-/** Ends every open session of a user, optionally keeping one. Returns how many ended. */
+/**
+ * Ends every open session of a user, optionally keeping one. Returns how many ended. It takes the
+ * person's lock first: whoever ends several sessions of one person waits for anyone else doing so
+ * (a password change, an admin, a deactivation). A caller that also locks one session takes the
+ * person's lock itself, before that session (platform/locks.ts).
+ */
 export async function endSessionsOf(
   tx: Tx,
   userId: string,
   reason: Parameters<typeof endSession>[2],
   options: { exceptSessionId?: string; endedById?: string | null; client?: ClientInfo; now?: Date } = {},
 ): Promise<number> {
+  await lockPerson(tx, userId);
   const open = await tx.session.findMany({
     where: { userId, endedAt: null, ...(options.exceptSessionId ? { id: { not: options.exceptSessionId } } : {}) },
     select: { id: true },
@@ -278,7 +285,7 @@ export async function sendAccountMail(job: AccountMailJob): Promise<{ sent: bool
   const message = await authTx(async (tx) => {
     // The account is locked while its link is made, so a correction of the address either comes
     // first (the mail goes to the new address) or afterwards (and closes this link); review 02, F-09.
-    await tx.$queryRaw`SELECT 1 AS locked FROM users WHERE id = ${job.userId}::uuid FOR UPDATE`;
+    await lockPerson(tx, job.userId);
     const user = await tx.user.findUnique({ where: { id: job.userId } });
     if (!user || user.kind === 'SYSTEM') return null;
     if (job.kind === 'PASSWORD_CHANGED') return { to: user.email, ...renderAccountMail(job.kind, user.locale, { name: user.displayName }) };

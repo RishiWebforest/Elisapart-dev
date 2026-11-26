@@ -14,6 +14,7 @@ import {
 } from '@simplewebauthn/server';
 import type { Tx } from '../../db/scope';
 import { AppError } from '../../platform/errors';
+import { lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
 import { writeSecurityEvent, type ClientInfo } from './events';
 import { assertMaySignIn, type SignedIn } from './password.service';
@@ -355,6 +356,7 @@ export async function registerPasskey(
   now: Date = new Date(),
 ): Promise<{ id: string; name: string }> {
   const outcome = await authTx(async (tx) => {
+    await lockPerson(tx, session.userId);
     await requireStepUp(tx, session, now);
     const stored = await storePasskey(tx, session.userId, input, client, now);
     if ('error' in stored) return stored;

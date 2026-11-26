@@ -6,6 +6,7 @@ import { systemScope, withScope, type Tx } from '../../db/scope';
 import { SYSTEM_ACTOR } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
+import { lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
 import { CATALOGUE, levelOf, permissionByKey } from '../../platform/rights/catalogue';
 import type { PermissionDef, RecordScope } from '../../platform/rights/catalogue/types';
@@ -193,6 +194,8 @@ export async function grantSupportAccess(
   const now = ctx.now;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, SUPPORT_MANAGE, { unitId: null, access: 'write' });
+    // Lock, then read: one access at a time is given to, or ended for, a support account.
+    await lockPerson(tx, input.supportUserId);
     const existing = await tx.supportAccessGrant.findUnique({ where: { id }, include: grantInclude });
     if (existing) {
       if (existing.supportUserId !== input.supportUserId) throw notFound();
@@ -370,6 +373,10 @@ export async function endSupportAccess(ctx: AuthContext, grantId: string, client
   const now = ctx.now;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, SUPPORT_MANAGE, { unitId: null, access: 'write' });
+    const found = await tx.supportAccessGrant.findUnique({ where: { id: grantId }, select: { supportUserId: true } });
+    if (!found) throw notFound();
+    // Lock, then read: the second of two "end access" finds it ended; the expiry job waits the same way.
+    await lockPerson(tx, found.supportUserId);
     const grant = await tx.supportAccessGrant.findUnique({ where: { id: grantId } });
     if (!grant) throw notFound();
     if (grant.endedAt || grant.endsAt <= now) throw new AppError('INVALID_STATE', 409, 'This access has already ended.');
@@ -394,8 +401,12 @@ export async function endSupportAccess(ctx: AuthContext, grantId: string, client
  */
 export async function expireSupportAccess(now: Date = new Date()): Promise<{ expired: number }> {
   return withScope(systemScope('support.expire'), async (tx) => {
-    const due = await tx.supportAccessGrant.findMany({ where: { endedAt: null, endsAt: { lte: now } } });
-    for (const grant of due) {
+    const due = await tx.supportAccessGrant.findMany({ where: { endedAt: null, endsAt: { lte: now } }, orderBy: { supportUserId: 'asc' } });
+    for (const candidate of due) {
+      // Lock, then read: an admin may have ended this access a moment ago.
+      await lockPerson(tx, candidate.supportUserId);
+      const grant = await tx.supportAccessGrant.findFirst({ where: { id: candidate.id, endedAt: null } });
+      if (!grant) continue;
       await closeGrant(tx, grant, grant.endsAt, { endedById: null, expired: true, now });
       await writeAudit(tx, SYSTEM_ACTOR, {
         unitId: grant.scopeUnitId,

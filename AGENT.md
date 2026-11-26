@@ -65,6 +65,30 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 - Money in integer cents (`BigInt`); other quantities `Decimal(12,3)`; dates without time as `date`; moments as `timestamptz`; the unit's time zone (Europe/Berlin) for day boundaries.
 - No business value in code: limits, windows, prices and reminder offsets are `Setting` rows with the spec's defaults.
 - **Two requests at the same moment.** A check that reads first and writes afterwards does not hold alone: back it with a unique index or a conditional write, and turn the database's refusal into the answer the check would have given (`isUniqueViolation` in `packages/core/src/db/conflicts.ts`). A raw database error must never reach the caller as a 500 for something foreseeable. The order is always **lock, then read, then check, then write**: take the row lock that stands for the thing being changed (`lockUnit`, `lockPerson`, `lockOpenSession`) before reading what the check looks at. "Read, check, then lock" lets two requests pass the same check (review 02).
+- **One order for locks** (`packages/core/src/platform/locks.ts`; review 03, F-18 and F-19). A transaction that needs more than one takes them in this order: employee (`lockEmployee`), hotel (`lockUnit`), person (`lockPerson`; the lower id first when it needs two), session (`lockOpenSession`), role (`lockRole`), then any single record of its own (a task, a department). Two transactions that keep one order wait for each other and never deadlock. `lockPerson` is `FOR NO KEY UPDATE`, so a row that only refers to a person ("ended by", the user of a security event) does not wait for it. Whoever ends several sessions of one person holds that person's lock (`endSessionsOf` takes it).
+- **Never open a second connection inside a transaction.** `withScope`, `authTx`, `buildAuthContext` and `grantsOfAccount` each use a connection of their own; called while a transaction is open, the request holds one connection and waits for another, and ten such requests at once block the pool (found while building the fixes for review 03). Read what you need before the transaction, or with its `tx`.
+- **The sweep of 26 Nov 2026** (fix plan for review 03, decision 6): every function in accounts, rights, roles, group structure, support access, sign-in and sessions, and hotels that checks and then writes. What stands for the thing checked, and where the same-moment test is:
+
+  | Functions | Lock, before the first read | Same-moment test |
+  |---|---|---|
+  | `updateAccount`, `deactivateAccount`, `reactivateAccount`, `resendInvitation`, `sendPasswordResetLink` | The person | `lock-sweep.test.ts` |
+  | `assignRole` (and every caller of `assignRoleTx`), `grantRight`, `revokeRight`, `restoreDefaultProfile`, `setFieldVisibility`, `endRoleAssignment`, `changeProfile` | The person; `assignRoleTx` then the role, shared | `lock-sweep.test.ts`, `review-02.test.ts`, `review-03-fixes.test.ts` |
+  | `setGroupManager` | The person | `review-03-fixes.test.ts` |
+  | `changeHotelDirector` | The hotel, then the person (through `assignRoleTx`) | `review-02.test.ts`, `review-03-fixes.test.ts` |
+  | `deactivateRole`, `reactivateRole`, `setRolePermissions` | The role, exclusive | `review-03-fixes.test.ts`, `lock-sweep.test.ts` |
+  | `createRole`, `createAccount`, `createHotel` | None: an id or a unique index decides, and the refusal is turned into the declared answer | `review-02.test.ts`, `review-units-races.test.ts` |
+  | `grantSupportAccess`, `endSupportAccess`, the expiry job | The support account (a person) | `lock-sweep.test.ts` |
+  | `changePassword` | The person, then the session | `review-03-fixes.test.ts` |
+  | `endOtherSessions`, `adminEndAllSessions`, `completePasswordReset`, deactivating an account, ending a support access (all through `endSessionsOf`); `removeOwnDevice`, `adminRevokeDevice` | The person | `review-03-fixes.test.ts` |
+  | `removePasskey`, `registerPasskey` | The person | none of its own: the lock is the one the tests above prove |
+  | `reauthenticateWithPassword`, `reauthenticateWithPasskey` (lock screen, identity check) | The session | `review-02.test.ts` (T-5) |
+  | `signInWithPassword` | An advisory lock on the address | `review-auth-findings.test.ts` |
+  | `startViewAs` | None: the unique index "one open view per admin" decides (V-10), and its refusal is turned into `VIEW_AS_ALREADY_ACTIVE` | `review-rights-view.test.ts` (A9) |
+  | Link tokens (`completeInvitation…`, `completePasswordReset`) | None: the token is used by a conditional write | `review-auth-findings.test.ts` |
+  | `updateUnit`, `setModuleRowStage`, `approveGoLive`, `endParallelRuns`, the go-live job | The hotel | `review-units-races.test.ts`, `review-02.test.ts` |
+  | `endOwnSession`, `adminEndSession`, `signOut`, `renamePasskey`, `updatePreferences` | None: one row, written without a check that another request could invalidate | – |
+
+  A new function that checks and then writes gets a row here and a same-moment test.
 
 ## 5. Prisma and migrations
 
