@@ -43,13 +43,16 @@ export default async function Home() {
   const unitId = (units.length === 1 ? units[0] : units.find((u) => u.id === overview.session.activeUnitId))?.id ?? null;
   const holds = (key: string) =>
     Object.entries(overview.permissions ?? {}).some(([scope, keys]) => scope !== 'group' && keys.includes(key));
+  // N-3: with the display filter on "Personal" the administration numbers are put away, as in the menu.
+  const admin = overview.user.displayFilter !== 'PERSONAL';
+  const administers = (key: string) => admin && holds(key);
 
   const [today, overdue, employees, accounts, hotels] = await Promise.all([
     optional(holds('tasks.view'), () => listTasks(ctx, { tab: 'today', unitId, limit: 5 })),
     optional(holds('tasks.view'), () => listTasks(ctx, { tab: 'overdue', unitId, limit: 5 })),
-    optional(holds('hr.employee_edit'), () => listEmployees(ctx, { unitId, limit: 1 })),
-    optional(holds('admin.users_view'), () => listAccounts(ctx, { filter: 'ALL', page: 1, limit: 1 })),
-    optional(holds('admin.settings_view'), () => listUnits(ctx)),
+    optional(administers('hr.employee_edit'), () => listEmployees(ctx, { unitId, limit: 1 })),
+    optional(administers('admin.users_view'), () => listAccounts(ctx, { filter: 'ALL', page: 1, limit: 1 })),
+    optional(administers('admin.settings_view'), () => listUnits(ctx)),
   ]);
   const tasks = [...(overdue?.items ?? []), ...(today?.items ?? [])].slice(0, 6);
   const hotelRows = hotels?.units.filter((unit) => unit.type === 'HOTEL') ?? [];

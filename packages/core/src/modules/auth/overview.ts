@@ -13,7 +13,19 @@ import { authTx, type SessionState } from './session.service';
 import { activeView, contextForSession } from './view-as.service';
 
 export interface SessionOverview {
-  user: { id?: string; displayName: string; firstName?: string; kind?: string; locale?: string; theme?: 'SYSTEM' | 'LIGHT' | 'DARK' };
+  user: {
+    id?: string;
+    displayName: string;
+    firstName?: string;
+    kind?: string;
+    locale?: string;
+    theme?: 'SYSTEM' | 'LIGHT' | 'DARK';
+    /**
+     * N-3: what the menu and Home show, never what the person may do. `ADMIN` hides nothing. In a view
+     * (SA-14) it is always `ADMIN`: the view shows everything the other person can open.
+     */
+    displayFilter?: 'PERSONAL' | 'ADMIN';
+  };
   session: {
     locked: boolean;
     /** Lock screen only: when it locked, after how long, and whether a passkey can unlock it. */
@@ -80,7 +92,9 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     return { units, stages, navigation, taskCount };
   });
   // The person's own appearance (light, dark or the system's); user-level, so read without a hotel scope.
-  const preference = await authTx((tx) => tx.userPreference.findUnique({ where: { userId: session.userId }, select: { theme: true } }));
+  const preference = await authTx((tx) =>
+    tx.userPreference.findUnique({ where: { userId: session.userId }, select: { theme: true, displayFilter: true } }),
+  );
 
   const permissions: Record<string, string[]> = { group: effectiveKeys(context.grants.group) };
   for (const unit of units) permissions[unit.id] = effectiveKeys(context.grants.units.get(unit.id));
@@ -94,6 +108,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
       kind: session.user.kind,
       locale: session.user.locale,
       theme: preference?.theme ?? 'SYSTEM',
+      displayFilter: !view && preference?.displayFilter === 'PERSONAL' ? 'PERSONAL' : 'ADMIN',
     },
     session: {
       locked: false,

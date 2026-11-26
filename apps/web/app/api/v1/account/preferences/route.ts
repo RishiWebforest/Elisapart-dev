@@ -1,4 +1,5 @@
-// PATCH /api/v1/account/preferences: language, theme and start hotel of the signed-in person.
+// PATCH /api/v1/account/preferences: language, theme, start hotel and display filter of the signed-in
+// person.
 // A language change also sets the language cookie, and a change of appearance the theme cookie, so the
 // next page is already in them.
 import { updatePreferences } from '@elisapart/core';
@@ -11,6 +12,7 @@ const body = z.object({
   theme: z.enum(['SYSTEM', 'LIGHT', 'DARK']).optional(),
   defaultUnitId: z.uuid().nullable().optional(),
   startAllHotels: z.boolean().optional(),
+  displayFilter: z.enum(['PERSONAL', 'ADMIN']).optional(),
 });
 
 export const PATCH = route({ auth: 'session', body }, async ({ session, ctx, body }) => {

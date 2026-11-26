@@ -88,6 +88,22 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
     await expect(page.locator('[data-error-page]')).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   }
+  // N-3, the display filter: "Personal" puts the administration sections away, is kept over a reload,
+  // and takes no right: the page still opens by its address.
+  try {
+    await page.getByRole('button', { name: 'Konto-Menü' }).click();
+    await page.locator('#account-menu').getByRole('button', { name: 'Persönlich' }).click();
+    await expect(menu.getByRole('link')).toHaveCount(2);
+    await shot(page, 'com05-filter-personal');
+    expect((await page.goto('/settings/users'))?.status()).toBe(200);
+    await expect(page.getByRole('heading', { level: 1, name: 'Benutzer & Konten' })).toBeVisible();
+    await expect(bar(page).getByRole('link')).toHaveCount(2);
+    await page.getByRole('button', { name: 'Konto-Menü' }).click();
+    await page.locator('#account-menu').getByRole('button', { name: 'Admin', exact: true }).click();
+    await expect(bar(page).getByRole('link')).toHaveCount(6);
+  } finally {
+    await asOwner(`UPDATE user_preferences SET display_filter = 'ADMIN' WHERE user_id = $1`, [admin.id]);
+  }
   // The same entries on the phone: two in the bar, the rest in "More".
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(bar(page).getByRole('link')).toHaveText(['Home', 'Aufgaben']);

@@ -7,6 +7,7 @@ import type { SessionOverview } from '@elisapart/core';
 import {
   Building2,
   Check,
+  Eye,
   Contact,
   Ellipsis,
   History,
@@ -133,6 +134,8 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const [switchProblem, setSwitchProblem] = useState(false);
   const [languageProblem, setLanguageProblem] = useState(false);
   const [themeProblem, setThemeProblem] = useState(false);
+  const [filterProblem, setFilterProblem] = useState(false);
+  const [filter, setFilter] = useState(overview.user.displayFilter ?? 'ADMIN');
   const [theme, setTheme] = useState(overview.user.theme ?? 'SYSTEM');
   const { endView, busy: endingView } = useEndView();
   const units = overview.units ?? [];
@@ -148,12 +151,18 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   }, [view?.id]);
 
   // N-1: the server says which pages this person may open; this file knows how each one looks.
-  const entries = restricted
+  const allowed = restricted
     ? []
     : (overview.menu ?? []).flatMap((key) => {
         const entry = ENTRIES[key];
         return entry ? [{ key, ...entry }] : [];
       });
+  // N-3, the display filter: someone who works in the hotel and also administers it can put the
+  // administration sections away. It changes what the menu and Home show, never a right: a page opened
+  // by its address still opens. Offered only to people who have such sections, and not in a view.
+  const mayFilter = !view && allowed.some((entry) => entry.section !== 'areas');
+  const personal = mayFilter && filter === 'PERSONAL';
+  const entries = personal ? allowed.filter((entry) => entry.section === 'areas') : allowed;
   const sections = SECTIONS.map((section) => ({ section, items: entries.filter((entry) => entry.section === section) })).filter(
     (group) => group.items.length > 0,
   );
@@ -219,6 +228,21 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
       applyTheme(before);
       setMenuOpen(false);
       setThemeProblem(true);
+    }
+  }
+
+  /** N-3: shown at once and saved with the account; Home is asked again, because it follows the filter. */
+  async function switchFilter(next: 'PERSONAL' | 'ADMIN') {
+    const before = filter;
+    setFilter(next);
+    setFilterProblem(false);
+    try {
+      await api('/account/preferences', { method: 'PATCH', body: { displayFilter: next } });
+      router.refresh();
+    } catch {
+      setFilter(before);
+      setMenuOpen(false);
+      setFilterProblem(true);
     }
   }
 
@@ -423,6 +447,21 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                         </span>
                       </Link>
                     )}
+                    {mayFilter ? (
+                      <MenuChoice label={t('display-filter')} Icon={Eye} note={t('display-filter-note')}>
+                        {(['PERSONAL', 'ADMIN'] as const).map((value) => (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={filter === value}
+                            onClick={() => void switchFilter(value)}
+                            className={segmentClass(filter === value)}
+                          >
+                            <span className="truncate">{t(value === 'PERSONAL' ? 'filter-personal' : 'filter-admin')}</span>
+                          </button>
+                        ))}
+                      </MenuChoice>
+                    ) : null}
                     {/* Each language under its own name. Not in a view: the language belongs to the person's own
                         account. Not for a session that must still add a passkey: it may change nothing yet. */}
                     {view || restricted ? null : (
@@ -476,6 +515,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
           {switchProblem ? <Alert tone="danger" title={t('hotel-switch-failed')} className="mb-4" /> : null}
           {languageProblem ? <Alert tone="danger" title={t('language-switch-failed')} className="mb-4" /> : null}
           {themeProblem ? <Alert tone="danger" title={t('theme-switch-failed')} className="mb-4" /> : null}
+          {filterProblem ? <Alert tone="danger" title={t('filter-switch-failed')} className="mb-4" /> : null}
           {children}
         </main>
         {/* The phone's menu: the entries everyone uses most, and "More" for the rest. */}
@@ -565,7 +605,7 @@ const segmentClass = (chosen: boolean) =>
   );
 
 /** A labelled row of the account menu with a segmented choice that always fits the menu's width. */
-function MenuChoice({ label, Icon, children }: { label: string; Icon: LucideIcon; children: ReactNode[] }) {
+function MenuChoice({ label, Icon, note, children }: { label: string; Icon: LucideIcon; note?: string; children: ReactNode[] }) {
   return (
     <div className="flex flex-col gap-1.5 border-t border-border px-3 py-2">
       <span className="flex items-center gap-1.5 text-xs text-fg-muted">
@@ -580,6 +620,7 @@ function MenuChoice({ label, Icon, children }: { label: string; Icon: LucideIcon
       >
         {children}
       </div>
+      {note ? <p className="text-xs text-fg-muted">{note}</p> : null}
     </div>
   );
 }

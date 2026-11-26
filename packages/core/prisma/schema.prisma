@@ -273,14 +273,15 @@ enum DisplayFilter {
 }
 
 /// Personal display settings. MGMT-21, MGMT-22, MGMT-24, PLAT-54 · COM-05, COM-20.
-/// largeText and displayFilter are used from step 2.
+/// displayFilter is used from slice 2a (rule N-3: it changes what the menu and Home show, never a
+/// right); it starts at ADMIN, which hides nothing. largeText is used from step 2.
 model UserPreference {
   userId         String        @id @map("user_id") @db.Uuid
   theme          Theme         @default(SYSTEM)
   largeText      Boolean       @default(false) @map("large_text")
   defaultUnitId  String?       @map("default_unit_id") @db.Uuid
   startAllHotels Boolean       @default(false) @map("start_all_hotels")
-  displayFilter  DisplayFilter @default(PERSONAL) @map("display_filter")
+  displayFilter  DisplayFilter @default(ADMIN) @map("display_filter")
   updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user        User  @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "user_preferences_user_id_fkey")

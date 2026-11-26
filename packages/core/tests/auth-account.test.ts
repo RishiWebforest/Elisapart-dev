@@ -21,6 +21,7 @@ import {
 } from '../src/modules/auth/admin-sessions.service';
 import { passkeySignInOptions, signInWithPasskey } from '../src/modules/auth/passkey.service';
 import { signInWithPassword } from '../src/modules/auth/password.service';
+import { sessionOverview } from '../src/modules/auth/overview';
 import { authenticateSession } from '../src/modules/auth/session.service';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { assignRole, createPasskey, createUnit, createUser, createUserWithPassword, system } from './helpers';
@@ -167,7 +168,16 @@ describe('the own security page', () => {
       theme: 'DARK',
       defaultUnitId: unitA,
       startAllHotels: false,
+      // D-3: the display filter starts at "Admin", which hides nothing, also on a row made by another setting.
+      displayFilter: 'ADMIN',
     });
+    // N-3: the filter is a display choice that is kept; the overview carries it, and no right changes.
+    expect((await sessionOverview(user.state)).user.displayFilter).toBe('ADMIN');
+    expect((await updatePreferences(user.state, ctx, { displayFilter: 'PERSONAL' })).displayFilter).toBe('PERSONAL');
+    const filtered = await sessionOverview(user.state);
+    expect(filtered.user.displayFilter).toBe('PERSONAL');
+    expect(filtered.menu).toContain('employees');
+    expect(filtered.permissions?.[unitA]).toContain('hr.employee_edit');
     await expect(updatePreferences(user.state, ctx, { locale: 'tr' })).rejects.toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
     await expect(updatePreferences(user.state, ctx, { defaultUnitId: unitB })).rejects.toMatchObject({
       code: 'UNIT_OUT_OF_SCOPE',

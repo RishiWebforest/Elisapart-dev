@@ -221,13 +221,15 @@ export interface PreferencesInput {
   theme?: 'SYSTEM' | 'LIGHT' | 'DARK';
   defaultUnitId?: string | null;
   startAllHotels?: boolean;
+  /** N-3. "Department head" is offered from step 3, with the departments a person heads. */
+  displayFilter?: 'PERSONAL' | 'ADMIN';
 }
 
 export async function updatePreferences(
   session: SessionState,
   ctx: AuthContext,
   input: PreferencesInput,
-): Promise<{ locale: string; theme: string; defaultUnitId: string | null; startAllHotels: boolean }> {
+): Promise<{ locale: string; theme: string; defaultUnitId: string | null; startAllHotels: boolean; displayFilter: string }> {
   return authTx(async (tx) => {
     if (input.locale !== undefined) {
       const locale = await tx.locale.findFirst({ where: { code: input.locale, enabled: true } });
@@ -245,6 +247,7 @@ export async function updatePreferences(
       ...(input.theme !== undefined ? { theme: input.theme } : {}),
       ...(input.defaultUnitId !== undefined ? { defaultUnitId: input.defaultUnitId } : {}),
       ...(input.startAllHotels !== undefined ? { startAllHotels: input.startAllHotels } : {}),
+      ...(input.displayFilter !== undefined ? { displayFilter: input.displayFilter } : {}),
     };
     const preference = await tx.userPreference.upsert({
       where: { userId: session.userId },
@@ -257,6 +260,7 @@ export async function updatePreferences(
       theme: preference.theme,
       defaultUnitId: preference.defaultUnitId,
       startAllHotels: preference.startAllHotels,
+      displayFilter: preference.displayFilter,
     };
   });
 }
