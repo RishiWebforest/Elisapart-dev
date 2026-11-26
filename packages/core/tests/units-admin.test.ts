@@ -198,9 +198,11 @@ describe('go-live (M-6, M-18…M-21, D-4)', () => {
     const unit = await approveGoLive(admin, unitB, { rows: ['payroll'], effectiveDate: '2099-04-01' });
     expect(row(unit, 'payroll')).toMatchObject({ stage: 'PILOT', pendingGoLive: { effectiveDate: '2099-04-01' } });
 
-    expect(await activateDueGoLives(new Date('2099-03-31T12:00:00Z'))).toEqual({ activated: 0 });
+    // The job switches every waiting go-live in the database (other test files leave some): this row is what counts.
+    await activateDueGoLives(new Date('2099-03-31T12:00:00Z'));
+    expect(row(await getUnit(admin, unitB), 'payroll')).toMatchObject({ stage: 'PILOT', pendingGoLive: { effectiveDate: '2099-04-01' } });
     // 00:30 in Berlin on 1 April is still 31 March in UTC.
-    expect(await activateDueGoLives(new Date('2099-03-31T22:30:00Z'))).toEqual({ activated: 1 });
+    expect((await activateDueGoLives(new Date('2099-03-31T22:30:00Z'))).activated).toBeGreaterThanOrEqual(1);
     expect(row(await getUnit(admin, unitB), 'payroll')).toMatchObject({ stage: 'PRODUCTION', since: '2099-04-01', pendingGoLive: null });
   });
 
@@ -210,7 +212,8 @@ describe('go-live (M-6, M-18…M-21, D-4)', () => {
     await approveGoLive(admin, unitB, { rows: ['contracts'], effectiveDate: '2099-05-01' });
     const unit = await setModuleRowStage(admin, unitB, 'contracts', { from: 'TEST', to: 'PILOT' });
     expect(row(unit, 'contracts')).toMatchObject({ stage: 'PILOT', pendingGoLive: null });
-    expect(await activateDueGoLives(new Date('2099-05-02T12:00:00Z'))).toEqual({ activated: 0 });
+    await activateDueGoLives(new Date('2099-05-02T12:00:00Z'));
+    expect(row(await getUnit(admin, unitB), 'contracts')).toMatchObject({ stage: 'PILOT', pendingGoLive: null });
   });
 
   it('a parallel run starts with the go-live and ends with a reason', async () => {
