@@ -177,6 +177,16 @@ export {
   type UpdateTemplateInput,
   type UsableTemplate,
 } from './platform/templates/templates.service';
+export {
+  listApprovals,
+  getApproval,
+  mayDecide,
+  type ApprovalRow,
+  type ApprovalList,
+  type ApprovalDetail,
+  type ApprovalStatus,
+} from './platform/approvals/approvals.service';
+export { APPROVAL_SOURCES, APPROVAL_SOURCE_KEYS, type ApprovalSourceKey } from './platform/approvals/sources';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
 export { changeSetting, type SettingChange } from './platform/settings/settings.admin';

@@ -362,7 +362,8 @@ describe('master data: the review of a local value (MD-7)', () => {
     const kept = await reviewMasterValue(await sa(), mine.id, review);
     expect(kept).toMatchObject({ reviewStatus: 'KEPT_LOCAL', reviewNote: review.note, active: true, origin: 'LOCAL' });
     expect(kept.may.review).toBe(false);
-    expect(await answer(reviewMasterValue(await sa(), mine.id, { ...review, version: kept.version }))).toBe('INVALID_STATE');
+    // Slice 2e (AP-3): a value reviewed already says so.
+    expect(await answer(reviewMasterValue(await sa(), mine.id, { ...review, version: kept.version }))).toBe('ALREADY_DECIDED');
     // The hotel reads the decision and its reason in the value's history.
     const history = await historyOf(await laA(), 'MasterValue', mine.id);
     expect(history[0]).toMatchObject({ action: 'APPROVE', reason: review.note });
@@ -423,7 +424,7 @@ describe('master data: the review of a local value (MD-7)', () => {
     );
   });
 
-  it('two reviews at the same moment: one decides, the other is told the value is no longer waiting', async () => {
+  it('two reviews at the same moment: one decides, the other is told it was decided already', async () => {
     const parent = await central();
     const mine = await local(parent.id);
     const results = await Promise.all([
@@ -431,7 +432,8 @@ describe('master data: the review of a local value (MD-7)', () => {
       answer(reviewMasterValue(await sa(), mine.id, { version: mine.version, outcome: 'MERGE', note: 'b' })),
     ]);
     expect(results.filter((result) => result === 'ok')).toHaveLength(1);
-    expect(['VERSION_CONFLICT', 'INVALID_STATE']).toContain(results.find((result) => result !== 'ok'));
+    // Slice 2e (AP-3): "already decided", whichever came second.
+    expect(results.find((result) => result !== 'ok')).toBe('ALREADY_DECIDED');
   });
 
   it('a rename and a new value with the same name at the same moment: only one gets the name', async () => {

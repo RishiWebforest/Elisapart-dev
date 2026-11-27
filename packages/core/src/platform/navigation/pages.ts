@@ -36,6 +36,14 @@ export interface PageDef {
 export const PAGES: readonly PageDef[] = [
   { key: 'home', href: '/', section: 'areas', module: 'platform' },
   { key: 'tasks', href: '/tasks', section: 'areas', module: 'tasks', right: 'tasks.view' },
+  // COM-13 (slice 2e, AP-2): for who may decide one of the sources; each later source adds its right here.
+  {
+    key: 'approvals',
+    href: '/approvals',
+    section: 'areas',
+    module: 'platform',
+    anyOf: [{ module: 'admin', groupRight: 'admin.master_data_central' }],
+  },
   { key: 'employees', href: '/admin/employees', section: 'administration', module: 'hr', right: 'hr.employee_view', beyondOwn: true },
   // ADM-79: a hotel's own settings; in slice 2a its local master data.
   { key: 'hotel-settings', href: '/admin/master-data', section: 'administration', module: 'admin', right: 'admin.master_data_local' },

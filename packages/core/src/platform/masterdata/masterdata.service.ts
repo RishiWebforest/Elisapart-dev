@@ -2,6 +2,7 @@
 // the values of the governed lists. Central values belong to the group, local values to one hotel and
 // are mapped to a central value. Nothing is deleted. Rules MD-1 to MD-9: `CLAUDE.md` in this folder.
 import { isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
+import { cancelApproval, closeApproval, openApproval, renameApproval } from '../approvals/approvals.service';
 import { Prisma } from '../../generated/prisma/client';
 import { withScope, type Tx } from '../../db/scope';
 import { diffChanges, writeAudit } from '../audit/audit.service';
@@ -20,6 +21,8 @@ const LOCAL = 'admin.master_data_local';
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
 const versionConflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this in the meantime. Please reload.');
 const invalidState = (message: string) => new AppError('INVALID_STATE', 409, message);
+/** AP-3 (slice 2e): another review came first. */
+const alreadyDecided = () => new AppError('ALREADY_DECIDED', 409, 'This value has been reviewed already.');
 const validation = (field: string, code: string, message: string) =>
   new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
 const nameTaken = (field = 'label', where: 'list' | 'local' = 'list') =>
@@ -529,6 +532,8 @@ export async function createMasterValue(ctx: AuthContext, id: string, input: Cre
       ...(synonyms.length ? [{ field: 'synonyms', old: null, new: synonyms }] : []),
       ...(unitId ? [{ field: 'centralMappingId', old: null, new: input.centralMappingId }] : []),
     ]);
+    // AP-1 (slice 2e): a local value that waits for its review is in My Approvals of who reviews.
+    if (reviewStatus === 'PENDING') await openApproval(tx, ctx, { source: 'masterdata.local-value', unitId, entityId: id, summary: label });
     return detailOf(tx, ctx, await loadVisible(tx, id));
   }).catch(async (error: unknown) => {
     // The same id sent twice at the same moment: the second finds the first's row.
@@ -548,7 +553,8 @@ async function forChange(
   tx: Tx,
   ctx: AuthContext,
   id: string,
-  version: number,
+  /** null: the caller checks the version itself (the review answers "already decided" first). */
+  version: number | null,
   right: 'own' | 'central' = 'own',
 ): Promise<{ value: Loaded; list: MasterListDef }> {
   const seen = await loadVisible(tx, id);
@@ -557,7 +563,7 @@ async function forChange(
   else await authorize(tx, ctx, LOCAL, { unitId: seen.unitId, access: 'write' });
   await lockMasterList(tx, list.key);
   const value = await loadVisible(tx, id);
-  if (value.version !== version) throw versionConflict();
+  if (version !== null && value.version !== version) throw versionConflict();
   return { value, list };
 }
 
@@ -613,6 +619,8 @@ export async function updateMasterValue(ctx: AuthContext, id: string, input: Upd
       },
     });
     await audit(tx, ctx, value, 'UPDATE', changes);
+    if (label !== value.label && value.reviewStatus === 'PENDING')
+      await renameApproval(tx, { entityType: 'MasterValue', entityId: id, summary: label });
     return detailOf(tx, ctx, await loadVisible(tx, id));
   }).catch(fromDatabase);
 }
@@ -670,6 +678,8 @@ export async function deactivateMasterValue(
       { field: 'active', old: true, new: false },
       ...(replacedById ? [{ field: 'replacedById', old: null, new: replacedById }] : []),
     ]);
+    // AP-4: a value deactivated while it waits no longer needs a review.
+    if (value.reviewStatus === 'PENDING') await cancelApproval(tx, ctx, { entityType: 'MasterValue', entityId: id, reason: 'deactivated' });
     return detailOf(tx, ctx, await loadVisible(tx, id));
   }).catch(fromDatabase);
 }
@@ -692,6 +702,9 @@ export async function reactivateMasterValue(ctx: AuthContext, id: string, input:
       },
     });
     await audit(tx, ctx, value, 'STATUS_CHANGE', [{ field: 'active', old: false, new: true }]);
+    // Active again and still not reviewed: it waits in My Approvals again.
+    if (value.unitId && value.reviewStatus === 'PENDING')
+      await openApproval(tx, ctx, { source: 'masterdata.local-value', unitId: value.unitId, entityId: id, summary: value.label });
     return detailOf(tx, ctx, await loadVisible(tx, id));
   }).catch(fromDatabase);
 }
@@ -712,7 +725,10 @@ export interface ReviewMasterValueInput {
 export async function reviewMasterValue(ctx: AuthContext, id: string, input: ReviewMasterValueInput): Promise<MasterValueDetail> {
   const note = input.note.trim();
   return withScope(scopeOf(ctx), async (tx) => {
-    const { value, list } = await forChange(tx, ctx, id, input.version, 'central');
+    const { value, list } = await forChange(tx, ctx, id, null, 'central');
+    // AP-3: two reviews at once: the second waited for the list's lock and finds the first's decision.
+    if (value.reviewStatus === 'MERGED' || value.reviewStatus === 'KEPT_LOCAL' || value.reviewStatus === 'ADOPTED') throw alreadyDecided();
+    if (value.version !== input.version) throw versionConflict();
     if (!value.unitId || value.reviewStatus !== 'PENDING' || !value.active) throw invalidState('This value is not waiting for a review.');
     if (!note) throw validation('note', 'required', 'Required');
     let mergedInto: string | null = null;
@@ -786,6 +802,14 @@ export async function reviewMasterValue(ctx: AuthContext, id: string, input: Rev
       ],
       note,
     );
+    // AP-1: the request in My Approvals is closed with the review's word for it.
+    await closeApproval(tx, ctx, {
+      entityType: 'MasterValue',
+      entityId: id,
+      status: 'APPROVED',
+      outcome: input.outcome === 'MERGE' ? 'MERGED' : input.outcome === 'KEEP_LOCAL' ? 'KEPT_LOCAL' : 'ADOPTED',
+      reason: note,
+    });
     // The hotel is told how Central decided (2a D-9, slice 2b): its master data admins and whoever added it.
     const hotel = value.unitId as string;
     // One key for both calls: someone who is both an admin and the one who added it is told once.

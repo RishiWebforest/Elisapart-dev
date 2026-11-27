@@ -37,7 +37,7 @@ Review state of a local value (`review_status`): `NOT_REQUIRED` (central values,
 | MD-4: a local name that is a central name, English name or synonym is refused; the answer's detail carries the central value's id (`code`) and name (`message`) | `assertNamesFree`; the trigger `master_values_check` for name and synonyms | `SYNONYM_OF_CENTRAL` 409 |
 | MD-5: never deleted. A deactivated value is not offered (`pickMasterValues`) and stays on old records. A replacement is an active value of the same list: a central one, or one of the same hotel | `deactivateMasterValue` | `INVALID_STATE` 409, `VALIDATION_ERROR` 400 (field `replacedById`) |
 | MD-6: a central value that active local values belong to needs a central replacement; all its local values are mapped to it then | `deactivateMasterValue` | `VALUE_HAS_MAPPINGS` 409 (detail code = how many) |
-| MD-7: a local value is usable while it waits (D-9). The review ends one of three ways, with a reason, once | `reviewMasterValue` | `INVALID_STATE` 409, `VALIDATION_ERROR` 400 (field `note`, `mergeIntoId`) |
+| MD-7: a local value is usable while it waits (D-9). The review ends one of three ways, with a reason, once; a second review (also at the same moment) is told it was decided already (slice 2e, AP-3) | `reviewMasterValue` | `ALREADY_DECIDED` 409, `INVALID_STATE` 409, `VALIDATION_ERROR` 400 (field `note`, `mergeIntoId`) |
 | MD-8: every change takes the list's lock (`lockMasterList`), reads the value again and checks the version | `forChange`, `createMasterValue` | `VERSION_CONFLICT` 409 |
 | MD-9: "used" counts the rows of the list's `uses`; a merge moves them to the central value | `usedCounts`, `reviewMasterValue` | – |
 | PK-1: picking is searched and paged on the server; anyone with a role in the hotel may read its values | `pickMasterValues` | `NOT_FOUND` 404 for another hotel or a list without values here |
@@ -48,6 +48,7 @@ Checks: local means "has a hotel"; a local value has a mapping, a central one ha
 
 ## Callers and side effects
 
+- My Approvals (slice 2e, `../approvals/CLAUDE.md`): a local value created waiting opens a request (`openApproval`), the review closes it (`closeApproval`, outcome MERGED, KEPT_LOCAL or ADOPTED), deactivating cancels it and reactivating a value still waiting opens a new one; a rename changes its summary.
 - Every change writes an audit entry (`MasterValue`): a central value group-level, a hotel's value in the hotel's name, so the hotel reads a review and its reason in the value's history.
 - `seedCatalogue` (deploy) writes `master_lists`.
 - The employee function is the first user of a list (rule E-10 in `modules/hr`): `employee_units.function_value_id`, named in the list's `uses`. "Used" on a value counts assignments; a merge moves them. The migration `employee_function_value` made one central value of every function text that existed.
@@ -62,4 +63,4 @@ Checks: local means "has a hotel"; a local value has a mapping, a central one ha
 - When a value is adopted as central, another hotel may hold a local value of the same name: it stays, and that hotel is not told (notifications come with 2b).
 - `assertValueUsable` takes the list's lock shared; a caller that holds other locks takes them first (employee, hotel, …, then the list).
 - `LOCAL_NOT_ALLOWED` has no test: no generic list without local values exists yet.
-- Not built: telling the hotel about a review (2b), "My Approvals" listing the reviews (2e), the date a value was last used (needs each module's records), a central admin adding a value for one hotel from SA-08 (the hotel adds it under "Hotel settings").
+- Not built: telling the hotel about a review (2b), the date a value was last used (needs each module's records), a central admin adding a value for one hotel from SA-08 (the hotel adds it under "Hotel settings").

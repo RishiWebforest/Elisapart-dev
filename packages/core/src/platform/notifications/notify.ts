@@ -13,6 +13,8 @@ export type Recipients =
   | { users: readonly string[] }
   /** Everyone who holds this right in this hotel (e.g. the hotel's master data admins). */
   | { holders: { right: string; unitId: string } }
+  /** Everyone who holds this group-level right (a central decision, My Approvals: slice 2e). */
+  | { groupHolders: { right: string } }
   /** The admins who manage this account's sessions and may see it (suspicious sign-ins). */
   | { accountAdmins: string };
 

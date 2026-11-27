@@ -5,6 +5,8 @@ import { ApiError } from './api';
 const FORM: Record<string, string> = {
   VERSION_CONFLICT: 'error-conflict',
   INVALID_STATE: 'error-state',
+  // AP-3 (slice 2e): another review came first.
+  ALREADY_DECIDED: 'error-already-decided',
   LOCAL_NOT_ALLOWED: 'error-local-not-allowed',
   PERMISSION_DENIED: 'error-not-allowed',
   UNIT_OUT_OF_SCOPE: 'error-not-allowed',

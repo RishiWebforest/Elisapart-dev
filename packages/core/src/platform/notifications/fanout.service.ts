@@ -49,6 +49,12 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       await fileDetail(ctx, row.entityId);
       return true;
     }
+    if (job.recordType === 'ApprovalRequest') {
+      // AP-2: whoever may decide it (the request still waits or not: the page says which).
+      const { getApproval } = await import('../approvals/approvals.service');
+      await getApproval(ctx, job.recordId);
+      return true;
+    }
     if (job.recordType === 'ExportJob') {
       // An export is its person's own (row-level security).
       const row = await withScope(scopeOf(ctx), (tx) => tx.exportJob.findUnique({ where: { id: job.recordId }, select: { id: true } }));
@@ -72,6 +78,10 @@ const holdsIn = (ctx: AuthContext, right: string, unitId: string) => {
   return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
 };
 /** Does the person hold the right in any hotel (who gets a group of messages at all)? */
+const holdsGroup = (ctx: AuthContext, right: string) => {
+  const info = ctx.grants.group.get(right);
+  return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+};
 export const holdsAnywhere = (ctx: AuthContext, right: string) => ctx.grants.unitIds.some((unitId) => holdsIn(ctx, right, unitId));
 
 /** Accounts that may hold a right: a running role that contains it, or an individual grant of it. The engine decides. */
@@ -97,6 +107,10 @@ async function resolve(recipients: Recipients, now: Date): Promise<{ ids: string
   if ('holders' in recipients) {
     const { right, unitId } = recipients.holders;
     return { ids: await candidatesFor(right, now), check: (ctx) => holdsIn(ctx, right, unitId) };
+  }
+  if ('groupHolders' in recipients) {
+    const { right } = recipients.groupHolders;
+    return { ids: await candidatesFor(right, now), check: (ctx) => holdsGroup(ctx, right) };
   }
   return { ids: await candidatesFor(SESSIONS, now), check: (ctx) => holdsAnywhere(ctx, SESSIONS) };
 }

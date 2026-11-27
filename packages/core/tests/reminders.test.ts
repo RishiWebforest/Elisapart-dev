@@ -223,8 +223,8 @@ describe('SA-11 central rules (SA-1)', () => {
       taskAllDayAt: '08:00',
       taskOverdueHours: 24,
     });
-    // Slice 2d: "Read and understood" cannot be switched off either.
-    expect(view.mandatory).toEqual(['account', 'acknowledgments']);
+    // Slice 2d: "Read and understood" cannot be switched off either; slice 2e: nor "Approvals".
+    expect(view.mandatory).toEqual(['account', 'acknowledgments', 'approvals']);
     const today = berlinDate(new Date());
     expect(await answer(changeNotificationRules(ctx, { values: { quietStart: '23:00' }, effectiveFrom: dayFromToday(-1) }))).toBe(
       'VALIDATION_ERROR',

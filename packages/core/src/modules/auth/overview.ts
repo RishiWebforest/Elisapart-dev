@@ -10,6 +10,7 @@ import type { AuthContext } from '../../platform/rights/engine/types';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { countDueTasks } from '../tasks/tasks.service';
+import { countApprovals } from '../../platform/approvals/approvals.service';
 import { unitLogos } from '../../platform/files/logo';
 import { countUnread } from '../../platform/notifications/infoboard.service';
 import { authTx, type SessionState } from './session.service';
@@ -52,6 +53,8 @@ export interface SessionOverview {
   createIn?: Record<string, string[]>;
   /** N-2: the person's open tasks due today or overdue, in the hotel they look at. */
   taskCount?: number;
+  /** AP-2 (slice 2e): what waits for the person's decision, for the menu and the header. */
+  approvalCount?: number;
   /** Unread messages on the person's Info Board (COM-07, slice 2b). */
   unreadCount?: number;
   /** The person's open actions: requests to confirm (slice 2d). */
@@ -88,21 +91,25 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
   const context = ctx ?? (await contextForSession(session));
   const view = context.viewAs ? await activeView(session) : null;
   const activeUnitId = view ? view.activeUnitId : session.activeUnitId;
-  const { units, stages, navigation, taskCount, unreadCount, openActions, logo } = await withScope(scopeOf(context), async (tx) => {
-    const units = await tx.unit.findMany({
-      select: { id: true, code: true, shortName: true, type: true },
-      orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
-    });
-    const stages = await tx.unitModule.findMany({ select: { unitId: true, module: true, stage: true } });
-    const navigation = await navigationFor(tx, context);
-    // One hotel only: that one, whatever the switcher says (as the task and employee pages do).
-    const lookingAt = units.length === 1 ? (units[0]?.id ?? null) : (activeUnitId ?? null);
-    const taskCount = navigation.menu.includes('tasks') ? await countDueTasks(tx, context, lookingAt) : 0;
-    const unreadCount = await countUnread(tx, context);
-    const openActions = await openActionCount(tx, context.principal.userId);
-    const logo = lookingAt ? { unitId: lookingAt, ...(await unitLogos(tx, lookingAt)) } : null;
-    return { units, stages, navigation, taskCount, unreadCount, openActions, logo };
-  });
+  const { units, stages, navigation, taskCount, approvalCount, unreadCount, openActions, logo } = await withScope(
+    scopeOf(context),
+    async (tx) => {
+      const units = await tx.unit.findMany({
+        select: { id: true, code: true, shortName: true, type: true },
+        orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
+      });
+      const stages = await tx.unitModule.findMany({ select: { unitId: true, module: true, stage: true } });
+      const navigation = await navigationFor(tx, context);
+      // One hotel only: that one, whatever the switcher says (as the task and employee pages do).
+      const lookingAt = units.length === 1 ? (units[0]?.id ?? null) : (activeUnitId ?? null);
+      const taskCount = navigation.menu.includes('tasks') ? await countDueTasks(tx, context, lookingAt) : 0;
+      const approvalCount = navigation.menu.includes('approvals') ? await countApprovals(tx, context) : 0;
+      const unreadCount = await countUnread(tx, context);
+      const openActions = await openActionCount(tx, context.principal.userId);
+      const logo = lookingAt ? { unitId: lookingAt, ...(await unitLogos(tx, lookingAt)) } : null;
+      return { units, stages, navigation, taskCount, approvalCount, unreadCount, openActions, logo };
+    },
+  );
   // The person's own appearance (light, dark or the system's); user-level, so read without a hotel scope.
   const preference = await authTx((tx) =>
     tx.userPreference.findUnique({ where: { userId: session.userId }, select: { theme: true, displayFilter: true } }),
@@ -137,6 +144,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     create: navigation.create,
     createIn: navigation.createIn,
     taskCount,
+    approvalCount,
     unreadCount,
     openActions,
     logo,

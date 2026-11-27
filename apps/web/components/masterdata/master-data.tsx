@@ -39,7 +39,7 @@ import { newId } from '@/lib/ids';
 import { masterdataErrors } from '@/lib/masterdata-errors';
 import { setPaging } from '@/lib/paging';
 
-type Mode = 'central' | 'local';
+export type Mode = 'central' | 'local';
 type Status = 'active' | 'deactivated' | 'to-review';
 
 interface Query {
@@ -488,7 +488,17 @@ function AddValue({
 
 type Outcome = 'MERGE' | 'KEEP_LOCAL' | 'ADOPT_CENTRAL';
 
-function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: MasterValueRow; onClose: () => void; onDone: () => void }) {
+export function ValueSheet({
+  mode,
+  value,
+  onClose,
+  onDone,
+}: {
+  mode: Mode;
+  value: MasterValueRow;
+  onClose: () => void;
+  onDone: () => void;
+}) {
   const t = useTranslations('masterdata');
   const tCommon = useTranslations('common');
   const say: Say = (key, values) => t(key as never, values as never);

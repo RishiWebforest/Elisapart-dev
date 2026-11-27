@@ -17,6 +17,7 @@ export const NOTIFICATION_GROUPS = {
   files: { mandatory: false },
   comments: { mandatory: false },
   acknowledgments: { mandatory: true },
+  approvals: { mandatory: true },
   system: { mandatory: true },
 } as const;
 export type NotificationGroup = keyof typeof NOTIFICATION_GROUPS;
@@ -367,6 +368,21 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     line: both(
       '{outcome, select, MERGE {Zusammengeführt mit „{target}“} KEEP_LOCAL {Als lokaler Wert bestätigt} other {Als zentraler Wert übernommen}} · {note}',
       '{outcome, select, MERGE {Merged into "{target}"} KEEP_LOCAL {Confirmed as a local value} other {Adopted as a central value}} · {note}',
+    ),
+  },
+  // ── Approvals (slice 2e, AP-5; mandatory) ─────────────────────────────────
+  {
+    key: 'approvals.requested',
+    group: 'approvals',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'ApprovalRequest',
+    title: both('Wartet auf Ihre Entscheidung: {summary}', 'Waiting for your decision: {summary}'),
+    line: both(
+      '{kind, select, localValue {Neuer lokaler Wert von {hotel}} other {Eine Anfrage}}, von {actor}.',
+      '{kind, select, localValue {A new local value from {hotel}} other {A request}}, by {actor}.',
     ),
   },
   // ── System ────────────────────────────────────────────────────────────────

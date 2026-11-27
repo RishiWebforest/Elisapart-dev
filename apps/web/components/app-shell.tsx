@@ -23,6 +23,7 @@ import {
   Scale,
   ShieldCheck,
   SlidersHorizontal,
+  Stamp,
   Sun,
   Users,
   type LucideIcon,
@@ -73,6 +74,8 @@ const SECTIONS: readonly Section[] = ['areas', 'administration', 'system', 'grou
 const ENTRIES: Record<string, { href: string; section: Section; label: string; Icon: LucideIcon; also?: readonly string[] }> = {
   home: { href: '/', section: 'areas', label: 'home', Icon: House },
   tasks: { href: '/tasks', section: 'areas', label: 'tasks', Icon: Check },
+  // COM-13 (slice 2e): what waits for the person's decision.
+  approvals: { href: '/approvals', section: 'areas', label: 'approvals', Icon: Stamp },
   employees: { href: '/admin/employees', section: 'administration', label: 'employees', Icon: Contact },
   'hotel-settings': {
     href: '/admin/master-data',
@@ -168,6 +171,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
     .filter((group) => group.items.length > 0);
   const create = restricted ? [] : (overview.create ?? []).flatMap((key) => (CREATE[key] ? [{ key, ...CREATE[key] }] : []));
   const due = overview.taskCount ?? 0;
+  const waiting = overview.approvalCount ?? 0;
   const unread = overview.unreadCount ?? 0;
 
   // An entry stays marked on its sub-pages and on the addresses that belong to it.
@@ -302,6 +306,14 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                     <>
                       {count}
                       <span className="sr-only">{t('tasks-due', { count: due })}</span>
+                    </>
+                  ) : null}
+                  {entry.key === 'approvals' && waiting > 0 ? (
+                    <>
+                      <span className="ms-auto rounded-full bg-black/40 px-2 py-0.5 text-xs font-medium text-fg-on-sidebar" aria-hidden>
+                        {waiting}
+                      </span>
+                      <span className="sr-only">{t('approvals-waiting', { count: waiting })}</span>
                     </>
                   ) : null}
                 </Link>
@@ -445,6 +457,26 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                       className="absolute -end-0.5 -top-0.5 min-w-5 rounded-full bg-secondary px-1 text-center text-xs font-medium text-fg-on-brand"
                     >
                       {due}
+                    </span>
+                  ) : null}
+                </Link>
+              ) : null}
+              {/* My Approvals, with what waits (AP-2); on the phone it is under "More". */}
+              {entries.some((entry) => entry.key === 'approvals') ? (
+                <Link
+                  href="/approvals"
+                  title={tNav('approvals')}
+                  data-approvals-count={waiting}
+                  className="relative hidden size-10 items-center justify-center rounded-full text-fg hover:bg-muted md:flex"
+                >
+                  <Stamp aria-hidden className="size-5" />
+                  <span className="sr-only">{waiting > 0 ? t('approvals-waiting', { count: waiting }) : tNav('approvals')}</span>
+                  {waiting > 0 ? (
+                    <span
+                      aria-hidden
+                      className="absolute -end-0.5 -top-0.5 min-w-5 rounded-full bg-secondary px-1 text-center text-xs font-medium text-fg-on-brand"
+                    >
+                      {waiting > 99 ? '99+' : waiting}
                     </span>
                   ) : null}
                 </Link>
@@ -634,6 +666,14 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                 >
                   <entry.Icon aria-hidden className="size-5 shrink-0 text-fg-muted" />
                   {tNav(entry.label as never)}
+                  {entry.key === 'approvals' && waiting > 0 ? (
+                    <>
+                      <span aria-hidden className="ms-auto rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-fg-on-brand">
+                        {waiting}
+                      </span>
+                      <span className="sr-only">{t('approvals-waiting', { count: waiting })}</span>
+                    </>
+                  ) : null}
                 </Link>
               ))}
             </div>

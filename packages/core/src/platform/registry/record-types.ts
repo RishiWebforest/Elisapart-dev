@@ -50,6 +50,8 @@ export const RECORD_TYPES = {
   // Recurring tasks and checklists (slice 2e): a series, and an item of a checklist (its photos)
   TaskSeries: { module: 'tasks', owner: 'unit' },
   ChecklistItem: { module: 'tasks', owner: 'unit' },
+  // My Approvals (slice 2e): a request for a decision, for its history and its message
+  ApprovalRequest: { module: 'platform', owner: 'either' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;
@@ -79,6 +81,7 @@ export const RECORD_TYPE_COLUMNS = [
   { table: 'upload_sessions', column: 'target_entity_type', constraint: 'upload_sessions_target_entity_type_registered', nullable: true },
   { table: 'comments', column: 'entity_type', constraint: 'comments_entity_type_registered', nullable: false },
   { table: 'acknowledgments', column: 'entity_type', constraint: 'acknowledgments_entity_type_registered', nullable: false },
+  { table: 'approval_requests', column: 'entity_type', constraint: 'approval_requests_entity_type_registered', nullable: false },
 ] as const;
 
 /** The check of one column, as the migration writes it. */

@@ -51,7 +51,8 @@ afterAll(async () => {
 describe('N-1: the menu of each profile', () => {
   it('Super Admin, hotel director, employee, owner and the external offices each get the pages they can open', async () => {
     expect(await menuOf(superAdmin)).toMatchObject({
-      menu: ['home', 'tasks', 'employees', 'hotel-settings', 'hotels', 'users', 'master-data', 'rules', 'audit'],
+      // Slice 2e: "My approvals" for who reviews the hotels' list values.
+      menu: ['home', 'tasks', 'approvals', 'employees', 'hotel-settings', 'hotels', 'users', 'master-data', 'rules', 'audit'],
       create: ['task'],
     });
     const director = await accountWith('LA', live);
