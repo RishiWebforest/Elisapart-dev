@@ -18,6 +18,8 @@ const body = z.object({
   tags: z.array(z.string().max(100)).max(50).optional(),
   note: z.string().max(500).nullable().optional(),
   source: z.enum(['UPLOAD', 'CAMERA']).optional(),
+  documentTypeId: z.uuid().nullable().optional(),
+  validUntil: z.string().max(10).nullable().optional(),
   onDuplicate: z.enum(['ask', 'link', 'new']).optional(),
 });
 

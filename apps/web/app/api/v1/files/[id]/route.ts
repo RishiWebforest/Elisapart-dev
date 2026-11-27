@@ -13,6 +13,8 @@ const body = z.object({
   version: z.number().int().min(1),
   title: z.string().max(400).optional(),
   tags: z.array(z.string().max(100)).max(50).optional(),
+  documentTypeId: z.uuid().nullable().optional(),
+  validUntil: z.string().max(10).nullable().optional(),
 });
 
 export const GET = route({ auth: 'session', params: idParams, query }, async ({ ctx, params, query }) => ({

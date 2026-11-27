@@ -128,6 +128,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   const [theme, setTheme] = useState(overview.user.theme ?? 'SYSTEM');
   const { endView, busy: endingView } = useEndView();
   const units = overview.units ?? [];
+  const logo = overview.logo ?? null;
   // While the person views as someone else (SA-14), hotels, rights and so the menu are that person's.
   const view = overview.viewAs;
   // A session that must still add a passkey can open the security page only (known issue of 25 Nov:
@@ -265,8 +266,16 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   return (
     <div className="flex min-h-dvh">
       <aside className="hidden w-64 shrink-0 flex-col overflow-y-auto bg-sidebar px-3 py-4 text-fg-on-sidebar md:sticky md:top-0 md:flex md:h-dvh">
-        {/* eslint-disable-next-line @next/next/no-img-element -- fixed SVG */}
-        <img src="/brand/elisapart-logo-on-dark.svg" alt="elisapart" width={140} height={42} className="mb-4 ms-2 h-10 w-auto self-start" />
+        {/* LG-2: the hotel's own logo for dark backgrounds, else the group's. */}
+        {/* eslint-disable-next-line @next/next/no-img-element -- the group's SVG, or the hotel's logo made into a picture by the portal */}
+        <img
+          src={logo?.dark ? `/api/v1/units/${logo.unitId}/logo?variant=dark&v=${logo.dark}` : '/brand/elisapart-logo-on-dark.svg'}
+          alt="elisapart"
+          width={140}
+          height={42}
+          data-logo-shown={logo?.dark ? 'hotel' : 'group'}
+          className="mb-4 ms-2 h-10 w-auto max-w-52 self-start object-contain object-left"
+        />
         <nav aria-label={t('main-navigation')} className="flex flex-1 flex-col gap-4">
           {sections.map(({ section, items }) => (
             <div key={section} className="flex flex-col gap-0.5">
@@ -329,8 +338,14 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
             </div>
           ) : null}
           <header className="flex h-16 items-center gap-2 border-b border-border bg-surface px-4 md:gap-3 md:px-8">
-            {/* eslint-disable-next-line @next/next/no-img-element -- fixed SVG; the phone has no sidebar to carry the logo */}
-            <img src="/brand/elisapart-logo.svg" alt="elisapart" width={96} height={29} className="h-7 w-auto md:hidden" />
+            {/* eslint-disable-next-line @next/next/no-img-element -- the phone has no sidebar to carry the logo; the hotel's own (LG-2) or the group's */}
+            <img
+              src={logo?.light ? `/api/v1/units/${logo.unitId}/logo?variant=light&v=${logo.light}` : '/brand/elisapart-logo.svg'}
+              alt="elisapart"
+              width={96}
+              height={29}
+              className="h-7 w-auto max-w-32 object-contain md:hidden"
+            />
             {/* The hotel chip: only for people with several hotels (the page names the hotel otherwise). The
                 browser's own dropdown in the shape of the design's chip, tinted for "all hotels". */}
             {units.length > 1 ? (

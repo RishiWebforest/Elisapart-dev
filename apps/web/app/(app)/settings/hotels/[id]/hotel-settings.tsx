@@ -2,7 +2,7 @@
 // SA-03 Hotel settings. States: base, module disabled (history readable), pilot, go-live recorded,
 // parallel run with existing system, edit settings, confirm module off, confirm end of parallel run.
 // Module switches act at once; switching off asks for a reason (foundation-1b.md row 4, D-3).
-import type { ModuleRowView, UnitDetail } from '@elisapart/core';
+import type { ModuleRowView, UnitDetail, RecordFiles } from '@elisapart/core';
 import { Blocks } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { ApproveGoLiveDialog } from '@/components/admin/approve-go-live';
 import { PageHeader } from '@/components/admin/page-header';
 import { FieldRow, Panel } from '@/components/admin/panel';
+import { LogoRow } from '@/components/files/logo-row';
 import { Sheet } from '@/components/admin/sheet';
 import { useModuleNames, useStageText } from '@/components/admin/stages';
 import { Switch } from '@/components/admin/switch';
@@ -27,7 +28,8 @@ import { formatDate, formatDay, todayInBerlin } from '@/lib/format';
 type ModuleKey = keyof Messages['modules'];
 type Colours = { primary: string; accent: string } | null;
 
-export function HotelSettings({ initial }: { initial: UnitDetail }) {
+export function HotelSettings({ initial, logos }: { initial: UnitDetail; logos: { light: RecordFiles; dark: RecordFiles } | null }) {
+  const tFiles = useTranslations('files');
   const t = useTranslations('units');
   const tSystem = useTranslations('system');
   const tNav = useTranslations('nav');
@@ -270,7 +272,12 @@ export function HotelSettings({ initial }: { initial: UnitDetail }) {
         <dl>
           <FieldRow label={t('field-name')}>{unit.name}</FieldRow>
           <FieldRow label={t('field-code')}>{t(unit.codeFixed ? 'code-fixed' : 'code-open', { code: unit.code })}</FieldRow>
-          <FieldRow label={t('logo')}>{t('logo-standard')}</FieldRow>
+          <FieldRow label={tFiles('logo-light')}>
+            {logos ? <LogoRow unitId={unit.id} variant="light" initial={logos.light} /> : t('logo-standard')}
+          </FieldRow>
+          <FieldRow label={tFiles('logo-dark')}>
+            {logos ? <LogoRow unitId={unit.id} variant="dark" initial={logos.dark} /> : t('logo-standard')}
+          </FieldRow>
           <FieldRow label={tSystem('colours')}>
             {colours ? (
               <span className="inline-flex items-center gap-2">
@@ -400,11 +407,6 @@ export function HotelSettings({ initial }: { initial: UnitDetail }) {
             invalid={Boolean(editErrors.fields.code)}
             onChange={(e) => setEdit({ ...edit, code: e.target.value.toUpperCase() })}
           />
-        </Field>
-        <Field label={t('logo')} htmlFor="edit-logo">
-          <p id="edit-logo" className="rounded-sm border border-border px-3 py-2 text-sm text-fg-muted">
-            {t('logo-standard')}
-          </p>
         </Field>
         <Field label={tSystem('colours')} htmlFor="edit-colours">
           <select

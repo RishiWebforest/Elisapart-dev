@@ -20,6 +20,7 @@ function groupsFor(ctx: AuthContext): NotificationGroup[] {
   const groups: NotificationGroup[] = ['tasks', 'account'];
   if (holdsAnywhere(ctx, 'admin.sessions_manage')) groups.push('security');
   if (holdsAnywhere(ctx, 'admin.master_data_local') || holdsAnywhere(ctx, 'admin.master_data_central')) groups.push('masterdata');
+  if (holdsAnywhere(ctx, 'platform.files_upload')) groups.push('files');
   return groups;
 }
 

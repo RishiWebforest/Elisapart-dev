@@ -5,6 +5,7 @@ import { SYSTEM_ACTOR } from '../actor';
 import { writeAudit } from '../audit/audit.service';
 import { logger } from '../logger';
 import { notify } from '../notifications/notify';
+import { cancelReminders } from '../notifications/reminders.service';
 import type { RecordType } from '../registry/record-types';
 import { fileStorage } from './storage';
 
@@ -28,6 +29,10 @@ export async function removeInfected(
         where: { fileId: version.fileId, unlinkedAt: null },
         select: { id: true, entityType: true, entityId: true, unitId: true },
       });
+      // A logo with a virus is no logo any more; the file's reminders stop.
+      await tx.unitBranding.updateMany({ where: { logoFileId: version.fileId }, data: { logoFileId: null } });
+      await tx.unitBranding.updateMany({ where: { logoDarkFileId: version.fileId }, data: { logoDarkFileId: null } });
+      await cancelReminders(tx, 'File', version.fileId, 'virus found');
       for (const link of links) {
         await tx.fileLink.update({ where: { id: link.id }, data: { unlinkedAt: now, unlinkReason: 'virus found' } });
         await writeAudit(tx, SYSTEM_ACTOR, {

@@ -11,6 +11,8 @@ import { useRef, useState, useSyncExternalStore, type DragEvent } from 'react';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { DateField } from '@/components/ui/date-field';
+import { selectClass } from '@/components/admin/form';
 import { Field } from '@/components/ui/label';
 import { ApiError } from '@/lib/api';
 import { formatDate } from '@/lib/format';
@@ -49,6 +51,7 @@ export function UploadDialog({
   target,
   subtitle,
   limits,
+  validity: versionValidity = 'NONE',
 }: {
   open: boolean;
   onClose: () => void;
@@ -57,6 +60,8 @@ export function UploadDialog({
   target: UploadTarget | NewVersionTarget;
   subtitle: string;
   limits: UploadLimits;
+  /** A new version: whether its document type asks for a validity date (VD-1). */
+  validity?: 'NONE' | 'OPTIONAL' | 'REQUIRED';
 }) {
   const t = useTranslations('upload');
   const tCommon = useTranslations('common');
@@ -66,6 +71,10 @@ export function UploadDialog({
   const [tags, setTags] = useState('');
   const [note, setNote] = useState('');
   const newVersion = 'fileId' in target;
+  // DT-1: one document type for the files of this upload; chosen by their kind until the person picks one.
+  const [pickedType, setPickedType] = useState<string | null>(null);
+  const [validUntil, setValidUntil] = useState('');
+  const [dateProblem, setDateProblem] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const stored = useRef<FileTile[]>([]);
@@ -132,6 +141,8 @@ export function UploadDialog({
         source: item.source,
         // A new version is never a "same file elsewhere" question.
         onDuplicate: newVersion ? 'new' : choice,
+        ...(newVersion ? {} : { documentTypeId: typeId }),
+        validUntil: validity === 'NONE' ? null : validUntil || null,
         ...(newVersion && note.trim() ? { note: note.trim() } : {}),
       });
       if (result.status === 'duplicate') {
@@ -152,6 +163,11 @@ export function UploadDialog({
   };
 
   const sendAll = async () => {
+    if (validity === 'REQUIRED' && !validUntil) {
+      setDateProblem(true);
+      return;
+    }
+    setDateProblem(false);
     setBusy(true);
     for (const item of items.filter((entry) => entry.state === 'waiting')) await send(item);
     setBusy(false);
@@ -163,8 +179,17 @@ export function UploadDialog({
     setItems([]);
     setTags('');
     setNote('');
+    setPickedType(null);
+    setValidUntil('');
+    setDateProblem(false);
     onClose();
   };
+
+  const images = items.length > 0 && items.every((item) => item.file.type.startsWith('image/'));
+  const typeId = pickedType ?? (images ? limits.defaultType.image : limits.defaultType.other) ?? limits.documentTypes[0]?.id ?? null;
+  const chosenType = limits.documentTypes.find((type) => type.id === typeId);
+  const validity = newVersion ? versionValidity : (chosenType?.validity ?? 'NONE');
+  const typeLabel = (type: { label: string; labelEn: string | null }) => (locale === 'en' && type.labelEn ? type.labelEn : type.label);
 
   const waiting = items.filter((item) => item.state === 'waiting').length;
   const allDone = items.length > 0 && items.every((item) => item.state === 'done' || item.state === 'error');
@@ -341,6 +366,26 @@ export function UploadDialog({
           </ul>
         ) : null}
 
+        {newVersion || limits.documentTypes.length === 0 ? null : (
+          <Field label={t('document-type')} htmlFor="upload-type">
+            <select id="upload-type" className={selectClass} value={typeId ?? ''} onChange={(event) => setPickedType(event.target.value)}>
+              {limits.documentTypes.map((type) => (
+                <option key={type.id} value={type.id}>
+                  {typeLabel(type)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {validity === 'NONE' ? null : (
+          <Field
+            label={validity === 'REQUIRED' ? t('valid-until-required') : t('valid-until-optional')}
+            htmlFor="upload-valid-until"
+            error={dateProblem ? t('valid-until-missing') : undefined}
+          >
+            <DateField id="upload-valid-until" value={validUntil} onChange={setValidUntil} invalid={dateProblem} />
+          </Field>
+        )}
         {newVersion ? (
           <Field label={t('note')} htmlFor="upload-note" hint={t('note-hint')}>
             <Input id="upload-note" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} />

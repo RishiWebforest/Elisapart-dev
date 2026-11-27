@@ -161,3 +161,75 @@ test('the viewer: pages of a PDF, a new version, an older one, the facts edited,
   await expect(block).toContainText('Noch keine Dateien.');
   await expect(page.getByText('Datei entfernt: Brandschutzordnung Haus 1')).toBeVisible();
 });
+
+/** A 1×1 PNG: the smallest picture the portal can draw a logo from. */
+const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+test('a hotel logo for the dark sidebar, seen by the hotel’s employee; a document type that needs a validity date', async ({
+  page,
+  browser,
+}) => {
+  const { admin, employee, hotel } = fixtures();
+  await page.setViewportSize({ width: 1440, height: 1024 });
+  await signIn(page, admin.email);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+
+  // The logo on hotel settings (SA-03).
+  await page.goto(`/settings/hotels/${hotel}`);
+  const dark = page.locator('[data-logo="dark"]');
+  await expect(dark).toContainText('Logo der Gruppe (Standard)');
+  await dark.getByRole('button', { name: 'Hochladen' }).click();
+  const dialog = page.locator('[data-upload-dialog]');
+  await dialog.locator('[data-file-input]').setInputFiles([{ name: 'logo-dunkel.png', mimeType: 'image/png', buffer: tinyPng }]);
+  await page.getByRole('button', { name: 'Hochladen (1 Datei)' }).click();
+  await expect(dialog.locator('[data-upload-item="done"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Schließen', exact: true }).last().click();
+  await expect(dark.locator('img')).toBeVisible({ timeout: 30_000 });
+  await shot(page, 'sa03-logo');
+
+  // The rule of a document type (SA-08): "Nachweis" needs a validity date.
+  await page.goto('/settings/master-data?list=document-type');
+  await page.getByRole('row').filter({ hasText: 'Nachweis' }).getByRole('button', { name: 'Nachweis' }).click();
+  const rule = page.locator('[data-document-type-rules] select');
+  await expect(rule).toBeVisible();
+  await Promise.all([
+    page.waitForResponse((response) => response.url().includes('/api/v1/admin/document-types/') && response.request().method() === 'PUT'),
+    rule.selectOption('REQUIRED'),
+  ]);
+
+  // The employee: the hotel's logo in the sidebar; a proof with its date.
+  const other = await browser.newContext({ locale: 'de-DE', viewport: { width: 1440, height: 1024 } });
+  const mine = await other.newPage();
+  await signIn(mine, employee.email);
+  await expect(mine.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  await expect(mine.locator('aside img[data-logo-shown]')).toHaveAttribute('data-logo-shown', 'hotel');
+  const taskId = await taskFor(page, `Hygieneschulung ${Date.now().toString(36).slice(-5)}`);
+  await mine.goto(`/tasks/${taskId}`);
+  await mine.getByRole('button', { name: 'Dateien hinzufügen' }).click();
+  const upload = mine.locator('[data-upload-dialog]');
+  await upload
+    .locator('[data-file-input]')
+    .setInputFiles([{ name: 'Bescheinigung.pdf', mimeType: 'application/pdf', buffer: samplePdf(1, 'Bescheinigung') }]);
+  await upload.getByLabel('Dokumenttyp').selectOption({ label: 'Nachweis' });
+  await mine.getByRole('button', { name: 'Hochladen (1 Datei)' }).click();
+  await expect(upload).toContainText('Dieser Dokumenttyp braucht ein Gültigkeitsdatum.');
+  const day = dayFromToday(60);
+  await upload.getByLabel('Gültig bis *').fill(day.split('-').reverse().join('.'));
+  await mine.getByRole('button', { name: 'Hochladen (1 Datei)' }).click();
+  await expect(upload.locator('[data-upload-item="done"]')).toBeVisible();
+  await mine.getByRole('button', { name: 'Schließen', exact: true }).last().click();
+  await mine
+    .locator('[data-files-block]')
+    .getByRole('button', { name: /Bescheinigung\.pdf/ })
+    .click();
+  await expect(mine.locator('[data-valid-until]')).toHaveText(day.split('-').reverse().join('.'));
+  await other.close();
+
+  // Back to how it was for the other flows.
+  await page.goto('/settings/master-data?list=document-type');
+  await page.getByRole('row').filter({ hasText: 'Nachweis' }).getByRole('button', { name: 'Nachweis' }).click();
+  await Promise.all([
+    page.waitForResponse((response) => response.url().includes('/api/v1/admin/document-types/') && response.request().method() === 'PUT'),
+    page.locator('[data-document-type-rules] select').selectOption('NONE'),
+  ]);
+});

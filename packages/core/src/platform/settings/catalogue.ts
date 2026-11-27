@@ -191,6 +191,13 @@ export const NOTIFICATION_SETTINGS = {
     overridePolicy: 'CENTRAL_ONLY',
     source: 'spec §3.3 "central configurable pre-due intervals"; data model proposal',
   }),
+  standardAt: defineSetting({
+    key: 'reminder.standard.at',
+    schema: clock,
+    default: '08:00',
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2c (VD-2): the hour of a reminder that is about a day (a validity date)',
+  }),
   taskOverdueHours: defineSetting({
     key: 'reminder.task.overdueHours',
     schema: z.number().int().min(1).max(168),

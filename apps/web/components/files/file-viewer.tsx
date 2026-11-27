@@ -11,10 +11,12 @@ import { Sheet } from '@/components/admin/sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { DateField } from '@/components/ui/date-field';
+import { selectClass } from '@/components/admin/form';
 import { Field } from '@/components/ui/label';
 import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { formatDate, formatDateTime, formatDay } from '@/lib/format';
 import { formatSize } from '@/lib/upload';
 import { UploadDialog } from './upload-dialog';
 import type { UploadLimits } from '@elisapart/core';
@@ -44,6 +46,8 @@ export function FileViewer({
   const [mode, setMode] = useState<'view' | 'edit' | 'remove' | 'version'>('view');
   const [title, setTitle] = useState('');
   const [tags, setTags] = useState('');
+  const [editType, setEditType] = useState<string | null>(null);
+  const [editDate, setEditDate] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -110,13 +114,21 @@ export function FileViewer({
             .split(',')
             .map((tag) => tag.trim())
             .filter(Boolean),
+          documentTypeId: editType,
+          validUntil: editValidity === 'NONE' ? null : editDate || null,
         },
       });
       setDetail({ ...next, shown: detail.shown });
       setMode('view');
       onChanged();
     } catch (error) {
-      setProblem(error instanceof ApiError && error.code === 'VERSION_CONFLICT' ? t('changed-meanwhile') : t('save-failed'));
+      setProblem(
+        error instanceof ApiError && error.code === 'VERSION_CONFLICT'
+          ? t('changed-meanwhile')
+          : error instanceof ApiError && error.details.some((detail) => detail.field === 'validUntil')
+            ? t('valid-until-missing')
+            : t('save-failed'),
+      );
     } finally {
       setBusy(false);
     }
@@ -134,6 +146,7 @@ export function FileViewer({
     }
   };
 
+  const editValidity = detail?.documentTypes.find((type) => type.id === editType)?.validity ?? 'NONE';
   const downloadHref = shown ? `/api/v1/files/${fileId}/versions/${shown.versionNo}/content` : undefined;
   const canDownload = Boolean(detail?.may.download && shown && shown.state !== 'checking');
 
@@ -206,6 +219,11 @@ export function FileViewer({
                   {t('older-shown-text', { no: current.versionNo, date: formatDate(new Date(current.uploadedAt)) })}
                 </Alert>
               ) : null}
+              {detail.expired && detail.validUntil ? (
+                <Alert tone="warning" title={t('expired', { date: formatDay(detail.validUntil) })}>
+                  {t('expired-text')}
+                </Alert>
+              ) : null}
               {!detail.may.download ? (
                 <Alert tone="neutral" title={t('download-not-permitted')}>
                   {t('view-only-text')}
@@ -226,6 +244,8 @@ export function FileViewer({
                       onClick={() => {
                         setTitle(detail.title);
                         setTags(detail.tags.join(', '));
+                        setEditType(detail.documentType?.id ?? null);
+                        setEditDate(detail.validUntil ?? '');
                         setMode('edit');
                       }}
                     >
@@ -243,6 +263,29 @@ export function FileViewer({
                   <Field label={t('tags')} htmlFor="file-tags" hint={t('tags-hint')}>
                     <Input id="file-tags" value={tags} maxLength={400} onChange={(event) => setTags(event.target.value)} />
                   </Field>
+                  <Field label={t('document-type')} htmlFor="file-type">
+                    <select
+                      id="file-type"
+                      className={selectClass}
+                      value={editType ?? ''}
+                      onChange={(event) => setEditType(event.target.value || null)}
+                    >
+                      <option value="">—</option>
+                      {detail.documentTypes.map((type) => (
+                        <option key={type.id} value={type.id}>
+                          {locale === 'en' && type.labelEn ? type.labelEn : type.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  {editValidity === 'NONE' ? null : (
+                    <Field
+                      label={editValidity === 'REQUIRED' ? t('valid-until-required') : t('valid-until-optional')}
+                      htmlFor="file-valid-until"
+                    >
+                      <DateField id="file-valid-until" value={editDate} onChange={setEditDate} />
+                    </Field>
+                  )}
                 </div>
               ) : null}
               {mode === 'remove' ? (
@@ -259,6 +302,13 @@ export function FileViewer({
               <Preview fileId={fileId} version={shown} kindLabel={kindLabel} page={page} setPage={setPage} />
 
               <dl className="divide-y divide-border text-sm">
+                <Row label={t('document-type')}>
+                  {detail.documentType
+                    ? locale === 'en' && detail.documentType.labelEn
+                      ? detail.documentType.labelEn
+                      : detail.documentType.label
+                    : '—'}
+                </Row>
                 <Row label={t('hotel')}>{detail.unitName}</Row>
                 <Row label={t('linked-to')}>
                   <ul className="flex flex-col gap-0.5">
@@ -276,6 +326,13 @@ export function FileViewer({
                   </ul>
                 </Row>
                 <Row label={t('tags')}>{detail.tags.length > 0 ? detail.tags.join(', ') : '—'}</Row>
+                {detail.validUntil || (detail.documentType && detail.documentType.validity !== 'NONE') ? (
+                  <Row label={t('valid-until')}>
+                    <span data-valid-until className={detail.expired ? 'font-medium text-status-warning-fg' : undefined}>
+                      {detail.validUntil ? formatDay(detail.validUntil) : '—'}
+                    </span>
+                  </Row>
+                ) : null}
               </dl>
 
               <section className="flex flex-col gap-2">
@@ -335,6 +392,7 @@ export function FileViewer({
           target={{ fileId }}
           subtitle={detail.title}
           limits={limits}
+          validity={detail.documentType?.validity ?? 'NONE'}
         />
       ) : null}
     </>

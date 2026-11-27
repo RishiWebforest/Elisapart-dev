@@ -33,6 +33,12 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       await getMasterValue(ctx, job.recordId);
       return true;
     }
+    if (job.recordType === 'File') {
+      // Imported here: the file service notifies through this service too.
+      const { fileDetail } = await import('../files/files.service');
+      await fileDetail(ctx, job.recordId);
+      return true;
+    }
     if (job.recordType === 'User') {
       if (job.recordId === ctx.principal.userId) return true;
       // Someone else's account: only who manages its sessions and may see it (security alerts).

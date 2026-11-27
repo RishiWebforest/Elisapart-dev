@@ -6,7 +6,7 @@ Plan: `../../../../../../docs/plans/shared-services-2c.md` (rules FL-1 to FL-11,
 
 Add a place to `places.ts` (FL-2): record type, purpose, one file or many, the kinds it takes (else the central setting), its retention category, and `load(tx, ctx, id)`, which returns the record's hotel, a label, whether files may be added now, and whether the reader manages it, or throws `NOT_FOUND`. That is the only rights check of a file (X-11): whoever may see one record a file is on sees the file. On the page: `<FilesBlock target={{ recordType, recordId }} subtitle initial={await recordFiles(ctx, type, id)} />`.
 
-Places in 2c: `Task` / `attachment` (part 1). The logos of a hotel come with part 3.
+Places in 2c: `Task` / `attachment`; `Unit` / `logo` and `Unit` / `logo-dark` (one file each: a second upload is a new version; adding needs `admin.units_manage`, `addRequiresManage`; `onLinked` / `onUnlinked` set and clear `unit_brandings.logo_file_id` / `logo_dark_file_id`). A place names the document type the upload dialog starts with (`defaultType`, by codes of the list).
 
 ## The parts
 
@@ -17,6 +17,9 @@ Places in 2c: `Task` / `attachment` (part 1). The logos of a hotel come with par
 - `files.service.ts`: `recordFiles`, `announceUpload` and `uploadContent` (the two calls of an upload, UP-2), `openVersion` (download), the jobs `scanBlob` and `cleanupUploads`.
 - `process.ts` (the worker only, through `@elisapart/core/files-process`: its packages have native parts the web bundle must not carry): the job `files.process` makes the pictures (sharp; PDF pages with pdf.js and @napi-rs/canvas, the first `files.preview.maxPages`) and reads a PDF's text into `file_texts`. Queued after a clean check, or at once when the content was checked before or no scanner runs. A file it cannot read gets "no preview" and stays downloadable; a time limit of 60 s.
 - Viewer (`files.service.ts`): `fileDetail` (facts, records the reader may see, versions, what the reader may do), `openPicture` (thumbnail or page; FL-1 and the check, not the download right), `updateFile` (title, tags; FL-7), `removeFromRecord` (FL-8).
+- `document-types.ts` (DT-1): the master list `document-type` (starter values Photo, Document, Proof, Protocol, Logo, Other, written once by `seedCatalogue`), each value's rules in `document_types` (validity date `NONE` / `OPTIONAL` / `REQUIRED`, retention category); `setDocumentTypeRules` with the right that keeps the value.
+- `file-reminders.ts` (VD-2): the standard template (`reminder.standard.offsetsDays` at `reminder.standard.at`) and one the day after, to the uploader of the current version; planned on upload, a new version and a changed date; cancelled when the file is on no record. Events `files.validity.expiring` / `expired` (group "Files & documents").
+- `logo.ts` (LG-1, LG-2): `unitLogo` (the picture of a hotel's logo, for everyone with a role in the hotel; an SVG is never handed out, its download is its picture) and `unitLogos` for the session overview (the shell shows the hotel's logo, else the group's).
 - `infected.ts`: a file with a virus is taken off every record, removed from storage, its uploader told (`files.upload.infected`), the records' history written.
 
 ## Tables and their protection
@@ -43,6 +46,10 @@ Places in 2c: `Task` / `attachment` (part 1). The logos of a hotel come with par
 | PV-1, PV-2: pictures and PDF text after the check; no preview never blocks a download | `processVersion`, `openPicture` | `FILE_NOT_READY` 409, `NOT_FOUND` 404 (no such page) |
 | FL-7: title and tags by the uploader or who manages a record it is on, with the version counter | `updateFile` | `PERMISSION_DENIED` 403, `VERSION_CONFLICT` 409, `VALIDATION_ERROR` 400 |
 | FL-8: "remove from this record" by who added it there or who manages the record; nothing is deleted | `removeFromRecord` | `PERMISSION_DENIED` 403, `NOT_FOUND` 404 |
+| DT-1: a type usable in the hotel; its validity rule (required, not used) | `typeOfUpload`, `updateFile`, `checkValidity` | `VALIDATION_ERROR` 400 (field `validUntil`: `required`, `not_used`; `documentTypeId`) |
+| DT-1: a type's rules changed with the right that keeps the value | `setDocumentTypeRules` | `PERMISSION_DENIED` 403, `VERSION_CONFLICT` 409 |
+| VD-1: "expired" from the day after the date (Berlin); a new version asks for its own date | `fileDetail`, `typeOfUpload` | – |
+| LG-1: a logo only by who manages hotels; SVG only there, shown and downloaded as a picture | places `Unit/logo*`, `openVersion`, `unitLogo` | `PERMISSION_DENIED` 403, `FILE_TYPE_NOT_ALLOWED` 422 |
 
 ## Lock order
 
@@ -50,4 +57,4 @@ The upload session, then the file (a new version, a change of title or tags); a 
 
 ## Tests
 
-`packages/core/tests/files.test.ts`, `packages/core/tests/files-viewer.test.ts` (with `samplePdf` from `testing`); `apps/web/e2e/files.spec.ts` (includes a 15 MB upload through the framework, and the viewer).
+`packages/core/tests/files.test.ts`, `packages/core/tests/files-viewer.test.ts` (with `samplePdf` from `testing`), `packages/core/tests/files-rules.test.ts`; `apps/web/e2e/files.spec.ts` (includes a 15 MB upload through the framework, and the viewer).

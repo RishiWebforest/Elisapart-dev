@@ -67,3 +67,17 @@ export const RETENTION_CATEGORIES: readonly RetentionCategoryDef[] = [
   { key: 'media', label: { de: 'Medien', en: 'Media' }, anchor: 'CREATED', action: 'DELETE' },
   { key: 'general', label: { de: 'Allgemein', en: 'General' }, anchor: 'CREATED', action: 'DELETE' },
 ];
+
+/**
+ * The values the list `document-type` starts with (slice 2c, D-11): written once, when the list has no
+ * values yet; after that they belong to the Super Admin like any value. The personnel file's types come
+ * with step 3.
+ */
+export const STARTER_DOCUMENT_TYPES: ReadonlyArray<{ code: string; de: string; en: string; retentionCategory: string | null }> = [
+  { code: 'photo', de: 'Foto', en: 'Photo', retentionCategory: null },
+  { code: 'document', de: 'Dokument', en: 'Document', retentionCategory: null },
+  { code: 'proof', de: 'Nachweis', en: 'Proof', retentionCategory: null },
+  { code: 'protocol', de: 'Protokoll', en: 'Protocol', retentionCategory: null },
+  { code: 'logo', de: 'Logo', en: 'Logo', retentionCategory: 'media' },
+  { code: 'other', de: 'Sonstiges', en: 'Other', retentionCategory: null },
+];

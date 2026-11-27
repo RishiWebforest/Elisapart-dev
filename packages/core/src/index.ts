@@ -153,3 +153,11 @@ export {
   type UploadLimits,
 } from './platform/files/files.service';
 export { FILE_KINDS, type FileKindKey } from './platform/files/catalogue';
+export {
+  documentTypeRules,
+  setDocumentTypeRules,
+  type DocumentTypeOption,
+  type DocumentTypeRulesView,
+  type ValidityMode,
+} from './platform/files/document-types';
+export { unitLogo, type LogoVariant } from './platform/files/logo';

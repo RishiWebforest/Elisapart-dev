@@ -12,6 +12,7 @@ import type { Readable } from 'node:stream';
 import type { Prisma } from '../../generated/prisma/client';
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { recordSensitiveAccess, writeAudit } from '../audit/audit.service';
+import { berlinDate } from '../dates';
 import { AppError } from '../errors';
 import { newId } from '../ids';
 import { enqueue, QUEUES } from '../jobs';
@@ -24,6 +25,8 @@ import { FILE_KINDS, kindOfMime, type FileKindKey } from './catalogue';
 import { detectKind, endingFits } from './detect';
 import { placeOf, type FilePlace, type PlaceRecord } from './places';
 import { scanner } from './scanner';
+import { checkValidity, documentTypesFor, usableType, type DocumentTypeOption } from './document-types';
+import { endFileReminders, planFileReminders } from './file-reminders';
 import { blobKey, fileStorage, pageName, previewKey, THUMBNAIL } from './storage';
 
 /** Prisma's byte columns take a plain Uint8Array. */
@@ -52,13 +55,20 @@ async function kindsOf(tx: Tx, place: FilePlace): Promise<FileKindKey[]> {
 export interface UploadLimits {
   maxBytes: number;
   kinds: Array<{ key: FileKindKey; mime: string; endings: readonly string[] }>;
+  /** DT-1: the types a file here can have, and which to start with (by the kind of the files). */
+  documentTypes: DocumentTypeOption[];
+  defaultType: { image: string | null; other: string | null };
 }
 
-async function limitsOf(tx: Tx, place: FilePlace): Promise<UploadLimits> {
+async function limitsOf(tx: Tx, place: FilePlace, unitId: string): Promise<UploadLimits> {
   const kinds = await kindsOf(tx, place);
+  const documentTypes = await documentTypesFor(tx, unitId);
+  const byCode = (code: string) => documentTypes.find((type) => type.code === code)?.id ?? null;
   return {
     maxBytes: await getSetting(tx, FILE_SETTINGS.maxBytes),
     kinds: kinds.map((key) => ({ key, mime: FILE_KINDS[key].mime, endings: FILE_KINDS[key].endings })),
+    documentTypes,
+    defaultType: { image: byCode(place.defaultType.image), other: byCode(place.defaultType.other) },
   };
 }
 
@@ -150,8 +160,8 @@ export async function recordFiles(ctx: AuthContext, recordType: string, recordId
     });
     return {
       files: rows.flatMap((row) => tileOf(row, ctx) ?? []),
-      may: { add: !ctx.viewAs && record.open && holdsAll(ctx, UPLOAD, record.unitId) },
-      limits: await limitsOf(tx, place),
+      may: { add: !ctx.viewAs && record.open && holdsAll(ctx, UPLOAD, record.unitId) && (!place.addRequiresManage || record.manage) },
+      limits: await limitsOf(tx, place, record.unitId),
     };
   });
 }
@@ -169,6 +179,10 @@ export interface AnnounceInput {
   tags?: string[];
   note?: string | null;
   source?: 'UPLOAD' | 'CAMERA';
+  /** DT-1: a value of the list `document-type` usable in the hotel (a new file only). */
+  documentTypeId?: string | null;
+  /** YYYY-MM-DD, as the document type wants it (VD-1: a new version asks for a new date). */
+  validUntil?: string | null;
   /** UP-3: `ask` (default) answers with the file that is already there; `link` links it; `new` uploads anyway. */
   onDuplicate?: 'ask' | 'link' | 'new';
 }
@@ -241,6 +255,14 @@ async function resolveTarget(tx: Tx, ctx: AuthContext, target: AnnounceInput['ta
   const place = placeOf(target.recordType, purpose);
   if (!isUuid(target.recordId)) throw notFound();
   const record = await place.load(tx, ctx, target.recordId);
+  if (!place.many) {
+    // One file here (a logo): a second upload is a new version of it ("Replace").
+    const existing = await tx.fileLink.findFirst({
+      where: { entityType: place.recordType, entityId: target.recordId, purpose, unlinkedAt: null },
+      select: { fileId: true },
+    });
+    if (existing) return { place, record, unitId: record.unitId, fileId: existing.fileId, link: null };
+  }
   return {
     place,
     record,
@@ -250,8 +272,9 @@ async function resolveTarget(tx: Tx, ctx: AuthContext, target: AnnounceInput['ta
   };
 }
 
-function assertMayAdd(ctx: AuthContext, record: PlaceRecord): void {
+function assertMayAdd(ctx: AuthContext, record: PlaceRecord, place?: FilePlace): void {
   if (!holdsAll(ctx, UPLOAD, record.unitId)) throw denied('Uploading files needs the right to upload.');
+  if (place?.addRequiresManage && !record.manage) throw denied('Only who manages this record may add files here.');
   if (!record.open) throw new AppError('INVALID_STATE', 409, 'This record takes no more files.');
 }
 
@@ -339,8 +362,8 @@ export async function announceUpload(ctx: AuthContext, uploadId: string, input: 
     if (again?.status === 'CREATED') return { status: 'ready' as const, uploadId };
 
     const target = await resolveTarget(tx, ctx, input.target);
-    assertMayAdd(ctx, target.record);
-    const limits = await limitsOf(tx, target.place);
+    assertMayAdd(ctx, target.record, target.place);
+    const limits = await limitsOf(tx, target.place, target.unitId);
     if (input.sizeBytes > limits.maxBytes) {
       throw new AppError('FILE_TOO_LARGE', 413, 'The file is larger than allowed.', [
         { field: 'sizeBytes', code: String(limits.maxBytes), message: 'Largest size in bytes' },
@@ -365,6 +388,7 @@ export async function announceUpload(ctx: AuthContext, uploadId: string, input: 
       }
     }
 
+    const typed = await typeOfUpload(tx, target, input);
     const minutes = await getSetting(tx, FILE_SETTINGS.uploadMinutes);
     await tx.uploadSession.create({
       data: {
@@ -378,7 +402,15 @@ export async function announceUpload(ctx: AuthContext, uploadId: string, input: 
         targetEntityType: target.link?.entityType ?? null,
         targetEntityId: target.link?.entityId ?? null,
         targetPurpose: target.link?.purpose ?? null,
-        metadata: { title: input.title?.trim() || null, tags, note: input.note?.trim() || null, source: input.source ?? 'UPLOAD' },
+        metadata: {
+          title: input.title?.trim() || null,
+          tags,
+          note: input.note?.trim() || null,
+          source: input.source ?? 'UPLOAD',
+          documentTypeId: typed.documentTypeId,
+          validUntil: typed.validUntil,
+          retentionCategory: typed.retentionCategory,
+        },
         expiresAt: new Date(ctx.now.getTime() + minutes * 60_000),
       },
     });
@@ -391,6 +423,39 @@ interface SessionMeta {
   tags: string[];
   note: string | null;
   source: 'UPLOAD' | 'CAMERA';
+  documentTypeId: string | null;
+  validUntil: string | null;
+  retentionCategory: string | null;
+}
+
+/**
+ * DT-1, VD-1: the document type of a new file and its validity date; for a new version the file's type
+ * decides about the date (a new version asks for a new one).
+ */
+async function typeOfUpload(
+  tx: Tx,
+  target: { fileId: string | null; unitId: string },
+  input: Pick<AnnounceInput, 'documentTypeId' | 'validUntil'>,
+): Promise<{ documentTypeId: string | null; validUntil: string | null; retentionCategory: string | null }> {
+  if (target.fileId) {
+    const file = await tx.file.findUniqueOrThrow({ where: { id: target.fileId }, select: { documentTypeId: true } });
+    if (!file.documentTypeId)
+      return { documentTypeId: null, validUntil: checkValidity({ validity: 'NONE' }, input.validUntil), retentionCategory: null };
+    const rules = await usableType(tx, target.unitId, file.documentTypeId, 'documentTypeId');
+    return {
+      documentTypeId: file.documentTypeId,
+      validUntil: checkValidity(rules, input.validUntil),
+      retentionCategory: rules.retentionCategory,
+    };
+  }
+  if (!input.documentTypeId)
+    return { documentTypeId: null, validUntil: checkValidity({ validity: 'NONE' }, input.validUntil), retentionCategory: null };
+  const rules = await usableType(tx, target.unitId, input.documentTypeId, 'documentTypeId');
+  return {
+    documentTypeId: input.documentTypeId,
+    validUntil: checkValidity(rules, input.validUntil),
+    retentionCategory: rules.retentionCategory,
+  };
 }
 
 /** Step 2 of an upload: the bytes (UP-1, UP-2, FL-6, FL-11). The same call again returns the file. */
@@ -447,7 +512,7 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
           recordId: session.targetEntityId ?? '',
           purpose: session.targetPurpose ?? 'attachment',
         });
-    assertMayAdd(ctx, target.record);
+    assertMayAdd(ctx, target.record, target.place);
     const meta = session.metadata as unknown as SessionMeta;
     const unitId = session.targetUnitId;
 
@@ -493,7 +558,13 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
       });
       await tx.file.update({
         where: { id: fileId },
-        data: { currentVersionId: versionId, version: { increment: 1 }, updatedById: userId },
+        data: {
+          currentVersionId: versionId,
+          // VD-1: a new version carries its own validity date (none when its type uses none).
+          validUntil: meta.validUntil ? new Date(`${meta.validUntil}T00:00:00Z`) : null,
+          version: { increment: 1 },
+          updatedById: userId,
+        },
       });
       await writeAudit(tx, actorOf(ctx, unitId), {
         unitId,
@@ -516,8 +587,10 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
           title,
           tags: meta.tags,
           source: meta.source,
+          documentTypeId: meta.documentTypeId ?? null,
+          validUntil: meta.validUntil ? new Date(`${meta.validUntil}T00:00:00Z`) : null,
           uploadedById: userId,
-          retentionCategoryKey: target.place.retentionCategory,
+          retentionCategoryKey: meta.retentionCategory ?? target.place.retentionCategory,
           createdById: userId,
           updatedById: userId,
         },
@@ -535,8 +608,11 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
         },
       });
       await tx.file.update({ where: { id: fileId }, data: { currentVersionId: versionId } });
-      linkId = await linkExisting(tx, ctx, fileId, target.link as NonNullable<typeof target.link>, unitId);
+      const link = target.link as NonNullable<typeof target.link>;
+      linkId = await linkExisting(tx, ctx, fileId, link, unitId);
+      if (target.place.onLinked) await target.place.onLinked(tx, ctx, link.entityId, fileId);
     }
+    if (meta.validUntil || target.fileId) await planFileReminders(tx, fileId, ctx.now);
     await tx.uploadSession.update({
       where: { id: uploadId },
       data: { status: 'COMPLETED', resultFileId: fileId, resultVersionId: versionId, completedAt: ctx.now },
@@ -595,7 +671,9 @@ export async function openVersion(ctx: AuthContext, fileId: string, versionNo?: 
       where: versionNo ? { fileId, versionNo } : { id: file.currentVersionId ?? '' },
       select: {
         id: true,
+        unitId: true,
         originalFileName: true,
+        previewStatus: true,
         blob: { select: { storageKey: true, sizeBytes: true, mimeType: true, scanStatus: true } },
       },
     });
@@ -604,6 +682,10 @@ export async function openVersion(ctx: AuthContext, fileId: string, versionNo?: 
     const scan = version.blob.scanStatus;
     if (scan === 'INFECTED' || scan === 'FAILED') throw notFound();
     if (scan === 'PENDING') throw new AppError('FILE_NOT_READY', 409, 'The file is still being checked.');
+    // LG-1: an SVG may carry a program; its download is the picture made from it.
+    if (version.blob.mimeType === 'image/svg+xml' && version.previewStatus !== 'READY') {
+      throw new AppError('FILE_NOT_READY', 409, 'The picture of this drawing is not made yet.');
+    }
     await recordSensitiveAccess(tx, {
       unitId: file.unitId,
       userId: ctx.viewAs?.adminUserId ?? ctx.principal.userId,
@@ -614,6 +696,16 @@ export async function openVersion(ctx: AuthContext, fileId: string, versionNo?: 
     });
     return version;
   });
+  if (found.blob.mimeType === 'image/svg+xml') {
+    const picture = await fileStorage().get(previewKey(found.unitId, found.id, pageName(1)));
+    const { Readable } = await import('node:stream');
+    return {
+      stream: Readable.from([picture]),
+      sizeBytes: picture.length,
+      mime: 'image/webp',
+      fileName: found.originalFileName.replace(/\.svg$/i, '') + '.webp',
+    };
+  }
   return {
     stream: await fileStorage().stream(found.blob.storageKey),
     sizeBytes: Number(found.blob.sizeBytes),
@@ -683,6 +775,13 @@ export interface FileDetail {
   unitName: string;
   tags: string[];
   version: number;
+  documentType: { id: string; label: string; labelEn: string | null; validity: 'NONE' | 'OPTIONAL' | 'REQUIRED' } | null;
+  /** YYYY-MM-DD. */
+  validUntil: string | null;
+  /** VD-1: from the day after the validity date (Berlin). */
+  expired: boolean;
+  /** The types this file can be given (for editing). */
+  documentTypes: DocumentTypeOption[];
   /** The records the reader may see that the file is on. */
   records: Array<{ label: string; href: string | null }>;
   versions: FileVersionView[];
@@ -717,6 +816,8 @@ export async function fileDetail(
         unitId: true,
         uploadedById: true,
         currentVersionId: true,
+        validUntil: true,
+        documentTypeId: true,
         unit: { select: { name: true } },
         versions: {
           orderBy: { versionNo: 'desc' },
@@ -761,6 +862,14 @@ export async function fileDetail(
     const download = holdsAll(ctx, DOWNLOAD, file.unitId);
     const writable = !ctx.viewAs;
     const fromLink = from ? await tx.fileLink.findUnique({ where: { id: from.link.id }, select: { linkedById: true } }) : null;
+    const documentTypes = await documentTypesFor(tx, file.unitId);
+    const typeRow = file.documentTypeId
+      ? await tx.masterValue.findUnique({
+          where: { id: file.documentTypeId },
+          select: { id: true, label: true, labels: true, documentType: { select: { validityDateMode: true } } },
+        })
+      : null;
+    const validUntil = file.validUntil ? file.validUntil.toISOString().slice(0, 10) : null;
     return {
       id: file.id,
       title: file.title,
@@ -769,13 +878,23 @@ export async function fileDetail(
       unitName: file.unit.name,
       tags: file.tags,
       version: file.version,
+      documentType: typeRow
+        ? {
+            id: typeRow.id,
+            label: typeRow.label,
+            labelEn: (typeRow.labels as { en?: string } | null)?.en ?? null,
+            validity: typeRow.documentType?.validityDateMode ?? 'NONE',
+          }
+        : null,
+      validUntil,
+      expired: validUntil !== null && validUntil < berlinDate(ctx.now),
+      documentTypes,
       records: seen.map((entry) => ({ label: entry.record.label, href: entry.record.href })),
       versions,
       shown,
       may: {
         download,
-        newVersion:
-          writable && download && seen.some((entry) => entry.record.open) && holdsAll(ctx, UPLOAD, file.unitId) && kind?.key !== 'svg',
+        newVersion: writable && download && seen.some((entry) => entry.record.open) && holdsAll(ctx, UPLOAD, file.unitId),
         edit: writable && (mine || manages),
         remove: writable && Boolean(from) && (from?.record.manage === true || fromLink?.linkedById === ctx.principal.userId),
       },
@@ -804,6 +923,9 @@ export interface FileChange {
   version: number;
   title?: string;
   tags?: string[];
+  /** DT-1: another type usable in the hotel; its rules decide about the validity date. */
+  documentTypeId?: string | null;
+  validUntil?: string | null;
 }
 
 /** FL-7: title and tags, by who uploaded the file or who manages a record it is on; with the version counter. */
@@ -820,15 +942,24 @@ export async function updateFile(ctx: AuthContext, fileId: string, change: FileC
     if (seen.length === 0) throw notFound();
     const file = await tx.file.findUniqueOrThrow({
       where: { id: fileId },
-      select: { title: true, tags: true, version: true, uploadedById: true, unitId: true },
+      select: { title: true, tags: true, version: true, uploadedById: true, unitId: true, documentTypeId: true, validUntil: true },
     });
     if (file.uploadedById !== ctx.principal.userId && !seen.some((entry) => entry.record.manage)) {
       throw denied('Only who uploaded the file or manages the record may change it.');
     }
     if (file.version !== change.version) throw new AppError('VERSION_CONFLICT', 409, 'The file was changed meanwhile.');
+    const typeId = change.documentTypeId === undefined ? file.documentTypeId : change.documentTypeId;
+    const oldDay = file.validUntil ? file.validUntil.toISOString().slice(0, 10) : null;
+    let day = oldDay;
+    if (change.documentTypeId !== undefined || change.validUntil !== undefined) {
+      const rules = typeId ? await usableType(tx, file.unitId, typeId, 'documentTypeId') : { validity: 'NONE' as const };
+      day = checkValidity(rules, change.validUntil === undefined ? oldDay : change.validUntil);
+    }
     const changes = [
       ...(title !== undefined && title !== file.title ? [{ field: 'title', old: file.title, new: title }] : []),
       ...(tags !== undefined && JSON.stringify(tags) !== JSON.stringify(file.tags) ? [{ field: 'tags', old: file.tags, new: tags }] : []),
+      ...(typeId !== file.documentTypeId ? [{ field: 'documentType', old: file.documentTypeId, new: typeId }] : []),
+      ...(day !== oldDay ? [{ field: 'validUntil', old: oldDay, new: day }] : []),
     ];
     if (changes.length === 0) return;
     await tx.file.update({
@@ -836,6 +967,8 @@ export async function updateFile(ctx: AuthContext, fileId: string, change: FileC
       data: {
         ...(title !== undefined ? { title } : {}),
         ...(tags !== undefined ? { tags } : {}),
+        documentTypeId: typeId,
+        validUntil: day ? new Date(`${day}T00:00:00Z`) : null,
         version: { increment: 1 },
         updatedById: ctx.principal.userId,
       },
@@ -848,6 +981,7 @@ export async function updateFile(ctx: AuthContext, fileId: string, change: FileC
       action: 'UPDATE',
       changes,
     });
+    if (day !== oldDay) await planFileReminders(tx, fileId, ctx.now);
   });
   return fileDetail(ctx, fileId);
 }
@@ -883,6 +1017,10 @@ export async function removeFromRecord(ctx: AuthContext, fileId: string, linkId:
       where: { id: link.id },
       data: { unlinkedAt: ctx.now, unlinkedById: ctx.principal.userId, unlinkReason: why },
     });
+    if (place.onUnlinked) await place.onUnlinked(tx, ctx, link.entityId, fileId);
+    // On no record any more: its validity reminders stop.
+    if ((await tx.fileLink.count({ where: { fileId, unlinkedAt: null } })) === 0)
+      await endFileReminders(tx, fileId, 'removed from its records');
     await writeAudit(tx, actorOf(ctx, link.unitId), {
       unitId: link.unitId,
       module: place.module,

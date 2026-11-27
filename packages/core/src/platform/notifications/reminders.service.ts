@@ -94,6 +94,7 @@ export interface ReminderSource {
 /** The module that answers for a record type. Imported when needed: the modules plan reminders, this file reads them. */
 async function sourceFor(entityType: string): Promise<ReminderSource | null> {
   if (entityType === 'Task') return (await import('../../modules/tasks/task-reminders')).TASK_REMINDERS;
+  if (entityType === 'File') return (await import('../files/file-reminders')).FILE_REMINDERS;
   return null;
 }
 

@@ -54,7 +54,9 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
     case 'tasks':
       return `/tasks/${row.entityId}`;
     case 'files':
-      return row.entityType === 'Task' ? `/tasks/${row.entityId}` : null;
+      if (row.entityType === 'Task') return `/tasks/${row.entityId}`;
+      // A validity reminder names the page of the file's first record, as it was when it fired.
+      return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : null;
     case 'masterdata':
       return `/admin/master-data?q=${encodeURIComponent(params.label ?? '')}`;
     case 'security':

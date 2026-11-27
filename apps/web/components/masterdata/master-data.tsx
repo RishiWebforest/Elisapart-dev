@@ -22,6 +22,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
+import { DocumentTypeRules } from '@/components/files/document-type-rules';
 import { SortHeading, SortSelect } from '@/components/admin/sort';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -664,6 +665,7 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
           </Field>
         )}
 
+        {value.listKey === 'document-type' ? <DocumentTypeRules valueId={value.id} editable={editable} /> : null}
         <div className="flex flex-col gap-1 text-sm">
           <p className="font-medium">{t('used-in')}</p>
           {detail && detail.usedIn.length > 0 ? (

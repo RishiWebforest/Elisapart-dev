@@ -47,6 +47,16 @@ export const MASTER_LISTS: readonly MasterListDef[] = [
     // E-10: the function of an employee's assignment to a hotel.
     uses: [{ table: 'employee_units', column: 'function_value_id', noun: 'employees' }],
   },
+  {
+    // Slice 2c (D-11, DT-1): the kind of a document; its file rules are in `document_types`.
+    key: 'document-type',
+    label: { de: 'Dokumenttypen', en: 'Document types' },
+    module: 'platform',
+    storage: 'GENERIC',
+    allowsLocal: true,
+    reviewLocal: true,
+    uses: [{ table: 'files', column: 'document_type_id', noun: 'files' }],
+  },
 ];
 
 export const masterList = (key: string): MasterListDef | undefined => MASTER_LISTS.find((list) => list.key === key);

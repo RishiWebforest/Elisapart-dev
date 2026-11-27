@@ -152,6 +152,8 @@ describe('notification settings (COM-08, NT-3)', () => {
     expect(view.groups).toEqual([
       { key: 'tasks', mandatory: false, push: true },
       { key: 'account', mandatory: true, push: true },
+      // Slice 2c: whoever may upload files is reminded about their validity dates.
+      { key: 'files', mandatory: false, push: true },
     ]);
     expect(view.quietPeriod).toEqual({ start: '00:00', end: '00:00' });
     expect(view.bundle).toMatchObject({ intervalMinutes: 180, anchor: '06:00' });
@@ -166,13 +168,20 @@ describe('notification settings (COM-08, NT-3)', () => {
       groups: [
         { key: 'tasks', push: true },
         { key: 'account', push: true },
+        { key: 'files', push: true },
       ],
     });
   });
 
   it('an admin who manages sessions also has the security group; nothing changes in a view as another person', async () => {
     const adminCtx = await as(admin);
-    expect((await notificationSettings(adminCtx)).groups.map((group) => group.key)).toEqual(['tasks', 'account', 'security', 'masterdata']);
+    expect((await notificationSettings(adminCtx)).groups.map((group) => group.key)).toEqual([
+      'tasks',
+      'account',
+      'security',
+      'masterdata',
+      'files',
+    ]);
     const view = await buildViewAsContext(adminCtx, { id: newId(), targetUserId: cora });
     expect(await answer(changeNotificationSettings(view, { pushMode: 'BUNDLED' }))).toBe('VIEW_AS_READ_ONLY');
     expect(await answer(savePushSubscription(view, annaSession.sessionId, newId(), { endpoint: endpoint(), ...keys }))).toBe(

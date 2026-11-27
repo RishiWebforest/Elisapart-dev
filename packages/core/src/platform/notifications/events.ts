@@ -14,6 +14,7 @@ export const NOTIFICATION_GROUPS = {
   account: { mandatory: true },
   security: { mandatory: false },
   masterdata: { mandatory: false },
+  files: { mandatory: false },
   system: { mandatory: true },
 } as const;
 export type NotificationGroup = keyof typeof NOTIFICATION_GROUPS;
@@ -211,6 +212,32 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       'The file was deleted and is nowhere to be seen. Check the device it came from.',
     ),
     generic: both('Hinweis zu deinem Upload', 'A notice about your upload'),
+  },
+  // ── Files (slice 2c, VD-2): validity dates ─────────────────────────────────
+  {
+    key: 'files.validity.expiring',
+    group: 'files',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'File',
+    title: both('Läuft bald ab: {title}', 'Expiring soon: {title}'),
+    line: both(
+      '{days, select, 0 {Heute ist der letzte Tag (gültig bis {date}).} 1 {Gültig nur noch bis morgen, {date}.} other {Gültig bis {date}.}} Lade eine neue Version hoch.',
+      '{days, select, 0 {Today is the last day (valid until {date}).} 1 {Valid only until tomorrow, {date}.} other {Valid until {date}.}} Upload a new version.',
+    ),
+  },
+  {
+    key: 'files.validity.expired',
+    group: 'files',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'File',
+    title: both('Abgelaufen: {title}', 'Expired: {title}'),
+    line: both('Gültig war es bis {date}. Lade eine neue Version hoch.', 'It was valid until {date}. Upload a new version.'),
   },
   // ── Security alerts (holders of admin.sessions_manage) ────────────────────
   {

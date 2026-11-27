@@ -6,6 +6,10 @@ import { AppError } from '../errors';
 import type { RecordType } from '../registry/record-types';
 import type { AuthContext } from '../rights/engine/types';
 import type { FileKindKey } from './catalogue';
+import { writeAudit } from '../audit/audit.service';
+import { authorize } from '../rights/engine/authorize';
+import { actorOf } from '../rights/engine/context';
+import { newId } from '../ids';
 
 /** A record as the file service sees it. Loading it throws `NOT_FOUND` when the reader may not see it. */
 export interface PlaceRecord {
@@ -25,11 +29,77 @@ export interface FilePlace {
   purpose: string;
   /** Several files, or exactly one (a logo). */
   many: boolean;
+  /** Only who manages the record may add files here (a logo); others get "not allowed". */
+  addRequiresManage?: boolean;
   /** Kinds allowed here; without it the central setting `files.upload.allowedTypes`. */
   kinds?: readonly FileKindKey[];
   retentionCategory: string;
   module: string;
+  /** The document type chosen in the upload dialog to start with: by the kind of the files (codes of the list). */
+  defaultType: { image: string; other: string };
   load(tx: Tx, ctx: AuthContext, recordId: string): Promise<PlaceRecord>;
+  /** After a new file is linked here (a logo becomes the hotel's logo). */
+  onLinked?(tx: Tx, ctx: AuthContext, recordId: string, fileId: string): Promise<void>;
+  /** After a file is removed from here. */
+  onUnlinked?(tx: Tx, ctx: AuthContext, recordId: string, fileId: string): Promise<void>;
+}
+
+/** LG-1: a hotel's logo for light or dark backgrounds; one file each, replaced by new versions. */
+function logoPlace(purpose: 'logo' | 'logo-dark'): FilePlace {
+  const column = purpose === 'logo' ? 'logoFileId' : 'logoDarkFileId';
+  const setLogo = async (tx: Tx, ctx: AuthContext, unitId: string, fileId: string | null) => {
+    const changed = await tx.unitBranding.updateMany({
+      where: { unitId },
+      data: { [column]: fileId, version: { increment: 1 }, updatedById: ctx.principal.userId },
+    });
+    if (changed.count === 0) {
+      // A hotel made before its branding row existed: the row is made now, named like the hotel.
+      const unit = await tx.unit.findUniqueOrThrow({ where: { id: unitId }, select: { name: true } });
+      await tx.unitBranding.create({
+        data: {
+          id: newId(),
+          unitId,
+          displayName: unit.name,
+          [column]: fileId,
+          createdById: ctx.principal.userId,
+          updatedById: ctx.principal.userId,
+        },
+      });
+    }
+    await writeAudit(tx, actorOf(ctx, unitId), {
+      unitId,
+      module: 'admin',
+      entityType: 'Unit',
+      entityId: unitId,
+      action: 'UPDATE',
+      changes: [{ field: purpose === 'logo' ? 'logo' : 'logoDark', old: null, new: fileId }],
+    });
+  };
+  return {
+    recordType: 'Unit',
+    purpose,
+    many: false,
+    addRequiresManage: true,
+    kinds: ['png', 'jpeg', 'webp', 'svg'],
+    retentionCategory: 'media',
+    module: 'admin',
+    defaultType: { image: 'logo', other: 'logo' },
+    async load(tx, ctx, unitId) {
+      // Seen by whoever may read the hotel's settings (SA-03); changed with `admin.units_manage` (SA only).
+      await authorize(tx, ctx, 'admin.settings_view', { unitId, access: 'read' });
+      const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { name: true } });
+      if (!unit) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+      const manage = holdsGroup(ctx, 'admin.units_manage');
+      return { unitId, label: unit.name, href: `/settings/hotels/${unitId}`, open: true, manage };
+    },
+    onLinked: (tx, ctx, unitId, fileId) => setLogo(tx, ctx, unitId, fileId),
+    onUnlinked: (tx, ctx, unitId) => setLogo(tx, ctx, unitId, null),
+  };
+}
+
+function holdsGroup(ctx: AuthContext, key: string): boolean {
+  const info = ctx.grants.group.get(key);
+  return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
 }
 
 const PLACES: readonly FilePlace[] = [
@@ -40,12 +110,15 @@ const PLACES: readonly FilePlace[] = [
     many: true,
     retentionCategory: 'tasks',
     module: 'tasks',
+    defaultType: { image: 'photo', other: 'document' },
     async load(tx, ctx, recordId) {
       // Imported here: tasks are a module, the file service a platform service (no cycle at load time).
       const { taskForFiles } = await import('../../modules/tasks/tasks.service');
       return { ...(await taskForFiles(tx, ctx, recordId)), href: `/tasks/${recordId}` };
     },
   },
+  logoPlace('logo'),
+  logoPlace('logo-dark'),
 ];
 
 export function placeOf(recordType: string, purpose: string): FilePlace {

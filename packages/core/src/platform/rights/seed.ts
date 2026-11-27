@@ -7,7 +7,7 @@ import pg from 'pg';
 import { SYSTEM_USER_ID } from '../actor';
 import { newId } from '../ids';
 import { MASTER_LISTS } from '../masterdata/lists';
-import { RETENTION_CATEGORIES } from '../files/catalogue';
+import { RETENTION_CATEGORIES, STARTER_DOCUMENT_TYPES } from '../files/catalogue';
 import { EVENT_TYPES, NOTIFICATION_GROUPS } from '../notifications/events';
 import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
 import { SEEDED_CUSTOM_ROLES, STANDARD_ROLES, type RoleDef } from './catalogue/roles';
@@ -208,6 +208,23 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
            allows_local = EXCLUDED.allows_local, review_local = EXCLUDED.review_local, sort_order = EXCLUDED.sort_order`,
         [list.key, JSON.stringify(list.label), list.module, list.storage, list.allowsLocal, list.reviewLocal, (index + 1) * 10],
       );
+    }
+
+    // ── starter document types (slice 2c), once: only while the list has no values ──
+    const typed = await client.query(`SELECT count(*)::int AS n FROM master_values WHERE list_key = 'document-type'`);
+    if ((typed.rows[0] as { n: number } | undefined)?.n === 0) {
+      for (const [index, type] of STARTER_DOCUMENT_TYPES.entries()) {
+        const id = newId();
+        await client.query(
+          `INSERT INTO master_values (id, list_key, unit_id, code, label, labels, is_local, review_status, sort_order, created_by_id, updated_by_id)
+           VALUES ($1, 'document-type', NULL, $2, $3, $4::jsonb, false, 'NOT_REQUIRED', $5, $6, $6)`,
+          [id, type.code, type.de, JSON.stringify({ en: type.en }), (index + 1) * 10, SYSTEM_USER_ID],
+        );
+        await client.query(`INSERT INTO document_types (value_id, validity_date_mode, retention_category_key) VALUES ($1, 'NONE', $2)`, [
+          id,
+          type.retentionCategory,
+        ]);
+      }
     }
 
     // ── notification event types (platform/notifications/events.ts) ──
