@@ -47,6 +47,9 @@ export const RECORD_TYPES = {
   ExportJob: { module: 'platform', owner: 'either' },
   // Templates (slice 2e): a task or checklist template, central or a hotel's own
   Template: { module: 'admin', owner: 'either' },
+  // Recurring tasks and checklists (slice 2e): a series, and an item of a checklist (its photos)
+  TaskSeries: { module: 'tasks', owner: 'unit' },
+  ChecklistItem: { module: 'tasks', owner: 'unit' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

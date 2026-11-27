@@ -35,6 +35,13 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
         return { unitId: task.unitId, label: `${task.number} · ${task.title}`, href: `/tasks/${id}`, manage: task.may.edit };
       };
     }
+    case 'TaskSeries': {
+      const { getSeries } = await import('../../modules/tasks/series.service');
+      return async (ctx, id) => {
+        const series = await getSeries(ctx, id);
+        return { unitId: series.unitId, label: series.title, href: null, manage: series.may.change };
+      };
+    }
     case 'Employee': {
       const { getEmployee } = await import('../../modules/hr/employees.service');
       return async (ctx, id) => {

@@ -438,6 +438,8 @@ describe('tasks: states', () => {
       'assignee',
       'description',
       'dueOn',
+      // Review 03 F-09 (slice 2e part 2): the reset to "open" is in the history too.
+      'status',
       'title',
     ]);
     // The former responsible person no longer sees it.

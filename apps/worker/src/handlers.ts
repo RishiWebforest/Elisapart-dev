@@ -17,6 +17,7 @@ import {
   fireDueReminders,
   sendAccountMail,
   timeoutViewAs,
+  runRecurringTasks,
   type AccountMailJob,
   type FanoutJob,
 } from '@elisapart/core';
@@ -49,6 +50,8 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.filesCleanup]: async () => cleanupUploads(),
   [QUEUES.exportsRun]: async (job) => runExport(job.data as { jobId: string }),
   [QUEUES.exportsExpire]: async () => expireExports(),
+  // Every hour: the occurrences of recurring tasks due within the lead days (RC-2).
+  [QUEUES.tasksRecurring]: async () => runRecurringTasks(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),
     push: await sendDuePushes(),

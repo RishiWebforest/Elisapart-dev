@@ -1,7 +1,8 @@
 'use client';
 // COM-09 My tasks. Tabs today / upcoming / overdue / in progress / for review / history, each a link
 // with its own address; cards on every width. States: overdue flag, for review waiting on someone
-// else, returned from review. Left for slice 2e: department tasks, checklist progress, sources.
+// else, returned from review. Slice 2e: "Mine / Given by me" (TK-6), the source on each row (TK-5),
+// checklist progress and the recurring mark. Department tasks come with build step 3.
 import type { TaskList, TaskRow, TaskTab } from '@elisapart/core';
 import { CircleCheck, History, Plus } from 'lucide-react';
 import Link from 'next/link';
@@ -15,7 +16,7 @@ import { SortSelect } from '@/components/admin/sort';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import { setPaging } from '@/lib/paging';
-import { DuePill, TaskStatus } from './task-bits';
+import { DuePill, TaskMarks, TaskStatus, useSource } from './task-bits';
 
 const TABS: TaskTab[] = ['today', 'upcoming', 'overdue', 'in-progress', 'for-review', 'history'];
 
@@ -30,12 +31,13 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
     history: t('tab-history'),
   };
   const router = useRouter();
+  const source = useSource();
   // U-9: the order goes along from page to page; a tab starts in its own order (the history by last change).
   const ownOrder = (tab: TaskTab) => (tab === 'history' ? '-updated' : 'due');
   const href = (tab: TaskTab, scope = list.scope, page = 1, limit = list.pagination.limit, sort = tab === list.tab ? list.sort : '') => {
     const params = new URLSearchParams();
     if (tab !== 'today') params.set('tab', tab);
-    if (scope === 'all') params.set('scope', 'all');
+    if (scope !== 'mine') params.set('scope', scope);
     if (sort && sort !== ownOrder(tab)) params.set('sort', sort);
     const suffix = setPaging(params, page, limit).toString();
     return suffix ? `/tasks?${suffix}` : '/tasks';
@@ -51,23 +53,23 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
         ? t('waiting-for-review-by', { name: task.reviewer.displayName })
         : t('waiting-for-your-review');
     }
-    return list.scope === 'all' || task.assignee.userId !== userId ? task.assignee.displayName : task.createdBy.displayName;
+    return list.scope !== 'mine' || task.assignee.userId !== userId ? task.assignee.displayName : task.createdBy.displayName;
   };
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
       <PageHeader
-        title={list.scope === 'all' ? t('all-tasks') : t('my-tasks')}
+        title={list.scope === 'all' ? t('all-tasks') : list.scope === 'given' ? t('given-tasks') : t('my-tasks')}
         subtitle={t('subtitle', { hotel: hotel ?? t('all-hotels'), open: openCount, overdue: list.counts.overdue })}
         actions={
           <>
-            {list.may.seeAll ? (
+            {list.may.create || list.may.seeAll || list.scope !== 'mine' ? (
               <div
                 role="group"
                 aria-label={t('scope-label')}
                 className="flex rounded-sm border border-border-control bg-surface p-0.5 text-sm"
               >
-                {(['mine', 'all'] as const).map((scope) => (
+                {(list.may.seeAll ? (['mine', 'given', 'all'] as const) : (['mine', 'given'] as const)).map((scope) => (
                   <Link
                     key={scope}
                     href={href(list.tab, scope)}
@@ -77,7 +79,7 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
                       list.scope === scope ? 'bg-secondary text-fg-on-brand' : 'text-fg-muted hover:text-fg',
                     )}
                   >
-                    {t(scope === 'mine' ? 'scope-mine' : 'scope-all')}
+                    {t(scope === 'mine' ? 'scope-mine' : scope === 'given' ? 'scope-given' : 'scope-all')}
                   </Link>
                 ))}
               </div>
@@ -155,6 +157,10 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
                 <p className="truncate text-xs text-fg-muted">
                   {task.number} · {meta(task)}
                   {hotel ? '' : ` · ${task.unitShortName}`}
+                </p>
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
+                  <span>{source(task)}</span>
+                  <TaskMarks task={task} />
                 </p>
               </div>
               {list.tab === 'history' || task.status === 'FOR_REVIEW' || task.returned ? <TaskStatus task={task} /> : null}

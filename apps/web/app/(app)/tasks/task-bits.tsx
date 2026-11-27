@@ -1,7 +1,7 @@
 'use client';
-// What the task screens share: the status label and the "due" label of a task.
+// What the task screens share: the status label, the "due" label and the source of a task.
 import type { TaskRow } from '@elisapart/core';
-import { Clock } from 'lucide-react';
+import { Clock, ListChecks, Repeat } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
 import { cn } from '@/lib/cn';
@@ -70,5 +70,43 @@ export function DuePill({ task }: { task: Due }) {
       <Clock aria-hidden className="size-3.5" />
       {label}
     </span>
+  );
+}
+
+/** TK-5 (row 19): where a task comes from: "Manual", "Recurring", "Checklist", "Compliance", and its template. */
+export function useSource() {
+  const t = useTranslations('tasks');
+  return (task: Pick<TaskRow, 'kind' | 'template'>): string => {
+    const kind = t(
+      task.kind === 'RECURRING'
+        ? 'source-recurring'
+        : task.kind === 'CHECKLIST'
+          ? 'source-checklist'
+          : task.kind === 'COMPLIANCE'
+            ? 'source-compliance'
+            : 'source-manual',
+    );
+    return task.template ? `${kind} · ${task.template.name}` : kind;
+  };
+}
+
+/** The marks on a row: recurring, and a checklist's progress ("4 of 9"). */
+export function TaskMarks({ task }: { task: Pick<TaskRow, 'seriesId' | 'checklist'> }) {
+  const t = useTranslations('tasks');
+  return (
+    <>
+      {task.seriesId ? (
+        <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
+          <Repeat aria-hidden className="size-3.5" />
+          {t('recurring')}
+        </span>
+      ) : null}
+      {task.checklist ? (
+        <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
+          <ListChecks aria-hidden className="size-3.5" />
+          {t('checklist-progress', { done: task.checklist.done + task.checklist.failed, total: task.checklist.total })}
+        </span>
+      ) : null}
+    </>
   );
 }

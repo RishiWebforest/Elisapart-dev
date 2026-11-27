@@ -25,6 +25,7 @@ describe('worker handlers', () => {
         QUEUES.notificationsTick,
         QUEUES.supportExpire,
         QUEUES.systemHeartbeat,
+        QUEUES.tasksRecurring,
         QUEUES.viewAsTimeout,
       ].sort(),
     );

@@ -13,6 +13,11 @@ const FORM: Record<string, string> = {
   VIEW_AS_READ_ONLY: 'error-read-only',
   MODULE_NOT_LIVE: 'error-module',
   MODULE_DISABLED: 'error-module',
+  // Slice 2e and review 03 F-21: every code the task screens can meet has its text.
+  PROOF_REQUIRED: 'error-proof-required',
+  CHECKLIST_INCOMPLETE: 'error-checklist-incomplete',
+  PHOTO_REQUIRED: 'error-photo-required',
+  CHECKLIST_LOCKED: 'error-state',
 };
 
 export function taskErrors(error: unknown, say: Say): FormErrors {
@@ -23,11 +28,15 @@ export function taskErrors(error: unknown, say: Say): FormErrors {
   if (error.code === 'VALIDATION_ERROR') {
     const fields: Record<string, string> = {};
     for (const detail of error.details) {
-      const field = (detail.field ?? '').replace(/^body\./, '').split('.')[0] ?? '';
+      // A part of the recurrence rule answers on its own field (rule.weekdays, recurrence.monthDay).
+      const path = (detail.field ?? '').replace(/^body\./, '').replace(/^(rule|recurrence)\./, '');
+      const field = path.split('.')[0] ?? '';
       if (!field) continue;
       if (detail.code === 'same_as_assignee' || detail.code === 'same_as_reviewer') fields[field] = say('error-reviewer-same');
       else if (detail.code === 'no_such_time') fields[field] = say('error-no-such-time');
       else if (detail.code === 'needs_day') fields[field] = say('error-time-needs-day');
+      else if (detail.code === 'not_usable') fields[field] = say('error-template-not-usable');
+      else if (detail.code === 'no_occurrence') fields[field] = say('error-no-occurrence');
       else if (detail.code === 'too_big') fields[field] = say('too-long');
       else fields[field] = say(notValid(detail.code) ? 'not-valid' : 'required');
     }

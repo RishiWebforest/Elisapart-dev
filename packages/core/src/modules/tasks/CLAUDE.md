@@ -1,10 +1,10 @@
 # Module: tasks
 
-First slice of 2e (shared services), built on 23 Nov 2026 for a demo and out of roadmap order (`../../../../../../docs/plans/demo-employees-tasks.md`). Screens COM-09, COM-10, COM-11 in a thin form: tasks for people only. The step 2 plan (`docs/plans/shared-services.md`, slice 2e) adds the rest.
+First slice of 2e (shared services), built on 23 Nov 2026 for a demo and out of roadmap order (`../../../../../../docs/plans/demo-employees-tasks.md`). Screens COM-09, COM-10, COM-11 in a thin form: tasks for people only. Slice 2e part 2 (27 Nov 2026, `../../../../../../docs/plans/shared-services-2e.md`) adds tasks from templates, proof, checklists (COM-12), compliance reminders, recurring series and "given by me". Flow: `docs/flows/11-tasks-and-approvals.md`.
 
 ## What it owns
 
-`tasks` (unit-owned, row-level security): number, title, description, responsible person, creator, reviewer, due time, state. Columns follow the data model (`02-platform-services.md`, Task) so slice 2e adds columns instead of renaming. A task's history is its audit trail (`recordHistory(tx, 'Task', id)`); there is no table of its own for state changes.
+`tasks` (unit-owned, row-level security): number, title, description, responsible person, creator, reviewer, due time, state; since 2e also `kind` (ONE_OFF, RECURRING, CHECKLIST, COMPLIANCE), the template and its version, the series and its day (`occurrence_on`, unique per series), `proof_required`, `compliance`, the source record (for later modules). `task_series` (a recurring task, `series.service.ts`), `checklist_runs` and `checklist_items` (`checklist.service.ts`), all unit-owned with row-level security (`prisma/sql/tasks-2e.sql`). Columns follow the data model (`02-platform-services.md`, Task) so slice 2e adds columns instead of renaming. A task's history is its audit trail (`recordHistory(tx, 'Task', id)`); there is no table of its own for state changes.
 
 ## States
 
@@ -51,9 +51,49 @@ A clock time that does not exist on its day (02:00 to 02:59 on the night the clo
 
 Overdue is derived, never stored: open or in progress, and `dueAt <= now`. A task whose time has passed leaves "today" for "overdue" the same day. A time of 00:00 belongs to the day it is entered for (`allDay` tells it apart from "by the end of the day before"). A time without a day is refused (`VALIDATION_ERROR` 400, field `dueTime`, reason `needs_day`). The history records `dueOn` and `dueTime` as separate fields.
 
-## Not built yet (slice 2e and others)
+## One way to make a task
 
-Department tasks and taking over, recurrence and compliance tasks, templates, checklists, proof files, comments, linked records, subtasks over several hotels, substitutes.
+`insertTask(tx, maker, data)` writes a task with its number, its checklist (copied from the template version), its history entry, the message to the responsible person and its reminders. `createTask` ("New task") and the series (`series.service.ts`) both use it, so an occurrence is made exactly like a task by hand. The caller checks the rights and the people (K-2) first.
+
+## Templates, proof, compliance (slice 2e)
+
+| Rule | Where | Error |
+|---|---|---|
+| TK-1: a template usable in the hotel (central or the hotel's own, active); a locked one decides description, review, proof and compliance (what was sent is ignored), an adjustable one fills them in unless sent. Title, person and due date stay the creator's | `templateFor`, `fromTemplate` | `VALIDATION_ERROR` 400, field `templateId`, reason `not_usable` |
+| TK-2: "proof required": done (or handed in) needs at least one file on the task (`Task` / `attachment`); the detail says `proofMissing` | `completeTask` | `PROOF_REQUIRED` 422 |
+| TK-3: a checklist task: done needs every item answered; the details list the open positions | `completeTask` | `CHECKLIST_INCOMPLETE` 422 |
+| TK-4: a compliance task also gets the standard reminders before its day (`reminder.standard.offsetsDays` without 0, at `reminder.standard.at`; event `tasks.task.due-soon`, purpose `ahead`) | `planTaskReminders` | – |
+| TK-5: every row and the detail carry `kind` and the template | `rowOf` | – |
+| TK-6: `scope=given`: tasks I created for someone else, by the same tabs | `listTasks` | – |
+
+The detail also says who cancelled the task, and who reopened it and why (from the history; row 16 of the plan). `GET /task-templates` (`taskTemplates`) is what "New task" offers; `tasksManagedIn(ctx)` tells the page where a task may repeat.
+
+## Checklists (COM-12)
+
+| Rule | Where | Error |
+|---|---|---|
+| CL-1: one run per checklist task, its items copied from the template version when the task is made | `insertTask` | – |
+| CL-2: the responsible person (or who manages tasks) answers while the task is open or in progress; each answer is saved at once; the first one starts the task. The task row is held, so "done" and the last answer, or two answers at once, follow one another | `answerItem` | `RECORD_OUT_OF_SCOPE` 403, `VERSION_CONFLICT` 409 |
+| CL-3: check and text are done or open; pass/fail and number also failed; a failed item needs a comment; a number needs its value; a text its answer | `checkAnswer` | `VALIDATION_ERROR` 400 |
+| CL-4: a photo-required item needs a photo first (file place `ChecklistItem` / `photo`, added by the responsible person while the items may be answered) | `answerItem`, `checklistItemForFiles` | `PHOTO_REQUIRED` 422 |
+| CL-5: who made the task is told of a failed item once per item (`tasks.checklist.failed`, dedupe key per item) | `answerItem` | – |
+| CL-6: locked while for review or closed, also in the database (trigger `app.checklist_items_guard`, `CHECKLIST_LOCKED`) | `answerItem`, trigger | `INVALID_STATE` 409 |
+
+## Recurring tasks
+
+| Rule | Where | Error |
+|---|---|---|
+| RC-1: every N days; every N weeks on weekdays; every N months on a day (a day the month lacks is its last; -1 the last); every year on a date (29 February: 28th in other years); first due day, optional last day and due time. A due time between 02:00 and 02:59 is refused for a series (it would not exist on the day the clocks go forward) | `recurrence.ts`, `checkSeries` | `VALIDATION_ERROR` 400 (`recurrence.<part>`) |
+| RC-2: the first occurrence at once, with the others due within `tasks.recurrence.leadDays` (7); then the hourly job `tasks.recurring` (`runRecurringTasks`), each series in its own transaction holding its row; unique per series and day. Only the first occurrence is announced to the responsible person; the next ones come with their reminders | `createSeries`, `makeOccurrences` | – |
+| RC-3: a missed occurrence stays overdue; the next one still comes | – | – |
+| RC-4: a change applies to the occurrences not yet made (from the day after the last one made); ending makes no more | `updateSeries`, `endSeries` | `VERSION_CONFLICT`, `INVALID_STATE` 409 |
+| RC-5: made and changed with `tasks.manage` in the hotel; seen by who may see its tasks (all in the hotel, or own as responsible, creator or reviewer) | `createSeries`, `getSeries` | `PERMISSION_DENIED` 403, `NOT_FOUND` 404 |
+
+An occurrence uses the template version the series was made with. When the responsible person no longer reaches the hotel (K-2), the job makes no occurrence for that series and logs it; the series waits until it is changed.
+
+## Not built yet
+
+Department tasks and taking over (step 3), linked records (later modules), subtasks over several hotels (D-12), substitutes (step 3).
 
 ## Messages and reminders (slice 2b)
 
@@ -65,4 +105,4 @@ Confirmed as built on 26 Nov 2026: "done" is accepted straight from "open"; a ta
 
 ## Tests
 
-`packages/core/tests/tasks.test.ts` (18), `packages/core/tests/review-03-tasks.test.ts` (31), `packages/core/tests/reminders.test.ts`, `apps/web/tests/hr-tasks-routes.test.ts`, `apps/web/tests/review-03-routes.test.ts`, `apps/web/e2e/tasks.spec.ts`.
+`packages/core/tests/tasks.test.ts` (18), `packages/core/tests/review-03-tasks.test.ts` (31), `packages/core/tests/tasks-2e.test.ts` (templates, proof, checklists, compliance, given by me, series), `packages/core/tests/unit/recurrence.test.ts` (the calendar rule), `packages/core/tests/reminders.test.ts`, `apps/web/tests/hr-tasks-routes.test.ts`, `apps/web/tests/review-03-routes.test.ts`, `apps/web/tests/tasks-2e-routes.test.ts`, `apps/web/e2e/tasks.spec.ts`, `apps/web/e2e/tasks-2e.spec.ts`.

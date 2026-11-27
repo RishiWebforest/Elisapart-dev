@@ -478,7 +478,8 @@ describe('review 03, tasks: lists', () => {
   });
 
   // KNOWN-ISSUE: a task given to someone else goes back to "open", and the history entry names the new person only, not the change of state
-  it.fails('the history of a task says when a change of the responsible person set it back to "open"', async () => {
+  // Fixed with slice 2e part 2 (review 03 F-09).
+  it('the history of a task says when a change of the responsible person set it back to "open"', async () => {
     const created = await createTask(await as(ben), newId(), task());
     const started = await startTask(await as(anna), created.id, { version: created.version });
     const moved = await updateTask(await as(ben), created.id, {

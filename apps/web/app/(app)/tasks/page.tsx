@@ -1,4 +1,5 @@
-// COM-09 My tasks (/tasks): the person's tasks by tab; for those who manage tasks also all of the hotel.
+// COM-09 My tasks (/tasks): the person's tasks by tab, the ones they gave others (TK-6); for those who
+// manage tasks also all of the hotel.
 import { listTasks, TASK_SORTS, TASK_TABS } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
@@ -21,7 +22,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const list = await orNotFound(() =>
     listTasks(ctx, {
       tab: TASK_TABS.find((tab) => tab === one('tab')) ?? 'today',
-      scope: one('scope') === 'all' ? 'all' : 'mine',
+      scope: one('scope') === 'all' ? 'all' : one('scope') === 'given' ? 'given' : 'mine',
       unitId: unit?.id ?? null,
       sort: sortParam(one('sort'), TASK_SORTS),
       ...pagingOf(one),

@@ -43,6 +43,8 @@ export const QUEUES = {
   exportsRun: 'exports.run',
   /** Every night: exports past their keeping days are removed (EX-4). */
   exportsExpire: 'exports.expire',
+  /** Every hour: the occurrences of recurring tasks that are due to be made (slice 2e, RC-2). */
+  tasksRecurring: 'tasks.recurring',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -62,6 +64,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.notificationsTick, cron: '* * * * *' },
   { queue: QUEUES.filesCleanup, cron: '17 * * * *' },
   { queue: QUEUES.exportsExpire, cron: '40 3 * * *' },
+  { queue: QUEUES.tasksRecurring, cron: '5 * * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

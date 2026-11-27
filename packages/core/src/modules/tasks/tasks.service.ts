@@ -1,6 +1,8 @@
-// Tasks (COM-09, COM-10, COM-11; first slice of 2e, docs/plans/demo-employees-tasks.md). A task
-// belongs to one hotel and one responsible person. Its history is the audit trail of the record.
-// Department tasks, recurrence, checklists, proof files, comments and notifications come with step 2.
+// Tasks (COM-09, COM-10, COM-11; first slice of 2e, docs/plans/demo-employees-tasks.md; slice 2e,
+// docs/plans/shared-services-2e.md). A task belongs to one hotel and one responsible person. Its history
+// is the audit trail of the record. Slice 2e: tasks from templates (TK-1), proof (TK-2), checklists
+// (TK-3; `checklist.service.ts`), compliance reminders (TK-4), the source (TK-5), "given by me" (TK-6),
+// occurrences of a recurring task (`series.service.ts`). Department tasks come with step 3.
 import { isUniqueViolation } from '../../db/conflicts';
 import { inOrder, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
@@ -23,24 +25,28 @@ import {
 } from '../../platform/lists';
 import { commentCount } from '../../platform/comments/comments.service';
 import { notify } from '../../platform/notifications/notify';
+import { newId } from '../../platform/ids';
 import { allocateProcessNumber } from '../../platform/numbering/numbering.service';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { actorOf, coversOwnRecords, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext, EffectiveGrants } from '../../platform/rights/engine/types';
 import { activeAssignment } from '../../platform/rights/visibility';
+import type { Actor } from '../../platform/actor';
+import { usableTemplates, type TemplateContent, type UsableTemplate } from '../../platform/templates/templates.service';
 import { dueOf, dueText } from './due';
 import { endTaskReminders, planTaskReminders } from './task-reminders';
 
-const VIEW = 'tasks.view';
-const CREATE = 'tasks.create_assign';
-const WORK = 'tasks.work';
-const MANAGE = 'tasks.manage';
+export const VIEW = 'tasks.view';
+export const CREATE = 'tasks.create_assign';
+export const WORK = 'tasks.work';
+export const MANAGE = 'tasks.manage';
 
-const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
-const versionConflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this task in the meantime. Please reload.');
-const invalidState = (message: string) => new AppError('INVALID_STATE', 409, message);
-const notYours = () => new AppError('RECORD_OUT_OF_SCOPE', 403, 'This record is outside your area.');
-const validation = (field: string, code: string, message: string) =>
+export const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
+export const versionConflict = () =>
+  new AppError('VERSION_CONFLICT', 409, 'Someone else changed this task in the meantime. Please reload.');
+export const invalidState = (message: string) => new AppError('INVALID_STATE', 409, message);
+export const notYours = () => new AppError('RECORD_OUT_OF_SCOPE', 403, 'This record is outside your area.');
+export const validation = (field: string, code: string, message: string) =>
   new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
 const assigneeNotInHotel = (field: string) =>
   new AppError('ASSIGNEE_NOT_IN_HOTEL', 422, 'This person has no access to the hotel of the task.', [
@@ -48,7 +54,7 @@ const assigneeNotInHotel = (field: string) =>
   ]);
 
 /** "Own" tasks (K-1): I am responsible, I created it, or I review it. */
-const TASK_RULE: EntityRule = {
+export const TASK_RULE: EntityRule = {
   unitField: 'unitId',
   ownWhere: (ctx) => ({
     OR: [{ assigneeUserId: ctx.principal.userId }, { createdById: ctx.principal.userId }, { reviewerUserId: ctx.principal.userId }],
@@ -84,6 +90,15 @@ export interface TaskRow {
   createdBy: Person;
   /** Who confirms the work, where a review is required. */
   reviewer: Person | null;
+  /** TK-5: where the task comes from. */
+  kind: 'ONE_OFF' | 'RECURRING' | 'CHECKLIST' | 'COMPLIANCE';
+  template: { id: string; name: string; versionNo: number } | null;
+  /** An occurrence of a recurring task. */
+  seriesId: string | null;
+  proofRequired: boolean;
+  compliance: boolean;
+  /** A checklist task: how far it is (done and failed are both answered). */
+  checklist: { total: number; done: number; failed: number } | null;
 }
 
 export interface TaskDetail extends TaskRow {
@@ -99,12 +114,19 @@ export interface TaskDetail extends TaskRow {
   returnReason: string | null;
   /** Comments on the task (slice 2d), not counting withdrawn ones. */
   comments: number;
+  /** An occurrence of a recurring task: its day. */
+  occurrenceOn: string | null;
+  /** Who cancelled it (a cancelled task), and who reopened it and why (while it is open again). */
+  cancelledBy: string | null;
+  reopened: { by: string; reason: string | null; at: string } | null;
+  /** TK-2: proof is required and there is no file yet. */
+  proofMissing: boolean;
   may: { start: boolean; complete: boolean; approve: boolean; sendBack: boolean; reopen: boolean; cancel: boolean; edit: boolean };
 }
 
 export interface TaskList {
   tab: TaskTab;
-  scope: 'mine' | 'all';
+  scope: 'mine' | 'all' | 'given';
   items: TaskRow[];
   pagination: { page: number; limit: number; total: number };
   /** The order the rows are in, as it stands in an address (LS-1). */
@@ -120,6 +142,8 @@ const include = {
   createdBy: { select: { id: true, displayName: true } },
   reviewer: { select: { id: true, displayName: true } },
   completedBy: { select: { id: true, displayName: true } },
+  template: { select: { id: true, name: true } },
+  checklist: { select: { items: { select: { result: true } } } },
 };
 
 /** LS-1: what the list can be sorted by. Without a choice: by due time, the history by last change. */
@@ -149,7 +173,7 @@ async function loadTasks(tx: Tx, where: Record<string, unknown>, options: { skip
     ...(options.take !== undefined ? { take: options.take } : {}),
   });
 }
-type Loaded = Awaited<ReturnType<typeof loadTasks>>[number];
+export type Loaded = Awaited<ReturnType<typeof loadTasks>>[number];
 
 const person = (user: { id: string; displayName: string }): Person => ({ userId: user.id, displayName: user.displayName });
 const open = (status: TaskStatus) => status === 'OPEN' || status === 'IN_PROGRESS';
@@ -169,6 +193,18 @@ function rowOf(task: Loaded, now: Date): TaskRow {
     assignee: person(task.assignee),
     createdBy: person(task.createdBy),
     reviewer: task.reviewer ? person(task.reviewer) : null,
+    kind: task.kind,
+    template: task.template ? { id: task.template.id, name: task.template.name, versionNo: task.templateVersionNo ?? 1 } : null,
+    seriesId: task.seriesId,
+    proofRequired: task.proofRequired,
+    compliance: task.compliance,
+    checklist: task.checklist
+      ? {
+          total: task.checklist.items.length,
+          done: task.checklist.items.filter((item) => item.result === 'DONE').length,
+          failed: task.checklist.items.filter((item) => item.result === 'FAILED').length,
+        }
+      : null,
   };
 }
 
@@ -226,8 +262,8 @@ export async function countDueTasks(tx: Tx, ctx: AuthContext, unitId: string | n
 
 export interface TaskQuery {
   tab?: TaskTab;
-  /** 'all': every task of the hotel the reader may see, for those who manage tasks. */
-  scope?: 'mine' | 'all';
+  /** 'all': every task of the hotel the reader may see, for those who manage tasks; 'given': the tasks I gave others (TK-6). */
+  scope?: 'mine' | 'all' | 'given';
   unitId?: string | null;
   /** LS-1: one of `TASK_SORTS`, `-` in front for descending. */
   sort?: string | null;
@@ -245,10 +281,13 @@ export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promis
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' });
     const seeAll = await can(tx, ctx, MANAGE, { unitId: unitId ?? 'ANY', access: 'read' });
-    const scope = query.scope === 'all' && seeAll ? 'all' : 'mine';
+    const scope = query.scope === 'all' && seeAll ? 'all' : query.scope === 'given' ? 'given' : 'mine';
     const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE, unitId ? [unitId] : undefined);
+    const me = ctx.principal.userId;
+    // TK-6 (review 03): the tasks I created for someone else, by the same tabs.
+    const given = { createdById: me, assigneeUserId: { not: me } };
     const whereOf = (t: TaskTab) => ({
-      AND: [visible, tabWhere(t, ctx.now), ...(scope === 'mine' ? [mineWhere(t, ctx.principal.userId)] : [])],
+      AND: [visible, tabWhere(t, ctx.now), ...(scope === 'mine' ? [mineWhere(t, me)] : scope === 'given' ? [given] : [])],
     });
     const countTabs = TASK_TABS.filter((t): t is Exclude<TaskTab, 'history'> => t !== 'history');
     const total = await tx.task.count({ where: whereOf(tab) });
@@ -271,7 +310,7 @@ export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promis
 }
 
 /** K-1: the task if the reader may see it; "not found" otherwise. */
-async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded> {
+export async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded> {
   if (!isUuid(id)) throw notFound();
   const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE);
   const [task] = await loadTasks(tx, { AND: [{ id }, visible] });
@@ -279,14 +318,14 @@ async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded
   return task;
 }
 
-interface Roles {
+export interface Roles {
   assignee: boolean;
   creator: boolean;
   reviewer: boolean;
   manage: boolean;
 }
 
-async function rolesOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<Roles> {
+export async function rolesOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<Roles> {
   const me = ctx.principal.userId;
   return {
     assignee: task.assigneeUserId === me,
@@ -317,6 +356,38 @@ export async function taskForFiles(
   };
 }
 
+/** TK-2: the files on a task (its "Files" block). */
+const proofCount = (tx: Tx, taskId: string) =>
+  tx.fileLink.count({ where: { entityType: 'Task', entityId: taskId, purpose: 'attachment', unlinkedAt: null } });
+
+/** Who cancelled a task, and who reopened it and why, from its history (row 16 of the 2e plan). */
+async function closingFacts(tx: Tx, task: Loaded): Promise<{ cancelledBy: string | null; reopened: TaskDetail['reopened'] }> {
+  if (task.status === 'CANCELLED') {
+    const entry = await tx.auditEntry.findFirst({
+      where: {
+        rootEntityType: 'Task',
+        rootEntityId: task.id,
+        entityType: 'Task',
+        action: 'STATUS_CHANGE',
+        changes: { array_contains: [{ field: 'status', new: 'CANCELLED' }] },
+      },
+      orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+      select: { actorLabel: true },
+    });
+    return { cancelledBy: entry?.actorLabel ?? null, reopened: null };
+  }
+  if (task.status !== 'IN_PROGRESS') return { cancelledBy: null, reopened: null };
+  const last = await tx.auditEntry.findFirst({
+    where: { rootEntityType: 'Task', rootEntityId: task.id, entityType: 'Task', action: { in: ['REOPEN', 'RETURN'] } },
+    orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+    select: { action: true, actorLabel: true, reason: true, occurredAt: true },
+  });
+  return {
+    cancelledBy: null,
+    reopened: last?.action === 'REOPEN' ? { by: last.actorLabel, reason: last.reason, at: last.occurredAt.toISOString() } : null,
+  };
+}
+
 async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDetail> {
   const roles = await rolesOf(tx, ctx, task);
   const works = roles.manage || (roles.assignee && (await can(tx, ctx, WORK, { unitId: task.unitId, access: 'write' })));
@@ -334,6 +405,9 @@ async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDet
     doneBy: task.completedBy ? person(task.completedBy) : null,
     version: task.version,
     comments: await commentCount(tx, 'Task', task.id),
+    occurrenceOn: task.occurrenceOn ? task.occurrenceOn.toISOString().slice(0, 10) : null,
+    ...(await closingFacts(tx, task)),
+    proofMissing: task.proofRequired && (await proofCount(tx, task.id)) === 0,
     returnReason:
       task.returnedAt !== null && task.status === 'IN_PROGRESS'
         ? ((
@@ -406,7 +480,8 @@ export async function listAssignees(ctx: AuthContext, unitId: string, query: Pic
   for (let round = 0; round < 8; round += 1) {
     const from = after;
     const candidates = await withScope(scopeOf(ctx), async (tx) => {
-      await authorize(tx, ctx, CREATE, { unitId, access: 'read' });
+      // Who creates tasks, or manages them (review 03 F-21: a task manager without "create" got an empty list).
+      if (!(await can(tx, ctx, MANAGE, { unitId, access: 'read' }))) await authorize(tx, ctx, CREATE, { unitId, access: 'read' });
       const today = new Date(`${berlinDate(ctx.now)}T00:00:00.000Z`);
       const users = await tx.user.findMany({
         where: {
@@ -460,7 +535,7 @@ export async function listAssignees(ctx: AuthContext, unitId: string, query: Pic
  */
 const worksTasks = (grants: EffectiveGrants | null, unitId: string) => coversOwnRecords(grants, unitId, [VIEW, WORK]);
 
-async function assertAssignable(
+export async function assertAssignable(
   tx: Tx,
   unitId: string,
   userId: string,
@@ -489,10 +564,190 @@ export interface CreateTaskInput extends TaskInput {
   reviewRequired?: boolean;
   /** Who reviews; the creator when left out. */
   reviewerUserId?: string | null;
+  /** TK-1: a template usable in the hotel (central or the hotel's own). */
+  templateId?: string | null;
+  /** TK-2, TK-4; from the template unless set (a locked template's are kept). */
+  proofRequired?: boolean;
+  compliance?: boolean;
+}
+
+/** What a new task is made of: from "New task" or from a recurring series (one way to make a task). */
+export interface NewTask {
+  id: string;
+  unitId: string;
+  title: string;
+  description: string | null;
+  assigneeUserId: string;
+  dueOn: string | null;
+  dueTime: string | null;
+  reviewRequired: boolean;
+  reviewerUserId: string | null;
+  proofRequired: boolean;
+  compliance: boolean;
+  createdById: string;
+  template: { id: string; versionNo: number; kind: 'TASK' | 'CHECKLIST'; content: TemplateContent } | null;
+  series: { id: string; occurrenceOn: string } | null;
+}
+
+/** Who makes a task: the person (from "New task") or the system for them (an occurrence). */
+export interface Maker {
+  actor: Actor;
+  /** Who is not told about their own action; null: the system. */
+  userId: string | null;
+  displayName: string;
+  /** The responsible person is not told (an occurrence after the first of a series). */
+  quiet?: boolean;
+}
+
+/**
+ * Writes a task with its number, its checklist (copied from the template version), its history entry,
+ * the message to the responsible person and its reminders, in the caller's transaction. The caller has
+ * checked who may make it and who may be responsible.
+ */
+export async function insertTask(tx: Tx, by: Maker, data: NewTask): Promise<void> {
+  const number = await allocateProcessNumber(tx, {
+    unitId: data.unitId,
+    type: 'TSK',
+    entityType: 'Task',
+    entityId: data.id,
+    at: new Date(),
+  });
+  const due = dueColumns(data.dueOn, data.dueTime);
+  const checklist = data.template?.kind === 'CHECKLIST';
+  await tx.task.create({
+    data: {
+      id: data.id,
+      unitId: data.unitId,
+      number,
+      title: data.title,
+      description: data.description,
+      kind: checklist ? 'CHECKLIST' : data.series ? 'RECURRING' : data.compliance ? 'COMPLIANCE' : 'ONE_OFF',
+      sourceType: data.series ? 'recurring' : 'manual',
+      assigneeUserId: data.assigneeUserId,
+      ...due,
+      reviewRequired: data.reviewRequired,
+      reviewerUserId: data.reviewRequired ? data.reviewerUserId : null,
+      proofRequired: data.proofRequired,
+      compliance: data.compliance,
+      templateId: data.template?.id ?? null,
+      templateVersionNo: data.template?.versionNo ?? null,
+      seriesId: data.series?.id ?? null,
+      occurrenceOn: data.series ? new Date(`${data.series.occurrenceOn}T00:00:00Z`) : null,
+      createdById: data.createdById,
+      updatedById: data.createdById,
+    },
+  });
+  if (checklist && data.template) {
+    const runId = newId();
+    await tx.checklistRun.create({
+      data: { id: runId, unitId: data.unitId, taskId: data.id, templateId: data.template.id, templateVersionNo: data.template.versionNo },
+    });
+    await tx.checklistItem.createMany({
+      data: (data.template.content.items ?? []).map((item, index) => ({
+        id: newId(),
+        unitId: data.unitId,
+        runId,
+        position: index + 1,
+        label: item.label,
+        kind: item.kind,
+        photoRequired: item.photoRequired,
+        target: item.kind === 'NUMBER' && item.target !== null && item.target !== undefined ? item.target : null,
+      })),
+    });
+  }
+  await writeAudit(tx, by.actor, {
+    unitId: data.unitId,
+    module: 'tasks',
+    entityType: 'Task',
+    entityId: data.id,
+    processNumber: number,
+    action: 'CREATE',
+    changes: [
+      { field: 'title', old: null, new: data.title },
+      { field: 'assignee', old: null, new: data.assigneeUserId },
+      { field: 'dueOn', old: null, new: data.dueOn },
+      ...(data.dueTime ? [{ field: 'dueTime', old: null, new: data.dueTime }] : []),
+      // Review 03 F-09: the creation says whether a review is required and who reviews.
+      ...(data.reviewRequired ? [{ field: 'reviewer', old: null, new: data.reviewerUserId }] : []),
+      ...(data.template
+        ? [
+            { field: 'template', old: null, new: data.template.id },
+            { field: 'templateVersion', old: null, new: data.template.versionNo },
+          ]
+        : []),
+      ...(data.proofRequired ? [{ field: 'proofRequired', old: null, new: true }] : []),
+      ...(data.compliance ? [{ field: 'compliance', old: null, new: true }] : []),
+      ...(data.series ? [{ field: 'occurrenceOn', old: null, new: data.series.occurrenceOn }] : []),
+    ],
+  });
+  if (data.assigneeUserId !== by.userId && !by.quiet) {
+    await notify(tx, {
+      event: 'tasks.task.assigned',
+      recordType: 'Task',
+      recordId: data.id,
+      unitId: data.unitId,
+      recipients: { users: [data.assigneeUserId] },
+      actorUserId: by.userId,
+      params: { title: data.title, actor: by.displayName, due: dueText(due), comment: null, reason: null },
+    });
+  }
+  await planTaskReminders(
+    tx,
+    { id: data.id, unitId: data.unitId, assigneeUserId: data.assigneeUserId, compliance: data.compliance, ...due },
+    new Date(),
+  );
+}
+
+/** The hotels where the person manages tasks (RC-5: who may make a task recurring). */
+export function tasksManagedIn(ctx: AuthContext): string[] {
+  const units: string[] = [];
+  for (const [unitId, keys] of ctx.grants.units) {
+    const grant = keys.get(MANAGE);
+    if (grant && grant.missing.length === 0 && grant.scopes.length > 0) units.push(unitId);
+  }
+  return units;
+}
+
+/** TK-1, `GET /task-templates`: the templates "New task" offers in a hotel (for who may create tasks there). */
+export async function taskTemplates(ctx: AuthContext, unitId: string, kind?: 'TASK' | 'CHECKLIST'): Promise<UsableTemplate[]> {
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, CREATE, { unitId, access: 'write' });
+    return usableTemplates(tx, unitId, kind ?? null);
+  });
+}
+
+/** TK-1: a template usable for a task of this hotel; `VALIDATION_ERROR` on `templateId` otherwise. */
+export async function templateFor(tx: Tx, unitId: string, templateId: string): Promise<UsableTemplate> {
+  if (!isUuid(templateId)) throw validation('templateId', 'not_usable', 'This template cannot be used in this hotel.');
+  const template = (await usableTemplates(tx, unitId)).find((entry) => entry.id === templateId);
+  if (!template) throw validation('templateId', 'not_usable', 'This template cannot be used in this hotel.');
+  return template;
+}
+
+/** What a template fills in: a locked one decides; otherwise what the person sent, else the template's. */
+export function fromTemplate(
+  template: UsableTemplate | null,
+  input: { description?: string | null; reviewRequired?: boolean; proofRequired?: boolean; compliance?: boolean },
+) {
+  const content = template?.content;
+  const locked = template?.use === 'LOCKED';
+  const pick = <T>(sent: T | undefined, fromIt: T | undefined, fallback: T): T =>
+    locked && fromIt !== undefined ? fromIt : (sent ?? fromIt ?? fallback);
+  return {
+    description:
+      (locked
+        ? (content?.description ?? null)
+        : input.description !== undefined
+          ? input.description?.trim() || null
+          : (content?.description ?? null)) ?? null,
+    reviewRequired: pick(input.reviewRequired, content?.reviewRequired, false),
+    proofRequired: pick(input.proofRequired, content?.proofRequired, false),
+    compliance: pick(input.compliance, content?.compliance, false),
+  };
 }
 
 /** The stored due moment of a day and an optional clock time. */
-function dueColumns(dueOn: string | null | undefined, dueTime: string | null | undefined): { dueAt: Date | null; allDay: boolean } {
+export function dueColumns(dueOn: string | null | undefined, dueTime: string | null | undefined): { dueAt: Date | null; allDay: boolean } {
   if (!dueOn) {
     if (dueTime) throw validation('dueTime', 'needs_day', 'A time needs a due date.');
     return { dueAt: null, allDay: true };
@@ -544,7 +799,9 @@ export async function createTask(ctx: AuthContext, id: string, input: CreateTask
       return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
     }
     const me = ctx.principal.userId;
-    const reviewRequired = input.reviewRequired ?? false;
+    const template = input.templateId ? await templateFor(tx, input.unitId, input.templateId) : null;
+    const filled = fromTemplate(template, input);
+    const reviewRequired = filled.reviewRequired;
     const reviewerUserId = reviewRequired ? (input.reviewerUserId ?? me) : null;
     // K-4: the person who does the task cannot be the one who approves it.
     if (reviewerUserId && reviewerUserId === input.assigneeUserId) {
@@ -554,31 +811,26 @@ export async function createTask(ctx: AuthContext, id: string, input: CreateTask
     if (reviewerUserId && reviewerUserId !== me) {
       await assertAssignable(tx, input.unitId, reviewerUserId, reviewerGrants, ctx.now, 'reviewerUserId');
     }
-    const number = await allocateProcessNumber(tx, { unitId: input.unitId, type: 'TSK', entityType: 'Task', entityId: id, at: ctx.now });
-    await tx.task.create({
-      data: {
+    await insertTask(
+      tx,
+      { actor: actorOf(ctx, input.unitId), userId: me, displayName: ctx.principal.displayName },
+      {
         id,
         unitId: input.unitId,
-        number,
         title: input.title.trim(),
-        description: input.description?.trim() || null,
+        description: filled.description,
         assigneeUserId: input.assigneeUserId,
-        ...dueColumns(input.dueOn, input.dueTime),
+        dueOn: input.dueOn ?? null,
+        dueTime: input.dueTime ?? null,
         reviewRequired,
         reviewerUserId,
+        proofRequired: filled.proofRequired,
+        compliance: filled.compliance,
         createdById: me,
-        updatedById: me,
+        template: template ? { id: template.id, versionNo: template.versionNo, kind: template.kind, content: template.content } : null,
+        series: null,
       },
-    });
-    await audit(tx, ctx, { id, unitId: input.unitId, number }, 'CREATE', [
-      { field: 'title', old: null, new: input.title.trim() },
-      { field: 'assignee', old: null, new: input.assigneeUserId },
-      { field: 'dueOn', old: null, new: input.dueOn ?? null },
-      ...(input.dueTime ? [{ field: 'dueTime', old: null, new: input.dueTime }] : []),
-    ]);
-    const made = { id, unitId: input.unitId, title: input.title.trim(), ...dueColumns(input.dueOn, input.dueTime) };
-    await tell(tx, ctx, made, 'tasks.task.assigned', input.assigneeUserId);
-    await planTaskReminders(tx, { ...made, assigneeUserId: input.assigneeUserId }, ctx.now);
+    );
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
   }).catch(async (error: unknown) => {
     if (!isUniqueViolation(error)) throw error;
@@ -594,7 +846,7 @@ export async function createTask(ctx: AuthContext, id: string, input: CreateTask
  * The start of every change to one task: lock the row, read it as the actor may see it, check the
  * version. The caller then checks who the actor is for this task and the state.
  */
-async function forChange(tx: Tx, ctx: AuthContext, id: string, version: number): Promise<{ task: Loaded; roles: Roles }> {
+export async function forChange(tx: Tx, ctx: AuthContext, id: string, version: number): Promise<{ task: Loaded; roles: Roles }> {
   await tx.$queryRaw`SELECT 1 AS locked FROM tasks WHERE id = ${id}::uuid FOR UPDATE`;
   const task = await loadVisible(tx, ctx, id);
   const roles = await rolesOf(tx, ctx, task);
@@ -603,7 +855,7 @@ async function forChange(tx: Tx, ctx: AuthContext, id: string, version: number):
 }
 
 /** The right the action needs, in the task's hotel; then "is it this person's task to do that?". */
-async function allow(tx: Tx, ctx: AuthContext, task: Loaded, roles: Roles, key: string, mine: boolean): Promise<void> {
+export async function allow(tx: Tx, ctx: AuthContext, task: Loaded, roles: Roles, key: string, mine: boolean): Promise<void> {
   await authorize(tx, ctx, roles.manage ? MANAGE : key, { unitId: task.unitId, access: 'write' });
   if (!roles.manage && !mine) throw notYours();
 }
@@ -640,7 +892,7 @@ async function tell(
   });
 }
 
-async function move(
+export async function move(
   tx: Tx,
   ctx: AuthContext,
   task: Loaded,
@@ -673,6 +925,25 @@ export async function completeTask(ctx: AuthContext, id: string, input: { versio
     const { task, roles } = await forChange(tx, ctx, id, input.version);
     await allow(tx, ctx, task, roles, WORK, roles.assignee);
     if (!open(task.status)) throw invalidState('This task is not open.');
+    // TK-3: a checklist needs every item answered.
+    if (task.checklist) {
+      const items = await tx.checklistItem.findMany({
+        where: { run: { taskId: task.id }, result: 'OPEN' },
+        select: { position: true },
+        orderBy: { position: 'asc' },
+      });
+      if (items.length > 0) {
+        throw new AppError('CHECKLIST_INCOMPLETE', 422, 'Some items of the checklist are not answered yet.', [
+          { field: 'checklist', code: 'open_items', message: items.map((item) => item.position).join(',') },
+        ]);
+      }
+    }
+    // TK-2: proof is at least one file on the task.
+    if (task.proofRequired && (await proofCount(tx, task.id)) === 0) {
+      throw new AppError('PROOF_REQUIRED', 422, 'This task needs a file as proof before it is done.', [
+        { field: 'proof', code: 'required', message: 'Required' },
+      ]);
+    }
     // K-4: the task keeps who handed it in; that person does not approve it.
     // Handed in or done: the reminders of the task will not come (RM-1).
     await endTaskReminders(tx, task.id, task.reviewRequired ? 'handed in' : 'done');
@@ -779,13 +1050,19 @@ export async function updateTask(ctx: AuthContext, id: string, input: Partial<Ta
         updatedById: ctx.principal.userId,
       },
     });
-    await audit(tx, ctx, task, 'UPDATE', changes);
+    // Review 03 F-09: the history says when a new responsible person set the task back to "open".
+    const reset = next.assigneeUserId !== task.assigneeUserId && task.status !== 'OPEN';
+    await audit(tx, ctx, task, 'UPDATE', reset ? [...changes, { field: 'status', old: task.status, new: 'OPEN' }] : changes);
     // A task given to someone else: they are told, as at its creation.
     if (next.assigneeUserId !== task.assigneeUserId)
       await tell(tx, ctx, { id, unitId: task.unitId, title: next.title, ...due }, 'tasks.task.assigned', next.assigneeUserId);
     // A new due date or another person: the reminders are planned again, the old ones superseded (RM-1).
     if (next.assigneeUserId !== task.assigneeUserId || due.dueAt?.getTime() !== task.dueAt?.getTime() || due.allDay !== task.allDay)
-      await planTaskReminders(tx, { id, unitId: task.unitId, assigneeUserId: next.assigneeUserId, ...due }, ctx.now);
+      await planTaskReminders(
+        tx,
+        { id, unitId: task.unitId, assigneeUserId: next.assigneeUserId, compliance: task.compliance, ...due },
+        ctx.now,
+      );
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
   });
 }

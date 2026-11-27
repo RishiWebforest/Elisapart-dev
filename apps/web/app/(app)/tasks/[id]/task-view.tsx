@@ -1,8 +1,11 @@
 'use client';
 // COM-10 Task detail. States: open, in progress, returned with comment, for review, completed,
-// cancelled, reopened; actions by state and by who the person is for this task. Left for slice 2e:
-// checklist, comments, proof file, recurrence, source record, department tasks.
+// cancelled, reopened; actions by state and by who the person is for this task. Slice 2e: the source and
+// template (TK-5), recurrence with the series (RC-4), proof required and "proof missing" (TK-2),
+// compliance (TK-4), the checklist card (COM-12), who cancelled or reopened and why (row 16). Left:
+// department tasks and "take over" (step 3), subtasks per hotel (D-12).
 import type { RecordFiles, TaskDetail } from '@elisapart/core';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
@@ -12,7 +15,7 @@ import { FieldRow, Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
 import { DateField, TimeField } from '@/components/ui/date-field';
 import { Alert } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { CommentsButton } from '@/components/comments/comments-panel';
@@ -24,7 +27,8 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { taskErrors } from '@/lib/task-errors';
 import { assigneeLoader } from '../new/new-task';
-import { TaskStatus, useDueLabel, useDueMoment } from '../task-bits';
+import { TaskStatus, useDueLabel, useDueMoment, useSource } from '../task-bits';
+import { SeriesButton } from './series-sheet';
 
 type SheetKind = 'return' | 'reopen' | 'cancel' | 'edit';
 
@@ -37,6 +41,7 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
   const say: Say = (key, values) => t(key as never, values as never);
   const dueLabel = useDueLabel();
   const dueMoment = useDueMoment();
+  const source = useSource();
   const [sheet, setSheet] = useState<SheetKind | null>(null);
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [problem, setProblem] = useState<string | null>(null);
@@ -157,7 +162,24 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
         </Alert>
       ) : null}
       {task.status === 'CANCELLED' && task.cancelReason ? (
-        <Alert tone="neutral" title={t('cancelled-because', { reason: task.cancelReason })} />
+        <Alert
+          tone="neutral"
+          title={
+            task.cancelledBy
+              ? t('cancelled-by-because', { name: task.cancelledBy, reason: task.cancelReason })
+              : t('cancelled-because', { reason: task.cancelReason })
+          }
+        />
+      ) : null}
+      {task.reopened ? (
+        <Alert tone="warning" title={t('reopened-by', { name: task.reopened.by, date: formatDateTime(new Date(task.reopened.at)) })}>
+          {task.reopened.reason}
+        </Alert>
+      ) : null}
+      {task.proofMissing && (task.status === 'OPEN' || task.status === 'IN_PROGRESS') ? (
+        <Alert tone="warning" title={t('proof-missing')}>
+          {t('proof-missing-hint')}
+        </Alert>
       ) : null}
 
       <div className="flex flex-wrap gap-2">
@@ -202,6 +224,22 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
         {task.description ? <p className="whitespace-pre-line text-sm">{task.description}</p> : null}
         <dl className="divide-y divide-border">
           <FieldRow label={t('hotel')}>{task.unitName}</FieldRow>
+          <FieldRow label={t('source')}>
+            {source(task)}
+            {task.template ? <span className="text-fg-muted"> · {t('template-version', { n: task.template.versionNo })}</span> : null}
+          </FieldRow>
+          {task.seriesId ? (
+            <FieldRow label={t('recurring')}>
+              <span className="inline-flex flex-wrap items-center gap-2">
+                {task.occurrenceOn ? t('occurrence-of', { date: dueMoment({ dueOn: task.occurrenceOn, dueTime: null }) ?? '' }) : null}
+                <SeriesButton seriesId={task.seriesId} unitId={task.unitId} />
+              </span>
+            </FieldRow>
+          ) : null}
+          {task.proofRequired ? (
+            <FieldRow label={t('proof')}>{task.proofMissing ? t('proof-required-missing') : t('proof-given')}</FieldRow>
+          ) : null}
+          {task.compliance ? <FieldRow label={t('compliance')}>{t('compliance-yes')}</FieldRow> : null}
           <FieldRow label={t('responsible')}>{task.assignee.displayName}</FieldRow>
           <FieldRow label={t('due')}>{due ?? dueMoment(task) ?? '—'}</FieldRow>
           <FieldRow label={t('review')}>{task.reviewer ? t('review-by', { name: task.reviewer.displayName }) : t('review-none')}</FieldRow>
@@ -213,6 +251,39 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
           </FieldRow>
         </dl>
       </Panel>
+
+      {task.checklist ? (
+        <Panel
+          title={t('checklist')}
+          actions={
+            <Link href={`/tasks/${task.id}/checklist`} className={buttonVariants({ variant: 'outline' })}>
+              {t('checklist-open')}
+            </Link>
+          }
+        >
+          <p className="text-sm">
+            {t('checklist-progress', { done: task.checklist.done + task.checklist.failed, total: task.checklist.total })}
+            {task.checklist.failed > 0 ? (
+              <span className="text-status-danger-fg"> · {t('checklist-failed', { n: task.checklist.failed })}</span>
+            ) : null}
+          </p>
+          <div
+            className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
+            role="progressbar"
+            aria-label={t('checklist')}
+            aria-valuemin={0}
+            aria-valuemax={task.checklist.total}
+            aria-valuenow={task.checklist.done + task.checklist.failed}
+          >
+            <div
+              className="h-full bg-secondary"
+              style={{
+                width: `${task.checklist.total ? Math.round(((task.checklist.done + task.checklist.failed) / task.checklist.total) * 100) : 0}%`,
+              }}
+            />
+          </div>
+        </Panel>
+      ) : null}
 
       <FilesBlock target={{ recordType: 'Task', recordId: task.id }} subtitle={`${task.number} · ${task.title}`} initial={files} />
 

@@ -2,8 +2,11 @@
 // with a time) or on the due day at `reminder.task.allDayAt` (a task without), and one
 // `reminder.task.overdueHours` after that; never more. The series is planned again when the due date or
 // the responsible person changes, and cancelled when the task is done, handed in or cancelled.
+// Slice 2e (TK-4): a compliance task also gets the standard template before its day
+// (`reminder.standard.offsetsDays`, the days before it, at `reminder.standard.at`; event `tasks.task.due-soon`).
 import type { Tx } from '../../db/scope';
 import { berlinDayTime } from '../../platform/dates';
+import { addDays } from './recurrence';
 import { cancelReminders, scheduleReminders, type ReminderSource } from '../../platform/notifications/reminders.service';
 import { NOTIFICATION_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
@@ -15,6 +18,8 @@ interface TaskForReminders {
   dueAt: Date | null;
   allDay: boolean;
   assigneeUserId: string;
+  /** TK-4: reminders ahead of the day as well. */
+  compliance?: boolean;
 }
 
 /** When the "due" reminder of a task comes: its time, or the configured hour of its day. */
@@ -34,6 +39,17 @@ export async function planTaskReminders(tx: Tx, task: TaskForReminders, now: Dat
     return 0;
   }
   const hours = await getSetting(tx, NOTIFICATION_SETTINGS.taskOverdueHours, { at: now });
+  const ahead: { purpose: string; position: number; fireAt: Date }[] = [];
+  const { dueOn } = dueOf(task);
+  if (task.compliance && dueOn) {
+    const offsets = await getSetting(tx, NOTIFICATION_SETTINGS.standardOffsetsDays, { at: now });
+    const at = await getSetting(tx, NOTIFICATION_SETTINGS.standardAt, { at: now });
+    // The day itself is the "due" reminder; only the days before it come ahead.
+    for (const days of [...new Set(offsets)].filter((d) => d > 0).sort((a, b) => b - a)) {
+      const fireAt = berlinDayTime(addDays(dueOn, -days), at);
+      if (fireAt < due) ahead.push({ purpose: 'ahead', position: ahead.length + 1, fireAt });
+    }
+  }
   return scheduleReminders(
     tx,
     {
@@ -44,8 +60,9 @@ export async function planTaskReminders(tx: Tx, task: TaskForReminders, now: Dat
       anchorAt: task.dueAt,
       recipientUserId: task.assigneeUserId,
       steps: [
-        { purpose: 'due', position: 1, fireAt: due },
-        { purpose: 'overdue', position: 2, fireAt: new Date(due.getTime() + hours * 3_600_000) },
+        ...ahead,
+        { purpose: 'due', position: ahead.length + 1, fireAt: due },
+        { purpose: 'overdue', position: ahead.length + 2, fireAt: new Date(due.getTime() + hours * 3_600_000) },
       ],
     },
     now,
@@ -67,7 +84,8 @@ export const TASK_REMINDERS: ReminderSource = {
     if (task.assigneeUserId !== reminder.recipientUserId) return { skip: 'task given to someone else' };
     if (task.dueAt?.getTime() !== reminder.anchorAt.getTime()) return { skip: 'due date changed' };
     return {
-      event: reminder.purpose === 'overdue' ? 'tasks.task.overdue' : 'tasks.task.due',
+      event:
+        reminder.purpose === 'overdue' ? 'tasks.task.overdue' : reminder.purpose === 'ahead' ? 'tasks.task.due-soon' : 'tasks.task.due',
       params: { title: task.title, due: dueText(task) },
     };
   },

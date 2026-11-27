@@ -69,7 +69,18 @@ function Tile({ file, onOpen }: { file: FileTile; onOpen: () => void }) {
   );
 }
 
-export function FilesBlock({ target, subtitle, initial }: { target: UploadTarget; subtitle: string; initial: RecordFiles }) {
+export function FilesBlock({
+  target,
+  subtitle,
+  initial,
+  title,
+}: {
+  target: UploadTarget;
+  subtitle: string;
+  initial: RecordFiles;
+  /** The block's heading; "Files" without it (a checklist item: "Photos"). */
+  title?: string;
+}) {
   const t = useTranslations('files');
   const [data, setData] = useState(initial);
   const [adding, setAdding] = useState(false);
@@ -91,7 +102,7 @@ export function FilesBlock({ target, subtitle, initial }: { target: UploadTarget
 
   return (
     <Panel
-      title={t('files')}
+      title={title ?? t('files')}
       actions={
         data.may.add ? (
           <Button variant="outline" onClick={() => setAdding(true)}>

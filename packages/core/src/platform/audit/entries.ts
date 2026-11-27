@@ -91,12 +91,12 @@ function idsIn(value: unknown, into: Set<string>): void {
   } else if (Array.isArray(value)) for (const item of value) idsIn(item, into);
 }
 
-/** Names the ids: people, hotels, list values, employees, files, departments, roles, tasks. */
+/** Names the ids: people, hotels, list values, employees, files, departments, roles, tasks, templates, task series. */
 export async function nameIds(tx: Tx, ids: string[], locale: string): Promise<Record<string, string>> {
   if (ids.length === 0) return {};
   const names: Record<string, string> = {};
   const where = { id: { in: ids } };
-  const [users, units, values, employees, files, departments, unitDepartments, roles, tasks] = [
+  const [users, units, values, employees, files, departments, unitDepartments, roles, tasks, templates, series] = [
     await tx.user.findMany({ where, select: { id: true, displayName: true } }),
     await tx.unit.findMany({ where, select: { id: true, name: true } }),
     await tx.masterValue.findMany({ where, select: { id: true, label: true } }),
@@ -106,6 +106,8 @@ export async function nameIds(tx: Tx, ids: string[], locale: string): Promise<Re
     await tx.unitDepartment.findMany({ where, select: { id: true, department: { select: { name: true } } } }),
     await tx.role.findMany({ where, select: { id: true, name: true } }),
     await tx.task.findMany({ where, select: { id: true, number: true, title: true } }),
+    await tx.template.findMany({ where, select: { id: true, name: true } }),
+    await tx.taskSeries.findMany({ where, select: { id: true, title: true } }),
   ];
   for (const row of users) names[row.id] = row.displayName;
   for (const row of units) names[row.id] = row.name;
@@ -119,6 +121,8 @@ export async function nameIds(tx: Tx, ids: string[], locale: string): Promise<Re
     names[row.id] = label?.[locale] ?? label?.de ?? '';
   }
   for (const row of tasks) names[row.id] = `${row.number} · ${row.title}`;
+  for (const row of templates) names[row.id] = row.name;
+  for (const row of series) names[row.id] = row.title;
   return names;
 }
 

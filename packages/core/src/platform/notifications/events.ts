@@ -129,6 +129,30 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     title: both('Überfällig: {title}', 'Overdue: {title}'),
     line: both('Fällig war {due}. Das ist die letzte Erinnerung.', 'It was due {due}. This is the last reminder.'),
   },
+  {
+    // Slice 2e (TK-4): a compliance task, before its due day (the standard template).
+    key: 'tasks.task.due-soon',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Bald fällig: {title}', 'Due soon: {title}'),
+    line: both('Fällig {due}.', 'Due {due}.'),
+  },
+  {
+    // Slice 2e (CL-5): to who made the task, once per failed item; the item's label, never more.
+    key: 'tasks.checklist.failed',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Mangel: {item}', 'Defect: {item}'),
+    line: both('In der Checkliste „{title}“, von {actor}.', 'In the checklist "{title}", by {actor}.'),
+  },
   // ── Your account & security (mandatory) ───────────────────────────────────
   {
     key: 'account.rights.changed',

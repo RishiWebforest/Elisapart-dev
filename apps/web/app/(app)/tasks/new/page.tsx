@@ -2,6 +2,7 @@
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
+import { tasksManagedIn } from '@elisapart/core';
 import { requirePage } from '@/server/pages';
 import { NewTask } from './new-task';
 
@@ -11,7 +12,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function Page() {
-  const { overview } = await requirePage();
+  const { overview, ctx } = await requirePage();
   // In a view as another person nothing is created; the page is the person's, the button is refused.
   // The hotels where the person may create tasks and Tasks is usable for them (N-1; review 03, F-21).
   const allowed = overview.createIn?.task ?? [];
@@ -19,6 +20,11 @@ export default async function Page() {
   if (units.length === 0) notFound();
   const active = units.find((unit) => unit.id === overview.session.activeUnitId) ?? units[0];
   return (
-    <NewTask units={units} unitId={active?.id ?? ''} me={{ userId: overview.user.id ?? '', displayName: overview.user.displayName }} />
+    <NewTask
+      units={units}
+      unitId={active?.id ?? ''}
+      me={{ userId: overview.user.id ?? '', displayName: overview.user.displayName }}
+      manageIn={ctx.viewAs ? [] : tasksManagedIn(ctx)}
+    />
   );
 }

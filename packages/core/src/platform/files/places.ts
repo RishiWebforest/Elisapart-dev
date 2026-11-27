@@ -119,6 +119,21 @@ const PLACES: readonly FilePlace[] = [
       return { ...(await taskForFiles(tx, ctx, recordId)), href: `/tasks/${recordId}` };
     },
   },
+  {
+    // Slice 2e (CL-4): the photos of a checklist item, added by the task's responsible person while the
+    // items may be answered; seen by whoever may see the task.
+    recordType: 'ChecklistItem',
+    purpose: 'photo',
+    many: true,
+    kinds: ['png', 'jpeg', 'webp'],
+    retentionCategory: 'tasks',
+    module: 'tasks',
+    defaultType: { image: 'photo', other: 'photo' },
+    async load(tx, ctx, recordId) {
+      const { checklistItemForFiles } = await import('../../modules/tasks/checklist.service');
+      return checklistItemForFiles(tx, ctx, recordId);
+    },
+  },
   logoPlace('logo'),
   logoPlace('logo-dark'),
   {

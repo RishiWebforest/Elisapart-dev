@@ -271,6 +271,13 @@ export const TASK_TEMPLATE_SETTINGS = {
     overridePolicy: 'CENTRAL_ONLY',
     source: 'slice 2e plan (TP-6)',
   }),
+  leadDays: defineSetting({
+    key: 'tasks.recurrence.leadDays',
+    schema: z.number().int().min(0).max(60),
+    default: 7,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2e plan (RC-2, decision D-5)',
+  }),
 } as const;
 
 export const EXPORT_SETTINGS = {
