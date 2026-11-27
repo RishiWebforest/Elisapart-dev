@@ -4,11 +4,12 @@
 // each interface), kind of change and a search over process number, person, reason and field (AU-2);
 // newest first, 50 at a time with "load more" instead of pages (rule U-10). A row opens its detail
 // (AU-3). The Super Admin switches to the access log (AU-4); a hotel director sees his hotels only.
-// The export (frames 345:48079, 316:34650) comes with part 2d-3.
-import type { AccessPage, AccessRow, AuditActor, AuditEntryDetail, AuditPage, AuditRow } from '@elisapart/core';
-import { History, SearchX } from 'lucide-react';
+// The export (frames 345:48079, 316:34650; slice 2d-3, EX-1 to EX-4): exactly the filters on screen,
+// as Excel or CSV, made in the background; a banner shows its progress, "Cancel" and "Download".
+import type { AccessPage, AccessRow, AuditActor, AuditEntryDetail, AuditPage, AuditRow, ExportView } from '@elisapart/core';
+import { Download, History, SearchX } from 'lucide-react';
 import Link from 'next/link';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
 import { selectClass } from '@/components/admin/form';
@@ -25,8 +26,11 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { DateField } from '@/components/ui/date-field';
 import { Input } from '@/components/ui/input';
 import { PickerField } from '@/components/ui/picker';
+import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/label';
-import { apiPage, api } from '@/lib/api';
+import { newId } from '@/lib/ids';
+import { formatSize } from '@/lib/upload';
+import { apiPage, api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate, formatDateTime, formatDay, formatTime } from '@/lib/format';
 
@@ -65,11 +69,34 @@ export function AuditSearch({
   const [filters, setFilters] = useState<Filters>(start);
   const [accessFilters, setAccessFilters] = useState<AccessFilters>({ from: start.from, to: start.to, unit: '', kind: '' });
   const period = tab === 'changes' ? filters : accessFilters;
+  const [exporting, setExporting] = useState(false);
+  const [job, setJob] = useState<ExportView | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api<ExportView | null>('/exports/latest').then(
+      (latest) => {
+        if (alive && latest) setJob(latest);
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
   const subtitle = t(central ? 'subtitle-central' : 'subtitle-unit', { from: formatDay(period.from), to: formatDay(period.to) });
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={tNav('audit-support')} subtitle={subtitle} />
+      <PageHeader
+        title={tNav('audit-support')}
+        subtitle={subtitle}
+        actions={
+          <Button variant="outline" onClick={() => setExporting(true)}>
+            <Download aria-hidden />
+            {t('export')}
+          </Button>
+        }
+      />
       <SectionTabs
         label={tNav('audit-support')}
         tabs={[
@@ -78,6 +105,18 @@ export function AuditSearch({
         ]}
         current="/settings/audit"
       />
+      {job ? <ExportBanner job={job} onChange={setJob} /> : null}
+      {exporting ? (
+        <ExportDialog
+          kind={tab === 'changes' ? 'audit' : 'audit-access'}
+          filters={tab === 'changes' ? filters : accessFilters}
+          onClose={() => setExporting(false)}
+          onStarted={(started) => {
+            setJob(started);
+            setExporting(false);
+          }}
+        />
+      ) : null}
       {central ? (
         <div role="group" aria-label={t('title')} className="inline-flex w-fit rounded-sm border border-border p-0.5">
           {(['changes', 'access'] as const).map((key) => (
@@ -632,4 +671,145 @@ function AccessLog({
       </Panel>
     </>
   );
+}
+
+function ExportDialog({
+  kind,
+  filters,
+  onClose,
+  onStarted,
+}: {
+  kind: 'audit' | 'audit-access';
+  filters: Record<string, string>;
+  onClose: () => void;
+  onStarted: (job: ExportView) => void;
+}) {
+  const t = useTranslations('audit');
+  const tCommon = useTranslations('common');
+  const [format, setFormat] = useState<'XLSX' | 'CSV'>('XLSX');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  async function start() {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const wanted = Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
+      onStarted(await api<ExportView>(`/exports/${newId()}`, { method: 'PUT', body: { kind, format, filters: wanted } }));
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'EXPORT_TOO_LARGE')
+        setProblem(t('export-too-large', { max: error.details[0]?.message ?? '' }));
+      else if (error instanceof ApiError && error.code === 'EXPORT_RUNNING') setProblem(t('export-running-already'));
+      else setProblem(t('load-failed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const range = { from: formatDay(filters.from ?? ''), to: formatDay(filters.to ?? '') };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={t('export-title')}
+      closeLabel={tCommon('close')}
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            {tCommon('cancel')}
+          </Button>
+          <Button disabled={busy} onClick={() => void start()}>
+            {t('export-start')}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3" data-export-dialog>
+        <p className="text-sm text-fg-muted">{t('export-subtitle')}</p>
+        <div className="flex flex-col gap-1">
+          <p className="text-xs text-fg-muted">{t('export-what')}</p>
+          <p className="text-sm font-medium">{t(kind === 'audit' ? 'export-changes' : 'export-access', range)}</p>
+          <p className="text-xs text-fg-muted">{t('export-filters-note')}</p>
+        </div>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-sm font-medium">{t('format')}</legend>
+          {(['XLSX', 'CSV'] as const).map((value) => (
+            <label key={value} className="flex items-center gap-2 text-sm">
+              <input type="radio" name="export-format" value={value} checked={format === value} onChange={() => setFormat(value)} />
+              {t(value === 'XLSX' ? 'format-xlsx' : 'format-csv')}
+            </label>
+          ))}
+        </fieldset>
+        <p className="text-xs text-fg-muted">{t('export-note')}</p>
+        {problem ? <Alert tone="danger" title={problem} /> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+function ExportBanner({ job, onChange }: { job: ExportView; onChange: (job: ExportView | null) => void }) {
+  const t = useTranslations('audit');
+  const locale = useLocale();
+  const running = job.state === 'QUEUED' || job.state === 'RUNNING';
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => {
+      api<ExportView>(`/exports/${job.id}`, { background: true }).then(onChange, () => undefined);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [running, job.id, onChange]);
+  async function cancel() {
+    onChange(await api<ExportView>(`/exports/${job.id}/cancel`, { method: 'POST', body: {} }).catch(() => job));
+  }
+  const share = job.rowsTotal ? Math.min(100, Math.round((job.rowsDone / job.rowsTotal) * 100)) : 0;
+  if (running) {
+    return (
+      <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4" data-export="running" aria-live="polite">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-medium">{t(job.state === 'QUEUED' ? 'export-queued' : 'export-running')}</p>
+          <Button size="small" variant="outline" onClick={() => void cancel()}>
+            {t('export-cancel')}
+          </Button>
+        </div>
+        <div
+          className="h-2 overflow-hidden rounded-full bg-muted"
+          role="progressbar"
+          aria-valuenow={share}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div className="h-full bg-primary" style={{ width: `${share}%` }} />
+        </div>
+        <p className="text-xs text-fg-muted">{t('export-progress', { done: job.rowsDone, total: job.rowsTotal ?? 0 })}</p>
+      </div>
+    );
+  }
+  if (job.state === 'READY') {
+    return (
+      <Alert tone="success" title={t('export-ready')}>
+        <div className="flex flex-wrap items-center gap-3" data-export="ready">
+          <span>
+            {t('export-ready-text', {
+              name: job.fileName ?? '',
+              size: formatSize(job.sizeBytes ?? 0, locale),
+              date: job.expiresAt ? formatDay(job.expiresAt.slice(0, 10)) : '',
+            })}
+          </span>
+          <a href={`/api/v1/exports/${job.id}/content`} className={buttonVariants({ size: 'small' })}>
+            {t('export-download')}
+          </a>
+          <button type="button" className="text-sm underline" onClick={() => onChange(null)}>
+            {t('export-dismiss')}
+          </button>
+        </div>
+      </Alert>
+    );
+  }
+  if (job.state === 'FAILED') {
+    return (
+      <Alert tone="danger" title={t('export-failed')}>
+        {t('export-failed-text')}
+      </Alert>
+    );
+  }
+  if (job.state === 'CANCELLED') return <Alert tone="neutral" title={t('export-cancelled')} />;
+  return null;
 }

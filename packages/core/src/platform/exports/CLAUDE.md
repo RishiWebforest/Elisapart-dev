@@ -1,0 +1,26 @@
+# platform/exports: exports a person asks for (slice 2d part 3, from 27 Nov 2026)
+
+Plan: `../../../../../../docs/plans/shared-services-2d.md` (rules EX-1 to EX-4; decision D-10; X-17). Screen: the export on SA-13 (dialog and banner). The person's data export of slice 2g uses the same table and queue.
+
+## What it is
+
+`requestExport` (under the id the page made; answers the job at once, the route says 202; one waiting or running export per person, `EXPORT_RUNNING`; more rows than `exports.maxRows` refused before it starts, `EXPORT_TOO_LARGE`; writes an audit entry `EXPORT` with the filters and an access-log line), `exportJob`, `latestExport` (for the banner), `cancelExport`, `exportContent` (the person's own, while `READY`). Kinds: `audit` (the changes, one line per changed field) and `audit-access` (the access log, central only). Formats: `XLSX` (package `write-excel-file`) and `CSV` (semicolons, every value quoted, a UTF-8 byte-order mark, for Excel in German).
+
+The worker's job `exports.run` (`runExport`) rebuilds the person's rights (`buildAuthContext`), reads with exactly the conditions of the search on screen (`entryConditions`, `accessConditions`, `readEntries`, `readAccess` of `../audit/search.ts`) in batches of 500 with their scope, so protected values stay "changed" without the reveal right; a right lost meanwhile ends it `FAILED`; a cancel between batches stops it. The file goes to the file store under `exports/<person>/<job>/<name>` (not a `File` row: an export belongs to no record), is kept `exports.resultKeepDays` (7) and removed by the nightly `exports.expire`. Messages: `exports.export.ready`, `exports.export.failed` (group "Files & documents").
+
+## Tables and their protection
+
+`export_jobs`: the person's own (`app.is_me(requested_by_id)`); the worker reads and writes in system scope. Column headers and values are in the person's language; field names and kinds of change are written as the portal names them (their words come with the reports, step 21).
+
+## Rules
+
+| Rule | Where | Error |
+|---|---|---|
+| EX-1: filters on screen, a period of at most a year; one at a time | `requestExport` | `EXPORT_RUNNING` 409, `VALIDATION_ERROR` 400 |
+| EX-2: the person's rights when it runs; at most `exports.maxRows` | `runExport`, `requestExport` | `EXPORT_TOO_LARGE` 422 |
+| EX-3: logged in the audit log and the access log | `requestExport` | – |
+| EX-4: progress, cancel, ready or failed told; downloaded only by the person while kept | `cancelExport`, `exportContent`, `expireExports` | `NOT_FOUND` 404, `EXPORT_NOT_READY` 409, `INVALID_STATE` 409 |
+
+## Tests
+
+`packages/core/tests/acknowledgments-exports.test.ts` (`runExports` in `testing` runs the waiting jobs); `apps/web/e2e/acknowledgments-export.spec.ts`.

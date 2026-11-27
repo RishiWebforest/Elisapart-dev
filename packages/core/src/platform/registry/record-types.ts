@@ -41,6 +41,10 @@ export const RECORD_TYPES = {
   File: { module: 'platform', owner: 'unit' },
   // Comments (slice 2d): a comment on a record, for its history and its attachments
   Comment: { module: 'platform', owner: 'unit' },
+  // Read and understood (slice 2d): a request to one person, for the history of the record it is about
+  Acknowledgment: { module: 'platform', owner: 'unit' },
+  // Exports (slice 2d): an export a person asked for, for its audit entry and its message
+  ExportJob: { module: 'platform', owner: 'either' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;
@@ -69,6 +73,7 @@ export const RECORD_TYPE_COLUMNS = [
   { table: 'file_links', column: 'entity_type', constraint: 'file_links_entity_type_registered', nullable: false },
   { table: 'upload_sessions', column: 'target_entity_type', constraint: 'upload_sessions_target_entity_type_registered', nullable: true },
   { table: 'comments', column: 'entity_type', constraint: 'comments_entity_type_registered', nullable: false },
+  { table: 'acknowledgments', column: 'entity_type', constraint: 'acknowledgments_entity_type_registered', nullable: false },
 ] as const;
 
 /** The check of one column, as the migration writes it. */

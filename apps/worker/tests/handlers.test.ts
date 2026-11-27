@@ -19,6 +19,7 @@ describe('worker handlers', () => {
       [
         QUEUES.auditPartitionMaintenance,
         QUEUES.authCleanup,
+        QUEUES.exportsExpire,
         QUEUES.filesCleanup,
         QUEUES.modulesActivateGoLive,
         QUEUES.notificationsTick,

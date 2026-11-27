@@ -1,12 +1,13 @@
 // Home. Built from what exists today: the person's tasks for today, and for those who administer,
 // the numbers of employees, accounts and hotels. The designed start pages (EMP-01, ADM-01) come with
 // the modules they show (build step 11).
-import { isAppError, listAccounts, listEmployees, listTasks, listUnits } from '@elisapart/core';
+import { isAppError, isUuid, listAccounts, listEmployees, listTasks, listUnits, myOpenActions } from '@elisapart/core';
 import { ArrowRight, Building2, CircleCheck, Contact, Users } from 'lucide-react';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import type { ReactNode } from 'react';
 import { ListEmpty } from '@/components/admin/list-empty';
+import { OpenActions } from '@/components/acknowledgments/open-actions';
 import { InstallHint } from '@/components/app/install-hint';
 import { buttonVariants } from '@/components/ui/button';
 import { pageContext, requirePageSession } from '@/server/session';
@@ -35,7 +36,8 @@ function Tile({ href, icon, title, children }: { href: string; icon: ReactNode; 
   );
 }
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const confirm = (await searchParams).confirm;
   const t = await getTranslations('shell');
   const tHome = await getTranslations('home');
   const { session, overview } = await requirePageSession();
@@ -48,7 +50,8 @@ export default async function Home() {
   const admin = overview.user.displayFilter !== 'PERSONAL';
   const administers = (key: string) => admin && holds(key);
 
-  const [today, overdue, employees, accounts, hotels] = await Promise.all([
+  const [actions, today, overdue, employees, accounts, hotels] = await Promise.all([
+    optional(true, () => myOpenActions(ctx)),
     optional(holds('tasks.view'), () => listTasks(ctx, { tab: 'today', unitId, limit: 5 })),
     optional(holds('tasks.view'), () => listTasks(ctx, { tab: 'overdue', unitId, limit: 5 })),
     optional(administers('hr.employee_edit'), () => listEmployees(ctx, { unitId, limit: 1 })),
@@ -65,6 +68,11 @@ export default async function Home() {
       <h1 className="text-2xl font-semibold">{t('welcome', { name: overview.viewAs?.targetName ?? overview.user.displayName })}</h1>
       {/* COM-05 install hint, once per device; not in a view as another person. */}
       {overview.viewAs ? null : <InstallHint />}
+      {/* Slice 2d (AK-2): requests to confirm, overdue first; a message opens its dialog. */}
+      <OpenActions
+        initial={JSON.parse(JSON.stringify(actions ?? []))}
+        openId={typeof confirm === 'string' && isUuid(confirm) ? confirm : null}
+      />
 
       {today ? (
         <section className="flex flex-col gap-3">

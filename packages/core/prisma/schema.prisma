@@ -93,6 +93,8 @@ model Unit {
   comments                 Comment[]
   commentRevisions         CommentRevision[]
   commentMentions          CommentMention[]
+  acknowledgments          Acknowledgment[]
+  exportJobs               ExportJob[]
   fileTexts                FileText[]
   uploadSessions           UploadSession[]
   notifications            Notification[]
@@ -279,6 +281,9 @@ model User {
   commentsWithdrawn          Comment[]               @relation("CommentWithdrawnBy")
   commentRevisionsMade       CommentRevision[]
   commentMentions            CommentMention[]
+  acknowledgments            Acknowledgment[]        @relation("AcknowledgmentPerson")
+  acknowledgmentsAsked       Acknowledgment[]        @relation("AcknowledgmentAskedBy")
+  exportJobs                 ExportJob[]
   fileLinksRemoved           FileLink[]              @relation("FileLinkUnlinkedBy")
   uploadSessions             UploadSession[]         @relation("UploadSessionUser")
   notificationsReceived      Notification[]          @relation("NotificationRecipient")
@@ -2303,6 +2308,102 @@ model CommentMention {
   @@unique([commentId, mentionedUserId], map: "comment_mentions_once")
   @@index([mentionedUserId], map: "comment_mentions_user_idx")
   @@map("comment_mentions")
+  @@schema("public")
+}
+
+// ── Read and understood, exports (slice 2d part 3) ──────────────────────────
+
+enum AcknowledgmentStatus {
+  PENDING
+  ACKNOWLEDGED
+  CANCELLED
+
+  @@map("acknowledgment_status")
+  @@schema("public")
+}
+
+enum ExportFormat {
+  XLSX
+  CSV
+
+  @@map("export_format")
+  @@schema("public")
+}
+
+enum ExportStatus {
+  QUEUED
+  RUNNING
+  READY
+  FAILED
+  CANCELLED
+  EXPIRED
+
+  @@map("export_status")
+  @@schema("public")
+}
+
+/// One person asked to confirm one version of a record as read and understood (COM-31; HR-09). Hotel
+/// table. Confirmed only by the person (trigger `app.acknowledgments_guard`), never changed after;
+/// "overdue" and "after the deadline" are worked out, never stored. Unique per record, version and
+/// person while not cancelled (index `acknowledgments_once`, in SQL).
+model Acknowledgment {
+  id             String               @id @db.Uuid
+  unitId         String               @map("unit_id") @db.Uuid
+  entityType     String               @map("entity_type")
+  entityId       String               @map("entity_id") @db.Uuid
+  /// The record's version (a file's version number); a new version asks again.
+  entityVersion  Int?                 @map("entity_version")
+  userId         String               @map("user_id") @db.Uuid
+  requestedById  String               @map("requested_by_id") @db.Uuid
+  requestedAt    DateTime             @default(now()) @map("requested_at") @db.Timestamptz(6)
+  dueAt          DateTime?            @map("due_at") @db.Timestamptz(6)
+  note           String?
+  status         AcknowledgmentStatus @default(PENDING)
+  acknowledgedAt DateTime?            @map("acknowledged_at") @db.Timestamptz(6)
+  cancelledAt    DateTime?            @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason   String?              @map("cancel_reason")
+  version        Int                  @default(1)
+
+  unit        Unit @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "acknowledgments_unit_id_fkey")
+  person      User @relation("AcknowledgmentPerson", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "acknowledgments_user_id_fkey")
+  requestedBy User @relation("AcknowledgmentAskedBy", fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "acknowledgments_requested_by_id_fkey")
+
+  @@index([userId, status], map: "acknowledgments_person_idx")
+  @@index([entityType, entityId], map: "acknowledgments_record_idx")
+  @@map("acknowledgments")
+  @@schema("public")
+}
+
+/// An export a person asked for (X-17): made by the worker with that person's rights, kept for
+/// `exports.resultKeepDays`, downloaded only by them. The person's own (row-level security).
+model ExportJob {
+  id            String       @id @db.Uuid
+  /// The hotel when the export is about one; null for a group-wide one.
+  unitId        String?      @map("unit_id") @db.Uuid
+  requestedById String       @map("requested_by_id") @db.Uuid
+  /// `audit`, `audit-access`; later `person` (2g) and reports.
+  kind          String
+  /// The filters, as asked.
+  parameters    Json         @default("{}")
+  format        ExportFormat
+  status        ExportStatus @default(QUEUED)
+  rowsDone      Int          @default(0) @map("rows_done")
+  rowsTotal     Int?         @map("rows_total")
+  /// Where the file lies in the file store (not a File: an export belongs to no record).
+  storageKey    String?      @map("storage_key")
+  fileName      String?      @map("file_name")
+  sizeBytes     Int?         @map("size_bytes")
+  error         String?
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt     DateTime?    @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime?    @map("finished_at") @db.Timestamptz(6)
+  expiresAt     DateTime?    @map("expires_at") @db.Timestamptz(6)
+
+  unit        Unit? @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "export_jobs_unit_id_fkey")
+  requestedBy User  @relation(fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "export_jobs_requested_by_id_fkey")
+
+  @@index([requestedById, createdAt(sort: Desc)], map: "export_jobs_person_idx")
+  @@map("export_jobs")
   @@schema("public")
 }
 

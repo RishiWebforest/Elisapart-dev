@@ -263,6 +263,23 @@ export const COMMENT_SETTINGS = {
   }),
 } as const;
 
+export const EXPORT_SETTINGS = {
+  keepDays: defineSetting({
+    key: 'exports.resultKeepDays',
+    schema: z.number().int().min(1).max(90),
+    default: 7,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'data model 02 (proposal 7 days); slice 2d plan (EX-4)',
+  }),
+  maxRows: defineSetting({
+    key: 'exports.maxRows',
+    schema: z.number().int().min(1000).max(1_000_000),
+    default: 100_000,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2d plan (EX-2)',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
@@ -273,5 +290,6 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(NOTIFICATION_SETTINGS),
     ...Object.values(FILE_SETTINGS),
     ...Object.values(COMMENT_SETTINGS),
+    ...Object.values(EXPORT_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

@@ -57,6 +57,11 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
       if (row.entityType === 'Task') return `/tasks/${row.entityId}`;
       // A validity reminder names the page of the file's first record, as it was when it fired.
       return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : null;
+    case 'acknowledgments':
+      // The request opens on Home (the dialog); "not confirmed" names the file's first record.
+      return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : '/';
+    case 'exports':
+      return `/settings/audit?export=${row.entityId}`;
     case 'comments':
       return row.entityType === 'Task' ? `/tasks/${row.entityId}?comments=1` : null;
     case 'masterdata':

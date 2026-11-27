@@ -144,4 +144,24 @@ export async function processUploads(): Promise<number> {
   return done;
 }
 
+/** Runs the waiting export jobs (slice 2d, EX-2), as the worker would, and removes them. */
+export async function runExports(): Promise<number> {
+  const { runExport } = await import('../platform/exports/exports.service');
+  const pool = ownerPool();
+  let done = 0;
+  try {
+    const jobs = await pool.query<{ id: string; data: { jobId: string } }>(
+      `SELECT id, data FROM pgboss.job WHERE name = 'exports.run' AND state IN ('created', 'retry') ORDER BY created_on, id`,
+    );
+    for (const job of jobs.rows) {
+      await runExport(job.data);
+      await pool.query('DELETE FROM pgboss.job WHERE id = $1', [job.id]);
+      done += 1;
+    }
+  } finally {
+    await pool.end();
+  }
+  return done;
+}
+
 export { samplePdf } from './sample-pdf';

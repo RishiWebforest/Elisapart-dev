@@ -22,6 +22,7 @@ function groupsFor(ctx: AuthContext): NotificationGroup[] {
   if (holdsAnywhere(ctx, 'admin.master_data_local') || holdsAnywhere(ctx, 'admin.master_data_central')) groups.push('masterdata');
   if (holdsAnywhere(ctx, 'platform.files_upload')) groups.push('files');
   if (holdsAnywhere(ctx, 'platform.comments_view_internal')) groups.push('comments');
+  groups.push('acknowledgments');
   return groups;
 }
 

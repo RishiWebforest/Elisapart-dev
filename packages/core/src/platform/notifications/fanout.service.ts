@@ -39,6 +39,21 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       await fileDetail(ctx, job.recordId);
       return true;
     }
+    if (job.recordType === 'Acknowledgment') {
+      // A reminder about a request: whoever may open the file it is about (the person, who asked).
+      const row = await withScope(scopeOf(ctx), (tx) =>
+        tx.acknowledgment.findUnique({ where: { id: job.recordId }, select: { entityType: true, entityId: true } }),
+      );
+      if (!row || row.entityType !== 'File') return false;
+      const { fileDetail } = await import('../files/files.service');
+      await fileDetail(ctx, row.entityId);
+      return true;
+    }
+    if (job.recordType === 'ExportJob') {
+      // An export is its person's own (row-level security).
+      const row = await withScope(scopeOf(ctx), (tx) => tx.exportJob.findUnique({ where: { id: job.recordId }, select: { id: true } }));
+      return row !== null;
+    }
     if (job.recordType === 'User') {
       if (job.recordId === ctx.principal.userId) return true;
       // Someone else's account: only who manages its sessions and may see it (security alerts).

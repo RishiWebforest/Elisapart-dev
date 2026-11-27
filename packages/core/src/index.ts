@@ -125,6 +125,35 @@ export {
   type Mentionable,
   type WriteCommentInput,
 } from './platform/comments/comments.service';
+export {
+  askToConfirm,
+  askable,
+  fileAcknowledgments,
+  myOpenActions,
+  acknowledgmentFor,
+  confirmAcknowledgment,
+  cancelAcknowledgment,
+  MAX_ASKED,
+  type AcknowledgmentView,
+  type FileAcknowledgments,
+  type OpenAction,
+  type AskInput,
+} from './platform/acknowledgments/acknowledgments.service';
+export {
+  requestExport,
+  exportJob,
+  latestExport,
+  cancelExport,
+  exportContent,
+  runExport,
+  expireExports,
+  EXPORT_KINDS,
+  EXPORT_FORMATS,
+  type ExportView,
+  type ExportRequest,
+  type ExportKind,
+  type ExportFormat,
+} from './platform/exports/exports.service';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
 export { changeSetting, type SettingChange } from './platform/settings/settings.admin';

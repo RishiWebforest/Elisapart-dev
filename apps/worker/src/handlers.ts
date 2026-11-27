@@ -11,6 +11,8 @@ import {
   sendDuePushes,
   scanBlob,
   cleanupUploads,
+  runExport,
+  expireExports,
   sendDueEmails,
   fireDueReminders,
   sendAccountMail,
@@ -45,6 +47,8 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.filesScan]: async (job) => scanBlob(job.data as { blobId: string }),
   [QUEUES.filesProcess]: async (job) => processVersion(job.data as { versionId: string }),
   [QUEUES.filesCleanup]: async () => cleanupUploads(),
+  [QUEUES.exportsRun]: async (job) => runExport(job.data as { jobId: string }),
+  [QUEUES.exportsExpire]: async () => expireExports(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),
     push: await sendDuePushes(),

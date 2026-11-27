@@ -2,6 +2,7 @@
 // (GET /auth/session). A locked session shows only the name for the lock screen.
 import { withScope } from '../../db/scope';
 import { AppError } from '../../platform/errors';
+import { openActionCount } from '../../platform/acknowledgments/acknowledgments.service';
 import { CREATE_TYPES, navigationFor, pageAccess, pageForPath, PAGES, type PageAccess } from '../../platform/navigation/pages';
 import { moduleAvailability, type ModuleAvailability } from '../../platform/rights/engine/authorize';
 import { scopeOf } from '../../platform/rights/engine/context';
@@ -53,6 +54,8 @@ export interface SessionOverview {
   taskCount?: number;
   /** Unread messages on the person's Info Board (COM-07, slice 2b). */
   unreadCount?: number;
+  /** The person's open actions: requests to confirm (slice 2d). */
+  openActions?: number;
   /** LG-2 (slice 2c): the logos of the hotel the person looks at, by picture version; null = the group's. */
   logo?: { unitId: string; light: number | null; dark: number | null } | null;
   /**
@@ -85,7 +88,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
   const context = ctx ?? (await contextForSession(session));
   const view = context.viewAs ? await activeView(session) : null;
   const activeUnitId = view ? view.activeUnitId : session.activeUnitId;
-  const { units, stages, navigation, taskCount, unreadCount, logo } = await withScope(scopeOf(context), async (tx) => {
+  const { units, stages, navigation, taskCount, unreadCount, openActions, logo } = await withScope(scopeOf(context), async (tx) => {
     const units = await tx.unit.findMany({
       select: { id: true, code: true, shortName: true, type: true },
       orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
@@ -96,8 +99,9 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     const lookingAt = units.length === 1 ? (units[0]?.id ?? null) : (activeUnitId ?? null);
     const taskCount = navigation.menu.includes('tasks') ? await countDueTasks(tx, context, lookingAt) : 0;
     const unreadCount = await countUnread(tx, context);
+    const openActions = await openActionCount(tx, context.principal.userId);
     const logo = lookingAt ? { unitId: lookingAt, ...(await unitLogos(tx, lookingAt)) } : null;
-    return { units, stages, navigation, taskCount, unreadCount, logo };
+    return { units, stages, navigation, taskCount, unreadCount, openActions, logo };
   });
   // The person's own appearance (light, dark or the system's); user-level, so read without a hotel scope.
   const preference = await authTx((tx) =>
@@ -134,6 +138,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     createIn: navigation.createIn,
     taskCount,
     unreadCount,
+    openActions,
     logo,
     ...(view ? { viewAs: { id: view.id, targetName: view.target.displayName, startedAt: view.startedAt, endsAt: view.endsAt } } : {}),
   };

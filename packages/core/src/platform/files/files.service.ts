@@ -26,6 +26,7 @@ import { detectKind, endingFits } from './detect';
 import { placeOf, type FilePlace, type PlaceRecord } from './places';
 import { scanner } from './scanner';
 import { checkValidity, documentTypesFor, usableType, type DocumentTypeOption } from './document-types';
+import { askAgainForVersion, cancelForFile } from '../acknowledgments/acknowledgments.service';
 import { endFileReminders, planFileReminders } from './file-reminders';
 import { blobKey, fileStorage, pageName, previewKey, THUMBNAIL } from './storage';
 
@@ -584,6 +585,8 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
         changes: [{ field: 'version', old: versionNo - 1, new: versionNo }],
         ...(meta.note ? { reason: meta.note } : {}),
       });
+      // AK-5 (slice 2d): who was asked to confirm an earlier version is asked again for this one.
+      await askAgainForVersion(tx, fileId, versionNo, userId, ctx.now);
       const link = await tx.fileLink.findFirst({ where: { fileId, unlinkedAt: null }, select: { id: true }, orderBy: { linkedAt: 'asc' } });
       linkId = link?.id ?? '';
     } else {
@@ -1030,8 +1033,11 @@ export async function removeFromRecord(ctx: AuthContext, fileId: string, linkId:
     });
     if (place.onUnlinked) await place.onUnlinked(tx, ctx, link.entityId, fileId);
     // On no record any more: its validity reminders stop.
-    if ((await tx.fileLink.count({ where: { fileId, unlinkedAt: null } })) === 0)
+    if ((await tx.fileLink.count({ where: { fileId, unlinkedAt: null } })) === 0) {
       await endFileReminders(tx, fileId, 'removed from its records');
+      // AK-6 (slice 2d): and nobody needs to confirm it any more.
+      await cancelForFile(tx, fileId, 'removed from its records', ctx.now);
+    }
     await writeAudit(tx, actorOf(ctx, link.unitId), {
       unitId: link.unitId,
       module: place.module,

@@ -18,6 +18,7 @@ import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate, formatDateTime, formatDay } from '@/lib/format';
 import { formatSize } from '@/lib/upload';
+import { FileAcknowledgmentsSection } from '@/components/acknowledgments/file-acknowledgments';
 import { HistoryButton } from '@/components/history/history-panel';
 import { UploadDialog } from './upload-dialog';
 import type { UploadLimits } from '@elisapart/core';
@@ -256,6 +257,9 @@ export function FileViewer({
                   ) : null}
                   <HistoryButton type="File" id={fileId} variant="ghost" />
                 </div>
+              ) : null}
+              {mode === 'view' && detail.shown.current ? (
+                <FileAcknowledgmentsSection fileId={fileId} title={detail.title} version={detail.shown.versionNo} />
               ) : null}
               {mode === 'edit' ? (
                 <div className="flex flex-col gap-3">

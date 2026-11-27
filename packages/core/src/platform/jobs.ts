@@ -39,6 +39,10 @@ export const QUEUES = {
   filesProcess: 'files.process',
   /** Every hour: uploads that were never finished are dropped (UP-2). */
   filesCleanup: 'files.cleanup',
+  /** An export a person asked for (slice 2d, EX-1, EX-2): made with their rights, in the background. */
+  exportsRun: 'exports.run',
+  /** Every night: exports past their keeping days are removed (EX-4). */
+  exportsExpire: 'exports.expire',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -57,6 +61,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.viewAsTimeout, cron: '* * * * *' },
   { queue: QUEUES.notificationsTick, cron: '* * * * *' },
   { queue: QUEUES.filesCleanup, cron: '17 * * * *' },
+  { queue: QUEUES.exportsExpire, cron: '40 3 * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

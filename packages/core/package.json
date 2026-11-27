@@ -37,6 +37,7 @@
     "sharp": "^0.35.5",
     "uuid": "^14.0.3",
     "web-push": "^4.0.0",
+    "write-excel-file": "4.1.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
