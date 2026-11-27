@@ -111,6 +111,20 @@ export {
   type AuditReach,
 } from './platform/audit/search';
 export { recordAccess, HAS_PANELS, type RecordAccess } from './platform/registry/access';
+export {
+  recordComments,
+  writeComment,
+  editComment,
+  withdrawComment,
+  mentionable,
+  COMMENT_CATEGORIES,
+  COMMENT_TYPES,
+  type CommentView,
+  type CommentsPage,
+  type CommentCategory,
+  type Mentionable,
+  type WriteCommentInput,
+} from './platform/comments/comments.service';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
 export { changeSetting, type SettingChange } from './platform/settings/settings.admin';

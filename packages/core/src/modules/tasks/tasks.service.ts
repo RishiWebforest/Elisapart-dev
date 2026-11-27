@@ -21,6 +21,7 @@ import {
   type PickQuery,
   type Sort,
 } from '../../platform/lists';
+import { commentCount } from '../../platform/comments/comments.service';
 import { notify } from '../../platform/notifications/notify';
 import { allocateProcessNumber } from '../../platform/numbering/numbering.service';
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
@@ -96,6 +97,8 @@ export interface TaskDetail extends TaskRow {
   version: number;
   /** Why it was sent back, while it is back with the person (from its last "send back"). */
   returnReason: string | null;
+  /** Comments on the task (slice 2d), not counting withdrawn ones. */
+  comments: number;
   may: { start: boolean; complete: boolean; approve: boolean; sendBack: boolean; reopen: boolean; cancel: boolean; edit: boolean };
 }
 
@@ -330,6 +333,7 @@ async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDet
     cancelReason: task.cancelReason,
     doneBy: task.completedBy ? person(task.completedBy) : null,
     version: task.version,
+    comments: await commentCount(tx, 'Task', task.id),
     returnReason:
       task.returnedAt !== null && task.status === 'IN_PROGRESS'
         ? ((

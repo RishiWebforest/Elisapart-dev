@@ -90,6 +90,9 @@ model Unit {
   files                    File[]
   fileVersions             FileVersion[]
   fileLinks                FileLink[]
+  comments                 Comment[]
+  commentRevisions         CommentRevision[]
+  commentMentions          CommentMention[]
   fileTexts                FileText[]
   uploadSessions           UploadSession[]
   notifications            Notification[]
@@ -272,6 +275,10 @@ model User {
   filesUpdated               File[]                  @relation("FileUpdatedBy")
   fileVersionsUploaded       FileVersion[]           @relation("FileVersionUploadedBy")
   fileLinksMade              FileLink[]              @relation("FileLinkLinkedBy")
+  commentsWritten            Comment[]               @relation("CommentAuthor")
+  commentsWithdrawn          Comment[]               @relation("CommentWithdrawnBy")
+  commentRevisionsMade       CommentRevision[]
+  commentMentions            CommentMention[]
   fileLinksRemoved           FileLink[]              @relation("FileLinkUnlinkedBy")
   uploadSessions             UploadSession[]         @relation("UploadSessionUser")
   notificationsReceived      Notification[]          @relation("NotificationRecipient")
@@ -2203,3 +2210,99 @@ model UploadSession {
   @@map("upload_sessions")
   @@schema("public")
 }
+
+// ── Comments (slice 2d part 2; PLAT-27 to PLAT-30) ──────────────────────────
+
+enum CommentLayer {
+  INTERNAL
+  EXTERNAL
+
+  @@map("comment_layer")
+  @@schema("public")
+}
+
+enum CommentCategory {
+  QUESTION
+  NOTE
+  DECISION
+
+  @@map("comment_category")
+  @@schema("public")
+}
+
+/// A comment on a record (COM-15). Hotel table. The text changes only in its edit window and only by its
+/// author (trigger `app.comments_guard`, which also keeps the text before in `comment_revisions`);
+/// withdrawn is one-way; the app deletes nothing. External only on a record type that takes it (none yet).
+model Comment {
+  id                String           @id @db.Uuid
+  unitId            String           @map("unit_id") @db.Uuid
+  entityType        String           @map("entity_type")
+  entityId          String           @map("entity_id") @db.Uuid
+  authorUserId      String           @map("author_user_id") @db.Uuid
+  /// The author's role in the record's hotel when writing; kept as it was.
+  authorRoleLabel   String           @map("author_role_label")
+  layer             CommentLayer     @default(INTERNAL)
+  category          CommentCategory?
+  body              String
+  /// A correction after the edit window points at the comment it corrects.
+  correctsCommentId String?          @map("corrects_comment_id") @db.Uuid
+  editableUntil     DateTime         @map("editable_until") @db.Timestamptz(6)
+  editedAt          DateTime?        @map("edited_at") @db.Timestamptz(6)
+  withdrawnAt       DateTime?        @map("withdrawn_at") @db.Timestamptz(6)
+  withdrawnById     String?          @map("withdrawn_by_id") @db.Uuid
+  withdrawReason    String?          @map("withdraw_reason")
+  version           Int              @default(1)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  unit        Unit              @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comments_unit_id_fkey")
+  author      User              @relation("CommentAuthor", fields: [authorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comments_author_user_id_fkey")
+  withdrawnBy User?             @relation("CommentWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comments_withdrawn_by_id_fkey")
+  corrects    Comment?          @relation("CommentCorrects", fields: [correctsCommentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comments_corrects_comment_id_fkey")
+  correctedBy Comment[]         @relation("CommentCorrects")
+  revisions   CommentRevision[]
+  mentions    CommentMention[]
+
+  @@index([entityType, entityId, createdAt(sort: Desc), id(sort: Desc)], map: "comments_record_idx")
+  @@map("comments")
+  @@schema("public")
+}
+
+/// The text of a comment before an edit (append-only). Hotel table.
+model CommentRevision {
+  id           String           @id @db.Uuid
+  unitId       String           @map("unit_id") @db.Uuid
+  commentId    String           @map("comment_id") @db.Uuid
+  revisionNo   Int              @map("revision_no")
+  body         String
+  category     CommentCategory?
+  replacedById String?          @map("replaced_by_id") @db.Uuid
+  replacedAt   DateTime         @default(now()) @map("replaced_at") @db.Timestamptz(6)
+
+  unit       Unit    @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comment_revisions_unit_id_fkey")
+  comment    Comment @relation(fields: [commentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comment_revisions_comment_id_fkey")
+  replacedBy User?   @relation(fields: [replacedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comment_revisions_replaced_by_id_fkey")
+
+  @@unique([commentId, revisionNo], map: "comment_revisions_no_key")
+  @@map("comment_revisions")
+  @@schema("public")
+}
+
+/// A person mentioned in a comment, and the message they got. Hotel table.
+model CommentMention {
+  id              String   @id @db.Uuid
+  unitId          String   @map("unit_id") @db.Uuid
+  commentId       String   @map("comment_id") @db.Uuid
+  mentionedUserId String   @map("mentioned_user_id") @db.Uuid
+  notificationId  String?  @map("notification_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  unit      Unit    @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comment_mentions_unit_id_fkey")
+  comment   Comment @relation(fields: [commentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comment_mentions_comment_id_fkey")
+  mentioned User    @relation(fields: [mentionedUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "comment_mentions_mentioned_user_id_fkey")
+
+  @@unique([commentId, mentionedUserId], map: "comment_mentions_once")
+  @@index([mentionedUserId], map: "comment_mentions_user_idx")
+  @@map("comment_mentions")
+  @@schema("public")
+}
+

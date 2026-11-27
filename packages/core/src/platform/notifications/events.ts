@@ -15,6 +15,7 @@ export const NOTIFICATION_GROUPS = {
   security: { mandatory: false },
   masterdata: { mandatory: false },
   files: { mandatory: false },
+  comments: { mandatory: false },
   system: { mandatory: true },
 } as const;
 export type NotificationGroup = keyof typeof NOTIFICATION_GROUPS;
@@ -238,6 +239,19 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     recordType: 'File',
     title: both('Abgelaufen: {title}', 'Expired: {title}'),
     line: both('Gültig war es bis {date}. Lade eine neue Version hoch.', 'It was valid until {date}. Upload a new version.'),
+  },
+  // ── Comments (slice 2d, CM-5): a mention; never the comment's text ─────────
+  {
+    key: 'comments.comment.mentioned',
+    group: 'comments',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('{actor} hat dich erwähnt', '{actor} mentioned you'),
+    line: both('Kommentar zu {record}', 'Comment on {record}'),
+    generic: both('Du wurdest erwähnt', 'You were mentioned'),
   },
   // ── Security alerts (holders of admin.sessions_manage) ────────────────────
   {

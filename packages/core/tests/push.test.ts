@@ -154,6 +154,8 @@ describe('notification settings (COM-08, NT-3)', () => {
       { key: 'account', mandatory: true, push: true },
       // Slice 2c: whoever may upload files is reminded about their validity dates.
       { key: 'files', mandatory: false, push: true },
+      // Slice 2d: whoever reads comments can be mentioned.
+      { key: 'comments', mandatory: false, push: true },
     ]);
     expect(view.quietPeriod).toEqual({ start: '00:00', end: '00:00' });
     expect(view.bundle).toMatchObject({ intervalMinutes: 180, anchor: '06:00' });
@@ -169,6 +171,7 @@ describe('notification settings (COM-08, NT-3)', () => {
         { key: 'tasks', push: true },
         { key: 'account', push: true },
         { key: 'files', push: true },
+        { key: 'comments', push: true },
       ],
     });
   });
@@ -181,6 +184,7 @@ describe('notification settings (COM-08, NT-3)', () => {
       'security',
       'masterdata',
       'files',
+      'comments',
     ]);
     const view = await buildViewAsContext(adminCtx, { id: newId(), targetUserId: cora });
     expect(await answer(changeNotificationSettings(view, { pushMode: 'BUNDLED' }))).toBe('VIEW_AS_READ_ONLY');

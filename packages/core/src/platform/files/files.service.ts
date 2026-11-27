@@ -258,6 +258,12 @@ async function resolveTarget(tx: Tx, ctx: AuthContext, target: AnnounceInput['ta
   const place = placeOf(target.recordType, purpose);
   if (!isUuid(target.recordId)) throw notFound();
   const record = await place.load(tx, ctx, target.recordId);
+  if (place.maxFiles !== undefined) {
+    const count = await tx.fileLink.count({
+      where: { entityType: place.recordType, entityId: target.recordId, purpose, unlinkedAt: null },
+    });
+    if (count >= place.maxFiles) throw new AppError('INVALID_STATE', 409, `At most ${place.maxFiles} files here.`);
+  }
   if (!place.many) {
     // One file here (a logo): a second upload is a new version of it ("Replace").
     const existing = await tx.fileLink.findFirst({

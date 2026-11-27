@@ -3,7 +3,7 @@
 // cancelled, reopened; actions by state and by who the person is for this task. Left for slice 2e:
 // checklist, comments, proof file, recurrence, source record, department tasks.
 import type { RecordFiles, TaskDetail } from '@elisapart/core';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { noErrors, SheetFooter, textareaClass } from '@/components/admin/form';
@@ -15,6 +15,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
+import { CommentsButton } from '@/components/comments/comments-panel';
 import { HistoryButton } from '@/components/history/history-panel';
 import { FilesBlock } from '@/components/files/files-block';
 import { PickerField } from '@/components/ui/picker';
@@ -32,6 +33,7 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
   const tCommon = useTranslations('common');
   const tNav = useTranslations('nav');
   const router = useRouter();
+  const searchParams = useSearchParams();
   const say: Say = (key, values) => t(key as never, values as never);
   const dueLabel = useDueLabel();
   const dueMoment = useDueMoment();
@@ -136,6 +138,13 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <TaskStatus task={task} />
+            <CommentsButton
+              type="Task"
+              id={task.id}
+              record={`${task.number} · ${task.title}`}
+              count={task.comments}
+              startOpen={searchParams.get('comments') === '1'}
+            />
             <HistoryButton type="Task" id={task.id} />
           </div>
         }

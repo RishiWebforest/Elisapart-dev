@@ -29,6 +29,8 @@ export interface FilePlace {
   purpose: string;
   /** Several files, or exactly one (a logo). */
   many: boolean;
+  /** At most this many files on one record (a comment: 5); without it, no limit. */
+  maxFiles?: number;
   /** Only who manages the record may add files here (a logo); others get "not allowed". */
   addRequiresManage?: boolean;
   /** Kinds allowed here; without it the central setting `files.upload.allowedTypes`. */
@@ -119,6 +121,37 @@ const PLACES: readonly FilePlace[] = [
   },
   logoPlace('logo'),
   logoPlace('logo-dark'),
+  {
+    // Slice 2d (CM-6, D-5): up to five files on a comment, added by its author while it may be edited;
+    // seen by whoever may see the comment: who may open its record and read its comments.
+    recordType: 'Comment',
+    purpose: 'attachment',
+    many: true,
+    maxFiles: 5,
+    retentionCategory: 'comments',
+    module: 'platform',
+    defaultType: { image: 'photo', other: 'document' },
+    async load(tx, ctx, recordId) {
+      const comment = await tx.comment.findUnique({
+        where: { id: recordId },
+        select: { entityType: true, entityId: true, unitId: true, authorUserId: true, withdrawnAt: true, editableUntil: true },
+      });
+      // A withdrawn comment's files are hidden with it.
+      if (!comment || comment.withdrawnAt) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+      const view = ctx.grants.units.get(comment.unitId)?.get('platform.comments_view_internal');
+      if (!view || view.missing.length > 0 || view.scopes.length === 0) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+      if (comment.entityType !== 'Task') throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+      const { taskForFiles } = await import('../../modules/tasks/tasks.service');
+      const task = await taskForFiles(tx, ctx, comment.entityId);
+      return {
+        unitId: comment.unitId,
+        label: task.label,
+        href: `/tasks/${comment.entityId}?comments=1`,
+        open: comment.authorUserId === ctx.principal.userId && ctx.now.getTime() < comment.editableUntil.getTime(),
+        manage: task.manage,
+      };
+    },
+  },
 ];
 
 export function placeOf(recordType: string, purpose: string): FilePlace {

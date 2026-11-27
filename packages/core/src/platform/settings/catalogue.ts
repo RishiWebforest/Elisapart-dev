@@ -246,6 +246,23 @@ export const FILE_SETTINGS = {
   }),
 } as const;
 
+export const COMMENT_SETTINGS = {
+  editWindowMinutes: defineSetting({
+    key: 'comments.editWindowMinutes',
+    schema: z.number().int().min(1).max(1440),
+    default: 15,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec §3.5 p. 6, PLAT-29 ("15 min: configurable")',
+  }),
+  maxLength: defineSetting({
+    key: 'comments.maxLength',
+    schema: z.number().int().min(100).max(10_000),
+    default: 2000,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'COM-15 frame (counter "/ 2000"); slice 2d plan (CM-2)',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
@@ -255,5 +272,6 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(ABSENCE_SETTINGS),
     ...Object.values(NOTIFICATION_SETTINGS),
     ...Object.values(FILE_SETTINGS),
+    ...Object.values(COMMENT_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );
