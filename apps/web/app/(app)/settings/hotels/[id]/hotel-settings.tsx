@@ -74,7 +74,6 @@ export function HotelSettings({ initial, logos }: { initial: UnitDetail; logos: 
       if (error instanceof ApiError && error.code === 'VERSION_CONFLICT') {
         // The message says "the page now shows the latest state": load it, so the next save starts
         // from the current version (review 01, F-16).
-        setNotice(t('conflict'));
         // The open form is filled again with what is there now (review 02, F-03): with its old values
         // and the new version, a second press on Save would overwrite the other person's change.
         const latest = await api<UnitDetail>(`/admin/units/${unit.id}`).catch(() => null);
@@ -83,6 +82,8 @@ export function HotelSettings({ initial, logos }: { initial: UnitDetail; logos: 
           setEdit({ name: latest.name, shortName: latest.shortName, code: latest.code, colours: latest.branding.colours });
           setEditErrors({ fields: {} });
         }
+        // Said only once the latest state is loaded: before, a quick "Cancel" and "Edit" opened the old values.
+        setNotice(t('conflict'));
         router.refresh();
       } else setNotice(adminErrors(error, say).form ?? t('error'));
       return false;
