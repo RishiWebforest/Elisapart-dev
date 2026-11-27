@@ -82,6 +82,7 @@ export const RECORD_TYPE_COLUMNS = [
   { table: 'comments', column: 'entity_type', constraint: 'comments_entity_type_registered', nullable: false },
   { table: 'acknowledgments', column: 'entity_type', constraint: 'acknowledgments_entity_type_registered', nullable: false },
   { table: 'approval_requests', column: 'entity_type', constraint: 'approval_requests_entity_type_registered', nullable: false },
+  { table: 'search_documents', column: 'entity_type', constraint: 'search_documents_entity_type_registered', nullable: false },
 ] as const;
 
 /** The check of one column, as the migration writes it. */

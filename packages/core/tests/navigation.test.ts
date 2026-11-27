@@ -52,20 +52,20 @@ describe('N-1: the menu of each profile', () => {
   it('Super Admin, hotel director, employee, owner and the external offices each get the pages they can open', async () => {
     expect(await menuOf(superAdmin)).toMatchObject({
       // Slice 2e: "My approvals" for who reviews the hotels' list values.
-      menu: ['home', 'tasks', 'approvals', 'employees', 'hotel-settings', 'hotels', 'users', 'master-data', 'rules', 'audit'],
+      menu: ['home', 'tasks', 'archive', 'approvals', 'employees', 'hotel-settings', 'hotels', 'users', 'master-data', 'rules', 'audit'],
       create: ['task'],
     });
     const director = await accountWith('LA', live);
     expect(await menuOf(director)).toEqual({
       // The hotel's own settings (local master data) are the director's; the central lists are not.
       // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026).
-      menu: ['home', 'tasks', 'employees', 'hotel-settings', 'hotels', 'audit'],
+      menu: ['home', 'tasks', 'archive', 'employees', 'hotel-settings', 'hotels', 'audit'],
       create: ['task'],
       createIn: { task: [live] },
     });
     // D-4: an employee may view only their own record, so no list of employees.
     const employee = await accountWith('EMP', live);
-    expect(await menuOf(employee)).toMatchObject({ menu: ['home', 'tasks'], create: ['task'] });
+    expect(await menuOf(employee)).toMatchObject({ menu: ['home', 'tasks', 'archive'], create: ['task'] });
     for (const [kind, profile] of [
       ['OWNER_INVESTOR', 'OWN'],
       ['PAYROLL_OFFICE', 'PO'],
@@ -87,14 +87,15 @@ describe('N-1: the menu of each profile', () => {
     expect((await accessToPath(await buildAuthContext(head), '/admin/employees', null)).access).toBe('no-access');
     await assignRole(head, 'EMP', live);
     clearGrantCache();
-    expect(await menuOf(head)).toMatchObject({ menu: ['home', 'tasks'], create: ['task'] });
+    expect(await menuOf(head)).toMatchObject({ menu: ['home', 'tasks', 'archive'], create: ['task'] });
   });
 });
 
 describe('N-1: a module that is not live', () => {
   it('Tasks in Test: no entry and no "New" for an employee of that hotel; both for someone who manages modules there', async () => {
     const employee = await accountWith('EMP', testing);
-    expect(await menuOf(employee)).toEqual({ menu: ['home'], create: [], createIn: {} });
+    // The Archive is the platform's (slice 2f): there, with nothing in it while Tasks is in Test.
+    expect(await menuOf(employee)).toEqual({ menu: ['home', 'archive'], create: [], createIn: {} });
     const ctx = await buildAuthContext(employee);
     expect(await accessToPath(ctx, '/tasks', null)).toEqual({
       page: 'tasks',
@@ -115,7 +116,7 @@ describe('N-1: a module that is not live', () => {
     await assignRole(both, 'EMP', testing);
     clearGrantCache();
     // "New task" offers the live hotel only (review 03, F-21).
-    expect(await menuOf(both)).toEqual({ menu: ['home', 'tasks'], create: ['task'], createIn: { task: [live] } });
+    expect(await menuOf(both)).toEqual({ menu: ['home', 'tasks', 'archive'], create: ['task'], createIn: { task: [live] } });
     const ctx = await buildAuthContext(both);
     expect((await accessToPath(ctx, '/tasks', live)).access).toBe('ok');
     expect((await accessToPath(ctx, '/tasks', testing)).access).toBe('module');

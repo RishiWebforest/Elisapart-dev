@@ -104,6 +104,7 @@ model Unit {
   uploadSessions           UploadSession[]
   notifications            Notification[]
   approvalRequests         ApprovalRequest[]
+  searchDocuments          SearchDocument[]
 
   @@map("units")
   @@schema("public")
@@ -1626,6 +1627,8 @@ model Task {
   /// Set when a review sent the task back; cleared when it is handed in again.
   returnedAt        DateTime?  @map("returned_at") @db.Timestamptz(6)
   completedAt       DateTime?  @map("completed_at") @db.Timestamptz(6)
+  /// Slice 2f (AR-1): set when completed or cancelled, cleared when reopened.
+  archivedAt        DateTime?  @map("archived_at") @db.Timestamptz(6)
   completedById     String?    @map("completed_by_id") @db.Uuid
   cancelReason      String?    @map("cancel_reason")
   /// Slice 2e: the template and the version it was made from (copied, never read live).
@@ -2686,5 +2689,44 @@ model ApprovalRequest {
 
   @@index([source, requestedAt(sort: Desc)], map: "approval_requests_open_idx")
   @@map("approval_requests")
+  @@schema("public")
+}
+
+// ── Search (slice 2f part 1) ────────────────────────────────────────────────
+
+/// One row per searchable record (SE-1 to SE-10): a copy for finding it, written through the queue
+/// `search.index` in the transaction of each change. The search vector is written by trigger.
+model SearchDocument {
+  id            String                  @id @db.Uuid
+  unitId        String?                 @map("unit_id") @db.Uuid
+  entityType    String                  @map("entity_type")
+  entityId      String                  @map("entity_id") @db.Uuid
+  kind          String
+  module        String
+  processNumber String?                 @map("process_number")
+  title         String
+  subtitle      String?
+  body          String                  @default("")
+  statusKey     String?                 @map("status_key")
+  archivedAt    DateTime?               @map("archived_at") @db.Timestamptz(6)
+  occurredOn    DateTime?               @map("occurred_on") @db.Date
+  /// The hotels the record concerns (an employee's assignments, an account's roles).
+  units         String[]                @default([]) @db.Uuid
+  /// Whose own record it is (for readers who see only their own).
+  ownUserIds    String[]                @default([]) @map("own_user_ids") @db.Uuid
+  /// The right that lets a reader see this kind of record at all; null: decided per record.
+  viewRight     String?                 @map("view_right")
+  tsv           Unsupported("tsvector") @default(dbgenerated("''::tsvector"))
+  indexedAt     DateTime                @default(now()) @map("indexed_at") @db.Timestamptz(6)
+
+  unit Unit? @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "search_documents_unit_id_fkey")
+
+  @@unique([entityType, entityId], map: "search_documents_record_key")
+  @@index([tsv], map: "search_documents_tsv_idx", type: Gin)
+  @@index([title(ops: raw("gin_trgm_ops"))], map: "search_documents_title_trgm_idx", type: Gin)
+  @@index([processNumber(ops: raw("gin_trgm_ops"))], map: "search_documents_number_trgm_idx", type: Gin)
+  @@index([units], map: "search_documents_units_idx", type: Gin)
+  @@index([ownUserIds], map: "search_documents_own_idx", type: Gin)
+  @@map("search_documents")
   @@schema("public")
 }

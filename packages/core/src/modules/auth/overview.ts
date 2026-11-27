@@ -53,6 +53,8 @@ export interface SessionOverview {
   createIn?: Record<string, string[]>;
   /** N-2: the person's open tasks due today or overdue, in the hotel they look at. */
   taskCount?: number;
+  /** SE-10 (slice 2f): the search box in the top bar. */
+  search?: boolean;
   /** AP-2 (slice 2e): what waits for the person's decision, for the menu and the header. */
   approvalCount?: number;
   /** Unread messages on the person's Info Board (COM-07, slice 2b). */
@@ -91,7 +93,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
   const context = ctx ?? (await contextForSession(session));
   const view = context.viewAs ? await activeView(session) : null;
   const activeUnitId = view ? view.activeUnitId : session.activeUnitId;
-  const { units, stages, navigation, taskCount, approvalCount, unreadCount, openActions, logo } = await withScope(
+  const { units, stages, navigation, taskCount, approvalCount, unreadCount, openActions, logo, search } = await withScope(
     scopeOf(context),
     async (tx) => {
       const units = await tx.unit.findMany({
@@ -105,9 +107,11 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
       const taskCount = navigation.menu.includes('tasks') ? await countDueTasks(tx, context, lookingAt) : 0;
       const approvalCount = navigation.menu.includes('approvals') ? await countApprovals(tx, context) : 0;
       const unreadCount = await countUnread(tx, context);
+      const searchPage = PAGES.find((page) => page.key === 'search');
+      const search = searchPage ? (await pageAccess(tx, context, searchPage, null)) === 'ok' : false;
       const openActions = await openActionCount(tx, context.principal.userId);
       const logo = lookingAt ? { unitId: lookingAt, ...(await unitLogos(tx, lookingAt)) } : null;
-      return { units, stages, navigation, taskCount, approvalCount, unreadCount, openActions, logo };
+      return { units, stages, navigation, taskCount, approvalCount, unreadCount, openActions, logo, search };
     },
   );
   // The person's own appearance (light, dark or the system's); user-level, so read without a hotel scope.
@@ -145,6 +149,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
     createIn: navigation.createIn,
     taskCount,
     approvalCount,
+    search,
     unreadCount,
     openActions,
     logo,

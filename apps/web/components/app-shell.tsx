@@ -2,9 +2,10 @@
 // COM-05, the frame around every signed-in page (slice 2a): the menu in sections, the hotel chip, "New",
 // the count of due tasks and the account menu; on the phone a bottom bar with "More". What the menu
 // holds is worked out on the server from the one list of pages (rule N-1, core platform/navigation):
-// this file only draws it. Search, Info Board and My Approvals are added by their slices (2f, 2b, 2e).
+// this file only draws it. Search (2f), the Info Board (2b) and My Approvals (2e) sit in the top bar.
 import type { SessionOverview } from '@elisapart/core';
 import {
+  Archive,
   Bell,
   Building2,
   Check,
@@ -22,6 +23,7 @@ import {
   Plus,
   Scale,
   ShieldCheck,
+  Search,
   SlidersHorizontal,
   Stamp,
   Sun,
@@ -74,6 +76,8 @@ const SECTIONS: readonly Section[] = ['areas', 'administration', 'system', 'grou
 const ENTRIES: Record<string, { href: string; section: Section; label: string; Icon: LucideIcon; also?: readonly string[] }> = {
   home: { href: '/', section: 'areas', label: 'home', Icon: House },
   tasks: { href: '/tasks', section: 'areas', label: 'tasks', Icon: Check },
+  // COM-24 (slice 2f): closed records.
+  archive: { href: '/archive', section: 'areas', label: 'archive', Icon: Archive },
   // COM-13 (slice 2e): what waits for the person's decision.
   approvals: { href: '/approvals', section: 'areas', label: 'approvals', Icon: Stamp },
   employees: { href: '/admin/employees', section: 'administration', label: 'employees', Icon: Contact },
@@ -421,6 +425,44 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
               </div>
             ) : null}
             <div className="ms-auto flex items-center gap-1 md:gap-2">
+              {/* COM-06 (slice 2f, D-12): the search, always in reach (MGMT-20): a box on desktop, an icon on the phone.
+                  U-3 exception: this search is not above a list; it sits in the top bar, which never scrolls away. */}
+              {overview.search && !restricted ? (
+                <>
+                  <form
+                    role="search"
+                    className="hidden md:block"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const words = new FormData(event.currentTarget).get('q');
+                      router.push(typeof words === 'string' && words.trim() ? `/search?q=${encodeURIComponent(words.trim())}` : '/search');
+                    }}
+                  >
+                    <label className="relative block">
+                      <span className="sr-only">{t('search-all')}</span>
+                      <Search aria-hidden className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-fg-muted" />
+                      <input
+                        name="q"
+                        type="text"
+                        inputMode="search"
+                        enterKeyHint="search"
+                        maxLength={200}
+                        placeholder={t('search-placeholder')}
+                        className="h-10 w-56 rounded-full border border-border-control bg-surface ps-9 pe-3 text-sm lg:w-72"
+                      />
+                    </label>
+                  </form>
+                  <Link
+                    href="/search"
+                    title={t('search')}
+                    aria-current={pathname === '/search' ? 'page' : undefined}
+                    className="flex size-10 items-center justify-center rounded-full text-fg hover:bg-muted md:hidden"
+                  >
+                    <Search aria-hidden className="size-5" />
+                    <span className="sr-only">{t('search')}</span>
+                  </Link>
+                </>
+              ) : null}
               {/* COM-07: the Info Board, always in reach (MGMT-20), on the phone too. */}
               {restricted ? null : (
                 <Link

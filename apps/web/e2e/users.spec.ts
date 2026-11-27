@@ -49,8 +49,8 @@ test('a time-limited right is granted and the person sees the new menu entry', a
   await signIn(employeeBefore, employee.email);
   await expect(employeeBefore.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
   await expect(employeeBefore.getByRole('link', { name: 'Hotels & Zentrale' })).toHaveCount(0);
-  // Nothing beyond Home and Tasks: the phone's bottom bar has no "More".
-  await expect(employeeBefore.getByRole('button', { name: 'Mehr', exact: true })).toHaveCount(0);
+  // Beyond Home and Tasks only the Archive (slice 2f): "More" holds no administration entry.
+  await expect((await openMore(employeeBefore)).getByRole('link')).toHaveText(['Archiv']);
   await before.close();
 
   await signIn(page, admin.email);

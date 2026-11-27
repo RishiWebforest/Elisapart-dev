@@ -74,17 +74,22 @@ export function FilesBlock({
   subtitle,
   initial,
   title,
+  open = null,
 }: {
   target: UploadTarget;
   subtitle: string;
   initial: RecordFiles;
   /** The block's heading; "Files" without it (a checklist item: "Photos"). */
   title?: string;
+  /** A file to open at once, at a page (a search hit, slice 2f SE-7). */
+  open?: { fileId: string; page: number | null } | null;
 }) {
   const t = useTranslations('files');
   const [data, setData] = useState(initial);
   const [adding, setAdding] = useState(false);
-  const [viewing, setViewing] = useState<FileTile | null>(null);
+  const [viewing, setViewing] = useState<FileTile | null>(() =>
+    open ? (initial.files.find((file) => file.id === open.fileId) ?? null) : null,
+  );
   const router = useRouter();
   const path = `/records/${target.recordType}/${target.recordId}/files${target.purpose ? `?purpose=${target.purpose}` : ''}`;
 
@@ -145,6 +150,7 @@ export function FilesBlock({
         <FileViewer
           fileId={viewing.id}
           linkId={viewing.linkId}
+          startPage={open && open.fileId === viewing.id ? (open.page ?? 1) : 1}
           limits={data.limits}
           onClose={() => setViewing(null)}
           onChanged={() => {

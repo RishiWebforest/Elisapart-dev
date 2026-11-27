@@ -27,7 +27,8 @@
     "demo": "pnpm --filter @elisapart/web demo",
     "demo:dev": "pnpm --filter @elisapart/web demo:dev",
     "demo:worker": "pnpm --filter @elisapart/worker demo",
-    "push:keys": "pnpm --filter @elisapart/core push:keys"
+    "push:keys": "pnpm --filter @elisapart/core push:keys",
+    "search:reindex": "pnpm --filter @elisapart/core search:reindex"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

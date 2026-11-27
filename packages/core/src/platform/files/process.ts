@@ -10,6 +10,7 @@
 // A file that cannot be read gets "no preview" and stays downloadable; a broken or hostile PDF never
 // fails an upload. The PDF reader runs without fonts from the file, without forms (XFA) and with a time
 // limit; pdf.js never runs a PDF's scripts.
+import { queueSearchIndex } from '../search/index.service';
 import { systemScope, withScope } from '../../db/scope';
 import { logger } from '../logger';
 import { FILE_SETTINGS } from '../settings/catalogue';
@@ -109,7 +110,13 @@ export async function processVersion(job: { versionId: string }): Promise<{ prev
   const version = await withScope(systemScope('files: pictures'), (tx) =>
     tx.fileVersion.findUnique({
       where: { id: job.versionId },
-      select: { id: true, unitId: true, previewStatus: true, blob: { select: { storageKey: true, mimeType: true, scanStatus: true } } },
+      select: {
+        id: true,
+        fileId: true,
+        unitId: true,
+        previewStatus: true,
+        blob: { select: { storageKey: true, mimeType: true, scanStatus: true } },
+      },
     }),
   );
   if (!version || version.previewStatus !== 'PENDING') return { preview: 'nothing to do', text: '' };
@@ -149,6 +156,8 @@ export async function processVersion(job: { versionId: string }): Promise<{ prev
         skipDuplicates: true,
       });
     }
+    // Slice 2f (SE-2, D-4): the text is now findable.
+    if (text === 'EXTRACTED') await queueSearchIndex(tx, 'File', version.fileId);
   });
   return { preview, text };
 }

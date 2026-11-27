@@ -89,6 +89,9 @@ await seedCatalogue(ownerUrl);
 
 const { seedDemo, DEMO_PASSWORD } = await import('./demo-data');
 const summary = await seedDemo();
+// Slice 2f: the demo's records in the search (the seed writes no search jobs of its own to wait for).
+const { reindexSearch } = await import('../src/platform/search/index.service');
+await reindexSearch();
 const { disconnectDb } = await import('../src/db/client');
 await stopSenderBoss();
 await disconnectDb();

@@ -1,0 +1,240 @@
+// What search keeps of each kind of record (slice 2f, SE-2, SE-4, decision D-2): one mapper per record
+// type, read in system scope by the job `search.index`. A mapper returns the row, or null when the record
+// is not to be found (gone, or a file on no record). A protected value is never written (X-12): the
+// mappers read only names, numbers, titles, descriptions, tags and document text.
+import type { Tx } from '../../db/scope';
+import type { RecordType } from '../registry/record-types';
+
+export type SearchKind = 'task' | 'file' | 'employee' | 'account' | 'hotel';
+
+export interface SearchRow {
+  unitId: string | null;
+  kind: SearchKind;
+  module: string;
+  processNumber: string | null;
+  title: string;
+  subtitle: string | null;
+  body: string;
+  statusKey: string | null;
+  archivedAt: Date | null;
+  occurredOn: Date | null;
+  units: string[];
+  ownUserIds: string[];
+  viewRight: string | null;
+}
+
+/** Text of a document kept in the index; the rest is still in the file's text (decision D-4). */
+const BODY_LIMIT = 200_000;
+const day = (date: Date) => new Date(`${date.toISOString().slice(0, 10)}T00:00:00Z`);
+const words = (...parts: (string | null | undefined)[]) => parts.filter((part): part is string => Boolean(part && part.trim())).join(' · ');
+
+type Mapper = (tx: Tx, id: string) => Promise<SearchRow | null>;
+
+async function taskRow(tx: Tx, id: string): Promise<SearchRow | null> {
+  const task = await tx.task.findUnique({
+    where: { id },
+    select: {
+      unitId: true,
+      number: true,
+      title: true,
+      description: true,
+      status: true,
+      dueAt: true,
+      createdAt: true,
+      archivedAt: true,
+      assigneeUserId: true,
+      createdById: true,
+      reviewerUserId: true,
+      assignee: { select: { displayName: true } },
+      unit: { select: { shortName: true } },
+      checklist: { select: { items: { select: { label: true }, orderBy: { position: 'asc' } } } },
+    },
+  });
+  if (!task) return null;
+  return {
+    unitId: task.unitId,
+    kind: 'task',
+    module: 'tasks',
+    processNumber: task.number,
+    title: task.title,
+    subtitle: words(task.assignee.displayName, task.unit.shortName),
+    body: words(task.description, ...(task.checklist?.items.map((item) => item.label) ?? [])),
+    statusKey: task.status,
+    archivedAt: task.archivedAt,
+    occurredOn: day(task.archivedAt ?? task.dueAt ?? task.createdAt),
+    units: [task.unitId],
+    ownUserIds: [
+      ...new Set([task.assigneeUserId, task.createdById, task.reviewerUserId].filter((value): value is string => Boolean(value))),
+    ],
+    viewRight: 'tasks.view',
+  };
+}
+
+/** The records a file is on decide who finds it: today tasks (with their checklist items and comments) and hotels (logos). */
+async function fileRow(tx: Tx, id: string): Promise<SearchRow | null> {
+  const file = await tx.file.findUnique({
+    where: { id },
+    select: {
+      unitId: true,
+      title: true,
+      tags: true,
+      createdAt: true,
+      currentVersionId: true,
+      documentType: { select: { label: true } },
+      links: { where: { unlinkedAt: null }, select: { entityType: true, entityId: true } },
+    },
+  });
+  if (!file || file.links.length === 0) return null;
+  const taskIds = new Set<string>();
+  let onUnit = false;
+  for (const link of file.links) {
+    if (link.entityType === 'Task') taskIds.add(link.entityId);
+    else if (link.entityType === 'ChecklistItem') {
+      const item = await tx.checklistItem.findUnique({ where: { id: link.entityId }, select: { run: { select: { taskId: true } } } });
+      if (item) taskIds.add(item.run.taskId);
+    } else if (link.entityType === 'Comment') {
+      const comment = await tx.comment.findUnique({ where: { id: link.entityId }, select: { entityType: true, entityId: true } });
+      if (comment?.entityType === 'Task') taskIds.add(comment.entityId);
+    } else if (link.entityType === 'Unit') onUnit = true;
+  }
+  const tasks = taskIds.size
+    ? await tx.task.findMany({
+        where: { id: { in: [...taskIds] } },
+        select: { assigneeUserId: true, createdById: true, reviewerUserId: true },
+      })
+    : [];
+  const text = file.currentVersionId
+    ? await tx.fileText.findUnique({ where: { fileVersionId: file.currentVersionId }, select: { content: true } })
+    : null;
+  return {
+    unitId: file.unitId,
+    kind: 'file',
+    module: 'files',
+    processNumber: null,
+    title: file.title,
+    subtitle: words(file.documentType?.label),
+    body: words(file.tags.join(' '), text?.content.slice(0, BODY_LIMIT)),
+    statusKey: null,
+    archivedAt: null,
+    occurredOn: day(file.createdAt),
+    units: [file.unitId],
+    ownUserIds: [
+      ...new Set(
+        tasks
+          .flatMap((task) => [task.assigneeUserId, task.createdById, task.reviewerUserId])
+          .filter((value): value is string => Boolean(value)),
+      ),
+    ],
+    // A file on a task is found by who may see tasks; one only on a hotel (a logo) by who may see the hotel's settings.
+    viewRight: taskIds.size > 0 ? 'tasks.view' : onUnit ? 'admin.settings_view' : null,
+  };
+}
+
+async function employeeRow(tx: Tx, id: string): Promise<SearchRow | null> {
+  const employee = await tx.employee.findUnique({
+    where: { id },
+    select: {
+      firstName: true,
+      lastName: true,
+      employeeNumber: true,
+      lifecycleStatus: true,
+      updatedAt: true,
+      entryDate: true,
+      user: { select: { id: true } },
+      assignments: {
+        select: {
+          unitId: true,
+          isHome: true,
+          effectiveTo: true,
+          functionValue: { select: { label: true } },
+          unitDepartment: { select: { department: { select: { name: true } } } },
+        },
+      },
+    },
+  });
+  if (!employee) return null;
+  const home = employee.assignments.find((row) => row.isHome) ?? employee.assignments[0];
+  return {
+    unitId: null,
+    kind: 'employee',
+    module: 'hr',
+    processNumber: employee.employeeNumber,
+    title: `${employee.firstName} ${employee.lastName}`,
+    subtitle: words(home?.functionValue.label, home?.unitDepartment.department.name),
+    body: '',
+    statusKey: employee.lifecycleStatus,
+    archivedAt: employee.lifecycleStatus === 'DEACTIVATED' ? employee.updatedAt : null,
+    occurredOn: employee.entryDate,
+    units: [...new Set(employee.assignments.map((row) => row.unitId))],
+    ownUserIds: employee.user ? [employee.user.id] : [],
+    viewRight: 'hr.employee_view',
+  };
+}
+
+async function accountRow(tx: Tx, id: string): Promise<SearchRow | null> {
+  const user = await tx.user.findUnique({
+    where: { id },
+    select: {
+      kind: true,
+      displayName: true,
+      email: true,
+      status: true,
+      updatedAt: true,
+      createdAt: true,
+      roleAssignments: { where: { endedAt: null }, select: { scopeUnitId: true } },
+    },
+  });
+  if (!user || user.kind === 'SYSTEM') return null;
+  return {
+    unitId: null,
+    kind: 'account',
+    module: 'admin',
+    processNumber: null,
+    title: user.displayName,
+    subtitle: user.email,
+    body: '',
+    statusKey: user.status,
+    archivedAt: user.status === 'DEACTIVATED' ? user.updatedAt : null,
+    occurredOn: day(user.createdAt),
+    units: [...new Set(user.roleAssignments.map((row) => row.scopeUnitId).filter((value): value is string => Boolean(value)))],
+    ownUserIds: [],
+    viewRight: 'admin.users_view',
+  };
+}
+
+async function hotelRow(tx: Tx, id: string): Promise<SearchRow | null> {
+  const unit = await tx.unit.findUnique({
+    where: { id },
+    select: { name: true, shortName: true, code: true, archivedAt: true, createdAt: true },
+  });
+  if (!unit) return null;
+  return {
+    unitId: id,
+    kind: 'hotel',
+    module: 'admin',
+    processNumber: unit.code,
+    title: unit.name,
+    subtitle: unit.shortName,
+    body: '',
+    statusKey: unit.archivedAt ? 'ARCHIVED' : 'ACTIVE',
+    archivedAt: unit.archivedAt,
+    occurredOn: day(unit.createdAt),
+    units: [id],
+    ownUserIds: [],
+    viewRight: 'admin.settings_view',
+  };
+}
+
+/** The record types search knows, with their kind (SE-2). A later module adds its type here. */
+export const SEARCH_MAPPERS: Partial<Record<RecordType, { kind: SearchKind; map: Mapper }>> = {
+  Task: { kind: 'task', map: taskRow },
+  File: { kind: 'file', map: fileRow },
+  Employee: { kind: 'employee', map: employeeRow },
+  User: { kind: 'account', map: accountRow },
+  Unit: { kind: 'hotel', map: hotelRow },
+};
+
+export const SEARCH_KINDS: readonly SearchKind[] = ['task', 'file', 'employee', 'account', 'hotel'];
+export const typeOfKind = (kind: SearchKind): RecordType =>
+  (Object.entries(SEARCH_MAPPERS).find(([, entry]) => entry?.kind === kind)?.[0] ?? 'Task') as RecordType;
+export const isIndexed = (type: string): type is RecordType => Object.hasOwn(SEARCH_MAPPERS, type);

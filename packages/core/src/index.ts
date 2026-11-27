@@ -203,6 +203,7 @@ export type { SettingDefinition, OverridePolicy } from './platform/settings/defi
 export { allocateProcessNumber, PROCESS_TYPES } from './platform/numbering/numbering.service';
 export type { ProcessType } from './platform/numbering/numbering.service';
 export * from './platform/rights/engine';
+export * from './platform/search';
 export { CREATE_TYPES, PAGES, pageForPath, type PageAccess, type PageDef, type PageSection } from './platform/navigation/pages';
 export * from './modules/auth';
 export * from './modules/access';

@@ -68,6 +68,30 @@ export { VirtualAuthenticator } from './virtual-authenticator';
  * Runs the notification jobs that are waiting, as the worker would (slice 2b), and removes them. Tests
  * call it after a change that notifies; the worker is not running in tests.
  */
+/** Runs the waiting search index jobs (slice 2f, SE-8), as the worker would, and removes them. */
+export async function indexSearch(): Promise<number> {
+  const { indexRecord } = await import('../platform/search/index.service');
+  const pool = ownerPool();
+  let done = 0;
+  try {
+    for (;;) {
+      const jobs = await pool.query<{ data: unknown; created_on: Date }>(
+        `DELETE FROM pgboss.job WHERE id IN (
+           SELECT id FROM pgboss.job WHERE name = 'search.index' AND state = 'created' ORDER BY created_on, id LIMIT 200)
+         RETURNING data, created_on`,
+      );
+      if (jobs.rowCount === 0) break;
+      for (const job of jobs.rows.sort((a, b) => a.created_on.getTime() - b.created_on.getTime())) {
+        await indexRecord(job.data as Parameters<typeof indexRecord>[0]);
+        done += 1;
+      }
+    }
+  } finally {
+    await pool.end();
+  }
+  return done;
+}
+
 export async function deliverNotifications(): Promise<number> {
   const { runFanout } = await import('../platform/notifications/fanout.service');
   const pool = ownerPool();

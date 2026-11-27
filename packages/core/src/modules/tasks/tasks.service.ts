@@ -32,6 +32,8 @@ import { actorOf, coversOwnRecords, grantsOfAccount, scopeOf } from '../../platf
 import type { AuthContext, EffectiveGrants } from '../../platform/rights/engine/types';
 import { activeAssignment } from '../../platform/rights/visibility';
 import type { Actor } from '../../platform/actor';
+import { getSetting } from '../../platform/settings/settings.service';
+import { ARCHIVE_SETTINGS } from '../../platform/settings/catalogue';
 import { usableTemplates, type TemplateContent, type UsableTemplate } from '../../platform/templates/templates.service';
 import { dueOf, dueText } from './due';
 import { endTaskReminders, planTaskReminders } from './task-reminders';
@@ -97,6 +99,8 @@ export interface TaskRow {
   seriesId: string | null;
   proofRequired: boolean;
   compliance: boolean;
+  /** AR-1 (slice 2f): when it was archived (completed or cancelled); null while it is not. */
+  archivedAt: string | null;
   /** A checklist task: how far it is (done and failed are both answered). */
   checklist: { total: number; done: number; failed: number } | null;
 }
@@ -198,6 +202,7 @@ function rowOf(task: Loaded, now: Date): TaskRow {
     seriesId: task.seriesId,
     proofRequired: task.proofRequired,
     compliance: task.compliance,
+    archivedAt: task.archivedAt ? task.archivedAt.toISOString() : null,
     checklist: task.checklist
       ? {
           total: task.checklist.items.length,
@@ -215,7 +220,7 @@ function rowOf(task: Loaded, now: Date): TaskRow {
  * moment on: the set time, or the end of its day (which is stored as the start of the next day, so a
  * task with the time 00:00 tomorrow is kept apart from a task due by the end of today).
  */
-function tabWhere(tab: TaskTab, now: Date): Record<string, unknown> {
+function tabWhere(tab: TaskTab, now: Date, historyFrom: Date = new Date(0)): Record<string, unknown> {
   const end = berlinDayEnd(berlinDate(now));
   const running = { status: { in: ['OPEN', 'IN_PROGRESS'] } };
   switch (tab) {
@@ -236,7 +241,8 @@ function tabWhere(tab: TaskTab, now: Date): Record<string, unknown> {
     case 'for-review':
       return { status: 'FOR_REVIEW' };
     case 'history':
-      return { status: { in: ['COMPLETED', 'CANCELLED'] } };
+      // AR-1 (slice 2f): the closed tasks of the last `tasks.history.days`; older ones are in the Archive.
+      return { status: { in: ['COMPLETED', 'CANCELLED'] }, archivedAt: { gte: historyFrom } };
   }
 }
 
@@ -284,10 +290,13 @@ export async function listTasks(ctx: AuthContext, query: TaskQuery = {}): Promis
     const scope = query.scope === 'all' && seeAll ? 'all' : query.scope === 'given' ? 'given' : 'mine';
     const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE, unitId ? [unitId] : undefined);
     const me = ctx.principal.userId;
+    const historyFrom = new Date(
+      ctx.now.getTime() - (await getSetting(tx, ARCHIVE_SETTINGS.taskHistoryDays, { at: ctx.now })) * 86_400_000,
+    );
     // TK-6 (review 03): the tasks I created for someone else, by the same tabs.
     const given = { createdById: me, assigneeUserId: { not: me } };
     const whereOf = (t: TaskTab) => ({
-      AND: [visible, tabWhere(t, ctx.now), ...(scope === 'mine' ? [mineWhere(t, me)] : scope === 'given' ? [given] : [])],
+      AND: [visible, tabWhere(t, ctx.now, historyFrom), ...(scope === 'mine' ? [mineWhere(t, me)] : scope === 'given' ? [given] : [])],
     });
     const countTabs = TASK_TABS.filter((t): t is Exclude<TaskTab, 'history'> => t !== 'history');
     const total = await tx.task.count({ where: whereOf(tab) });
@@ -903,7 +912,14 @@ export async function move(
 ): Promise<TaskDetail> {
   await tx.task.update({
     where: { id: task.id },
-    data: { status: to, ...data, version: { increment: 1 }, updatedById: ctx.principal.userId },
+    // AR-1 (slice 2f): completed or cancelled is archived; anything else (reopened) is not.
+    data: {
+      status: to,
+      ...data,
+      archivedAt: to === 'COMPLETED' || to === 'CANCELLED' ? ctx.now : null,
+      version: { increment: 1 },
+      updatedById: ctx.principal.userId,
+    },
   });
   await audit(tx, ctx, task, action, [{ field: 'status', old: task.status, new: to }], reason);
   return detailOf(tx, ctx, await loadVisible(tx, ctx, task.id));

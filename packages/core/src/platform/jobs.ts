@@ -45,6 +45,12 @@ export const QUEUES = {
   exportsExpire: 'exports.expire',
   /** Every hour: the occurrences of recurring tasks that are due to be made (slice 2e, RC-2). */
   tasksRecurring: 'tasks.recurring',
+  /** A record changed: its search row is built again or removed (slice 2f, SE-8). */
+  searchIndex: 'search.index',
+  /** Rebuild the search rows of one kind or all, in batches (slice 2f, SE-9). */
+  searchReindex: 'search.reindex',
+  /** Every night: read Info Board messages past their keeping days are archived (slice 2f, AR-4). */
+  notificationsArchive: 'notifications.archive',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -65,6 +71,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.filesCleanup, cron: '17 * * * *' },
   { queue: QUEUES.exportsExpire, cron: '40 3 * * *' },
   { queue: QUEUES.tasksRecurring, cron: '5 * * * *' },
+  { queue: QUEUES.notificationsArchive, cron: '50 2 * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

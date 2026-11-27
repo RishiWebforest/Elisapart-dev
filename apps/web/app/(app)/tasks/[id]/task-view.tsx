@@ -32,7 +32,18 @@ import { SeriesButton } from './series-sheet';
 
 type SheetKind = 'return' | 'reopen' | 'cancel' | 'edit';
 
-export function TaskView({ task, userId, files }: { task: TaskDetail; userId: string; files: RecordFiles }) {
+export function TaskView({
+  task,
+  userId,
+  files,
+  openFile = null,
+}: {
+  task: TaskDetail;
+  userId: string;
+  files: RecordFiles;
+  /** A file to open at a page (from a search hit). */
+  openFile?: { fileId: string; page: number | null } | null;
+}) {
   const t = useTranslations('tasks');
   const tCommon = useTranslations('common');
   const tNav = useTranslations('nav');
@@ -155,6 +166,7 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
         }
       />
       {problem ? <Alert tone="danger" title={problem} /> : null}
+      {task.archivedAt ? <Alert tone="neutral" title={t('archived-on', { date: formatDateTime(new Date(task.archivedAt)) })} /> : null}
       {waiting ? <Alert tone={task.may.approve ? 'warning' : 'neutral'} title={waiting} /> : null}
       {task.returned ? (
         <Alert tone="warning" title={t('returned-from-review')}>
@@ -285,7 +297,12 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
         </Panel>
       ) : null}
 
-      <FilesBlock target={{ recordType: 'Task', recordId: task.id }} subtitle={`${task.number} · ${task.title}`} initial={files} />
+      <FilesBlock
+        target={{ recordType: 'Task', recordId: task.id }}
+        subtitle={`${task.number} · ${task.title}`}
+        initial={files}
+        open={openFile}
+      />
 
       <Sheet
         open={sheet !== null}

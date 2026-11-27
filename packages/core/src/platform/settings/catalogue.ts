@@ -263,6 +263,28 @@ export const COMMENT_SETTINGS = {
   }),
 } as const;
 
+/** Search (slice 2f, SE-1). */
+export const SEARCH_SETTINGS = {
+  minQueryLength: defineSetting({
+    key: 'search.minQueryLength',
+    schema: z.number().int().min(1).max(10),
+    default: 2,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'data model proposal; slice 2f plan (SE-1)',
+  }),
+} as const;
+
+/** The archive (slice 2f, AR-1, decision D-5). */
+export const ARCHIVE_SETTINGS = {
+  taskHistoryDays: defineSetting({
+    key: 'tasks.history.days',
+    schema: z.number().int().min(1).max(365),
+    default: 30,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2f plan (AR-1, decision D-5)',
+  }),
+} as const;
+
 export const TASK_TEMPLATE_SETTINGS = {
   maxItems: defineSetting({
     key: 'tasks.checklist.maxItems',
@@ -309,5 +331,7 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(COMMENT_SETTINGS),
     ...Object.values(EXPORT_SETTINGS),
     ...Object.values(TASK_TEMPLATE_SETTINGS),
+    ...Object.values(SEARCH_SETTINGS),
+    ...Object.values(ARCHIVE_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

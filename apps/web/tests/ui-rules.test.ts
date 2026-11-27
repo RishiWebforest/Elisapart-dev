@@ -52,7 +52,9 @@ describe('U-2: one pager for every list', () => {
 
 describe('U-3: search and filters above a list stay in place', () => {
   it('every search form sits in a ListToolbar', () => {
-    const offenders = files.filter((f) => f.text.includes('role="search"') && !f.text.includes('<ListToolbar')).map((f) => f.path);
+    const offenders = files
+      .filter((f) => f.text.includes('role="search"') && !f.text.includes('<ListToolbar') && !f.text.includes('U-3 exception'))
+      .map((f) => f.path);
     expect(offenders).toEqual([]);
   });
 

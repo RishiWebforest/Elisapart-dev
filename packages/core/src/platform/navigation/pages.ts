@@ -36,6 +36,10 @@ export interface PageDef {
 export const PAGES: readonly PageDef[] = [
   { key: 'home', href: '/', section: 'areas', module: 'platform' },
   { key: 'tasks', href: '/tasks', section: 'areas', module: 'tasks', right: 'tasks.view' },
+  // COM-24 (slice 2f, AR-3): closed records, findable.
+  { key: 'archive', href: '/archive', section: 'areas', module: 'platform', right: 'platform.archive_view' },
+  // COM-06 (slice 2f, SE-10): reached from the top bar, not a menu entry.
+  { key: 'search', href: '/search', section: 'areas', module: 'platform', right: 'platform.search', hidden: true },
   // COM-13 (slice 2e, AP-2): for who may decide one of the sources; each later source adds its right here.
   {
     key: 'approvals',

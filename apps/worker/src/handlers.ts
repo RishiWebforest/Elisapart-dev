@@ -18,6 +18,10 @@ import {
   sendAccountMail,
   timeoutViewAs,
   runRecurringTasks,
+  indexRecord,
+  reindexSearch,
+  archiveNotifications,
+  type IndexJob,
   type AccountMailJob,
   type FanoutJob,
 } from '@elisapart/core';
@@ -52,6 +56,11 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.exportsExpire]: async () => expireExports(),
   // Every hour: the occurrences of recurring tasks due within the lead days (RC-2).
   [QUEUES.tasksRecurring]: async () => runRecurringTasks(),
+  // A record changed: its search row again (slice 2f, SE-8); a rebuild of a kind or all.
+  [QUEUES.searchIndex]: async (job) => indexRecord(job.data as IndexJob),
+  [QUEUES.searchReindex]: async (job) => reindexSearch(job.data as { kind?: null }),
+  // Every night: old read Info Board messages archived (AR-4).
+  [QUEUES.notificationsArchive]: async () => archiveNotifications(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),
     push: await sendDuePushes(),

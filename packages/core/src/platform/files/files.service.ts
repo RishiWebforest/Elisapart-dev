@@ -224,7 +224,7 @@ function cleanTags(tags: readonly string[] | undefined): string[] {
 }
 
 /** The records a file is on that the reader may see, with their place. Empty: the reader may not see the file (FL-1). */
-async function visibleLinks(tx: Tx, ctx: AuthContext, fileId: string) {
+export async function visibleLinks(tx: Tx, ctx: AuthContext, fileId: string) {
   const links = await tx.fileLink.findMany({
     where: { fileId, unlinkedAt: null },
     select: { id: true, entityType: true, entityId: true, purpose: true },

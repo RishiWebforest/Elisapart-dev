@@ -49,8 +49,8 @@ test('the history of a task, filtered by a field; the audit search finds the cha
   await page.goto('/settings/audit');
   await expect(page.getByRole('heading', { name: 'Audit & Support' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Ansicht als Benutzer' })).toBeVisible();
-  await page.getByLabel('Suche').fill(task.data.number);
-  await page.getByLabel('Suche').press('Enter');
+  await page.getByLabel('Suche', { exact: true }).fill(task.data.number);
+  await page.getByLabel('Suche', { exact: true }).press('Enter');
   const row = page.getByRole('listitem').filter({ hasText: title }).first();
   await expect(row).toBeVisible();
   await shot(page, 'sa13-audit');

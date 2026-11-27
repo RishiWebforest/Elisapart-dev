@@ -26,6 +26,10 @@ A new table with an `entity_type` column: add it to `RECORD_TYPE_COLUMNS` first;
 
 `access.ts`: `recordAccess(ctx, type, id)` answers for a record type with a History panel (and, from 2d-2 and 2d-3, comments and "read and understood"): its hotel (or none), the hotels whose part the reader sees (`historyUnits`, employees E-8), its name and page, whether the reader manages it; `NOT_FOUND` when the reader may not open it or the type has no answer. The answer is the record's own detail check (`getTask`, `getEmployee`, `getMasterValue`, `getUnit`, `getAccount`, `fileDetail`), imported when needed. Types with an answer: `HAS_PANELS` (Task, Employee, MasterValue, Unit, User, File). A new type adds a case there.
 
+## Search (slice 2f)
+
+A record type is found by search when it has a mapper in `platform/search/mappers.ts` and a rule in `search.service.ts` `openable`; its changes queue the search row through `writeAudit`. `search_documents.entity_type` carries the register's check.
+
 ## Not built yet
 
 What later slices hang on an entry: its retention category and how it is found by the search (2f); whether a record type takes external comments (2d-2, none before steps 9 and 13). Reminders ask their module (`notifications/reminders.service.ts` `sourceFor`); files ask their place (`files/places.ts`). The nightly check that reports rows whose record no longer exists (`integrity.polymorphicCheck`) comes with 2h.

@@ -91,6 +91,10 @@ The detail also says who cancelled the task, and who reopened it and why (from t
 
 An occurrence uses the template version the series was made with. When the responsible person no longer reaches the hotel (K-2), the job makes no occurrence for that series and logs it; the series waits until it is changed.
 
+## Archive (slice 2f)
+
+`archived_at` is set by `move` when a task becomes `COMPLETED` or `CANCELLED` and cleared on any other move (reopen). "History" shows closed tasks of the last `tasks.history.days` (30); all closed tasks are in the Archive (`platform/search/archive.service.ts`) and in search. Every audited change of a task queues its search row (`platform/search`).
+
 ## Not built yet
 
 Department tasks and taking over (step 3), linked records (later modules), subtasks over several hotels (D-12), substitutes (step 3).

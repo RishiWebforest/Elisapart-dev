@@ -79,6 +79,11 @@ export async function writeAudit(tx: Tx, actor: Actor, input: AuditInput): Promi
       ip: input.ip ?? null,
     },
   });
+  // Slice 2f (SE-8, X-14): every change of a searchable record queues its search row, in this transaction.
+  const { queueSearchIndex } = await import('../search/index.service');
+  await queueSearchIndex(tx, input.entityType, input.entityId);
+  if (input.root && (input.root.entityType !== input.entityType || input.root.entityId !== input.entityId))
+    await queueSearchIndex(tx, input.root.entityType, input.root.entityId);
   return id;
 }
 

@@ -183,7 +183,7 @@ export type EmployeeSort = (typeof EMPLOYEE_SORTS)[number];
  * seeing the person at all: an assignment that runs or is planned (it has not ended before today),
  * or the home assignment. A hotel the person has left no longer opens the record (decided 26 Nov 2026).
  */
-async function visibleAssignments(
+export async function visibleAssignments(
   tx: Tx,
   ctx: AuthContext,
   unitIds?: readonly string[],

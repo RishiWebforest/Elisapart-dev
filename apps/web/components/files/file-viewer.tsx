@@ -29,7 +29,10 @@ export function FileViewer({
   limits,
   onClose,
   onChanged,
+  startPage = 1,
 }: {
+  /** The page to open on (a search hit inside the document). */
+  startPage?: number;
   fileId: string;
   /** The link the viewer was opened from: "remove from this record" acts on it. */
   linkId: string;
@@ -43,7 +46,7 @@ export function FileViewer({
   const locale = useLocale();
   const [detail, setDetail] = useState<FileDetail | null>(null);
   const [versionNo, setVersionNo] = useState<number | null>(null);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(startPage);
   const [problem, setProblem] = useState<string | null>(null);
   const [mode, setMode] = useState<'view' | 'edit' | 'remove' | 'version'>('view');
   const [title, setTitle] = useState('');
