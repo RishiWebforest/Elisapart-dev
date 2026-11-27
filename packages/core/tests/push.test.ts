@@ -156,6 +156,7 @@ describe('notification settings (COM-08, NT-3)', () => {
       { key: 'files', mandatory: false, push: true },
       // Slice 2d: whoever reads comments can be mentioned.
       { key: 'comments', mandatory: false, push: true },
+      { key: 'acknowledgments', mandatory: true, push: true },
     ]);
     expect(view.quietPeriod).toEqual({ start: '00:00', end: '00:00' });
     expect(view.bundle).toMatchObject({ intervalMinutes: 180, anchor: '06:00' });
@@ -172,6 +173,7 @@ describe('notification settings (COM-08, NT-3)', () => {
         { key: 'account', push: true },
         { key: 'files', push: true },
         { key: 'comments', push: true },
+        { key: 'acknowledgments', push: true },
       ],
     });
   });
@@ -185,6 +187,7 @@ describe('notification settings (COM-08, NT-3)', () => {
       'masterdata',
       'files',
       'comments',
+      'acknowledgments',
     ]);
     const view = await buildViewAsContext(adminCtx, { id: newId(), targetUserId: cora });
     expect(await answer(changeNotificationSettings(view, { pushMode: 'BUNDLED' }))).toBe('VIEW_AS_READ_ONLY');
