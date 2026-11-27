@@ -41,6 +41,8 @@ export function Sheet({
       <form
         onSubmit={(event) => {
           event.preventDefault();
+          // A sheet opened from inside another (History from a value's sheet) must not submit the outer one.
+          event.stopPropagation();
           onSubmit(event);
         }}
         className="flex h-full flex-col"

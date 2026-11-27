@@ -32,7 +32,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, system, historyOf } from './helpers';
 
 const DAY = 86_400_000;
 const day = dayFromToday;
@@ -173,7 +173,11 @@ describe('review 03, tasks: every action from every state', () => {
       const current = await inState(state);
       expect(await answer(act(directorA, action, current)), `${action} from ${state}`).toBe('INVALID_STATE');
       const after = await getTask(await as(directorA), current.id);
-      expect([after.status, after.version, after.history.length]).toEqual([current.status, current.version, current.history.length]);
+      expect([after.status, after.version, (await historyOf(await as(directorA), 'Task', after.id as string)).length]).toEqual([
+        current.status,
+        current.version,
+        (await historyOf(await as(directorA), 'Task', current.id as string)).length,
+      ]);
     }
   });
 
@@ -319,7 +323,7 @@ describe('review 03, tasks: creating', () => {
     expect(new Set(answers.map((t) => t.number)).size).toBe(1);
     const rows = await ownerQuery<{ count: string }>(owner, `SELECT count(*) AS count FROM tasks WHERE id = $1`, [id]);
     expect(Number(rows[0]?.count)).toBe(1);
-    expect(answers[0]?.history.filter((h) => h.action === 'CREATE')).toHaveLength(1);
+    expect((await historyOf(ctx, 'Task', answers[0]?.id as string)).filter((h) => h.action === 'CREATE')).toHaveLength(1);
   });
 
   it('a hotel that does not exist, a person who does not exist, and the own hotel of another person are refused', async () => {
@@ -484,7 +488,7 @@ describe('review 03, tasks: lists', () => {
       dueOn: created.dueOn,
     });
     expect(moved.status).toBe('OPEN');
-    expect(moved.history[0]?.changes.map((c) => c.field)).toContain('status');
+    expect((await historyOf(await as(ben), 'Task', moved.id as string))[0]?.changes.map((c) => c.field)).toContain('status');
   });
 
   // Fixed with slice 2a (rule LS-2, review 03 F-15): an id that is not one never reaches the database.

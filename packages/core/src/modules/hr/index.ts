@@ -29,4 +29,3 @@ export type {
   EmployeeStatus,
   LinkableAccount,
 } from './employees.service';
-export type { HistoryEntry } from './shared';

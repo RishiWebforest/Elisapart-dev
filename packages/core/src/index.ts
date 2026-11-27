@@ -88,6 +88,29 @@ export { SYSTEM_ACTOR, SYSTEM_USER_ID } from './platform/actor';
 export type { Actor, ActorType } from './platform/actor';
 export { writeAudit, diffChanges, recordSensitiveAccess } from './platform/audit/audit.service';
 export { ensureAuditPartitions } from './platform/audit/partitions';
+export { recordHistoryPage, HISTORY_PAGE, type HistoryPage, type HistoryEntry } from './platform/audit/history';
+export type { EntryView, EntryChange, ActorKind } from './platform/audit/entries';
+export {
+  searchAudit,
+  auditEntry,
+  auditActors,
+  auditReach,
+  searchAccessLog,
+  AUDIT_ACTIONS,
+  AUDIT_MODULES,
+  ACCESS_KINDS,
+  AUDIT_MAX_DAYS,
+  type AuditFilters,
+  type AuditPage,
+  type AuditRow,
+  type AuditEntryDetail,
+  type AuditActor,
+  type AccessFilters,
+  type AccessPage,
+  type AccessRow,
+  type AuditReach,
+} from './platform/audit/search';
+export { recordAccess, HAS_PANELS, type RecordAccess } from './platform/registry/access';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
 export { changeSetting, type SettingChange } from './platform/settings/settings.admin';

@@ -4,7 +4,6 @@
 import { isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
 import { Prisma } from '../../generated/prisma/client';
 import { withScope, type Tx } from '../../db/scope';
-import { recordHistory, type HistoryEntry } from '../audit/history';
 import { diffChanges, writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
 import { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type Sort } from '../lists';
@@ -98,7 +97,6 @@ export interface MasterValueRow {
 
 export interface MasterValueDetail extends MasterValueRow {
   usedIn: { noun: string; count: number }[];
-  history: HistoryEntry[];
 }
 
 export interface MasterValueList {
@@ -332,11 +330,10 @@ async function detailOf(tx: Tx, ctx: AuthContext, value: Loaded): Promise<Master
   return {
     ...rowOf(value, uses, await mayOn(rights, value)),
     usedIn: uses,
-    history: await recordHistory(tx, 'MasterValue', value.id),
   };
 }
 
-/** One value with where it is used and its history. */
+/** One value with where it is used (its history is the History panel, slice 2d). */
 export async function getMasterValue(ctx: AuthContext, id: string): Promise<MasterValueDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     const value = await loadVisible(tx, id);

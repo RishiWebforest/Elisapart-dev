@@ -18,6 +18,7 @@ import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate, formatDateTime, formatDay } from '@/lib/format';
 import { formatSize } from '@/lib/upload';
+import { HistoryButton } from '@/components/history/history-panel';
 import { UploadDialog } from './upload-dialog';
 import type { UploadLimits } from '@elisapart/core';
 
@@ -230,7 +231,7 @@ export function FileViewer({
                 </Alert>
               ) : null}
 
-              {mode === 'view' && (detail.may.edit || detail.may.remove) ? (
+              {mode === 'view' ? (
                 <div className="-mt-1 flex flex-wrap gap-1" data-file-actions>
                   {detail.may.remove ? (
                     <Button variant="ghost" onClick={() => setMode('remove')}>
@@ -253,6 +254,7 @@ export function FileViewer({
                       {t('edit')}
                     </Button>
                   ) : null}
+                  <HistoryButton type="File" id={fileId} variant="ghost" />
                 </div>
               ) : null}
               {mode === 'edit' ? (

@@ -58,7 +58,10 @@ test('departments, a new employee, a change from today, exit date and linked acc
 
   await expect(page.getByRole('heading', { name: 'Fatima Haidari' })).toBeVisible();
   await expect(page.getByText('Front Office · Rezeption')).toBeVisible();
-  await expect(page.getByText('Mitarbeiter angelegt')).toBeVisible();
+  // The record's history (COM-16, slice 2d).
+  await page.getByRole('button', { name: 'Verlauf' }).click();
+  await expect(page.getByRole('dialog', { name: 'Verlauf' }).getByText('Angelegt').first()).toBeVisible();
+  await page.getByRole('dialog', { name: 'Verlauf' }).getByRole('button', { name: 'Schließen' }).last().click();
   const recordUrl = page.url();
 
   // The department changes from today: the old value stays in the history.
@@ -68,7 +71,9 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await pick(page, change.getByLabel('Funktion *'), 'Zimmerreinigung');
   await change.getByRole('button', { name: 'Speichern' }).click();
   await expect(page.getByText('Housekeeping · Zimmerreinigung')).toBeVisible();
-  await expect(page.getByText(/Abteilung: Front Office → Housekeeping/)).toBeVisible();
+  await page.getByRole('button', { name: 'Verlauf' }).click();
+  await expect(page.getByRole('dialog', { name: 'Verlauf' }).getByText(/Abteilung: Front Office → Housekeeping/)).toBeVisible();
+  await page.getByRole('dialog', { name: 'Verlauf' }).getByRole('button', { name: 'Schließen' }).last().click();
 
   // Exit date: set, shown, taken back.
   const exit = inDays(30);
@@ -80,8 +85,10 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await expect(page.getByText('Austritt geplant', { exact: true })).toBeVisible();
   await shot(page, 'adm20-exit');
   await page.getByRole('button', { name: 'Austritt zurücknehmen' }).click();
-  await expect(page.getByText('Austritt zurückgenommen')).toBeVisible();
   await expect(page.getByText('Aktiv', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Verlauf' }).click();
+  await expect(page.getByRole('dialog', { name: 'Verlauf' }).getByText('Status: Austritt geplant → Aktiv')).toBeVisible();
+  await page.getByRole('dialog', { name: 'Verlauf' }).getByRole('button', { name: 'Schließen' }).last().click();
 
   // The account of the person: linked, with a way to its rights.
   await page.getByRole('button', { name: 'Konto verknüpfen' }).click();
@@ -89,7 +96,9 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await pick(page, link.getByLabel('Konto *'), 'Lea Brandt');
   await link.getByRole('button', { name: 'Konto verknüpfen' }).click();
   await expect(page.getByRole('link', { name: 'Rechte öffnen' })).toBeVisible();
-  await expect(page.getByText('Konto verknüpft', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Verlauf' }).click();
+  await expect(page.getByRole('dialog', { name: 'Verlauf' }).getByText('Verknüpft', { exact: true })).toBeVisible();
+  await page.getByRole('dialog', { name: 'Verlauf' }).getByRole('button', { name: 'Schließen' }).last().click();
   await shot(page, 'adm20');
 
   await page.goto('/admin/employees?q=Haidari');

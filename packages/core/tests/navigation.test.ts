@@ -57,7 +57,8 @@ describe('N-1: the menu of each profile', () => {
     const director = await accountWith('LA', live);
     expect(await menuOf(director)).toEqual({
       // The hotel's own settings (local master data) are the director's; the central lists are not.
-      menu: ['home', 'tasks', 'employees', 'hotel-settings', 'hotels'],
+      // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026).
+      menu: ['home', 'tasks', 'employees', 'hotel-settings', 'hotels', 'audit'],
       create: ['task'],
       createIn: { task: [live] },
     });
@@ -128,6 +129,11 @@ describe('N-1: the guard', () => {
     expect((await accessToPath(employee, '/settings/roles', null)).access).toBe('no-access');
     expect((await accessToPath(employee, '/admin/employees?tab=departments', null)).access).toBe('no-access');
     expect((await accessToPath(employee, '/settings/view-as', null)).access).toBe('no-access');
+    expect((await accessToPath(employee, '/settings/audit', null)).access).toBe('no-access');
+    // A hotel director opens the audit search of their hotel (slice 2d), not "view as user".
+    const director = await buildAuthContext(await accountWith('LA', live));
+    expect(await accessToPath(director, '/settings/audit', null)).toMatchObject({ entry: 'audit', access: 'ok' });
+    expect(await accessToPath(director, '/settings/view-as', null)).toMatchObject({ entry: 'audit', access: 'no-access' });
     expect(await accessToPath(employee, '/account/security', null)).toEqual({ page: null, entry: null, module: null, access: 'ok' });
     expect((await accessToPath(employee, '/', null)).access).toBe('ok');
   });

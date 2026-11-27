@@ -51,7 +51,10 @@ test('a task with a review goes from the admin to the employee and back', async 
 
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await expect(page.getByText(/^POT-TSK-\d{4}-\d{5} · /)).toBeVisible();
-  await expect(page.getByText('Aufgabe angelegt')).toBeVisible();
+  // The task's history (COM-16, slice 2d).
+  await page.getByRole('button', { name: 'Verlauf' }).click();
+  await expect(page.getByRole('dialog', { name: 'Verlauf' }).getByText('Angelegt').first()).toBeVisible();
+  await page.getByRole('dialog', { name: 'Verlauf' }).getByRole('button', { name: 'Schließen' }).last().click();
   await expect(page.getByText(`Fällig ${dueLabel}, 09:30`).first()).toBeVisible();
   const taskUrl = page.url();
 
@@ -89,7 +92,9 @@ test('a task with a review goes from the admin to the employee and back', async 
   await expect(mine.getByText(/Wartet auf Prüfung durch/)).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: 'Prüfung bestätigen' }).click();
-  await expect(page.getByText('Geprüft und erledigt.')).toBeVisible();
+  await page.getByRole('button', { name: 'Verlauf' }).click();
+  await expect(page.getByRole('dialog', { name: 'Verlauf' }).getByText('Genehmigt')).toBeVisible();
+  await page.getByRole('dialog', { name: 'Verlauf' }).getByRole('button', { name: 'Schließen' }).last().click();
   await expect(page.getByText('Erledigt', { exact: true })).toBeVisible();
   await shot(page, 'com10');
   await page.goto('/tasks?tab=history&scope=all');

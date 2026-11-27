@@ -30,17 +30,7 @@ import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rig
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { visibleUsersWhere } from '../../platform/rights/visibility';
-import {
-  assignmentSpan,
-  invalidState,
-  lockEmployee,
-  lockUnit,
-  notFound,
-  recordHistory,
-  validation,
-  versionConflict,
-  type HistoryEntry,
-} from './shared';
+import { assignmentSpan, invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
 
 /** E-10: the list an employee's function is a value of. */
 const FUNCTION_LIST = 'employee-function';
@@ -139,7 +129,6 @@ export interface EmployeeDetail {
   assignments: EmployeeAssignment[];
   /** The linked account; `canOpen` when the reader may open it in the rights editor. */
   account: { userId: string; displayName: string; status: string; canOpen: boolean } | null;
-  history: HistoryEntry[];
   may: { edit: boolean; exit: boolean; addHotel: boolean; linkAccount: boolean };
   /**
    * Only on the answer to a change: the reader no longer sees this person afterwards (E-1), because the
@@ -363,7 +352,7 @@ async function detailOf(tx: Tx, ctx: AuthContext, employee: Loaded): Promise<Emp
   const home = homeAssignment(employee.assignments, today);
   const mayAt = (key: string) => (home ? can(tx, ctx, key, { unitId: home.unitId, access: 'write' }) : Promise.resolve(false));
   const units = [...new Set(employee.assignments.map((row) => row.unitId))];
-  const [edit, exit, addHotel, manageUsers, openAccount, history] = await inOrder([
+  const [edit, exit, addHotel, manageUsers, openAccount] = await inOrder([
     () => mayAt(EDIT),
     () => mayAt(OFFBOARD),
     () => can(tx, ctx, TRANSFER, { unitId: 'ANY', access: 'write' }),
@@ -372,8 +361,6 @@ async function detailOf(tx: Tx, ctx: AuthContext, employee: Loaded): Promise<Emp
       employee.user
         ? tx.user.findFirst({ where: { id: employee.user.id, ...visibleUsersWhere(ctx, USERS_VIEW, ctx.now) }, select: { id: true } })
         : Promise.resolve(null),
-    // E-8: the history of the hotels whose part of the record the reader got, no other.
-    () => recordHistory(tx, 'Employee', employee.id, 30, units),
   ]);
   // The buttons on an assignment follow the right in that assignment's hotel (the server asks there too).
   const editIn = new Map<string, boolean>();
@@ -397,7 +384,6 @@ async function detailOf(tx: Tx, ctx: AuthContext, employee: Loaded): Promise<Emp
     account: employee.user
       ? { userId: employee.user.id, displayName: employee.user.displayName, status: employee.user.status, canOpen: openAccount !== null }
       : null,
-    history,
     may: { edit, exit, addHotel: addHotel && edit, linkAccount: edit && manageUsers },
   };
 }

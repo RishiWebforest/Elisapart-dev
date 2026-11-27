@@ -21,7 +21,7 @@ import {
 } from '../src/platform/masterdata/masterdata.service';
 import { clearGrantCache } from '../src/platform/rights/engine/context';
 import { ownerPool } from '../src/testing';
-import { assignRole, createUnit, createUser, functionValues, system } from './helpers';
+import { assignRole, createUnit, createUser, functionValues, system, historyOf } from './helpers';
 
 const LIST = 'employee-function';
 let unitA: string;
@@ -112,7 +112,7 @@ describe('master data: central values (MD-1, MD-2)', () => {
     });
     // Trimmed, without doubles and without the name itself.
     expect(made.synonyms).toEqual(['FO-Leitung']);
-    expect(made.history.map((entry) => entry.action)).toEqual(['CREATE']);
+    expect((await historyOf(await sa(), 'MasterValue', made.id as string)).map((entry) => entry.action)).toEqual(['CREATE']);
     const stored = await system((tx) => tx.masterValue.findUniqueOrThrow({ where: { id } }));
     expect(stored.code).toMatch(/^empfangsleitung-ae-[a-z0-9]+$/);
     expect((await createMasterValue(await sa(), id, { listKey: LIST, label: 'something else' })).label).toBe(label);
@@ -300,7 +300,10 @@ describe('master data: deactivating (MD-5, MD-6)', () => {
     const off = await deactivateMasterValue(await sa(), value.id, { version: value.version });
     expect(off).toMatchObject({ active: false, replacedBy: null });
     expect(off.deactivatedAt).not.toBeNull();
-    expect(off.history.map((entry) => entry.action)).toEqual(['STATUS_CHANGE', 'CREATE']);
+    expect((await historyOf(await sa(), 'MasterValue', off.id as string)).map((entry) => entry.action)).toEqual([
+      'STATUS_CHANGE',
+      'CREATE',
+    ]);
     const after = await pickMasterValues(await empA(), { listKey: LIST, unitId: unitA, q: value.label });
     expect(after.items).toEqual([]);
     expect(after.hiddenDeactivated).toBe(before.hiddenDeactivated + 1);
@@ -361,7 +364,7 @@ describe('master data: the review of a local value (MD-7)', () => {
     expect(kept.may.review).toBe(false);
     expect(await answer(reviewMasterValue(await sa(), mine.id, { ...review, version: kept.version }))).toBe('INVALID_STATE');
     // The hotel reads the decision and its reason in the value's history.
-    const history = (await getMasterValue(await laA(), mine.id)).history;
+    const history = await historyOf(await laA(), 'MasterValue', mine.id);
     expect(history[0]).toMatchObject({ action: 'APPROVE', reason: review.note });
   });
 
@@ -594,7 +597,9 @@ describe('the employee function is a value of the list (E-10, decision D-7)', ()
     await deactivateMasterValue(await sa(), gone.id, { version: gone.version });
     const created = await createEmployee(await laA(), newId(), person({ functionValueId: mine.id }));
     expect(created.assignments[0]).toMatchObject({ functionValueId: mine.id, functionTitle: mine.label });
-    expect(created.history.find((entry) => entry.action === 'CREATE')?.changes).toContainEqual({
+    expect(
+      (await historyOf(await laA(), 'Employee', created.id as string)).find((entry) => entry.action === 'CREATE')?.changes,
+    ).toContainEqual({
       field: 'function',
       old: null,
       new: mine.label,
@@ -612,7 +617,11 @@ describe('the employee function is a value of the list (E-10, decision D-7)', ()
     );
     const changed = await changeAssignment(await laA(), created.id, row?.id as string, { ...change, functionValueId: parent.id });
     expect(changed.assignments[0]?.functionTitle).toBe(parent.label);
-    expect(changed.history[0]?.changes).toContainEqual({ field: 'function', old: mine.label, new: parent.label });
+    expect((await historyOf(await laA(), 'Employee', changed.id as string))[0]?.changes).toContainEqual({
+      field: 'function',
+      old: mine.label,
+      new: parent.label,
+    });
   });
 
   it('"used" counts the assignments that carry a value, and a deactivated value stays on the record', async () => {

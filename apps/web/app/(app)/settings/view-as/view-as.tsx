@@ -25,13 +25,18 @@ import { formatDate, formatTime } from '@/lib/format';
 function Heading() {
   const t = useTranslations('users');
   const tNav = useTranslations('nav');
+  const tAudit = useTranslations('audit');
   return (
     <>
       <PageHeader title={tNav('view-as-user')} subtitle={t('view-subtitle')} />
-      {/* Audit and System status join this tab bar when they are built (step 2). */}
+      {/* "Audit" (SA-13, slice 2d) beside it: whoever may view as a person is a Super Admin with the
+          central audit right. System status joins with slice 2h. */}
       <SectionTabs
         label={tNav('audit-support')}
-        tabs={[{ href: '/settings/view-as', label: tNav('view-as-user') }]}
+        tabs={[
+          { href: '/settings/audit', label: tAudit('tab-audit') },
+          { href: '/settings/view-as', label: tNav('view-as-user') },
+        ]}
         current="/settings/view-as"
       />
     </>

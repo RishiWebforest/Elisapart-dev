@@ -19,7 +19,6 @@ export async function lockUnit(tx: Tx, unitId: string): Promise<void> {
 }
 
 // The history of a record is read from the audit trail by the platform; kept here for the module's callers.
-export { recordHistory, type HistoryEntry } from '../../platform/audit/history';
 
 /**
  * E-9: how many assignments one employee has in all hotels, and the earliest start among them. The one

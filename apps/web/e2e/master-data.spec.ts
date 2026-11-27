@@ -97,7 +97,11 @@ test('central and local master data: add, the synonym check, review, deactivate 
   const mergedSheet = page.getByRole('dialog', { name: local });
   await expect(mergedSheet.getByText(`Neue Datensätze stattdessen unter: ${reception}`)).toBeVisible();
   await expect(mergedSheet.getByText('Zusammengeführt.')).toBeVisible();
-  await expect(mergedSheet.getByText(/Geprüft · Dasselbe wie die Empfangsleitung\./)).toBeVisible();
+  // The value's history (COM-16, slice 2d): the review with its reason.
+  await mergedSheet.getByRole('button', { name: 'Verlauf' }).click();
+  const history = page.getByRole('dialog', { name: 'Verlauf' });
+  await expect(history.getByText('Grund: Dasselbe wie die Empfangsleitung.')).toBeVisible();
+  await history.getByRole('button', { name: 'Schließen' }).last().click();
   await mergedSheet.getByRole('button', { name: 'Schließen' }).last().click();
 
   // ── Deactivate and reactivate a central value ────────────────────────────────

@@ -2,7 +2,7 @@
 // COM-10 Task detail. States: open, in progress, returned with comment, for review, completed,
 // cancelled, reopened; actions by state and by who the person is for this task. Left for slice 2e:
 // checklist, comments, proof file, recurrence, source record, department tasks.
-import type { HistoryEntry, RecordFiles, TaskDetail } from '@elisapart/core';
+import type { RecordFiles, TaskDetail } from '@elisapart/core';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
@@ -15,6 +15,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
+import { HistoryButton } from '@/components/history/history-panel';
 import { FilesBlock } from '@/components/files/files-block';
 import { PickerField } from '@/components/ui/picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
@@ -110,38 +111,6 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
     else if (sheet) void send(`/${sheet}`, { reason: text.trim() }, 'POST', true);
   }
 
-  const fieldLabel = (field: string) => {
-    const key = `field-${field.toLowerCase()}`;
-    return t.has(key as never) ? t(key as never) : field;
-  };
-  function historyText(entry: HistoryEntry): string {
-    const to = entry.changes.find((c) => c.field === 'status')?.new;
-    switch (entry.action) {
-      case 'CREATE':
-        return t('history-created');
-      case 'UPDATE':
-        return t('history-updated', { fields: entry.changes.map((c) => fieldLabel(c.field)).join(', ') });
-      case 'APPROVE':
-        return t('reviewed-and-completed');
-      case 'RETURN':
-        return t('returned-from-review');
-      case 'REOPEN':
-        return t('reopened');
-      case 'LINK':
-        return t('history-file-added', { name: String(entry.changes.find((c) => c.field === 'file')?.new ?? '') });
-      case 'UNLINK':
-        return t('history-file-removed', { name: String(entry.changes.find((c) => c.field === 'file')?.old ?? '') });
-      default:
-        return to === 'IN_PROGRESS'
-          ? t('history-started')
-          : to === 'FOR_REVIEW'
-            ? t('submitted-for-review')
-            : to === 'CANCELLED'
-              ? t('cancelled-2')
-              : t('history-done');
-    }
-  }
-
   const sheetTexts: Record<SheetKind, [string, string | undefined, string, string]> = {
     return: [t('send-back'), t('send-back-subtitle', { name: task.assignee.displayName }), t('what-is-missing'), t('send-back')],
     reopen: [t('reopen'), t('reopen-subtitle'), t('reason'), t('reopen')],
@@ -164,13 +133,18 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
         crumbsLabel={tNav('tasks')}
         title={task.title}
         subtitle={`${task.number} · ${task.unitName}`}
-        actions={<TaskStatus task={task} />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <TaskStatus task={task} />
+            <HistoryButton type="Task" id={task.id} />
+          </div>
+        }
       />
       {problem ? <Alert tone="danger" title={problem} /> : null}
       {waiting ? <Alert tone={task.may.approve ? 'warning' : 'neutral'} title={waiting} /> : null}
       {task.returned ? (
         <Alert tone="warning" title={t('returned-from-review')}>
-          {task.history.find((h) => h.action === 'RETURN')?.reason}
+          {task.returnReason}
         </Alert>
       ) : null}
       {task.status === 'CANCELLED' && task.cancelReason ? (
@@ -232,20 +206,6 @@ export function TaskView({ task, userId, files }: { task: TaskDetail; userId: st
       </Panel>
 
       <FilesBlock target={{ recordType: 'Task', recordId: task.id }} subtitle={`${task.number} · ${task.title}`} initial={files} />
-
-      <Panel title={tCommon('history')}>
-        <ul className="flex flex-col divide-y divide-border">
-          {task.history.map((entry) => (
-            <li key={entry.id} className="flex flex-col gap-0.5 py-2.5">
-              <p className="text-xs text-fg-muted">
-                {entry.actor} · {formatDateTime(new Date(entry.at))}
-              </p>
-              <p className="text-sm">{historyText(entry)}</p>
-              {entry.reason ? <p className="text-sm text-fg-muted">{t('history-reason', { reason: entry.reason })}</p> : null}
-            </li>
-          ))}
-        </ul>
-      </Panel>
 
       <Sheet
         open={sheet !== null}

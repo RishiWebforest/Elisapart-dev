@@ -27,7 +27,6 @@ import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rig
 import { actorOf, coversOwnRecords, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext, EffectiveGrants } from '../../platform/rights/engine/types';
 import { activeAssignment } from '../../platform/rights/visibility';
-import { recordHistory, type HistoryEntry } from '../hr/shared';
 import { dueOf, dueText } from './due';
 import { endTaskReminders, planTaskReminders } from './task-reminders';
 
@@ -95,7 +94,8 @@ export interface TaskDetail extends TaskRow {
   /** Who pressed "done": from handing in for review on, and on a completed task (K-4). */
   doneBy: Person | null;
   version: number;
-  history: HistoryEntry[];
+  /** Why it was sent back, while it is back with the person (from its last "send back"). */
+  returnReason: string | null;
   may: { start: boolean; complete: boolean; approve: boolean; sendBack: boolean; reopen: boolean; cancel: boolean; edit: boolean };
 }
 
@@ -330,7 +330,16 @@ async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDet
     cancelReason: task.cancelReason,
     doneBy: task.completedBy ? person(task.completedBy) : null,
     version: task.version,
-    history: await recordHistory(tx, 'Task', task.id),
+    returnReason:
+      task.returnedAt !== null && task.status === 'IN_PROGRESS'
+        ? ((
+            await tx.auditEntry.findFirst({
+              where: { rootEntityType: 'Task', rootEntityId: task.id, action: 'RETURN' },
+              orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+              select: { reason: true },
+            })
+          )?.reason ?? null)
+        : null,
     may: {
       start: works && task.status === 'OPEN',
       complete: works && open(task.status),

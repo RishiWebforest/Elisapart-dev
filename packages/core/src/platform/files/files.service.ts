@@ -775,6 +775,7 @@ export interface FileDetail {
   title: string;
   kind: FileKindKey | null;
   icon: FileTile['icon'];
+  unitId: string;
   unitName: string;
   tags: string[];
   version: number;
@@ -878,6 +879,7 @@ export async function fileDetail(
       title: file.title,
       kind: kind?.key ?? null,
       icon: kind?.icon ?? 'document',
+      unitId: file.unitId,
       unitName: file.unit.name,
       tags: file.tags,
       version: file.version,

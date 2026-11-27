@@ -22,6 +22,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
+import { HistoryButton } from '@/components/history/history-panel';
 import { DocumentTypeRules } from '@/components/files/document-type-rules';
 import { SortHeading, SortSelect } from '@/components/admin/sort';
 import { Alert } from '@/components/ui/alert';
@@ -32,7 +33,7 @@ import { Field } from '@/components/ui/label';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api, apiPage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { formatDate } from '@/lib/format';
 import { newId } from '@/lib/ids';
 import { masterdataErrors } from '@/lib/masterdata-errors';
 import { setPaging } from '@/lib/paging';
@@ -572,12 +573,6 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
         : value.reviewStatus === 'ADOPTED'
           ? t('reviewed-adopted')
           : null;
-  const historyLabel: Record<string, string> = {
-    CREATE: t('history-create'),
-    UPDATE: t('history-update'),
-    STATUS_CHANGE: t('history-status-change'),
-    APPROVE: t('history-approve'),
-  };
 
   return (
     <>
@@ -770,17 +765,9 @@ function ValueSheet({ mode, value, onClose, onDone }: { mode: Mode; value: Maste
           </div>
         ) : null}
 
-        {detail && detail.history.length > 0 ? (
-          <div className="flex flex-col gap-1 text-sm">
-            <p className="font-medium">{t('history')}</p>
-            <ul className="flex flex-col gap-1 text-xs text-fg-muted">
-              {detail.history.slice(0, 6).map((entry) => (
-                <li key={entry.id}>
-                  {formatDateTime(new Date(entry.at))} · {entry.actor} · {historyLabel[entry.action] ?? entry.action}
-                  {entry.reason ? ` · ${entry.reason}` : ''}
-                </li>
-              ))}
-            </ul>
+        {detail ? (
+          <div>
+            <HistoryButton type="MasterValue" id={detail.id} />
           </div>
         ) : null}
       </Sheet>

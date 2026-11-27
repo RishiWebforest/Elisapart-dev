@@ -3,7 +3,7 @@
 // hotels, edit master data, change department or function from a date, add hotel, end assignment,
 // set or cancel exit, link account. Left for build step 3: salary, bank details, working-time model,
 // time-clock PIN, changes made by the employee, change of home hotel, and the other tabs.
-import type { EmployeeAssignment, EmployeeDetail, HistoryEntry, LinkableAccount } from '@elisapart/core';
+import type { EmployeeAssignment, EmployeeDetail, LinkableAccount } from '@elisapart/core';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -11,6 +11,7 @@ import { useState, type FormEvent } from 'react';
 import { Badge } from '@/components/admin/badge';
 import { noErrors, selectClass, SheetFooter } from '@/components/admin/form';
 import { PageHeader } from '@/components/admin/page-header';
+import { HistoryButton } from '@/components/history/history-panel';
 import { FieldRow, Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
 import { Alert } from '@/components/ui/alert';
@@ -22,7 +23,7 @@ import { PickerField } from '@/components/ui/picker';
 import { ValuePickerField } from '@/components/masterdata/value-picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api, apiPage } from '@/lib/api';
-import { dayBefore, formatDateTime, formatDay, todayInBerlin } from '@/lib/format';
+import { dayBefore, formatDay, todayInBerlin } from '@/lib/format';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 import { STATUS_TONE, useStatusLabel } from '../employees-list';
@@ -191,53 +192,6 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
     }
   }
 
-  const fieldLabel = (field: string) => {
-    const key = `field-${field.toLowerCase()}`;
-    return t.has(key as never) ? t(key as never) : field;
-  };
-  const value = (change: HistoryEntry['changes'][number] | undefined, which: 'old' | 'new') => {
-    const raw = change?.[which];
-    return typeof raw === 'string' ? raw : '';
-  };
-  const day = (raw: string) => (/^\d{4}-\d{2}-\d{2}/.test(raw) ? formatDay(raw) : raw);
-  /** An end is stored as the first day without the assignment; the history names its last day. */
-  const lastDay = (raw: string) => (/^\d{4}-\d{2}-\d{2}/.test(raw) ? formatDay(dayBefore(raw)) : raw);
-
-  function historyText(entry: HistoryEntry): string {
-    const find = (field: string) => entry.changes.find((c) => c.field === field);
-    if (entry.entity === 'EmployeeUnit') {
-      if (find('effectiveTo')) return t('history-assignment-end', { date: lastDay(value(find('effectiveTo'), 'new')) });
-      if (entry.action === 'CREATE') {
-        return t('history-assignment-new', {
-          department: value(find('department'), 'new'),
-          function: value(find('function'), 'new'),
-          date: day(value(find('effectiveFrom'), 'new')),
-        });
-      }
-      const what = entry.changes
-        .filter((c) => c.field !== 'effectiveFrom')
-        .map((c) => `${fieldLabel(c.field)}: ${value(c, 'old')} → ${value(c, 'new')}`)
-        .join(' · ');
-      return t('history-assignment-change', { what, date: day(value(find('effectiveFrom'), 'new')) });
-    }
-    switch (entry.action) {
-      case 'CREATE':
-        return t('history-create');
-      case 'UPDATE':
-        return t('history-update', { fields: entry.changes.map((c) => fieldLabel(c.field)).join(', ') });
-      case 'STATUS_CHANGE':
-        return value(find('status'), 'new') === 'EXIT_SCHEDULED'
-          ? t('history-exit-set', { date: day(value(find('exitDate'), 'new')) })
-          : t('history-exit-cancelled');
-      case 'LINK':
-        return t('history-link');
-      case 'UNLINK':
-        return t('history-unlink');
-      default:
-        return t('history-other');
-    }
-  }
-
   const period = (row: EmployeeAssignment) =>
     [
       row.period === 'FUTURE' ? t('from-day', { date: formatDay(row.effectiveFrom) }) : null,
@@ -312,6 +266,7 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
                 {employee.exitDate ? t('change-exit') : t('set-exit')}
               </Button>
             ) : null}
+            <HistoryButton type="Employee" id={employee.id} />
           </>
         }
       />
@@ -441,19 +396,6 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
                 ) : null}
               </>
             )}
-          </Panel>
-
-          <Panel title={tCommon('history')}>
-            <ul className="flex flex-col divide-y divide-border">
-              {employee.history.map((entry) => (
-                <li key={entry.id} className="flex flex-col gap-0.5 py-2.5">
-                  <p className="text-xs text-fg-muted">
-                    {entry.actor} · {formatDateTime(new Date(entry.at))}
-                  </p>
-                  <p className="text-sm">{historyText(entry)}</p>
-                </li>
-              ))}
-            </ul>
           </Panel>
         </div>
       </div>

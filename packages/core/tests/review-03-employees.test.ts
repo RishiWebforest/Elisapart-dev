@@ -33,7 +33,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, system, historyOf } from './helpers';
 
 const day = dayFromToday;
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 160)}`);
@@ -207,11 +207,17 @@ describe('review 03, employees: a person who works in two hotels', () => {
     const { employee } = await floater();
     await updateEmployee(await laA(), employee.id, { ...master(await getEmployee(await laA(), employee.id)), phone: '+49 331 555 2020' });
     const fromB = await getEmployee(await laB(), employee.id);
-    expect(fromB.history.length).toBeGreaterThan(0);
-    expect(fromB.history.every((entry) => entry.entity === 'EmployeeUnit')).toBe(true);
+    expect((await historyOf(await laB(), 'Employee', fromB.id as string)).length).toBeGreaterThan(0);
+    expect((await historyOf(await laB(), 'Employee', fromB.id as string)).every((entry) => entry.entity === 'EmployeeUnit')).toBe(true);
     const fromA = await getEmployee(await laA(), employee.id);
-    expect(fromA.history.some((entry) => entry.changes.some((c) => c.field === 'phone'))).toBe(true);
-    expect(fromA.history.some((entry) => entry.changes.some((c) => c.field === 'hotel' && c.new === unitB))).toBe(false);
+    expect(
+      (await historyOf(await laA(), 'Employee', fromA.id as string)).some((entry) => entry.changes.some((c) => c.field === 'phone')),
+    ).toBe(true);
+    expect(
+      (await historyOf(await laA(), 'Employee', fromA.id as string)).some((entry) =>
+        entry.changes.some((c) => c.field === 'hotel' && c.new === unitB),
+      ),
+    ).toBe(false);
   });
 
   // Turned round with the fix (decision 2 of the review, decided 26 Nov 2026): the test recorded the behaviour
@@ -335,7 +341,11 @@ describe("review 03, employees: another hotel's ids in a request", () => {
     clearGrantCache();
     const seen = await getEmployee(await buildAuthContext(reader), created.id);
     expect(seen.assignments.map((a) => a.unitShortName)).toEqual(['RHA']);
-    expect(seen.history.filter((entry) => entry.entity === 'Employee').map((entry) => entry.action)).toEqual([]);
+    expect(
+      (await historyOf(await buildAuthContext(reader), 'Employee', seen.id as string))
+        .filter((entry) => entry.entity === 'Employee')
+        .map((entry) => entry.action),
+    ).toEqual([]);
   });
 
   // Fixed with slice 2a (review 03, F-11).

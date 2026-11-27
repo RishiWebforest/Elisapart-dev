@@ -26,7 +26,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, system, historyOf } from './helpers';
 
 const day = dayFromToday;
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 120)}`);
@@ -172,7 +172,7 @@ describe('employees: create, read, hotels', () => {
       functionValueId: fn('Rezeption'),
       functionTitle: 'Rezeption',
     });
-    expect(created.history[0]).toMatchObject({ action: 'CREATE' });
+    expect((await historyOf(await laA(), 'Employee', created.id as string))[0]).toMatchObject({ action: 'CREATE' });
     const list = await listEmployees(await laA(), { unitId: unitA, q: 'Erstling' });
     expect(list.items.map((row) => row.id)).toEqual([created.id]);
     expect(list.items[0]).toMatchObject({ departmentName: 'Front Office (test)', functionTitle: 'Rezeption' });
@@ -274,8 +274,8 @@ describe('employees: master data and exit', () => {
     const input = { ...person(), employeeNumber: created.employeeNumber, phone: '+49 331 555 2000', entryDate: created.entryDate };
     const updated = await updateEmployee(await laA(), created.id, { ...input, version: created.version });
     expect(updated.phone).toBe('+49 331 555 2000');
-    expect(updated.history[0]).toMatchObject({ action: 'UPDATE' });
-    expect(updated.history[0]?.changes.map((c) => c.field)).toContain('phone');
+    expect((await historyOf(await laA(), 'Employee', updated.id as string))[0]).toMatchObject({ action: 'UPDATE' });
+    expect((await historyOf(await laA(), 'Employee', updated.id as string))[0]?.changes.map((c) => c.field)).toContain('phone');
     await expect(updateEmployee(await laA(), created.id, { ...input, version: created.version })).rejects.toMatchObject({
       code: 'VERSION_CONFLICT',
     });
@@ -308,7 +308,10 @@ describe('employees: master data and exit', () => {
     expect(leaving).toMatchObject({ status: 'EXIT_SCHEDULED', exitDate: day(30) });
     const back = await cancelExit(await laA(), created.id, { version: leaving.version });
     expect(back).toMatchObject({ status: 'ACTIVE', exitDate: null });
-    expect(back.history.slice(0, 2).map((h) => h.action)).toEqual(['STATUS_CHANGE', 'STATUS_CHANGE']);
+    expect((await historyOf(await laA(), 'Employee', back.id as string)).slice(0, 2).map((h) => h.action)).toEqual([
+      'STATUS_CHANGE',
+      'STATUS_CHANGE',
+    ]);
   });
 });
 
@@ -400,7 +403,7 @@ describe('employees: assignments to hotels', () => {
     const fromB = await getEmployee(await laB(), created.id);
     expect(fromB.assignments.map((a) => [a.unitId, a.mayEdit])).toEqual([[unitB, true]]);
     expect(fromB.may.edit).toBe(false);
-    expect(fromB.history.every((entry) => entry.entity !== 'Employee')).toBe(true);
+    expect((await historyOf(await laB(), 'Employee', fromB.id as string)).every((entry) => entry.entity !== 'Employee')).toBe(true);
     // E-9: the home hotel does not see the second hotel's row, and still cannot move the entry date past its start.
     const master = { ...person(), entryDate: day(-50), employeeNumber: fromA.employeeNumber, version: fromA.version };
     await expect(updateEmployee(await laA(), created.id, master)).rejects.toMatchObject({
@@ -460,7 +463,7 @@ describe('employees: the linked account', () => {
     expect((await everyone(async (cursor) => listLinkableAccounts(await sa(), a.id, { cursor }))).map((u) => u.userId)).toContain(account);
     const linked = await linkAccount(await sa(), a.id, { version: a.version, userId: account });
     expect(linked.account).toMatchObject({ userId: account, canOpen: true });
-    expect(linked.history[0]).toMatchObject({ action: 'LINK' });
+    expect((await historyOf(await sa(), 'Employee', linked.id as string))[0]).toMatchObject({ action: 'LINK' });
     expect((await everyone(async (cursor) => listLinkableAccounts(await sa(), b.id, { cursor }))).map((u) => u.userId)).not.toContain(
       account,
     );

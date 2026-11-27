@@ -161,7 +161,7 @@ export async function accessToPath(ctx: AuthContext, path: string, unitId: strin
   const lookingAt = ctx.grants.unitIds.length === 1 ? (ctx.grants.unitIds[0] ?? null) : unitId;
   const entry = CREATE_TYPES.includes(page)
     ? (PAGES.find((p) => p.module === page.module && p.section === page.section)?.key ?? page.key)
-    : page.key;
+    : (page.entry ?? page.key);
   return withScope(scopeOf(ctx), async (tx) => {
     const access = await pageAccess(tx, ctx, page, lookingAt);
     const base = { page: page.key, entry, module: page.module, access };

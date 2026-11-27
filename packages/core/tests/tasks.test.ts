@@ -22,7 +22,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, system, historyOf } from './helpers';
 
 const day = dayFromToday;
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 120)}`);
@@ -96,7 +96,7 @@ describe('tasks: create and see', () => {
     expect(created.number).toMatch(/^TKA-TSK-\d{4}-\d{5}$/);
     expect(created).toMatchObject({ status: 'OPEN', dueOn: day(0), overdue: false, reviewRequired: false, reviewer: null });
     expect(created.assignee.userId).toBe(anna);
-    expect(created.history[0]).toMatchObject({ action: 'CREATE' });
+    expect((await historyOf(await as(directorA), 'Task', created.id as string))[0]).toMatchObject({ action: 'CREATE' });
     const again = await createTask(await as(directorA), id, task({ title: 'Anders' }));
     expect(again).toMatchObject({ number: created.number, title: created.title });
     const next = await createTask(await as(directorA), newId(), task());
@@ -207,7 +207,7 @@ describe('tasks: a due time', () => {
     await make('morgen ganztags', day(1), null);
     await make('übermorgen 0 Uhr', day(2), '00:00');
     expect(timed).toMatchObject({ dueOn: day(1), dueTime: '10:00', overdue: false });
-    expect(timed.history[0]?.changes.map((c) => c.field)).toContain('dueTime');
+    expect((await historyOf(director, 'Task', timed.id as string))[0]?.changes.map((c) => c.field)).toContain('dueTime');
 
     const at = async (time: string) => ({ ...(await as(person)), now: berlinDayTime(day(1), time) });
     const titles = async (ctx: Awaited<ReturnType<typeof as>>, tab: 'today' | 'upcoming' | 'overdue') =>
@@ -235,7 +235,7 @@ describe('tasks: a due time', () => {
     const base = { title: created.title, description: created.description, assigneeUserId: anna };
     const timed = await updateTask(director, created.id, { ...base, version: created.version, dueOn: day(0), dueTime: '23:30' });
     expect(timed).toMatchObject({ dueOn: day(0), dueTime: '23:30' });
-    expect(timed.history[0]?.changes).toEqual([{ field: 'dueTime', old: null, new: '23:30' }]);
+    expect((await historyOf(director, 'Task', timed.id as string))[0]?.changes).toEqual([{ field: 'dueTime', old: null, new: '23:30' }]);
     const allDay = await updateTask(director, created.id, { ...base, version: timed.version, dueOn: day(0), dueTime: null });
     expect(allDay).toMatchObject({ dueOn: day(0), dueTime: null });
     await expect(
@@ -260,7 +260,11 @@ describe('tasks: states', () => {
     const done = await completeTask(await as(anna), created.id, { version: started.version });
     expect(done).toMatchObject({ status: 'COMPLETED' });
     expect(done.completedAt).not.toBeNull();
-    expect(done.history.map((h) => h.action)).toEqual(['STATUS_CHANGE', 'STATUS_CHANGE', 'CREATE']);
+    expect((await historyOf(await as(anna), 'Task', done.id as string)).map((h) => h.action)).toEqual([
+      'STATUS_CHANGE',
+      'STATUS_CHANGE',
+      'CREATE',
+    ]);
     expect(done.may).toMatchObject({ start: false, complete: false, reopen: false, cancel: false });
     await expect(completeTask(await as(anna), created.id, { version: done.version })).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
@@ -294,11 +298,11 @@ describe('tasks: states', () => {
       comment: 'Liste fehlt',
     });
     expect(back).toMatchObject({ status: 'IN_PROGRESS', returned: true });
-    expect(back.history[0]).toMatchObject({ action: 'RETURN', reason: 'Liste fehlt' });
+    expect((await historyOf(await as(directorA), 'Task', back.id as string))[0]).toMatchObject({ action: 'RETURN', reason: 'Liste fehlt' });
     const again = await completeTask(await as(anna), created.id, { version: back.version });
     const approved = await reviewTask(await as(directorA), created.id, { version: again.version, decision: 'APPROVE' });
     expect(approved).toMatchObject({ status: 'COMPLETED', returned: false });
-    expect(approved.history[0]).toMatchObject({ action: 'APPROVE' });
+    expect((await historyOf(await as(directorA), 'Task', approved.id as string))[0]).toMatchObject({ action: 'APPROVE' });
   });
 
   it('K-4: the reviewer cannot be the responsible person, at creation or by a later change; a manager who did the task cannot approve it', async () => {
@@ -403,7 +407,10 @@ describe('tasks: states', () => {
     });
     const reopened = await reopenTask(await as(ben), created.id, { version: done.version, reason: 'Zwei Schlüssel fehlen noch' });
     expect(reopened).toMatchObject({ status: 'IN_PROGRESS', completedAt: null });
-    expect(reopened.history[0]).toMatchObject({ action: 'REOPEN', reason: 'Zwei Schlüssel fehlen noch' });
+    expect((await historyOf(await as(ben), 'Task', reopened.id as string))[0]).toMatchObject({
+      action: 'REOPEN',
+      reason: 'Zwei Schlüssel fehlen noch',
+    });
     const cancelled = await cancelTask(await as(directorA), created.id, {
       version: reopened.version,
       reason: 'Erledigt sich mit dem Umbau',
@@ -427,7 +434,12 @@ describe('tasks: states', () => {
     const moved = await updateTask(await as(directorA), created.id, { ...input, version: started.version });
     expect(moved).toMatchObject({ status: 'OPEN', title: 'Neuer Titel', dueOn: day(5) });
     expect(moved.assignee.userId).toBe(ben);
-    expect(moved.history[0]?.changes.map((c) => c.field).sort()).toEqual(['assignee', 'description', 'dueOn', 'title']);
+    expect((await historyOf(await as(directorA), 'Task', moved.id as string))[0]?.changes.map((c) => c.field).sort()).toEqual([
+      'assignee',
+      'description',
+      'dueOn',
+      'title',
+    ]);
     // The former responsible person no longer sees it.
     await expect(getTask(await as(anna), created.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });

@@ -10,6 +10,7 @@ import { useTranslations, type Messages } from 'next-intl';
 import { useState } from 'react';
 import { ApproveGoLiveDialog } from '@/components/admin/approve-go-live';
 import { PageHeader } from '@/components/admin/page-header';
+import { HistoryButton } from '@/components/history/history-panel';
 import { FieldRow, Panel } from '@/components/admin/panel';
 import { LogoRow } from '@/components/files/logo-row';
 import { Sheet } from '@/components/admin/sheet';
@@ -199,18 +200,21 @@ export function HotelSettings({ initial, logos }: { initial: UnitDetail; logos: 
         title={tSystem('hotel-settings')}
         subtitle={t('settings-subtitle', { name: unit.name, code: unit.code })}
         actions={
-          unit.may.edit ? (
-            <Button
-              variant="outline"
-              onClick={() => {
-                setEdit({ name: unit.name, shortName: unit.shortName, code: unit.code, colours: unit.branding.colours });
-                setEditErrors({ fields: {} });
-                setEditing(true);
-              }}
-            >
-              {tSystem('edit-settings')}
-            </Button>
-          ) : null
+          <>
+            {unit.may.edit ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setEdit({ name: unit.name, shortName: unit.shortName, code: unit.code, colours: unit.branding.colours });
+                  setEditErrors({ fields: {} });
+                  setEditing(true);
+                }}
+              >
+                {tSystem('edit-settings')}
+              </Button>
+            ) : null}
+            <HistoryButton type="Unit" id={unit.id} />
+          </>
         }
       />
       {notice ? <Alert tone="danger" title={notice} /> : null}

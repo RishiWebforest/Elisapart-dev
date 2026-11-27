@@ -63,7 +63,10 @@ test('a photo on a task: added from the phone, checked, downloaded; refusals and
   // The worker checks it; the block looks again by itself.
   await expect(block.locator('li').filter({ hasText: 'dusche.jpg' })).toBeVisible();
   await expect(block.locator('[data-file="ready"]').filter({ hasText: 'dusche.jpg' })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText('Datei hinzugefügt: dusche.jpg')).toBeVisible();
+  // The task's history (COM-16, slice 2d) names the file.
+  await page.getByRole('button', { name: 'Verlauf' }).first().click();
+  await expect(page.getByRole('dialog').getByText('Datei: dusche.jpg')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Schließen' }).last().click();
   await shot(page, 'com10-files');
   // A tap opens the viewer; its download is the original.
   await block.getByRole('button', { name: /dusche\.jpg/ }).click();
@@ -159,7 +162,10 @@ test('the viewer: pages of a PDF, a new version, an older one, the facts edited,
   await viewer.getByLabel('Grund (optional)').fill('Gilt nicht für diese Aufgabe');
   await sheet.getByRole('button', { name: 'Entfernen' }).click();
   await expect(block).toContainText('Noch keine Dateien.');
-  await expect(page.getByText('Datei entfernt: Brandschutzordnung Haus 1')).toBeVisible();
+  await page.goto(page.url());
+  await page.getByRole('button', { name: 'Verlauf' }).first().click();
+  await expect(page.getByRole('dialog').getByText('Verknüpfung entfernt')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Datei: Brandschutzordnung Haus 1').first()).toBeVisible();
 });
 
 /** A 1×1 PNG: the smallest picture the portal can draw a logo from. */

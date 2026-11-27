@@ -22,9 +22,13 @@ Rule X-10 of the step 2 plan (`../../../../../../docs/plans/shared-services.md`)
 
 A new table with an `entity_type` column: add it to `RECORD_TYPE_COLUMNS` first; the script then writes its check too.
 
+## Who may open a record (RA-1, slice 2d)
+
+`access.ts`: `recordAccess(ctx, type, id)` answers for a record type with a History panel (and, from 2d-2 and 2d-3, comments and "read and understood"): its hotel (or none), the hotels whose part the reader sees (`historyUnits`, employees E-8), its name and page, whether the reader manages it; `NOT_FOUND` when the reader may not open it or the type has no answer. The answer is the record's own detail check (`getTask`, `getEmployee`, `getMasterValue`, `getUnit`, `getAccount`, `fileDetail`), imported when needed. Types with an answer: `HAS_PANELS` (Task, Employee, MasterValue, Unit, User, File). A new type adds a case there.
+
 ## Not built yet
 
-What later slices hang on an entry: who may see a record of the type (2c files, 2d comments), its retention category and how it is found by the search (2f), whether a reminder about it still matters (2b). The nightly check that reports rows whose record no longer exists (`integrity.polymorphicCheck`) comes with 2h.
+What later slices hang on an entry: its retention category and how it is found by the search (2f); whether a record type takes external comments (2d-2, none before steps 9 and 13). Reminders ask their module (`notifications/reminders.service.ts` `sourceFor`); files ask their place (`files/places.ts`). The nightly check that reports rows whose record no longer exists (`integrity.polymorphicCheck`) comes with 2h.
 
 ## Pitfalls
 

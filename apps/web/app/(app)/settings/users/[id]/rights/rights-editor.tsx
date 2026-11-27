@@ -14,6 +14,7 @@ import { stickyHeadClass } from '@/components/admin/list-toolbar';
 import { lastDay, useCellText, useFieldName, usePermissionName, useRoleName, useRowName, useScopeLabel } from '@/components/admin/access';
 import { Badge } from '@/components/admin/badge';
 import { PageHeader } from '@/components/admin/page-header';
+import { HistoryButton } from '@/components/history/history-panel';
 import { Pagination } from '@/components/admin/pagination';
 import { FieldRow, Panel } from '@/components/admin/panel';
 import { Alert } from '@/components/ui/alert';
@@ -135,6 +136,7 @@ export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalo
         subtitle={subtitle}
         crumbsLabel={tUnits('breadcrumb')}
         crumbs={[{ label: tNav('users'), href: '/settings/users' }, { label: account.displayName }, { label: tSystem('rights') }]}
+        actions={<HistoryButton type="User" id={account.id} />}
       />
 
       {limited.map((right) => (

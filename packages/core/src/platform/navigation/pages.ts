@@ -25,6 +25,12 @@ export interface PageDef {
   beyondOwn?: boolean;
   /** Further addresses that belong to this entry: it stays marked there, and they answer like it. */
   also?: readonly string[];
+  /** The page opens with any one of these (the audit search: the central right, a hotel's, or "view as"). */
+  anyOf?: readonly Pick<PageDef, 'module' | 'right' | 'groupRight'>[];
+  /** Not an entry of the menu: a page reached from another one, guarded by its own right. */
+  hidden?: boolean;
+  /** The menu entry a hidden page belongs to (its name, the entry marked). */
+  entry?: string;
 }
 
 export const PAGES: readonly PageDef[] = [
@@ -53,7 +59,28 @@ export const PAGES: readonly PageDef[] = [
   { key: 'master-data', href: '/settings/master-data', section: 'system', module: 'admin', groupRight: 'admin.master_data_central' },
   // SA-11 (slice 2b): the central rules; its first tab is notifications and reminders.
   { key: 'rules', href: '/settings/notifications', section: 'system', module: 'admin', groupRight: 'admin.settings_central' },
-  { key: 'audit', href: '/settings/view-as', section: 'system', module: 'admin', groupRight: 'admin.view_as' },
+  // SA-13 (slice 2d) and SA-14: "Audit & Support". The Super Admin holds all three rights; a hotel
+  // director the hotel's audit right only, and sees the "Audit" tab alone (decision 8 of 25 Nov 2026).
+  {
+    key: 'audit',
+    href: '/settings/audit',
+    section: 'system',
+    module: 'admin',
+    anyOf: [
+      { module: 'admin', groupRight: 'admin.audit_search_central' },
+      { module: 'platform', right: 'platform.audit_view_unit' },
+      { module: 'admin', groupRight: 'admin.view_as' },
+    ],
+  },
+  {
+    key: 'view-as',
+    href: '/settings/view-as',
+    section: 'system',
+    module: 'admin',
+    groupRight: 'admin.view_as',
+    hidden: true,
+    entry: 'audit',
+  },
 ];
 
 /** What "New" can start. A module adds its type here; the same check as for a page decides. */
@@ -81,6 +108,11 @@ export type PageAccess = 'ok' | 'module' | 'no-access';
  * enabled" for the one where it is still in Test, and the page for the other.
  */
 export async function pageAccess(tx: Tx, ctx: AuthContext, page: PageDef, unitId: string | null): Promise<PageAccess> {
+  if (page.anyOf) {
+    const answers: PageAccess[] = [];
+    for (const way of page.anyOf) answers.push(await pageAccess(tx, ctx, { ...page, ...way, anyOf: undefined }, unitId));
+    return answers.includes('ok') ? 'ok' : answers.includes('module') ? 'module' : 'no-access';
+  }
   if (page.groupRight) return effective(ctx.grants.group.get(page.groupRight)) ? 'ok' : 'no-access';
   if (!page.right) return 'ok';
   const units = unitId ? ctx.grants.unitIds.filter((id) => id === unitId) : ctx.grants.unitIds;
@@ -111,7 +143,7 @@ async function unitsFor(tx: Tx, ctx: AuthContext, page: PageDef): Promise<string
 /** The menu of a person: every page they may open in at least one of their hotels. */
 export async function navigationFor(tx: Tx, ctx: AuthContext): Promise<Navigation> {
   const menu: string[] = [];
-  for (const page of PAGES) if ((await pageAccess(tx, ctx, page, null)) === 'ok') menu.push(page.key);
+  for (const page of PAGES) if (!page.hidden && (await pageAccess(tx, ctx, page, null)) === 'ok') menu.push(page.key);
   const createIn: Record<string, string[]> = {};
   for (const type of CREATE_TYPES) {
     const units = await unitsFor(tx, ctx, type);

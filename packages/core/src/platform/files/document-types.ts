@@ -5,6 +5,7 @@
 import type { Tx } from '../../db/scope';
 import { withScope } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
+import { isCalendarDay } from '../dates';
 import { AppError } from '../errors';
 import { isUuid } from '../lists';
 import { lockMasterList } from '../locks';
@@ -59,8 +60,6 @@ export async function usableType(tx: Tx, unitId: string, valueId: string, field:
   return { label, validity: row?.validityDateMode ?? 'NONE', retentionCategory: row?.retentionCategoryKey ?? null };
 }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 /** DT-1: a validity date as the type wants it: refused when the type uses none, missing when required. */
 export function checkValidity(
   rules: { validity: ValidityMode },
@@ -68,7 +67,7 @@ export function checkValidity(
   field = 'validUntil',
 ): string | null {
   const day = validUntil?.trim() || null;
-  if (day !== null && (!DAY.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`)))) {
+  if (day !== null && !isCalendarDay(day)) {
     throw new AppError('VALIDATION_ERROR', 400, 'Not a date.', [{ field, code: 'invalid_date', message: 'YYYY-MM-DD' }]);
   }
   if (rules.validity === 'REQUIRED' && !day) {
