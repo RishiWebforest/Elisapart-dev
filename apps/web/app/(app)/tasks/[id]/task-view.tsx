@@ -2,7 +2,7 @@
 // COM-10 Task detail. States: open, in progress, returned with comment, for review, completed,
 // cancelled, reopened; actions by state and by who the person is for this task. Left for slice 2e:
 // checklist, comments, proof file, recurrence, source record, department tasks.
-import type { HistoryEntry, TaskDetail } from '@elisapart/core';
+import type { HistoryEntry, RecordFiles, TaskDetail } from '@elisapart/core';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
@@ -15,6 +15,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
+import { FilesBlock } from '@/components/files/files-block';
 import { PickerField } from '@/components/ui/picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
@@ -25,7 +26,7 @@ import { TaskStatus, useDueLabel, useDueMoment } from '../task-bits';
 
 type SheetKind = 'return' | 'reopen' | 'cancel' | 'edit';
 
-export function TaskView({ task, userId }: { task: TaskDetail; userId: string }) {
+export function TaskView({ task, userId, files }: { task: TaskDetail; userId: string; files: RecordFiles }) {
   const t = useTranslations('tasks');
   const tCommon = useTranslations('common');
   const tNav = useTranslations('nav');
@@ -126,6 +127,10 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
         return t('returned-from-review');
       case 'REOPEN':
         return t('reopened');
+      case 'LINK':
+        return t('history-file-added', { name: String(entry.changes.find((c) => c.field === 'file')?.new ?? '') });
+      case 'UNLINK':
+        return t('history-file-removed', { name: String(entry.changes.find((c) => c.field === 'file')?.old ?? '') });
       default:
         return to === 'IN_PROGRESS'
           ? t('history-started')
@@ -225,6 +230,8 @@ export function TaskView({ task, userId }: { task: TaskDetail; userId: string })
           </FieldRow>
         </dl>
       </Panel>
+
+      <FilesBlock target={{ recordType: 'Task', recordId: task.id }} subtitle={`${task.number} · ${task.title}`} initial={files} />
 
       <Panel title={tCommon('history')}>
         <ul className="flex flex-col divide-y divide-border">

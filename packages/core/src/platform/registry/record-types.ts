@@ -37,6 +37,8 @@ export const RECORD_TYPES = {
   EmployeeUnit: { module: 'hr', owner: 'unit' },
   // Tasks
   Task: { module: 'tasks', owner: 'unit' },
+  // Files (slice 2c): the document, for its history
+  File: { module: 'platform', owner: 'unit' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;
@@ -62,6 +64,8 @@ export const RECORD_TYPE_COLUMNS = [
   { table: 'process_numbers', column: 'entity_type', constraint: 'process_numbers_entity_type_registered', nullable: false },
   { table: 'notifications', column: 'entity_type', constraint: 'notifications_entity_type_registered', nullable: false },
   { table: 'reminders', column: 'entity_type', constraint: 'reminders_entity_type_registered', nullable: false },
+  { table: 'file_links', column: 'entity_type', constraint: 'file_links_entity_type_registered', nullable: false },
+  { table: 'upload_sessions', column: 'target_entity_type', constraint: 'upload_sessions_target_entity_type_registered', nullable: true },
 ] as const;
 
 /** The check of one column, as the migration writes it. */

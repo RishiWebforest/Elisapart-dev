@@ -95,3 +95,26 @@ export async function deliverNotifications(): Promise<number> {
   }
   return done;
 }
+
+/**
+ * Runs the waiting virus checks of uploads (slice 2c), as the worker would, and removes their jobs.
+ * Returns how many ran; a check that throws (scanner unreachable) leaves its job for the next call.
+ */
+export async function scanUploads(): Promise<number> {
+  const { scanBlob } = await import('../platform/files/files.service');
+  const pool = ownerPool();
+  let done = 0;
+  try {
+    const jobs = await pool.query<{ id: string; data: { blobId: string } }>(
+      `SELECT id, data FROM pgboss.job WHERE name = 'files.scan' AND state IN ('created', 'retry') ORDER BY created_on, id`,
+    );
+    for (const job of jobs.rows) {
+      await scanBlob(job.data);
+      await pool.query('DELETE FROM pgboss.job WHERE id = $1', [job.id]);
+      done += 1;
+    }
+  } finally {
+    await pool.end();
+  }
+  return done;
+}

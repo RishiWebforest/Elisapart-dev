@@ -86,6 +86,12 @@ model Unit {
   tasks                    Task[]
   masterValues             MasterValue[]
   reminders                Reminder[]
+  fileBlobs                FileBlob[]
+  files                    File[]
+  fileVersions             FileVersion[]
+  fileLinks                FileLink[]
+  fileTexts                FileText[]
+  uploadSessions           UploadSession[]
   notifications            Notification[]
 
   @@map("units")
@@ -260,6 +266,14 @@ model User {
   pushSubscriptions          PushSubscription[]
   pushBundles                PushBundle[]
   remindersReceived          Reminder[]              @relation("ReminderRecipient")
+  documentTypesUpdated       DocumentType[]          @relation("DocumentTypeUpdatedBy")
+  filesUploaded              File[]                  @relation("FileUploadedBy")
+  filesCreated               File[]                  @relation("FileCreatedBy")
+  filesUpdated               File[]                  @relation("FileUpdatedBy")
+  fileVersionsUploaded       FileVersion[]           @relation("FileVersionUploadedBy")
+  fileLinksMade              FileLink[]              @relation("FileLinkLinkedBy")
+  fileLinksRemoved           FileLink[]              @relation("FileLinkUnlinkedBy")
+  uploadSessions             UploadSession[]         @relation("UploadSessionUser")
   notificationsReceived      Notification[]          @relation("NotificationRecipient")
   notificationsCaused        Notification[]          @relation("NotificationActor")
   notificationDeliveries     NotificationDelivery[]
@@ -591,7 +605,7 @@ model UnitBranding {
   id             String   @id @db.Uuid
   unitId         String   @unique(map: "unit_brandings_unit_id_key") @map("unit_id") @db.Uuid
   displayName    String   @map("display_name")
-  /// FKs to File are added in step 2.
+  /// The hotel's logos (slice 2c, LG-1): files with versions.
   logoFileId     String?  @map("logo_file_id") @db.Uuid
   logoDarkFileId String?  @map("logo_dark_file_id") @db.Uuid
   /// null on both = the group colours.
@@ -605,9 +619,11 @@ model UnitBranding {
   updatedById    String?  @map("updated_by_id") @db.Uuid
   version        Int      @default(1)
 
-  unit      Unit  @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_unit_id_fkey")
-  createdBy User? @relation("UnitBrandingCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_created_by_id_fkey")
-  updatedBy User? @relation("UnitBrandingUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_updated_by_id_fkey")
+  unit         Unit  @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_unit_id_fkey")
+  createdBy    User? @relation("UnitBrandingCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_created_by_id_fkey")
+  updatedBy    User? @relation("UnitBrandingUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_updated_by_id_fkey")
+  logoFile     File? @relation("UnitBrandingLogo", fields: [logoFileId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_logo_file_id_fkey")
+  logoDarkFile File? @relation("UnitBrandingLogoDark", fields: [logoDarkFileId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_brandings_logo_dark_file_id_fkey")
 
   @@map("unit_brandings")
   @@schema("public")
@@ -1682,6 +1698,8 @@ model MasterValue {
   createdBy      User?          @relation("MasterValueCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_created_by_id_fkey")
   updatedBy      User?          @relation("MasterValueUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_updated_by_id_fkey")
   employeeUnits  EmployeeUnit[]
+  documentType   DocumentType?
+  filesOfType    File[]         @relation("FileDocumentType")
 
   @@index([unitId], map: "master_values_unit_idx")
   @@index([centralMappingId], map: "master_values_mapping_idx")
@@ -1905,5 +1923,283 @@ model NotificationDelivery {
   @@index([notificationId], map: "notification_deliveries_notification_idx")
   @@index([userId, state], map: "notification_deliveries_user_idx")
   @@map("notification_deliveries")
+  @@schema("public")
+}
+
+// ── Files (slice 2c, docs/plans/shared-services-2c.md) ────────────────────────
+
+enum RetentionAnchor {
+  RECORD_CLOSED
+  FISCAL_YEAR_END
+  EMPLOYEE_EXIT
+  CREATED
+  VALID_UNTIL
+
+  @@map("retention_anchor")
+  @@schema("public")
+}
+
+enum RetentionAction {
+  DELETE
+  ANONYMISE
+
+  @@map("retention_action")
+  @@schema("public")
+}
+
+enum ValidityDateMode {
+  NONE
+  OPTIONAL
+  REQUIRED
+
+  @@map("validity_date_mode")
+  @@schema("public")
+}
+
+enum FileScanStatus {
+  PENDING
+  CLEAN
+  NOT_SCANNED
+  INFECTED
+  FAILED
+
+  @@map("file_scan_status")
+  @@schema("public")
+}
+
+enum FileSource {
+  UPLOAD
+  CAMERA
+  SYSTEM_GENERATED
+
+  @@map("file_source")
+  @@schema("public")
+}
+
+enum FilePreviewStatus {
+  PENDING
+  READY
+  UNSUPPORTED
+  FAILED
+
+  @@map("file_preview_status")
+  @@schema("public")
+}
+
+enum FileTextStatus {
+  PENDING
+  EXTRACTED
+  NO_TEXT
+  UNSUPPORTED
+  FAILED
+
+  @@map("file_text_status")
+  @@schema("public")
+}
+
+enum UploadStatus {
+  CREATED
+  COMPLETED
+  FAILED
+  EXPIRED
+
+  @@map("upload_status")
+  @@schema("public")
+}
+
+/// A data category files are kept by (slice 2c rows; periods and runs in 2f). PLAT-70 · SA-15. Group level; seeded.
+model RetentionCategory {
+  key                  String          @id
+  label                Json
+  anchor               RetentionAnchor
+  action               RetentionAction
+  requiresConfirmation Boolean         @default(true) @map("requires_confirmation")
+  active               Boolean         @default(true)
+  sortOrder            Int             @default(0) @map("sort_order")
+
+  documentTypes DocumentType[]
+  files         File[]
+
+  @@map("retention_categories")
+  @@schema("public")
+}
+
+/// The file rules of a value of the master list `document-type` (slice 2c, DT-1). PLAT-61, HR-10 · SA-08.
+model DocumentType {
+  valueId              String           @id @map("value_id") @db.Uuid
+  validityDateMode     ValidityDateMode @default(NONE) @map("validity_date_mode")
+  retentionCategoryKey String?          @map("retention_category_key")
+  updatedAt            DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById          String?          @map("updated_by_id") @db.Uuid
+  version              Int              @default(1)
+
+  value             MasterValue        @relation(fields: [valueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "document_types_value_id_fkey")
+  retentionCategory RetentionCategory? @relation(fields: [retentionCategoryKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "document_types_retention_category_key_fkey")
+  updatedBy         User?              @relation("DocumentTypeUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "document_types_updated_by_id_fkey")
+
+  @@map("document_types")
+  @@schema("public")
+}
+
+/// One stored object per content and hotel (FL-11, PLAT-23). Hotel table.
+model FileBlob {
+  id         String         @id @db.Uuid
+  unitId     String         @map("unit_id") @db.Uuid
+  sha256     Bytes
+  sizeBytes  BigInt         @map("size_bytes")
+  /// Found in the content, not taken from the name.
+  mimeType   String         @map("mime_type")
+  storageKey String         @map("storage_key")
+  scanStatus FileScanStatus @default(PENDING) @map("scan_status")
+  scannedAt  DateTime?      @map("scanned_at") @db.Timestamptz(6)
+  scanResult String?        @map("scan_result")
+  purgedAt   DateTime?      @map("purged_at") @db.Timestamptz(6)
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  unit     Unit          @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_blobs_unit_id_fkey")
+  versions FileVersion[]
+
+  @@map("file_blobs")
+  @@schema("public")
+}
+
+/// The document (PLAT-22): title, type, validity, tags, its versions and the records it is on. Hotel table.
+model File {
+  id                   String     @id @db.Uuid
+  unitId               String     @map("unit_id") @db.Uuid
+  title                String
+  documentTypeId       String?    @map("document_type_id") @db.Uuid
+  currentVersionId     String?    @map("current_version_id") @db.Uuid
+  validUntil           DateTime?  @map("valid_until") @db.Date
+  tags                 String[]   @default([])
+  source               FileSource @default(UPLOAD)
+  uploadedById         String?    @map("uploaded_by_id") @db.Uuid
+  retentionCategoryKey String     @map("retention_category_key")
+  createdAt            DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById          String?    @map("created_by_id") @db.Uuid
+  updatedAt            DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById          String?    @map("updated_by_id") @db.Uuid
+  version              Int        @default(1)
+
+  unit              Unit              @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_unit_id_fkey")
+  documentType      MasterValue?      @relation("FileDocumentType", fields: [documentTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_document_type_id_fkey")
+  currentVersion    FileVersion?      @relation("FileCurrentVersion", fields: [currentVersionId, id], references: [id, fileId], onDelete: NoAction, onUpdate: NoAction, map: "files_current_version_fkey")
+  uploadedBy        User?             @relation("FileUploadedBy", fields: [uploadedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_uploaded_by_id_fkey")
+  createdBy         User?             @relation("FileCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_created_by_id_fkey")
+  updatedBy         User?             @relation("FileUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_updated_by_id_fkey")
+  retentionCategory RetentionCategory @relation(fields: [retentionCategoryKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "files_retention_category_key_fkey")
+  versions          FileVersion[]     @relation("FileVersions")
+  links             FileLink[]
+  uploadsInto       UploadSession[]   @relation("UploadTargetFile")
+  uploadResults     UploadSession[]   @relation("UploadResultFile")
+  logoOf            UnitBranding[]    @relation("UnitBrandingLogo")
+  darkLogoOf        UnitBranding[]    @relation("UnitBrandingLogoDark")
+
+  @@index([unitId], map: "files_unit_idx")
+  @@index([tags], map: "files_tags_idx", type: Gin)
+  @@map("files")
+  @@schema("public")
+}
+
+/// One version of a file (FL-6, PLAT-24). Never changed but for its preview and text states (trigger). Hotel table.
+model FileVersion {
+  id               String            @id @db.Uuid
+  unitId           String            @map("unit_id") @db.Uuid
+  fileId           String            @map("file_id") @db.Uuid
+  versionNo        Int               @map("version_no")
+  blobId           String            @map("blob_id") @db.Uuid
+  originalFileName String            @map("original_file_name")
+  uploadedById     String?           @map("uploaded_by_id") @db.Uuid
+  uploadedAt       DateTime          @default(now()) @map("uploaded_at") @db.Timestamptz(6)
+  changeNote       String?           @map("change_note")
+  pageCount        Int?              @map("page_count")
+  previewStatus    FilePreviewStatus @default(PENDING) @map("preview_status")
+  previewPages     Int               @default(0) @map("preview_pages")
+  textStatus       FileTextStatus    @default(PENDING) @map("text_status")
+
+  unit          Unit            @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_versions_unit_id_fkey")
+  file          File            @relation("FileVersions", fields: [fileId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_versions_file_id_fkey")
+  blob          FileBlob        @relation(fields: [blobId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_versions_blob_id_fkey")
+  uploadedBy    User?           @relation("FileVersionUploadedBy", fields: [uploadedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_versions_uploaded_by_id_fkey")
+  currentOf     File[]          @relation("FileCurrentVersion")
+  text          FileText?
+  uploadResults UploadSession[]
+
+  @@unique([fileId, versionNo], map: "file_versions_file_no_key")
+  @@unique([id, fileId], map: "file_versions_id_file_key")
+  @@index([blobId], map: "file_versions_blob_idx")
+  @@map("file_versions")
+  @@schema("public")
+}
+
+/// A file on a record (FL-1, FL-8; PLAT-23). Removing is soft and logged. Hotel table.
+model FileLink {
+  id           String    @id @db.Uuid
+  unitId       String    @map("unit_id") @db.Uuid
+  fileId       String    @map("file_id") @db.Uuid
+  entityType   String    @map("entity_type")
+  entityId     String    @map("entity_id") @db.Uuid
+  purpose      String
+  linkedById   String?   @map("linked_by_id") @db.Uuid
+  linkedAt     DateTime  @default(now()) @map("linked_at") @db.Timestamptz(6)
+  unlinkedAt   DateTime? @map("unlinked_at") @db.Timestamptz(6)
+  unlinkedById String?   @map("unlinked_by_id") @db.Uuid
+  unlinkReason String?   @map("unlink_reason")
+
+  unit       Unit  @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_links_unit_id_fkey")
+  file       File  @relation(fields: [fileId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_links_file_id_fkey")
+  linkedBy   User? @relation("FileLinkLinkedBy", fields: [linkedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_links_linked_by_id_fkey")
+  unlinkedBy User? @relation("FileLinkUnlinkedBy", fields: [unlinkedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_links_unlinked_by_id_fkey")
+
+  @@index([fileId], map: "file_links_file_idx")
+  @@map("file_links")
+  @@schema("public")
+}
+
+/// The text of one PDF version, for the search of slice 2f (PV-2). Hotel table.
+model FileText {
+  fileVersionId String   @id @map("file_version_id") @db.Uuid
+  unitId        String   @map("unit_id") @db.Uuid
+  method        String
+  content       String
+  extractedAt   DateTime @default(now()) @map("extracted_at") @db.Timestamptz(6)
+
+  version FileVersion @relation(fields: [fileVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_texts_file_version_id_fkey")
+  unit    Unit        @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "file_texts_unit_id_fkey")
+
+  @@map("file_texts")
+  @@schema("public")
+}
+
+/// One upload on its way (UP-2). The person's own (row-level security on the person).
+model UploadSession {
+  id               String       @id @db.Uuid
+  userId           String       @map("user_id") @db.Uuid
+  targetUnitId     String       @map("target_unit_id") @db.Uuid
+  status           UploadStatus @default(CREATED)
+  fileName         String       @map("file_name")
+  declaredSize     BigInt       @map("declared_size")
+  declaredSha256   Bytes        @map("declared_sha256")
+  targetFileId     String?      @map("target_file_id") @db.Uuid
+  targetEntityType String?      @map("target_entity_type")
+  targetEntityId   String?      @map("target_entity_id") @db.Uuid
+  targetPurpose    String?      @map("target_purpose")
+  /// The fields of the dialog: title, document type, valid until, tags, note, source.
+  metadata         Json         @default("{}")
+  resultFileId     String?      @map("result_file_id") @db.Uuid
+  resultVersionId  String?      @map("result_version_id") @db.Uuid
+  errorCode        String?      @map("error_code")
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt        DateTime     @map("expires_at") @db.Timestamptz(6)
+  completedAt      DateTime?    @map("completed_at") @db.Timestamptz(6)
+
+  user          User         @relation("UploadSessionUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "upload_sessions_user_id_fkey")
+  targetUnit    Unit         @relation(fields: [targetUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "upload_sessions_target_unit_id_fkey")
+  targetFile    File?        @relation("UploadTargetFile", fields: [targetFileId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "upload_sessions_target_file_id_fkey")
+  resultFile    File?        @relation("UploadResultFile", fields: [resultFileId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "upload_sessions_result_file_id_fkey")
+  resultVersion FileVersion? @relation(fields: [resultVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "upload_sessions_result_version_id_fkey")
+
+  @@index([userId], map: "upload_sessions_user_idx")
+  @@map("upload_sessions")
   @@schema("public")
 }

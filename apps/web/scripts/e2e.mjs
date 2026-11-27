@@ -10,9 +10,14 @@ const ORIGIN = `http://localhost:${PORT}`;
 const web = resolve(import.meta.dirname, '..');
 const bin = (name) => resolve(web, 'node_modules/.bin', name);
 
+// Files of the test run (slice 2c): a folder of their own, emptied at the start; both processes use it.
+const FILES_DIR = resolve(web, 'e2e/.files');
+rmSync(FILES_DIR, { recursive: true, force: true });
+const FILES = { FILES_STORAGE: 'local', FILES_DIR, FILES_SCANNER: 'memory' };
+
 const server = spawn(bin('dotenv'), ['run', '-q', '-f', '../../.env.test', '--', bin('next'), 'start', '-p', String(PORT)], {
   cwd: web,
-  env: { ...process.env, APP_ORIGIN: ORIGIN, MAIL_TRANSPORT: 'memory', PUSH_TRANSPORT: 'memory', LOG_LEVEL: 'warn' },
+  env: { ...process.env, ...FILES, APP_ORIGIN: ORIGIN, MAIL_TRANSPORT: 'memory', PUSH_TRANSPORT: 'memory', LOG_LEVEL: 'warn' },
   detached: true, // own process group, so the whole tree can be stopped
   stdio: ['ignore', 'inherit', 'inherit'],
 });
@@ -26,7 +31,14 @@ const startWorker = () => {
   const workerDir = resolve(web, '../worker');
   worker = spawn(bin('dotenv'), ['run', '-q', '-f', '../../.env.test', '--', resolve(workerDir, 'node_modules/.bin/tsx'), 'src/main.ts'], {
     cwd: workerDir,
-    env: { ...process.env, WORKER_QUEUES: 'notifications.fanout', MAIL_TRANSPORT: 'memory', PUSH_TRANSPORT: 'memory', LOG_LEVEL: 'warn' },
+    env: {
+      ...process.env,
+      ...FILES,
+      WORKER_QUEUES: 'notifications.fanout,files.scan',
+      MAIL_TRANSPORT: 'memory',
+      PUSH_TRANSPORT: 'memory',
+      LOG_LEVEL: 'warn',
+    },
     detached: true,
     stdio: ['ignore', 'inherit', 'inherit'],
   });

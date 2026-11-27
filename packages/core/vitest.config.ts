@@ -2,7 +2,13 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    env: { LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent', MAIL_TRANSPORT: 'memory', PUSH_TRANSPORT: 'memory' },
+    env: {
+      LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent',
+      MAIL_TRANSPORT: 'memory',
+      PUSH_TRANSPORT: 'memory',
+      FILES_STORAGE: 'memory',
+      FILES_SCANNER: 'memory',
+    },
     include: ['tests/**/*.test.ts'],
     globalSetup: ['tests/global-setup.ts'],
     // One shared test database: files run one after another.

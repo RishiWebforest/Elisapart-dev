@@ -21,3 +21,6 @@ apps/web/e2e/.fixtures.json
 apps/web/e2e/.setup-done
 apps/web/test-results/
 apps/web/playwright-report/
+# Stored files of development and the e2e run (slice 2c)
+.files/
+apps/web/e2e/.files/

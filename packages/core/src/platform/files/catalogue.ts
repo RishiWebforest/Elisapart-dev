@@ -1,0 +1,69 @@
+// The fixed parts of the file service (slice 2c): the kinds of file the portal knows, and the data
+// categories files are kept by. Code is the source; `seedCatalogue` writes the categories into
+// `retention_categories` when migrations run, and the app only reads them.
+
+/** A kind of file the portal recognises by its content (UP-1). */
+export interface FileKind {
+  key: FileKindKey;
+  /** What the portal sends as Content-Type. */
+  mime: string;
+  /** Name endings that fit this kind (lower case, with the dot). */
+  endings: readonly string[];
+  /** The portal can make pictures of it (PV-1). */
+  preview: 'image' | 'pdf' | 'svg' | null;
+  /** The icon the screens show for it. */
+  icon: 'image' | 'pdf' | 'document' | 'sheet';
+}
+
+export const FILE_KIND_KEYS = ['pdf', 'jpeg', 'png', 'webp', 'docx', 'xlsx', 'csv', 'svg'] as const;
+export type FileKindKey = (typeof FILE_KIND_KEYS)[number];
+
+export const FILE_KINDS: Record<FileKindKey, FileKind> = {
+  pdf: { key: 'pdf', mime: 'application/pdf', endings: ['.pdf'], preview: 'pdf', icon: 'pdf' },
+  jpeg: { key: 'jpeg', mime: 'image/jpeg', endings: ['.jpg', '.jpeg'], preview: 'image', icon: 'image' },
+  png: { key: 'png', mime: 'image/png', endings: ['.png'], preview: 'image', icon: 'image' },
+  webp: { key: 'webp', mime: 'image/webp', endings: ['.webp'], preview: 'image', icon: 'image' },
+  docx: {
+    key: 'docx',
+    mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    endings: ['.docx'],
+    preview: null,
+    icon: 'document',
+  },
+  xlsx: {
+    key: 'xlsx',
+    mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    endings: ['.xlsx'],
+    preview: null,
+    icon: 'sheet',
+  },
+  csv: { key: 'csv', mime: 'text/csv', endings: ['.csv'], preview: null, icon: 'sheet' },
+  // Logos only (LG-1): never handed out as it is, only as a picture made from it.
+  svg: { key: 'svg', mime: 'image/svg+xml', endings: ['.svg'], preview: 'svg', icon: 'image' },
+};
+
+export const kindOfMime = (mime: string): FileKind | undefined => Object.values(FILE_KINDS).find((kind) => kind.mime === mime);
+
+export interface RetentionCategoryDef {
+  key: string;
+  label: { de: string; en: string };
+  anchor: 'RECORD_CLOSED' | 'FISCAL_YEAR_END' | 'EMPLOYEE_EXIT' | 'CREATED' | 'VALID_UNTIL';
+  action: 'DELETE' | 'ANONYMISE';
+}
+
+/**
+ * The data categories (data model RetentionCategory; OQ-25). Periods and the run come with slice 2f;
+ * `emergency-incidents` waits for OQ-126. `general` is for files whose place names no category.
+ */
+export const RETENTION_CATEGORIES: readonly RetentionCategoryDef[] = [
+  { key: 'accounting', label: { de: 'Buchhaltung', en: 'Accounting' }, anchor: 'FISCAL_YEAR_END', action: 'DELETE' },
+  { key: 'payroll', label: { de: 'Lohn', en: 'Payroll' }, anchor: 'FISCAL_YEAR_END', action: 'DELETE' },
+  { key: 'personnel-file', label: { de: 'Personalakte', en: 'Personnel file' }, anchor: 'EMPLOYEE_EXIT', action: 'DELETE' },
+  { key: 'time-records', label: { de: 'Zeiterfassung', en: 'Time records' }, anchor: 'EMPLOYEE_EXIT', action: 'DELETE' },
+  { key: 'tasks', label: { de: 'Aufgaben', en: 'Tasks' }, anchor: 'RECORD_CLOSED', action: 'DELETE' },
+  { key: 'notices', label: { de: 'Mitteilungen', en: 'Notices' }, anchor: 'RECORD_CLOSED', action: 'DELETE' },
+  { key: 'audit', label: { de: 'Protokolle', en: 'Audit' }, anchor: 'CREATED', action: 'ANONYMISE' },
+  { key: 'comments', label: { de: 'Kommentare', en: 'Comments' }, anchor: 'RECORD_CLOSED', action: 'DELETE' },
+  { key: 'media', label: { de: 'Medien', en: 'Media' }, anchor: 'CREATED', action: 'DELETE' },
+  { key: 'general', label: { de: 'Allgemein', en: 'General' }, anchor: 'CREATED', action: 'DELETE' },
+];

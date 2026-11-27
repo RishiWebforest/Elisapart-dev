@@ -91,7 +91,14 @@ export { ensureAuditPartitions } from './platform/audit/partitions';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
 export { changeSetting, type SettingChange } from './platform/settings/settings.admin';
-export { AUTH_SETTINGS, ADMIN_SETTINGS, ABSENCE_SETTINGS, NOTIFICATION_SETTINGS, RIGHTS_SETTINGS } from './platform/settings/catalogue';
+export {
+  AUTH_SETTINGS,
+  ADMIN_SETTINGS,
+  ABSENCE_SETTINGS,
+  FILE_SETTINGS,
+  NOTIFICATION_SETTINGS,
+  RIGHTS_SETTINGS,
+} from './platform/settings/catalogue';
 export { defineSetting } from './platform/settings/definition';
 export type { SettingDefinition, OverridePolicy } from './platform/settings/definition';
 export { allocateProcessNumber, PROCESS_TYPES } from './platform/numbering/numbering.service';
@@ -123,3 +130,19 @@ export {
 export { MODULE_ROWS, moduleRow, type ModuleRow } from './modules/units/module-rows';
 export { berlinDate, berlinDayEnd, berlinDayStart, berlinDayTime, berlinTime } from './platform/dates';
 export { releaseVersion } from './platform/release';
+export {
+  announceUpload,
+  cleanupUploads,
+  openVersion,
+  recordFiles,
+  scanBlob,
+  uploadContent,
+  type AnnounceInput,
+  type AnnounceResult,
+  type DuplicateOffer,
+  type FileContent,
+  type FileTile,
+  type RecordFiles,
+  type UploadLimits,
+} from './platform/files/files.service';
+export { FILE_KINDS, type FileKindKey } from './platform/files/catalogue';

@@ -207,6 +207,38 @@ export const NOTIFICATION_SETTINGS = {
   }),
 } as const;
 
+/** Files (slice 2c; X-16, UP-1, PV-1, UP-2). Central only. */
+export const FILE_SETTINGS = {
+  maxBytes: defineSetting({
+    key: 'files.upload.maxBytes',
+    schema: z.number().int().min(1_048_576).max(104_857_600),
+    default: 20_971_520,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'COM-18 frame (max. 20 MB); slice 2c decision D-2',
+  }),
+  allowedKinds: defineSetting({
+    key: 'files.upload.allowedTypes',
+    schema: z.array(z.enum(['pdf', 'jpeg', 'png', 'webp', 'docx', 'xlsx', 'csv'])).min(1),
+    default: ['pdf', 'jpeg', 'png', 'webp', 'docx', 'xlsx', 'csv'] as Array<'pdf' | 'jpeg' | 'png' | 'webp' | 'docx' | 'xlsx' | 'csv'>,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2c decision D-2 (SVG only for logos, never here)',
+  }),
+  previewMaxPages: defineSetting({
+    key: 'files.preview.maxPages',
+    schema: z.number().int().min(1).max(50),
+    default: 10,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2c plan (PV-1)',
+  }),
+  uploadMinutes: defineSetting({
+    key: 'files.upload.sessionMinutes',
+    schema: z.number().int().min(5).max(1440),
+    default: 60,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2c plan (UP-2)',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
@@ -215,5 +247,6 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(RIGHTS_SETTINGS),
     ...Object.values(ABSENCE_SETTINGS),
     ...Object.values(NOTIFICATION_SETTINGS),
+    ...Object.values(FILE_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

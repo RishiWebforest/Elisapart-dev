@@ -39,6 +39,7 @@ export interface InfoBoard {
 type Row = {
   id: string;
   eventTypeKey: string;
+  entityType: string;
   entityId: string;
   params: unknown;
   readAt: Date | null;
@@ -47,11 +48,13 @@ type Row = {
 };
 
 /** Where a message opens, by its event (the Info Board row and a tap on its push). */
-export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityId' | 'params'>): string | null {
+export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 'entityId' | 'params'>): string | null {
   const params = (row.params ?? {}) as Record<string, string>;
   switch (row.eventTypeKey.split('.')[0]) {
     case 'tasks':
       return `/tasks/${row.entityId}`;
+    case 'files':
+      return row.entityType === 'Task' ? `/tasks/${row.entityId}` : null;
     case 'masterdata':
       return `/admin/master-data?q=${encodeURIComponent(params.label ?? '')}`;
     case 'security':
@@ -80,7 +83,16 @@ function itemOf(row: Row, locale: string): InfoBoardItem {
   };
 }
 
-const select = { id: true, eventTypeKey: true, entityId: true, params: true, readAt: true, mandatory: true, createdAt: true } as const;
+const select = {
+  id: true,
+  eventTypeKey: true,
+  entityType: true,
+  entityId: true,
+  params: true,
+  readAt: true,
+  mandatory: true,
+  createdAt: true,
+} as const;
 const mine = (ctx: AuthContext) => ({ recipientUserId: ctx.principal.userId, archivedAt: null });
 
 /** The number on the Info Board icon: unread messages. Read inside the caller's transaction. */

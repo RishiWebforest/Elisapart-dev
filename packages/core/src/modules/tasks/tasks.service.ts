@@ -293,6 +293,27 @@ async function rolesOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<Roles> {
   };
 }
 
+/**
+ * A task as the file service needs it (slice 2c, FL-2): visible to the reader or "not found"; whether
+ * files may still be added (open, in progress, for review); whether the reader manages it (creator
+ * with `tasks.create_assign`, or a task manager).
+ */
+export async function taskForFiles(
+  tx: Tx,
+  ctx: AuthContext,
+  id: string,
+): Promise<{ unitId: string; label: string; open: boolean; manage: boolean }> {
+  const task = await loadVisible(tx, ctx, id);
+  const roles = await rolesOf(tx, ctx, task);
+  const manage = roles.manage || (roles.creator && (await can(tx, ctx, CREATE, { unitId: task.unitId, access: 'write' })));
+  return {
+    unitId: task.unitId,
+    label: `${task.number} · ${task.title}`,
+    open: task.status === 'OPEN' || task.status === 'IN_PROGRESS' || task.status === 'FOR_REVIEW',
+    manage,
+  };
+}
+
 async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDetail> {
   const roles = await rolesOf(tx, ctx, task);
   const works = roles.manage || (roles.assignee && (await can(tx, ctx, WORK, { unitId: task.unitId, access: 'write' })));

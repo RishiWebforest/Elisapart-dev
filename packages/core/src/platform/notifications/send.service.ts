@@ -44,7 +44,7 @@ async function loadClaimed(tx: Tx, ids: string[]) {
       userId: true,
       state: true,
       dueAt: true,
-      notification: { select: { id: true, eventTypeKey: true, entityId: true, params: true, readAt: true } },
+      notification: { select: { id: true, eventTypeKey: true, entityType: true, entityId: true, params: true, readAt: true } },
       pushSubscription: {
         select: {
           id: true,
@@ -284,7 +284,7 @@ export async function sendDueEmails(
         select: {
           id: true,
           toAddress: true,
-          notification: { select: { eventTypeKey: true, entityId: true, params: true } },
+          notification: { select: { eventTypeKey: true, entityType: true, entityId: true, params: true } },
           user: { select: { status: true, locale: true, displayName: true } },
         },
       });

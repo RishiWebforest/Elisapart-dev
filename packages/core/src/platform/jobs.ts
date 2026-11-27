@@ -33,6 +33,10 @@ export const QUEUES = {
   notificationsPush: 'notifications.push',
   /** Every minute: pushes whose time has come (end of the quiet period, a bundle slot, a retry). */
   notificationsTick: 'notifications.tick',
+  /** The virus check of a stored file (slice 2c, SC-1); retried while the scanner cannot be reached. */
+  filesScan: 'files.scan',
+  /** Every hour: uploads that were never finished are dropped (UP-2). */
+  filesCleanup: 'files.cleanup',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -50,6 +54,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.supportExpire, cron: '* * * * *' },
   { queue: QUEUES.viewAsTimeout, cron: '* * * * *' },
   { queue: QUEUES.notificationsTick, cron: '* * * * *' },
+  { queue: QUEUES.filesCleanup, cron: '17 * * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';
@@ -134,6 +139,9 @@ export interface EnqueueOptions {
   /** Run no earlier than this. */
   startAfter?: Date;
   retryLimit?: number;
+  /** Seconds before a failed job is tried again; doubled each time with `retryBackoff`. */
+  retryDelay?: number;
+  retryBackoff?: boolean;
 }
 
 /**

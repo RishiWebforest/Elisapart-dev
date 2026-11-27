@@ -110,6 +110,8 @@ export interface SensitiveAccessInput {
   subjectEmployeeId?: string;
   entityType?: RecordType;
   entityId?: string;
+  /** The file version read (slice 2c, FL-9). No foreign key: the log outlives a deleted file. */
+  fileVersionId?: string;
   viaDelegation?: boolean;
   supportAccessGrantId?: string;
   viewAsSessionId?: string;
@@ -130,6 +132,7 @@ export async function recordSensitiveAccess(tx: Tx, input: SensitiveAccessInput)
       subjectEmployeeId: input.subjectEmployeeId ?? null,
       entityType: input.entityType ?? null,
       entityId: input.entityId ?? null,
+      fileVersionId: input.fileVersionId ?? null,
       viaDelegation: input.viaDelegation ?? false,
       supportAccessGrantId:
         input.supportAccessGrantId ??

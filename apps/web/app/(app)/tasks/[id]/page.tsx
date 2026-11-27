@@ -1,5 +1,5 @@
 // COM-10 Task detail (/tasks/[id]).
-import { getTask, isUuid } from '@elisapart/core';
+import { getTask, isUuid, recordFiles } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
@@ -18,5 +18,6 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const { session, overview } = await requirePageSession();
   const ctx = await pageContext(session);
   const task = await orNotFound(() => getTask(ctx, id));
-  return <TaskView task={JSON.parse(JSON.stringify(task))} userId={overview.user.id ?? ''} />;
+  const files = await recordFiles(ctx, 'Task', id);
+  return <TaskView task={JSON.parse(JSON.stringify(task))} userId={overview.user.id ?? ''} files={JSON.parse(JSON.stringify(files))} />;
 }

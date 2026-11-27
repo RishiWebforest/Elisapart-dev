@@ -196,6 +196,22 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     ),
     generic: both('Hinweis zu deinem Konto', 'A notice about your account'),
   },
+  {
+    // Slice 2c (UP-5): the record the upload was for; the person who uploaded it may see it.
+    key: 'files.upload.infected',
+    group: 'account',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'Task',
+    title: both('Datei entfernt: Virus gefunden in „{name}“', 'File removed: virus found in "{name}"'),
+    line: both(
+      'Die Datei wurde gelöscht und ist nirgends mehr zu sehen. Prüfe das Gerät, von dem sie kam.',
+      'The file was deleted and is nowhere to be seen. Check the device it came from.',
+    ),
+    generic: both('Hinweis zu deinem Upload', 'A notice about your upload'),
+  },
   // ── Security alerts (holders of admin.sessions_manage) ────────────────────
   {
     key: 'security.sign-in.suspicious',

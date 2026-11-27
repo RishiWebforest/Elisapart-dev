@@ -9,6 +9,8 @@ import {
   logger,
   runFanout,
   sendDuePushes,
+  scanBlob,
+  cleanupUploads,
   sendDueEmails,
   fireDueReminders,
   sendAccountMail,
@@ -39,6 +41,8 @@ export const handlers: Record<QueueName, Handler> = {
     return { push: await sendDuePushes({ userId }), email: await sendDueEmails({ userId }) };
   },
   // Every minute: reminders whose time has come, then what waited (quiet period, bundles, retries).
+  [QUEUES.filesScan]: async (job) => scanBlob(job.data as { blobId: string }),
+  [QUEUES.filesCleanup]: async () => cleanupUploads(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),
     push: await sendDuePushes(),

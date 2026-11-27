@@ -7,6 +7,7 @@ import pg from 'pg';
 import { SYSTEM_USER_ID } from '../actor';
 import { newId } from '../ids';
 import { MASTER_LISTS } from '../masterdata/lists';
+import { RETENTION_CATEGORIES } from '../files/catalogue';
 import { EVENT_TYPES, NOTIFICATION_GROUPS } from '../notifications/events';
 import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
 import { SEEDED_CUSTOM_ROLES, STANDARD_ROLES, type RoleDef } from './catalogue/roles';
@@ -186,6 +187,17 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
        WHERE p.sensitive AND o.effect = 'GRANT' AND o.source = 'MANUAL' AND o.valid_to IS NULL AND o.revoked_at IS NULL`,
     );
     openEndedSensitiveGrants = (stranded.rows[0] as { n: number } | undefined)?.n ?? 0;
+
+    // ── retention categories (platform/files/catalogue.ts; slice 2c) ─────────
+    for (const [index, category] of RETENTION_CATEGORIES.entries()) {
+      await client.query(
+        `INSERT INTO retention_categories (key, label, anchor, action, sort_order)
+         VALUES ($1, $2::jsonb, $3::retention_anchor, $4::retention_action, $5)
+         ON CONFLICT (key) DO UPDATE SET label = EXCLUDED.label, anchor = EXCLUDED.anchor, action = EXCLUDED.action,
+           sort_order = EXCLUDED.sort_order`,
+        [category.key, JSON.stringify(category.label), category.anchor, category.action, (index + 1) * 10],
+      );
+    }
 
     // ── master lists (platform/masterdata/lists.ts): the catalogue of governed lists ──
     for (const [index, list] of MASTER_LISTS.entries()) {

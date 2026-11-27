@@ -137,6 +137,27 @@ const tooLarge = (limit: number) =>
     { field: 'body', code: String(limit), message: 'Largest size in bytes' },
   ]);
 
+/** The body as bytes, refused as soon as it passes the limit: by its announced length, else while reading. */
+export async function readBytes(request: Request, limit: number): Promise<Buffer> {
+  const announced = Number(request.headers.get('content-length') ?? '');
+  if (Number.isFinite(announced) && announced > limit) throw tooLarge(limit);
+  if (!request.body) return Buffer.alloc(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge(limit);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** The body as text, refused as soon as it passes the limit: by its announced length, else while reading. */
 async function readText(request: Request, limit: number): Promise<string> {
   const announced = Number(request.headers.get('content-length') ?? '');

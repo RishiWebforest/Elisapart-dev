@@ -27,6 +27,8 @@ export class ApiError extends Error {
  * the server can refuse a change from a page whose view has ended (V-11).
  */
 let shownView: string | null = null;
+/** The view this page shows, for calls made outside `api()` (an upload with progress). */
+export const currentShownView = (): string | null => shownView;
 export function setShownView(viewId: string | null): void {
   shownView = viewId;
 }

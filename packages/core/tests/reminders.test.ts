@@ -179,6 +179,7 @@ describe('e-mail for the office accounts (NT-4)', () => {
   it('an office account gets an e-mail in its language with a link; an employee gets none', async () => {
     const office = await createUser({ kind: 'PAYROLL_OFFICE' });
     const event = { ...must(eventType('account.rights.changed')), emailOffices: true };
+    // Yesterday at noon: in the past and outside the quiet period, whatever the hour the test runs.
     const write = async (userId: string) => {
       const id = newId();
       await ownerQuery(
@@ -188,7 +189,12 @@ describe('e-mail for the office accounts (NT-4)', () => {
         [id, userId, `test:${id}`],
       );
       await withScope(systemScope('test'), (tx) =>
-        planDeliveries(tx, { notificationId: id, userId, event, now: new Date(new Date().setUTCHours(12)) }),
+        planDeliveries(tx, {
+          notificationId: id,
+          userId,
+          event,
+          now: new Date(new Date(Date.now() - 86_400_000).setUTCHours(12, 0, 0, 0)),
+        }),
       );
     };
     await write(office);
