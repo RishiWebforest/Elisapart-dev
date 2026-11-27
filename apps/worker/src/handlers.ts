@@ -18,6 +18,7 @@ import {
   type AccountMailJob,
   type FanoutJob,
 } from '@elisapart/core';
+import { processVersion } from '@elisapart/core/files-process';
 import { QUEUES, type QueueName } from '@elisapart/core/jobs';
 import type { Job } from 'pg-boss';
 
@@ -42,6 +43,7 @@ export const handlers: Record<QueueName, Handler> = {
   },
   // Every minute: reminders whose time has come, then what waited (quiet period, bundles, retries).
   [QUEUES.filesScan]: async (job) => scanBlob(job.data as { blobId: string }),
+  [QUEUES.filesProcess]: async (job) => processVersion(job.data as { versionId: string }),
   [QUEUES.filesCleanup]: async () => cleanupUploads(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),

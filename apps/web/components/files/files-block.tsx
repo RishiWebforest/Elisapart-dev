@@ -12,20 +12,26 @@ import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 import { formatSize } from '@/lib/upload';
+import { FileViewer } from './file-viewer';
 import { UploadDialog, type UploadTarget } from './upload-dialog';
 
 const ICONS = { image: FileImage, pdf: FileText, document: FileText, sheet: FileSpreadsheet } as const;
 
-function Tile({ file }: { file: FileTile }) {
+function Tile({ file, onOpen }: { file: FileTile; onOpen: () => void }) {
   const t = useTranslations('files');
   const locale = useLocale();
   const Icon = ICONS[file.icon];
   const meta = `v${file.versionNo} · ${formatDate(new Date(file.uploadedAt))} · ${formatSize(file.sizeBytes, locale)}`;
   const body = (
     <>
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-fg-muted">
-        <Icon aria-hidden className="size-5" />
-      </span>
+      {file.thumbnail ? (
+        // eslint-disable-next-line @next/next/no-img-element -- a picture the portal makes per version, behind the rights check
+        <img src={file.thumbnail} alt="" className="size-10 shrink-0 rounded-md bg-muted object-cover" />
+      ) : (
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-fg-muted">
+          <Icon aria-hidden className="size-5" />
+        </span>
+      )}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm font-medium">{file.title}</span>
         <span className="text-xs text-fg-muted">
@@ -49,17 +55,16 @@ function Tile({ file }: { file: FileTile }) {
       ) : null}
     </>
   );
-  const box = 'flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2';
-  // Until the viewer (part 2c-2) a tap downloads; nothing is handed out before the check.
-  return file.state === 'checking' ? (
-    <li data-file={file.state} className={box}>
-      {body}
-    </li>
-  ) : (
+  // A tap opens the viewer (COM-17).
+  return (
     <li data-file={file.state}>
-      <a href={`/api/v1/files/${file.id}/versions/${file.versionNo}/content`} download className={`${box} hover:border-border-control`}>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-start hover:border-border-control"
+      >
         {body}
-      </a>
+      </button>
     </li>
   );
 }
@@ -68,6 +73,7 @@ export function FilesBlock({ target, subtitle, initial }: { target: UploadTarget
   const t = useTranslations('files');
   const [data, setData] = useState(initial);
   const [adding, setAdding] = useState(false);
+  const [viewing, setViewing] = useState<FileTile | null>(null);
   const router = useRouter();
   const path = `/records/${target.recordType}/${target.recordId}/files${target.purpose ? `?purpose=${target.purpose}` : ''}`;
 
@@ -103,7 +109,7 @@ export function FilesBlock({ target, subtitle, initial }: { target: UploadTarget
         ) : (
           <ul className="grid gap-2 sm:grid-cols-2">
             {data.files.map((file) => (
-              <Tile key={file.linkId} file={file} />
+              <Tile key={file.linkId} file={file} onOpen={() => setViewing(file)} />
             ))}
           </ul>
         )}
@@ -121,6 +127,18 @@ export function FilesBlock({ target, subtitle, initial }: { target: UploadTarget
           target={target}
           subtitle={subtitle}
           limits={data.limits}
+        />
+      ) : null}
+      {viewing ? (
+        <FileViewer
+          fileId={viewing.id}
+          linkId={viewing.linkId}
+          limits={data.limits}
+          onClose={() => setViewing(null)}
+          onChanged={() => {
+            void reload();
+            router.refresh();
+          }}
         />
       ) : null}
     </Panel>

@@ -24,7 +24,7 @@ import { FILE_KINDS, kindOfMime, type FileKindKey } from './catalogue';
 import { detectKind, endingFits } from './detect';
 import { placeOf, type FilePlace, type PlaceRecord } from './places';
 import { scanner } from './scanner';
-import { blobKey, fileStorage } from './storage';
+import { blobKey, fileStorage, pageName, previewKey, THUMBNAIL } from './storage';
 
 /** Prisma's byte columns take a plain Uint8Array. */
 const bytesOf = (buffer: Buffer): Uint8Array<ArrayBuffer> => new Uint8Array(buffer);
@@ -80,6 +80,8 @@ export interface FileTile {
   mine: boolean;
   state: FileState;
   tags: string[];
+  /** The small picture, once made (PV-1). */
+  thumbnail: string | null;
 }
 
 const tileSelect = {
@@ -94,6 +96,7 @@ const tileSelect = {
           versionNo: true,
           uploadedAt: true,
           uploadedById: true,
+          previewStatus: true,
           uploadedBy: { select: { displayName: true } },
           blob: { select: { sizeBytes: true, mimeType: true, scanStatus: true } },
         },
@@ -123,6 +126,7 @@ function tileOf(row: TileRow, ctx: AuthContext): FileTile | null {
     mine: version.uploadedById === ctx.principal.userId,
     state: stateOf(version.blob.scanStatus),
     tags: row.file.tags,
+    thumbnail: version.previewStatus === 'READY' ? `/api/v1/files/${row.file.id}/versions/${version.versionNo}/thumbnail` : null,
   };
 }
 
@@ -544,6 +548,9 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
         { blobId: blob.id },
         { singletonKey: `scan:${blob.id}`, retryLimit: 30, retryDelay: 30, retryBackoff: true },
       );
+    } else {
+      // Checked already (the same content uploaded before), or no scanner: the pictures can be made now.
+      await enqueue(tx, QUEUES.filesProcess, { versionId }, { retryLimit: 2 });
     }
     return tileByLink(tx, ctx, linkId);
   });
@@ -627,12 +634,16 @@ export async function scanBlob(job: { blobId: string }): Promise<{ verdict: stri
   if (answer.verdict === 'UNAVAILABLE') throw new Error(`virus scanner not reachable: ${answer.error}`);
   const now = new Date();
   if (answer.verdict === 'CLEAN') {
-    await withScope(systemScope('files: scan'), (tx) =>
-      tx.fileBlob.updateMany({
+    await withScope(systemScope('files: scan'), async (tx) => {
+      const done = await tx.fileBlob.updateMany({
         where: { id: blob.id, scanStatus: 'PENDING' },
         data: { scanStatus: 'CLEAN', scannedAt: now, scanResult: null },
-      }),
-    );
+      });
+      if (done.count === 0) return;
+      // The pictures of every version of this content can be made now.
+      const versions = await tx.fileVersion.findMany({ where: { blobId: blob.id, previewStatus: 'PENDING' }, select: { id: true } });
+      for (const version of versions) await enqueue(tx, QUEUES.filesProcess, { versionId: version.id }, { retryLimit: 2 });
+    });
     return { verdict: 'CLEAN' };
   }
   const { removeInfected } = await import('./infected');
@@ -646,4 +657,240 @@ export async function cleanupUploads(now: Date = new Date()): Promise<{ expired:
     tx.uploadSession.updateMany({ where: { status: 'CREATED', expiresAt: { lt: now } }, data: { status: 'EXPIRED' } }),
   );
   return { expired: done.count };
+}
+
+// ── The viewer (COM-17) ─────────────────────────────────────────────────────
+
+export interface FileVersionView {
+  versionNo: number;
+  fileName: string;
+  sizeBytes: number;
+  uploadedAt: string;
+  uploadedBy: string | null;
+  note: string | null;
+  current: boolean;
+  state: FileState;
+  preview: 'pending' | 'ready' | 'unsupported' | 'failed';
+  previewPages: number;
+  pageCount: number | null;
+}
+
+export interface FileDetail {
+  id: string;
+  title: string;
+  kind: FileKindKey | null;
+  icon: FileTile['icon'];
+  unitName: string;
+  tags: string[];
+  version: number;
+  /** The records the reader may see that the file is on. */
+  records: Array<{ label: string; href: string | null }>;
+  versions: FileVersionView[];
+  /** The version shown (the current one unless asked for another). */
+  shown: FileVersionView;
+  may: { download: boolean; newVersion: boolean; edit: boolean; remove: boolean };
+}
+
+const previewOf = (status: string): FileVersionView['preview'] =>
+  status === 'READY' ? 'ready' : status === 'UNSUPPORTED' ? 'unsupported' : status === 'FAILED' ? 'failed' : 'pending';
+
+/**
+ * A file as the viewer shows it (FL-1): its facts, the records the reader may see, its versions, and what
+ * the reader may do. `fromLinkId` names the record the viewer was opened from, for "remove from this record".
+ */
+export async function fileDetail(
+  ctx: AuthContext,
+  fileId: string,
+  options: { versionNo?: number; fromLinkId?: string } = {},
+): Promise<FileDetail> {
+  if (!isUuid(fileId)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const seen = await visibleLinks(tx, ctx, fileId);
+    if (seen.length === 0) throw notFound();
+    const file = await tx.file.findUniqueOrThrow({
+      where: { id: fileId },
+      select: {
+        id: true,
+        title: true,
+        tags: true,
+        version: true,
+        unitId: true,
+        uploadedById: true,
+        currentVersionId: true,
+        unit: { select: { name: true } },
+        versions: {
+          orderBy: { versionNo: 'desc' },
+          select: {
+            id: true,
+            versionNo: true,
+            originalFileName: true,
+            uploadedAt: true,
+            changeNote: true,
+            previewStatus: true,
+            previewPages: true,
+            pageCount: true,
+            uploadedBy: { select: { displayName: true } },
+            blob: { select: { sizeBytes: true, mimeType: true, scanStatus: true } },
+          },
+        },
+      },
+    });
+    // A version whose content had a virus is not shown at all.
+    const versions: FileVersionView[] = file.versions
+      .filter((version) => version.blob.scanStatus !== 'INFECTED')
+      .map((version) => ({
+        versionNo: version.versionNo,
+        fileName: version.originalFileName,
+        sizeBytes: Number(version.blob.sizeBytes),
+        uploadedAt: version.uploadedAt.toISOString(),
+        uploadedBy: version.uploadedBy?.displayName ?? null,
+        note: version.changeNote,
+        current: version.id === file.currentVersionId,
+        state: stateOf(version.blob.scanStatus),
+        preview: previewOf(version.previewStatus),
+        previewPages: version.previewPages,
+        pageCount: version.pageCount,
+      }));
+    const shown = versions.find((version) => (options.versionNo ? version.versionNo === options.versionNo : version.current));
+    if (!shown) throw notFound();
+    const current = file.versions.find((version) => version.id === file.currentVersionId);
+    const kind = kindOfMime(current?.blob.mimeType ?? '');
+    const manages = seen.some((entry) => entry.record.manage);
+    const mine = file.uploadedById === ctx.principal.userId;
+    const from = options.fromLinkId ? seen.find((entry) => entry.link.id === options.fromLinkId) : undefined;
+    const download = holdsAll(ctx, DOWNLOAD, file.unitId);
+    const writable = !ctx.viewAs;
+    const fromLink = from ? await tx.fileLink.findUnique({ where: { id: from.link.id }, select: { linkedById: true } }) : null;
+    return {
+      id: file.id,
+      title: file.title,
+      kind: kind?.key ?? null,
+      icon: kind?.icon ?? 'document',
+      unitName: file.unit.name,
+      tags: file.tags,
+      version: file.version,
+      records: seen.map((entry) => ({ label: entry.record.label, href: entry.record.href })),
+      versions,
+      shown,
+      may: {
+        download,
+        newVersion:
+          writable && download && seen.some((entry) => entry.record.open) && holdsAll(ctx, UPLOAD, file.unitId) && kind?.key !== 'svg',
+        edit: writable && (mine || manages),
+        remove: writable && Boolean(from) && (from?.record.manage === true || fromLink?.linkedById === ctx.principal.userId),
+      },
+    };
+  });
+}
+
+/** A picture of a version (PV-1): `thumbnail` or a page number. Needs FL-1 and the check (FL-5), not the right to download. */
+export async function openPicture(ctx: AuthContext, fileId: string, versionNo: number, picture: 'thumbnail' | number): Promise<Buffer> {
+  if (!isUuid(fileId)) throw notFound();
+  const found = await withScope(scopeOf(ctx), async (tx) => {
+    if ((await visibleLinks(tx, ctx, fileId)).length === 0) throw notFound();
+    const version = await tx.fileVersion.findUnique({
+      where: { fileId_versionNo: { fileId, versionNo } },
+      select: { id: true, unitId: true, previewStatus: true, previewPages: true, blob: { select: { scanStatus: true } } },
+    });
+    if (!version || version.blob.scanStatus === 'INFECTED') throw notFound();
+    if (version.previewStatus !== 'READY') throw new AppError('FILE_NOT_READY', 409, 'There is no picture of this file yet.');
+    if (picture !== 'thumbnail' && (picture < 1 || picture > version.previewPages)) throw notFound();
+    return version;
+  });
+  return fileStorage().get(previewKey(found.unitId, found.id, picture === 'thumbnail' ? THUMBNAIL : pageName(picture)));
+}
+
+export interface FileChange {
+  version: number;
+  title?: string;
+  tags?: string[];
+}
+
+/** FL-7: title and tags, by who uploaded the file or who manages a record it is on; with the version counter. */
+export async function updateFile(ctx: AuthContext, fileId: string, change: FileChange): Promise<FileDetail> {
+  if (ctx.viewAs) throw readOnly();
+  if (!isUuid(fileId)) throw notFound();
+  const title = change.title === undefined ? undefined : change.title.trim();
+  if (title !== undefined && (title.length === 0 || title.length > 200))
+    throw invalid('title', 'invalid', 'A title of 1 to 200 characters.');
+  const tags = change.tags === undefined ? undefined : cleanTags(change.tags);
+  await withScope(scopeOf(ctx), async (tx) => {
+    await tx.$queryRaw`SELECT 1 AS locked FROM files WHERE id = ${fileId}::uuid FOR UPDATE`;
+    const seen = await visibleLinks(tx, ctx, fileId);
+    if (seen.length === 0) throw notFound();
+    const file = await tx.file.findUniqueOrThrow({
+      where: { id: fileId },
+      select: { title: true, tags: true, version: true, uploadedById: true, unitId: true },
+    });
+    if (file.uploadedById !== ctx.principal.userId && !seen.some((entry) => entry.record.manage)) {
+      throw denied('Only who uploaded the file or manages the record may change it.');
+    }
+    if (file.version !== change.version) throw new AppError('VERSION_CONFLICT', 409, 'The file was changed meanwhile.');
+    const changes = [
+      ...(title !== undefined && title !== file.title ? [{ field: 'title', old: file.title, new: title }] : []),
+      ...(tags !== undefined && JSON.stringify(tags) !== JSON.stringify(file.tags) ? [{ field: 'tags', old: file.tags, new: tags }] : []),
+    ];
+    if (changes.length === 0) return;
+    await tx.file.update({
+      where: { id: fileId },
+      data: {
+        ...(title !== undefined ? { title } : {}),
+        ...(tags !== undefined ? { tags } : {}),
+        version: { increment: 1 },
+        updatedById: ctx.principal.userId,
+      },
+    });
+    await writeAudit(tx, actorOf(ctx, file.unitId), {
+      unitId: file.unitId,
+      module: 'platform',
+      entityType: 'File',
+      entityId: fileId,
+      action: 'UPDATE',
+      changes,
+    });
+  });
+  return fileDetail(ctx, fileId);
+}
+
+/**
+ * FL-8 (D-8): "remove from this record", by who added it there or who manages the record. Nothing is
+ * deleted: the link is marked removed and the record's history keeps it; the file stays on its other records.
+ */
+export async function removeFromRecord(ctx: AuthContext, fileId: string, linkId: string, reason?: string | null): Promise<void> {
+  if (ctx.viewAs) throw readOnly();
+  if (!isUuid(fileId) || !isUuid(linkId)) throw notFound();
+  await withScope(scopeOf(ctx), async (tx) => {
+    await tx.$queryRaw`SELECT 1 AS locked FROM file_links WHERE id = ${linkId}::uuid FOR UPDATE`;
+    const link = await tx.fileLink.findFirst({
+      where: { id: linkId, fileId, unlinkedAt: null },
+      select: {
+        id: true,
+        entityType: true,
+        entityId: true,
+        purpose: true,
+        unitId: true,
+        linkedById: true,
+        file: { select: { title: true } },
+      },
+    });
+    if (!link) throw notFound();
+    const place = placeOf(link.entityType, link.purpose);
+    const record = await place.load(tx, ctx, link.entityId);
+    if (!record.manage && link.linkedById !== ctx.principal.userId)
+      throw denied('Only who added the file or manages the record may remove it.');
+    const why = reason?.trim() || null;
+    await tx.fileLink.update({
+      where: { id: link.id },
+      data: { unlinkedAt: ctx.now, unlinkedById: ctx.principal.userId, unlinkReason: why },
+    });
+    await writeAudit(tx, actorOf(ctx, link.unitId), {
+      unitId: link.unitId,
+      module: place.module,
+      entityType: place.recordType,
+      entityId: link.entityId,
+      action: 'UNLINK',
+      changes: [{ field: 'file', old: link.file.title, new: null }],
+      ...(why ? { reason: why } : {}),
+    });
+  });
 }

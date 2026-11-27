@@ -34,7 +34,7 @@ const startWorker = () => {
     env: {
       ...process.env,
       ...FILES,
-      WORKER_QUEUES: 'notifications.fanout,files.scan',
+      WORKER_QUEUES: 'notifications.fanout,files.scan,files.process',
       MAIL_TRANSPORT: 'memory',
       PUSH_TRANSPORT: 'memory',
       LOG_LEVEL: 'warn',

@@ -37,6 +37,11 @@ export interface UploadTarget {
   purpose?: string;
 }
 
+/** A new version of a file (FL-6): one file, with a note instead of tags. */
+export interface NewVersionTarget {
+  fileId: string;
+}
+
 export function UploadDialog({
   open,
   onClose,
@@ -49,7 +54,7 @@ export function UploadDialog({
   onClose: () => void;
   /** Called with the files that are stored, when the dialog is done. */
   onUploaded: (files: FileTile[]) => void;
-  target: UploadTarget;
+  target: UploadTarget | NewVersionTarget;
   subtitle: string;
   limits: UploadLimits;
 }) {
@@ -59,6 +64,8 @@ export function UploadDialog({
   const isOnline = useSyncExternalStore(online.subscribe, online.get, online.server);
   const [items, setItems] = useState<Item[]>([]);
   const [tags, setTags] = useState('');
+  const [note, setNote] = useState('');
+  const newVersion = 'fileId' in target;
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const stored = useRef<FileTile[]>([]);
@@ -83,7 +90,7 @@ export function UploadDialog({
       const error = precheck(file);
       return { key: newId(), file, source, state: error ? 'error' : 'waiting', progress: 0, error };
     });
-    setItems((current) => [...current, ...next].slice(0, 10));
+    setItems((current) => (newVersion ? next.slice(0, 1) : [...current, ...next].slice(0, 10)));
   };
 
   const update = (key: string, patch: Partial<Item>) =>
@@ -123,7 +130,9 @@ export function UploadDialog({
           .map((tag) => tag.trim())
           .filter(Boolean),
         source: item.source,
-        onDuplicate: choice,
+        // A new version is never a "same file elsewhere" question.
+        onDuplicate: newVersion ? 'new' : choice,
+        ...(newVersion && note.trim() ? { note: note.trim() } : {}),
       });
       if (result.status === 'duplicate') {
         update(item.key, { state: 'duplicate', duplicate: result.duplicate });
@@ -153,6 +162,7 @@ export function UploadDialog({
     stored.current = [];
     setItems([]);
     setTags('');
+    setNote('');
     onClose();
   };
 
@@ -169,7 +179,7 @@ export function UploadDialog({
     <BottomSheet
       open={open}
       onClose={finish}
-      title={t('upload-files')}
+      title={newVersion ? t('new-version') : t('upload-files')}
       subtitle={subtitle}
       closeLabel={tCommon('close')}
       footer={
@@ -239,7 +249,7 @@ export function UploadDialog({
           <input
             ref={fileInput}
             type="file"
-            multiple
+            multiple={!newVersion}
             accept={endings.join(',')}
             className="sr-only"
             tabIndex={-1}
@@ -331,9 +341,15 @@ export function UploadDialog({
           </ul>
         ) : null}
 
-        <Field label={t('tags')} htmlFor="upload-tags" hint={t('tags-hint')}>
-          <Input id="upload-tags" value={tags} maxLength={400} onChange={(event) => setTags(event.target.value)} />
-        </Field>
+        {newVersion ? (
+          <Field label={t('note')} htmlFor="upload-note" hint={t('note-hint')}>
+            <Input id="upload-note" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} />
+          </Field>
+        ) : (
+          <Field label={t('tags')} htmlFor="upload-tags" hint={t('tags-hint')}>
+            <Input id="upload-tags" value={tags} maxLength={400} onChange={(event) => setTags(event.target.value)} />
+          </Field>
+        )}
       </div>
     </BottomSheet>
   );

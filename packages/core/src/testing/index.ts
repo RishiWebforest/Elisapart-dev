@@ -109,7 +109,12 @@ export async function scanUploads(): Promise<number> {
       `SELECT id, data FROM pgboss.job WHERE name = 'files.scan' AND state IN ('created', 'retry') ORDER BY created_on, id`,
     );
     for (const job of jobs.rows) {
-      await scanBlob(job.data);
+      try {
+        await scanBlob(job.data);
+      } catch (error) {
+        // Each test file has its own memory store: a check of another file's upload finds no bytes here.
+        if (!(error instanceof Error && error.message.startsWith('no stored object'))) throw error;
+      }
       await pool.query('DELETE FROM pgboss.job WHERE id = $1', [job.id]);
       done += 1;
     }
@@ -118,3 +123,25 @@ export async function scanUploads(): Promise<number> {
   }
   return done;
 }
+
+/** Runs the waiting picture jobs of uploads (slice 2c, PV-1), as the worker would, and removes them. */
+export async function processUploads(): Promise<number> {
+  const { processVersion } = await import('../platform/files/process');
+  const pool = ownerPool();
+  let done = 0;
+  try {
+    const jobs = await pool.query<{ id: string; data: { versionId: string } }>(
+      `SELECT id, data FROM pgboss.job WHERE name = 'files.process' AND state IN ('created', 'retry') ORDER BY created_on, id`,
+    );
+    for (const job of jobs.rows) {
+      await processVersion(job.data);
+      await pool.query('DELETE FROM pgboss.job WHERE id = $1', [job.id]);
+      done += 1;
+    }
+  } finally {
+    await pool.end();
+  }
+  return done;
+}
+
+export { samplePdf } from './sample-pdf';

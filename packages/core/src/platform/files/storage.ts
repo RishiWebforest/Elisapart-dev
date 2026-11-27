@@ -28,6 +28,9 @@ function checkKey(key: string): string {
 
 /** The name of a stored file: one per hotel and content (FL-11). */
 export const blobKey = (unitId: string, sha256Hex: string) => `blobs/${unitId}/${sha256Hex.slice(0, 2)}/${sha256Hex}`;
+/** The names of the pictures of a version (PV-1). */
+export const pageName = (page: number) => `page-${page}.webp`;
+export const THUMBNAIL = 'thumbnail.webp';
 /** The name of a picture made from a version (PV-1): made again whenever needed, so no row of its own. */
 export const previewKey = (unitId: string, versionId: string, name: string) => `previews/${unitId}/${versionId}/${name}`;
 

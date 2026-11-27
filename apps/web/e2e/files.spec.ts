@@ -5,6 +5,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { v7 } from 'uuid';
+import { samplePdf } from '../../../packages/core/src/testing/sample-pdf';
 import { dayFromToday, fixtures, shot, signIn } from './helpers';
 
 const origin = (page: Page) => ({ origin: new URL(page.url()).origin });
@@ -64,11 +65,14 @@ test('a photo on a task: added from the phone, checked, downloaded; refusals and
   await expect(block.locator('[data-file="ready"]').filter({ hasText: 'dusche.jpg' })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText('Datei hinzugefügt: dusche.jpg')).toBeVisible();
   await shot(page, 'com10-files');
-  const link = block.locator('a').filter({ hasText: 'dusche.jpg' });
+  // A tap opens the viewer; its download is the original.
+  await block.getByRole('button', { name: /dusche\.jpg/ }).click();
+  const link = page.locator('[data-file-viewer]').locator('..').locator('..').getByRole('link', { name: 'Herunterladen' });
   const download = await page.request.get((await link.getAttribute('href')) ?? '');
   expect(download.status()).toBe(200);
   expect(download.headers()['content-disposition']).toContain('attachment');
   expect(Buffer.from(await download.body()).equals(photo)).toBe(true);
+  await page.getByRole('button', { name: 'Schließen', exact: true }).click();
 
   // The same photo again: the dialog offers the file that is there.
   await page.getByRole('button', { name: 'Dateien hinzufügen' }).click();
@@ -94,4 +98,66 @@ test('a 15 MB PDF travels the whole way', async ({ page }) => {
   await dialog.locator('[data-file-input]').setInputFiles([{ name: 'Handbuch.pdf', mimeType: 'application/pdf', buffer: big }]);
   await page.getByRole('button', { name: 'Hochladen (1 Datei)' }).click();
   await expect(dialog.locator('[data-upload-item="done"]')).toContainText('Handbuch.pdf', { timeout: 60_000 });
+});
+
+test('the viewer: pages of a PDF, a new version, an older one, the facts edited, removed from the task', async ({ page }) => {
+  const { admin } = fixtures();
+  await signIn(page, admin.email);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  const taskId = await taskFor(page, `Brandschutz lesen ${Date.now().toString(36).slice(-5)}`);
+  await page.goto(`/tasks/${taskId}`);
+  await page.getByRole('button', { name: 'Dateien hinzufügen' }).click();
+  const dialog = page.locator('[data-upload-dialog]');
+  await dialog
+    .locator('[data-file-input]')
+    .setInputFiles([{ name: 'Brandschutz.pdf', mimeType: 'application/pdf', buffer: samplePdf(3, `Brandschutz ${Date.now()}`) }]);
+  await page.getByRole('button', { name: 'Hochladen (1 Datei)' }).click();
+  await expect(dialog.locator('[data-upload-item="done"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Schließen', exact: true }).last().click();
+  const block = page.locator('[data-files-block]');
+  // Checked and drawn by the worker: the tile shows the first page small.
+  await expect(block.locator('li img')).toBeVisible({ timeout: 30_000 });
+  await block.getByRole('button', { name: /Brandschutz\.pdf/ }).click();
+  const viewer = page.locator('[data-file-viewer]');
+  await expect(viewer.locator('[data-page]')).toHaveText('Seite 1 von 3');
+  await viewer.getByRole('button', { name: 'Nächste Seite' }).click();
+  await expect(viewer.locator('[data-page]')).toHaveText('Seite 2 von 3');
+  await expect
+    .poll(() => viewer.locator('[data-preview="ready"] img').evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(100);
+  await shot(page, 'com17-viewer');
+
+  // A new version, from the viewer.
+  await page.getByRole('button', { name: 'Neue Version hochladen' }).click();
+  const upload = page.locator('[data-upload-dialog]');
+  await upload
+    .locator('[data-file-input]')
+    .setInputFiles([{ name: 'Brandschutz 2027.pdf', mimeType: 'application/pdf', buffer: samplePdf(2, `Neu ${Date.now()}`) }]);
+  await upload.getByLabel('Was hat sich geändert? (optional)').fill('Fluchtwege neu');
+  await page.getByRole('button', { name: 'Hochladen (1 Datei)' }).click();
+  await expect(upload.locator('[data-upload-item="done"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Schließen', exact: true }).last().click();
+  const versions = viewer.locator('[data-versions] li');
+  await expect(versions).toHaveCount(2);
+  await expect(versions.first()).toContainText('Fluchtwege neu');
+  await expect(versions.first()).toContainText('Aktuell gültig');
+  await versions.last().getByRole('button').click();
+  await expect(viewer).toContainText('Du siehst Version 1');
+  await shot(page, 'com17-older');
+  await page.getByRole('button', { name: 'Zur aktuellen Version' }).click();
+  await expect(viewer).not.toContainText('Du siehst Version 1');
+
+  // The facts, then remove from this task (inside the viewer: the task page has its own "Bearbeiten").
+  const sheet = page.getByRole('dialog');
+  await sheet.getByRole('button', { name: 'Bearbeiten' }).click();
+  await viewer.getByLabel('Titel').fill('Brandschutzordnung Haus 1');
+  await viewer.getByLabel('Tags').fill('Sicherheit, Haus 1');
+  await sheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(sheet.getByRole('heading', { name: 'Brandschutzordnung Haus 1' })).toBeVisible();
+  await expect(viewer).toContainText('Sicherheit, Haus 1');
+  await sheet.getByRole('button', { name: 'Entfernen' }).click();
+  await viewer.getByLabel('Grund (optional)').fill('Gilt nicht für diese Aufgabe');
+  await sheet.getByRole('button', { name: 'Entfernen' }).click();
+  await expect(block).toContainText('Noch keine Dateien.');
+  await expect(page.getByText('Datei entfernt: Brandschutzordnung Haus 1')).toBeVisible();
 });

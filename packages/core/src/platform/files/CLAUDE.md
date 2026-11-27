@@ -15,6 +15,8 @@ Places in 2c: `Task` / `attachment` (part 1). The logos of a hotel come with par
 - `storage.ts`: where bytes are kept: `local` (`FILES_DIR`, default `.files/` at the repository root) or `memory` (tests). Names are made by the portal (`blobKey`: per hotel and content). The S3 form comes with the hosting (D-5).
 - `scanner.ts`: the virus check: `clamav` (`CLAMAV_HOST`, `CLAMAV_PORT`), `none` (development: files are usable at once and marked "not checked"), `memory` (tests; finds the EICAR test file; `scannerControl.unavailable`). Staging and production refuse `none` and a missing store.
 - `files.service.ts`: `recordFiles`, `announceUpload` and `uploadContent` (the two calls of an upload, UP-2), `openVersion` (download), the jobs `scanBlob` and `cleanupUploads`.
+- `process.ts` (the worker only, through `@elisapart/core/files-process`: its packages have native parts the web bundle must not carry): the job `files.process` makes the pictures (sharp; PDF pages with pdf.js and @napi-rs/canvas, the first `files.preview.maxPages`) and reads a PDF's text into `file_texts`. Queued after a clean check, or at once when the content was checked before or no scanner runs. A file it cannot read gets "no preview" and stays downloadable; a time limit of 60 s.
+- Viewer (`files.service.ts`): `fileDetail` (facts, records the reader may see, versions, what the reader may do), `openPicture` (thumbnail or page; FL-1 and the check, not the download right), `updateFile` (title, tags; FL-7), `removeFromRecord` (FL-8).
 - `infected.ts`: a file with a virus is taken off every record, removed from storage, its uploader told (`files.upload.infected`), the records' history written.
 
 ## Tables and their protection
@@ -38,11 +40,14 @@ Places in 2c: `Task` / `attachment` (part 1). The logos of a hotel come with par
 | UP-3: the same content on a record the reader may see is offered (link or upload anyway) | `findDuplicate` | – |
 | UP-4: empty, a name over 200 characters or with slashes | `announceUpload` | `VALIDATION_ERROR` 400 |
 | UP-5, SC-1: virus found: removed and told; scanner unreachable: retried | `scanBlob`, `removeInfected` | – |
+| PV-1, PV-2: pictures and PDF text after the check; no preview never blocks a download | `processVersion`, `openPicture` | `FILE_NOT_READY` 409, `NOT_FOUND` 404 (no such page) |
+| FL-7: title and tags by the uploader or who manages a record it is on, with the version counter | `updateFile` | `PERMISSION_DENIED` 403, `VERSION_CONFLICT` 409, `VALIDATION_ERROR` 400 |
+| FL-8: "remove from this record" by who added it there or who manages the record; nothing is deleted | `removeFromRecord` | `PERMISSION_DENIED` 403, `NOT_FOUND` 404 |
 
 ## Lock order
 
-The upload session, then the file (a new version). Neither is held while bytes are written: storage first, rows after.
+The upload session, then the file (a new version, a change of title or tags); a link alone when it is removed. Neither is held while bytes are written: storage first, rows after.
 
 ## Tests
 
-`packages/core/tests/files.test.ts`; `apps/web/e2e/files.spec.ts` (includes a 15 MB upload through the framework).
+`packages/core/tests/files.test.ts`, `packages/core/tests/files-viewer.test.ts` (with `samplePdf` from `testing`); `apps/web/e2e/files.spec.ts` (includes a 15 MB upload through the framework, and the viewer).

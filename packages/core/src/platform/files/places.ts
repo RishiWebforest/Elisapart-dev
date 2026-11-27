@@ -12,6 +12,8 @@ export interface PlaceRecord {
   unitId: string;
   /** How the record is named in messages ("POT-TSK-2026-00042 · Linen stock check"). */
   label: string;
+  /** The record's page, for "linked to" in the viewer; null when it has none. */
+  href: string | null;
   /** Files may be added now (a closed task takes none). */
   open: boolean;
   /** The reader manages the record: may remove any file and change its facts. */
@@ -41,7 +43,7 @@ const PLACES: readonly FilePlace[] = [
     async load(tx, ctx, recordId) {
       // Imported here: tasks are a module, the file service a platform service (no cycle at load time).
       const { taskForFiles } = await import('../../modules/tasks/tasks.service');
-      return taskForFiles(tx, ctx, recordId);
+      return { ...(await taskForFiles(tx, ctx, recordId)), href: `/tasks/${recordId}` };
     },
   },
 ];

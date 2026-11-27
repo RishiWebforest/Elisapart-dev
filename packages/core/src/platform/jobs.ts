@@ -35,6 +35,8 @@ export const QUEUES = {
   notificationsTick: 'notifications.tick',
   /** The virus check of a stored file (slice 2c, SC-1); retried while the scanner cannot be reached. */
   filesScan: 'files.scan',
+  /** Pictures of a checked version and the text of a PDF (slice 2c, PV-1, PV-2). */
+  filesProcess: 'files.process',
   /** Every hour: uploads that were never finished are dropped (UP-2). */
   filesCleanup: 'files.cleanup',
 } as const;
