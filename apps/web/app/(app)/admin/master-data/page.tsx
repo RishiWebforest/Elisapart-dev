@@ -43,6 +43,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       values={JSON.parse(JSON.stringify(values))}
       query={{ ...query, list }}
       hotel={hotel}
+      templatesTab={Boolean(hotel && (overview.permissions?.[hotel.id] ?? []).includes('admin.templates_local'))}
     />
   );
 }

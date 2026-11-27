@@ -57,6 +57,25 @@ export const PAGES: readonly PageDef[] = [
   },
   // SA-08: the central lists.
   { key: 'master-data', href: '/settings/master-data', section: 'system', module: 'admin', groupRight: 'admin.master_data_central' },
+  // SA-09 (slice 2e): central templates, a tab of "Master data"; a hotel's own, a tab of "Hotel settings".
+  {
+    key: 'templates',
+    href: '/settings/templates',
+    section: 'system',
+    module: 'admin',
+    groupRight: 'admin.templates_central',
+    hidden: true,
+    entry: 'master-data',
+  },
+  {
+    key: 'hotel-templates',
+    href: '/admin/templates',
+    section: 'administration',
+    module: 'admin',
+    right: 'admin.templates_local',
+    hidden: true,
+    entry: 'hotel-settings',
+  },
   // SA-11 (slice 2b): the central rules; its first tab is notifications and reminders.
   { key: 'rules', href: '/settings/notifications', section: 'system', module: 'admin', groupRight: 'admin.settings_central' },
   // SA-13 (slice 2d) and SA-14: "Audit & Support". The Super Admin holds all three rights; a hotel

@@ -16,7 +16,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const raw = await searchParams;
   const one = (name: string) => (typeof raw[name] === 'string' ? raw[name] : undefined);
-  const { ctx } = await requirePage();
+  const { ctx, overview } = await requirePage();
   const lists = await orNotFound(() => listMasterLists(ctx));
   const generic = lists.lists.filter((list) => list.storage === 'GENERIC');
   const list = generic.find((entry) => entry.key === one('list'))?.key ?? generic[0]?.key ?? null;
@@ -34,6 +34,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       values={JSON.parse(JSON.stringify(values))}
       query={{ ...query, list }}
       hotel={null}
+      templatesTab={Boolean((overview.permissions?.group ?? []).includes('admin.templates_central'))}
     />
   );
 }

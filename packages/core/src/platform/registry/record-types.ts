@@ -45,6 +45,8 @@ export const RECORD_TYPES = {
   Acknowledgment: { module: 'platform', owner: 'unit' },
   // Exports (slice 2d): an export a person asked for, for its audit entry and its message
   ExportJob: { module: 'platform', owner: 'either' },
+  // Templates (slice 2e): a task or checklist template, central or a hotel's own
+  Template: { module: 'admin', owner: 'either' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

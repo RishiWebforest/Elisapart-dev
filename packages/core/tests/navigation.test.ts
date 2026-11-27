@@ -134,6 +134,10 @@ describe('N-1: the guard', () => {
     const director = await buildAuthContext(await accountWith('LA', live));
     expect(await accessToPath(director, '/settings/audit', null)).toMatchObject({ entry: 'audit', access: 'ok' });
     expect(await accessToPath(director, '/settings/view-as', null)).toMatchObject({ entry: 'audit', access: 'no-access' });
+    // Templates (slice 2e): the hotel's own on "Hotel settings", the central ones on "Master data".
+    expect(await accessToPath(director, '/admin/templates', null)).toMatchObject({ entry: 'hotel-settings', access: 'ok' });
+    expect(await accessToPath(director, '/settings/templates', null)).toMatchObject({ entry: 'master-data', access: 'no-access' });
+    expect((await accessToPath(employee, '/admin/templates', null)).access).toBe('no-access');
     expect(await accessToPath(employee, '/account/security', null)).toEqual({ page: null, entry: null, module: null, access: 'ok' });
     expect((await accessToPath(employee, '/', null)).access).toBe('ok');
   });

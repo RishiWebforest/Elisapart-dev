@@ -154,6 +154,29 @@ export {
   type ExportKind,
   type ExportFormat,
 } from './platform/exports/exports.service';
+export {
+  listTemplates,
+  getTemplate,
+  createTemplate,
+  updateTemplate,
+  copyTemplate,
+  setTemplateActive,
+  usableTemplates,
+  TEMPLATE_KINDS,
+  ITEM_KINDS,
+  type TemplateKind,
+  type TemplateUse,
+  type ItemKind,
+  type TemplateContent,
+  type ChecklistItemDef,
+  type TemplateRow,
+  type TemplateList,
+  type TemplateDetail,
+  type TemplateQuery,
+  type CreateTemplateInput,
+  type UpdateTemplateInput,
+  type UsableTemplate,
+} from './platform/templates/templates.service';
 export type { AuditInput, AuditChange, AuditAction, SensitiveAccessInput } from './platform/audit/audit.service';
 export { getSetting, setSetting, settingByKey } from './platform/settings/settings.service';
 export { changeSetting, type SettingChange } from './platform/settings/settings.admin';

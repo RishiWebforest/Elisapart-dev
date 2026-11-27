@@ -263,6 +263,16 @@ export const COMMENT_SETTINGS = {
   }),
 } as const;
 
+export const TASK_TEMPLATE_SETTINGS = {
+  maxItems: defineSetting({
+    key: 'tasks.checklist.maxItems',
+    schema: z.number().int().min(1).max(500),
+    default: 100,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2e plan (TP-6)',
+  }),
+} as const;
+
 export const EXPORT_SETTINGS = {
   keepDays: defineSetting({
     key: 'exports.resultKeepDays',
@@ -291,5 +301,6 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(FILE_SETTINGS),
     ...Object.values(COMMENT_SETTINGS),
     ...Object.values(EXPORT_SETTINGS),
+    ...Object.values(TASK_TEMPLATE_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

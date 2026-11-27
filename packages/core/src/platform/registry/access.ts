@@ -76,6 +76,13 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
         return { unitId: file.unitId, label: file.title, href: null, manage: file.may.edit };
       };
     }
+    case 'Template': {
+      const { getTemplate } = await import('../templates/templates.service');
+      return async (ctx, id) => {
+        const template = await getTemplate(ctx, id);
+        return { unitId: template.unit?.id ?? null, label: template.name, href: null, manage: template.may.edit };
+      };
+    }
     default:
       return null;
   }
@@ -97,4 +104,4 @@ export async function recordAccess(ctx: AuthContext, type: string, id: string): 
 }
 
 /** Whether a type has a History panel (and the other record panels). */
-export const HAS_PANELS: readonly RecordType[] = ['Task', 'Employee', 'MasterValue', 'Unit', 'User', 'File'];
+export const HAS_PANELS: readonly RecordType[] = ['Task', 'Employee', 'MasterValue', 'Unit', 'User', 'File', 'Template'];

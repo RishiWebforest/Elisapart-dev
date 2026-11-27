@@ -19,6 +19,7 @@ import { checkClass, Choices, noErrors, selectClass, SheetFooter, textareaClass 
 import { ListEmpty } from '@/components/admin/list-empty';
 import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
+import { SectionTabs } from '@/components/admin/section-tabs';
 import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
@@ -87,12 +88,15 @@ export function MasterData({
   values,
   query,
   hotel,
+  templatesTab = false,
 }: {
   mode: Mode;
   lists: MasterListsView;
   values: MasterValueList | null;
   query: Query;
   hotel: Hotel | null;
+  /** Slice 2e: "Templates" beside this page, for who keeps them. */
+  templatesTab?: boolean;
 }) {
   const t = useTranslations('masterdata');
   const tNav = useTranslations('nav');
@@ -176,6 +180,23 @@ export function MasterData({
           ) : null
         }
       />
+      {templatesTab ? (
+        <SectionTabs
+          label={mode === 'central' ? tNav('master-data') : tNav('hotel-settings')}
+          tabs={
+            mode === 'central'
+              ? [
+                  { href: '/settings/master-data', label: tNav('master-data-tab') },
+                  { href: '/settings/templates', label: tNav('templates') },
+                ]
+              : [
+                  { href: '/admin/master-data', label: tNav('local-master-data-tab') },
+                  { href: '/admin/templates', label: tNav('templates') },
+                ]
+          }
+          current={mode === 'central' ? '/settings/master-data' : '/admin/master-data'}
+        />
+      ) : null}
       {mode === 'local' ? <p className="max-w-3xl text-sm text-fg-muted">{t('add-a-local-value-only')}</p> : null}
       {mode === 'local' && !hotel ? <Alert tone="info" title={t('no-hotel')} /> : null}
       {mode === 'central' && values && values.counts.toReview > 0 && query.status !== 'to-review' ? (

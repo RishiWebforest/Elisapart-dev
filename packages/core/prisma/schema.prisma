@@ -95,6 +95,8 @@ model Unit {
   commentMentions          CommentMention[]
   acknowledgments          Acknowledgment[]
   exportJobs               ExportJob[]
+  templates                Template[]
+  templateVersions         TemplateVersion[]
   fileTexts                FileText[]
   uploadSessions           UploadSession[]
   notifications            Notification[]
@@ -284,6 +286,9 @@ model User {
   acknowledgments            Acknowledgment[]        @relation("AcknowledgmentPerson")
   acknowledgmentsAsked       Acknowledgment[]        @relation("AcknowledgmentAskedBy")
   exportJobs                 ExportJob[]
+  templatesCreated           Template[]              @relation("TemplateCreatedBy")
+  templatesUpdated           Template[]              @relation("TemplateUpdatedBy")
+  templateVersions           TemplateVersion[]
   fileLinksRemoved           FileLink[]              @relation("FileLinkUnlinkedBy")
   uploadSessions             UploadSession[]         @relation("UploadSessionUser")
   notificationsReceived      Notification[]          @relation("NotificationRecipient")
@@ -2404,6 +2409,76 @@ model ExportJob {
 
   @@index([requestedById, createdAt(sort: Desc)], map: "export_jobs_person_idx")
   @@map("export_jobs")
+  @@schema("public")
+}
+
+// ── Templates (slice 2e part 1; PLAT-64) ────────────────────────────────────
+
+enum TemplateKind {
+  TASK
+  CHECKLIST
+
+  @@map("template_kind")
+  @@schema("public")
+}
+
+enum TemplateUse {
+  LOCKED
+  ADJUSTABLE
+  LOCAL
+
+  @@map("template_use")
+  @@schema("public")
+}
+
+/// A task or checklist template (SA-09). Central (no hotel; LOCKED or ADJUSTABLE) or a hotel's own
+/// (LOCAL; a copy names its central source). Deactivated, never deleted. A name once per kind and hotel
+/// (index `templates_name_once`, in SQL).
+model Template {
+  id               String       @id @db.Uuid
+  unitId           String?      @map("unit_id") @db.Uuid
+  kind             TemplateKind
+  name             String
+  use              TemplateUse
+  sourceTemplateId String?      @map("source_template_id") @db.Uuid
+  currentVersion   Int          @default(1) @map("current_version")
+  active           Boolean      @default(true)
+  version          Int          @default(1)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById      String       @map("created_by_id") @db.Uuid
+  updatedAt        DateTime     @default(now()) @map("updated_at") @db.Timestamptz(6)
+  updatedById      String       @map("updated_by_id") @db.Uuid
+
+  unit      Unit?             @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "templates_unit_id_fkey")
+  source    Template?         @relation("TemplateCopies", fields: [sourceTemplateId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "templates_source_template_id_fkey")
+  copies    Template[]        @relation("TemplateCopies")
+  createdBy User              @relation("TemplateCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "templates_created_by_id_fkey")
+  updatedBy User              @relation("TemplateUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "templates_updated_by_id_fkey")
+  versions  TemplateVersion[]
+
+  @@index([unitId], map: "templates_unit_idx")
+  @@map("templates")
+  @@schema("public")
+}
+
+/// The content of one version of a template (JSON, checked by kind in the service). Append-only
+/// (trigger `app.template_versions_append_only`): what tasks were made from never changes.
+model TemplateVersion {
+  id            String   @id @db.Uuid
+  templateId    String   @map("template_id") @db.Uuid
+  unitId        String?  @map("unit_id") @db.Uuid
+  versionNo     Int      @map("version_no")
+  content       Json
+  changeNote    String?  @map("change_note")
+  publishedById String   @map("published_by_id") @db.Uuid
+  publishedAt   DateTime @default(now()) @map("published_at") @db.Timestamptz(6)
+
+  template    Template @relation(fields: [templateId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "template_versions_template_id_fkey")
+  unit        Unit?    @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "template_versions_unit_id_fkey")
+  publishedBy User     @relation(fields: [publishedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "template_versions_published_by_id_fkey")
+
+  @@unique([templateId, versionNo], map: "template_versions_no_key")
+  @@map("template_versions")
   @@schema("public")
 }
 
