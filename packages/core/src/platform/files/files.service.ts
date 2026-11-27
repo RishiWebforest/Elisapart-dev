@@ -92,6 +92,8 @@ export interface FileTile {
   tags: string[];
   /** The small picture, once made (PV-1). */
   thumbnail: string | null;
+  /** The pictures are still being made: the screen looks again. */
+  previewPending: boolean;
 }
 
 const tileSelect = {
@@ -137,6 +139,7 @@ function tileOf(row: TileRow, ctx: AuthContext): FileTile | null {
     state: stateOf(version.blob.scanStatus),
     tags: row.file.tags,
     thumbnail: version.previewStatus === 'READY' ? `/api/v1/files/${row.file.id}/versions/${version.versionNo}/thumbnail` : null,
+    previewPending: version.previewStatus === 'PENDING',
   };
 }
 

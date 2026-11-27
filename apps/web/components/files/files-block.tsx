@@ -81,7 +81,8 @@ export function FilesBlock({ target, subtitle, initial }: { target: UploadTarget
     setData(await api<RecordFiles>(path, { background: true }));
   }, [path]);
 
-  const checking = data.files.some((file) => file.state === 'checking');
+  // Look again while a file is being checked or its pictures are being made.
+  const checking = data.files.some((file) => file.state === 'checking' || file.previewPending);
   useEffect(() => {
     if (!checking) return;
     const timer = setInterval(() => void reload().catch(() => undefined), 3000);
