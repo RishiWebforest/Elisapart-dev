@@ -52,6 +52,8 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
   const params = (row.params ?? {}) as Record<string, string>;
   switch (row.eventTypeKey.split('.')[0]) {
     case 'tasks':
+      // A recurring series has no page of its own: the message names where to go.
+      if (row.entityType === 'TaskSeries') return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : '/tasks';
       return `/tasks/${row.entityId}`;
     case 'files':
       if (row.entityType === 'Task') return `/tasks/${row.entityId}`;

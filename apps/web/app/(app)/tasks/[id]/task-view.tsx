@@ -23,7 +23,7 @@ import { HistoryButton } from '@/components/history/history-panel';
 import { FilesBlock } from '@/components/files/files-block';
 import { PickerField } from '@/components/ui/picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { taskErrors } from '@/lib/task-errors';
 import { assigneeLoader } from '../new/new-task';
@@ -97,8 +97,11 @@ export function TaskView({
       router.refresh();
     } catch (error) {
       const mapped = taskErrors(error, say);
+      // K-7: for the reviewer, missing proof means "send it back", not "add a file".
+      const missing =
+        path === '/review' && error instanceof ApiError && (error.code === 'PROOF_REQUIRED' || error.code === 'PHOTO_REQUIRED');
       if (inSheet) setErrors(mapped);
-      else setProblem(mapped.form ?? t('error'));
+      else setProblem(missing ? t('error-proof-missing-review') : (mapped.form ?? t('error')));
       setBusy(false);
     }
   }
@@ -240,7 +243,8 @@ export function TaskView({
             {source(task)}
             {task.template ? <span className="text-fg-muted"> · {t('template-version', { n: task.template.versionNo })}</span> : null}
           </FieldRow>
-          {task.seriesId ? (
+          {/* Offered to who can open the series (review 04, F-19). */}
+          {task.seriesId && task.may.series ? (
             <FieldRow label={t('recurring')}>
               <span className="inline-flex flex-wrap items-center gap-2">
                 {task.occurrenceOn ? t('occurrence-of', { date: dueMoment({ dueOn: task.occurrenceOn, dueTime: null }) ?? '' }) : null}

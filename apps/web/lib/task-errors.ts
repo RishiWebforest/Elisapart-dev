@@ -37,6 +37,8 @@ export function taskErrors(error: unknown, say: Say): FormErrors {
       else if (detail.code === 'needs_day') fields[field] = say('error-time-needs-day');
       else if (detail.code === 'not_usable') fields[field] = say('error-template-not-usable');
       else if (detail.code === 'no_occurrence') fields[field] = say('error-no-occurrence');
+      // RC-6 (review 04): a series starts today or later.
+      else if (detail.code === 'in_past') fields[field] = say('error-first-day-past');
       else if (detail.code === 'too_big') fields[field] = say('too-long');
       else fields[field] = say(notValid(detail.code) ? 'not-valid' : 'required');
     }

@@ -11,7 +11,7 @@ import { berlinDate, berlinTime, isCalendarDay, nextDay } from '../dates';
 import { AppError } from '../errors';
 import { newId } from '../ids';
 import { isUuid, pageRequest, pageWithin } from '../lists';
-import { notify } from '../notifications/notify';
+import { notify, notifyOnce } from '../notifications/notify';
 import { authorize } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
@@ -335,13 +335,6 @@ export async function recordRestoreTest(ctx: AuthContext, id: string, input: Res
   });
 }
 
-/** Tells once: a message with this key that is already written is not asked for again (the watch runs every hour). */
-async function tellOnce(tx: Tx, input: Parameters<typeof notify>[1] & { dedupeKey: string }): Promise<boolean> {
-  if (await tx.notification.findFirst({ where: { dedupeKey: input.dedupeKey }, select: { id: true } })) return false;
-  await notify(tx, input);
-  return true;
-}
-
 /**
  * The job `backups.monitor` (every hour). BK-3: a backup that is overdue, once per last successful run and
  * not before the first run is reported. BK-5: a restore test, once when its reminder days begin and once
@@ -354,7 +347,7 @@ export async function monitorBackups(now = new Date()): Promise<{ overdue: numbe
     for (const kind of BACKUP_KINDS) {
       const { status, lastSuccessId } = await kindStatus(tx, kind, now);
       if (status.state !== 'OVERDUE' || !status.lastRun) continue;
-      const told = await tellOnce(tx, {
+      const told = await notifyOnce(tx, {
         event: 'backups.overdue',
         recordType: 'BackupRun',
         recordId: status.lastRun.id,
@@ -380,7 +373,7 @@ export async function monitorBackups(now = new Date()): Promise<{ overdue: numbe
           ? { recordType: 'BackupRun' as const, recordId: first.id }
           : null;
       if (record) {
-        const told = await tellOnce(tx, {
+        const told = await notifyOnce(tx, {
           event: 'backups.restore-test',
           ...record,
           unitId: null,
@@ -405,7 +398,7 @@ export async function monitorBackups(now = new Date()): Promise<{ overdue: numbe
     for (const processor of due) {
       if (!processor.reviewDueOn) continue;
       const day = dayOf(processor.reviewDueOn);
-      const told = await tellOnce(tx, {
+      const told = await notifyOnce(tx, {
         event: 'processors.review',
         recordType: 'Processor',
         recordId: processor.id,

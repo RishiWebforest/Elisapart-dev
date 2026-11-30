@@ -181,8 +181,23 @@ export async function askToConfirm(ctx: AuthContext, fileId: string, input: AskI
   const refused: string[] = [];
   for (const userId of wanted) if (!(await mayOpen(userId, fileId))) refused.push(userId);
   if (refused.length > 0) {
+    // Review 04, F-21: only people of the file's hotel are named, whom the picker offers anyway.
     const names = await withScope(scopeOf(ctx), (tx) =>
-      tx.user.findMany({ where: { id: { in: refused } }, select: { displayName: true } }),
+      tx.user.findMany({
+        where: {
+          id: { in: refused },
+          kind: 'INTERNAL',
+          status: 'ACTIVE',
+          roleAssignments: {
+            some: {
+              AND: [{ OR: [{ validTo: null }, { validTo: { gt: ctx.now } }] }, { OR: [{ endedAt: null }, { endedAt: { gt: ctx.now } }] }],
+              validFrom: { lte: ctx.now },
+              OR: [{ scopeType: 'UNIT', scopeUnitId: access.unitId ?? undefined }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE'] } }],
+            },
+          },
+        },
+        select: { displayName: true },
+      }),
     );
     throw new AppError('VALIDATION_ERROR', 400, 'These people cannot open the file.', [
       { field: 'userIds', code: 'cannot_open', message: names.map((n) => n.displayName).join(', ') || 'Unknown' },

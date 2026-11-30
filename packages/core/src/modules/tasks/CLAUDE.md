@@ -110,3 +110,18 @@ Confirmed as built on 26 Nov 2026: "done" is accepted straight from "open"; a ta
 ## Tests
 
 `packages/core/tests/tasks.test.ts` (18), `packages/core/tests/review-03-tasks.test.ts` (31), `packages/core/tests/tasks-2e.test.ts` (templates, proof, checklists, compliance, given by me, series), `packages/core/tests/unit/recurrence.test.ts` (the calendar rule), `packages/core/tests/reminders.test.ts`, `apps/web/tests/hr-tasks-routes.test.ts`, `apps/web/tests/review-03-routes.test.ts`, `apps/web/tests/tasks-2e-routes.test.ts`, `apps/web/e2e/tasks.spec.ts`, `apps/web/e2e/tasks-2e.spec.ts`.
+
+## After review 04 (1 Dec 2026; fix plan `docs/plans/review-04-fixes.md`, part 2)
+
+| Rule | Where | Error |
+|---|---|---|
+| K-7: a file cannot be removed from a task that asks for proof once the task is handed in (waiting for review, completed, cancelled), by anybody; the same for the photo a checklist item asks for. "Send back" and "Reopen" make it removable again. Approving checks the proof and the photos again (a virus may have taken one) | `taskForFiles` and `checklistItemForFiles` (`fixed`), `removeFromRecord`, `reviewTask`, `missingPhotos` | `INVALID_STATE` 409; `PROOF_REQUIRED`, `PHOTO_REQUIRED` 422 |
+| K-8: a compliance task is cancelled only by who manages tasks, and only with a reason | `cancelTask`, `may.cancel` | `PERMISSION_DENIED` 403, `REASON_REQUIRED` 422 |
+| RC-6: the first day of a series is today or later | `createSeries` | `VALIDATION_ERROR` (`startsOn`, `in_past`) |
+| RC-7 (refines RC-3): of the days a series missed (it waited, or the job was down), only the latest one is made, once; the earlier ones are skipped and the series' history says how many (`skippedDays`) | `makeOccurrences` | – |
+| RC-8: the hourly job asks what "New task" asks: the responsible person and the reviewer can work tasks in the hotel, the template is active. Otherwise the series waits and who manages tasks in the hotel is told once per waiting day and reason (`tasks.series.waiting`). A series that fails is kept as an error and does not stop the others (`failed` in the job's summary) | `runRecurringTasks`, `whyWaiting` | – |
+| CL-7: who may answer a checklist item (the responsible person, or who manages the task) may add its photo | `checklistItemForFiles` | – |
+
+- `TaskDetail.may.manage`: manages the task in every state (the record's access answer uses it for comments, CM-9). `may.series`: may open the series the task comes from; the screen offers "Series" only then.
+- The Tasks module can never be switched off (`NEVER_OFF_MODULES`), so the job has nothing to check there (review 04, F-19: does not apply).
+- X-19: a series sent twice at once is one series; another hotel's id answers "not found".

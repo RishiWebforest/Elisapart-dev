@@ -77,6 +77,21 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     line: both('{actor} hat die Aufgabe erledigt und wartet auf deine Prüfung.', '{actor} has done the task and waits for your review.'),
   },
   {
+    // Review 04 (RC-8): a recurring task that cannot make its next task; to who manages tasks, once.
+    key: 'tasks.series.waiting',
+    group: 'tasks',
+    module: 'tasks',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'TaskSeries',
+    title: both('Wiederkehrende Aufgabe wartet: {title}', 'Recurring task is waiting: {title}'),
+    line: both(
+      '{reason, select, assignee {Die verantwortliche Person kann im Hotel keine Aufgaben mehr bearbeiten.} reviewer {Die prüfende Person kann im Hotel keine Aufgaben mehr bearbeiten.} other {Die Vorlage der Aufgabe ist deaktiviert.}} Es entstehen keine neuen Aufgaben, bis die Serie geändert wird.',
+      '{reason, select, assignee {The responsible person can no longer work tasks in the hotel.} reviewer {The reviewer can no longer work tasks in the hotel.} other {The template of the task is deactivated.}} No new tasks are made until the series is changed.',
+    ),
+  },
+  {
     key: 'tasks.task.returned',
     group: 'tasks',
     module: 'tasks',

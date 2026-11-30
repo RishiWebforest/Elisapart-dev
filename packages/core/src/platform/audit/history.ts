@@ -33,6 +33,21 @@ export interface HistoryReach {
   units: readonly string[] | 'all';
   /** E-8: only entries of the hotels named, also none without a hotel. */
   strict?: boolean;
+  /**
+   * AK-7 (review 04, F-01): the reader does not manage the file. Of the entries about "read and understood"
+   * they get: that a confirmation was requested (who asked and when; not from whom, no deadline), and what
+   * they did themselves. This is the reader's user id.
+   */
+  ownConfirmations?: string;
+}
+
+/** The entries about confirmations a reader who does not manage the file may get; `whole`: with their fields. */
+function confirmationsCut(reach: HistoryReach, whole: boolean): Prisma.Sql {
+  if (!reach.ownConfirmations) return Prisma.empty;
+  const mine = Prisma.sql`actor_user_id = ${reach.ownConfirmations}::uuid`;
+  return whole
+    ? Prisma.sql`AND (entity_type <> 'Acknowledgment' OR ${mine})`
+    : Prisma.sql`AND (entity_type <> 'Acknowledgment' OR ${mine} OR action = 'SEND')`;
 }
 
 function whereOf(type: RecordType, id: string, reach: HistoryReach, field: string | null): Prisma.Sql {
@@ -43,9 +58,16 @@ function whereOf(type: RecordType, id: string, reach: HistoryReach, field: strin
       : reach.strict
         ? Prisma.sql`AND unit_id = ANY(${[...reach.units]}::uuid[])`
         : Prisma.sql`AND (unit_id IS NULL OR unit_id = ANY(${[...reach.units]}::uuid[]))`;
+  // A request by someone else is listed without its fields, so a filter by field never finds it.
   return Prisma.sql`root_entity_type = ${type} AND root_entity_id = ${id}::uuid
     ${cut}
+    ${confirmationsCut(reach, field !== null)}
     ${field ? Prisma.sql`AND changes @> ${JSON.stringify([{ field }])}::jsonb` : Prisma.empty}`;
+}
+
+/** The fields that occur, for the filter: without those of entries the reader gets only as "requested". */
+function fieldsWhere(type: RecordType, id: string, reach: HistoryReach): Prisma.Sql {
+  return Prisma.sql`${whereOf(type, id, { ...reach, ownConfirmations: undefined }, null)} ${confirmationsCut(reach, true)}`;
 }
 
 /** One page of the history (inside a transaction whose scope is the reader's). */
@@ -68,9 +90,13 @@ export async function historyIn(
   const fields = await tx.$queryRaw<Array<{ field: string }>>`
     SELECT DISTINCT change->>'field' AS field
       FROM audit.entries, jsonb_array_elements(changes) AS change
-     WHERE ${whereOf(target.type, target.id, target.reach, null)}
+     WHERE ${fieldsWhere(target.type, target.id, target.reach)}
      ORDER BY 1`;
-  const page = rows.slice(0, limit);
+  const me = target.reach.ownConfirmations;
+  const page = rows
+    .slice(0, limit)
+    // AK-7: someone else's request says that it was made, not from whom or until when.
+    .map((row) => (me && row.entityType === 'Acknowledgment' && row.actorUserId !== me ? { ...row, changes: [] } : row));
   const last = page.at(-1);
   return {
     entries: await presentEntries(tx, ctx, page),
@@ -89,6 +115,19 @@ export async function recordHistoryPage(
 ): Promise<HistoryPage> {
   const access = await recordAccess(ctx, type, id);
   return withScope(scopeOf(ctx), (tx) =>
-    historyIn(tx, ctx, { type: access.type, id, reach: { units: access.historyUnits, strict: access.historyStrict } }, query),
+    historyIn(
+      tx,
+      ctx,
+      {
+        type: access.type,
+        id,
+        reach: {
+          units: access.historyUnits,
+          strict: access.historyStrict,
+          ...(access.type === 'File' && !access.manage ? { ownConfirmations: ctx.principal.userId } : {}),
+        },
+      },
+      query,
+    ),
   );
 }

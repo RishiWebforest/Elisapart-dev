@@ -53,3 +53,15 @@ export async function notify(tx: Tx, input: NotifyInput): Promise<void> {
   };
   await enqueue(tx, QUEUES.notificationsFanout, job);
 }
+
+/**
+ * Tells once (review 04): for a job that looks every hour or every minute at something that stays true (a
+ * backup overdue, a series waiting, files waiting for the virus check). A message with this key that is
+ * already written is not asked for again. The fan-out's own rule, one message per person and key, holds
+ * either way; this only keeps the job from asking every time.
+ */
+export async function notifyOnce(tx: Tx, input: NotifyInput & { dedupeKey: string }): Promise<boolean> {
+  if (await tx.notification.findFirst({ where: { dedupeKey: input.dedupeKey }, select: { id: true } })) return false;
+  await notify(tx, input);
+  return true;
+}

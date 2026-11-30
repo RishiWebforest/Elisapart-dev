@@ -34,3 +34,7 @@ The file row (asking), or the acknowledgment row (confirming, taking back). Peop
 ## Tests
 
 `packages/core/tests/acknowledgments-exports.test.ts`; `apps/web/e2e/acknowledgments-export.spec.ts`.
+
+## After review 04 (1 Dec 2026; AK-7 enforced)
+
+A file's history is open to everyone who can open the file; the entries about confirmations are not. A reader who does not manage the file (`recordAccess(...).manage`) gets of them: someone else's request as "requested" without its fields (not from whom, no deadline), and what they did themselves. The count and the list of fields to filter by follow the same cut (`platform/audit/history.ts`, `ownConfirmations`). A refusal of `askToConfirm` names only people of the file's hotel. `cancelForFile(..., versionNo)` closes what was open for one version (taken out because a virus was found).

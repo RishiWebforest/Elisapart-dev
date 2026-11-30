@@ -125,7 +125,19 @@ export interface TaskDetail extends TaskRow {
   reopened: { by: string; reason: string | null; at: string } | null;
   /** TK-2: proof is required and there is no file yet. */
   proofMissing: boolean;
-  may: { start: boolean; complete: boolean; approve: boolean; sendBack: boolean; reopen: boolean; cancel: boolean; edit: boolean };
+  may: {
+    start: boolean;
+    complete: boolean;
+    approve: boolean;
+    sendBack: boolean;
+    reopen: boolean;
+    cancel: boolean;
+    edit: boolean;
+    /** Manages the task in every state (the creator with the right to create, or a task manager): CM-9. */
+    manage: boolean;
+    /** May open the recurring series the task comes from (review 04, F-19). */
+    series: boolean;
+  };
 }
 
 export interface TaskList {
@@ -353,7 +365,7 @@ export async function taskForFiles(
   tx: Tx,
   ctx: AuthContext,
   id: string,
-): Promise<{ unitId: string; label: string; open: boolean; manage: boolean }> {
+): Promise<{ unitId: string; label: string; open: boolean; manage: boolean; fixed: boolean }> {
   const task = await loadVisible(tx, ctx, id);
   const roles = await rolesOf(tx, ctx, task);
   const manage = roles.manage || (roles.creator && (await can(tx, ctx, CREATE, { unitId: task.unitId, access: 'write' })));
@@ -362,8 +374,13 @@ export async function taskForFiles(
     label: `${task.number} · ${task.title}`,
     open: task.status === 'OPEN' || task.status === 'IN_PROGRESS' || task.status === 'FOR_REVIEW',
     manage,
+    // K-7: proof stays on a task once it is handed in.
+    fixed: task.proofRequired && handedIn(task.status),
   };
 }
+
+/** K-7: handed in for review, or closed: what was handed in stays as it is. */
+export const handedIn = (status: string): boolean => status === 'FOR_REVIEW' || status === 'COMPLETED' || status === 'CANCELLED';
 
 /** TK-2: the files on a task (its "Files" block). */
 const proofCount = (tx: Tx, taskId: string) =>
@@ -433,8 +450,13 @@ async function detailOf(tx: Tx, ctx: AuthContext, task: Loaded): Promise<TaskDet
       approve: mayReview,
       sendBack: mayReview,
       reopen: owns && task.status === 'COMPLETED',
-      cancel: owns && (open(task.status) || task.status === 'FOR_REVIEW'),
+      // K-8: a compliance task is cancelled only by who manages tasks.
+      cancel: (task.compliance ? roles.manage : owns) && (open(task.status) || task.status === 'FOR_REVIEW'),
       edit: owns && open(task.status),
+      manage: owns,
+      series: task.seriesId
+        ? (await tx.taskSeries.count({ where: { AND: [{ id: task.seriesId }, await scopeFilter(tx, ctx, VIEW, TASK_RULE)] } })) > 0
+        : false,
     },
   };
 }
@@ -986,6 +1008,19 @@ export async function reviewTask(
     if (task.status !== 'FOR_REVIEW') throw invalidState('This task is not waiting for review.');
     const comment = input.comment?.trim() || undefined;
     if (input.decision === 'APPROVE') {
+      // K-7: what is approved is what is there now. Proof that is gone (a virus was found in it) is missing.
+      if (task.proofRequired && (await proofCount(tx, task.id)) === 0) {
+        throw new AppError('PROOF_REQUIRED', 422, 'The proof of this task is missing: send the task back.', [
+          { field: 'proof', code: 'required', message: 'Required' },
+        ]);
+      }
+      const { missingPhotos } = await import('./checklist.service');
+      const photos = await missingPhotos(tx, task.id);
+      if (photos.length > 0) {
+        throw new AppError('PHOTO_REQUIRED', 422, 'A photo of the checklist is missing: send the task back.', [
+          { field: 'photo', code: 'required', message: photos.join(',') },
+        ]);
+      }
       // Who pressed "done" stays on the record; the approver is the actor of this history entry.
       const doneById = task.completedById ?? task.assigneeUserId;
       return move(tx, ctx, task, 'COMPLETED', { completedAt: ctx.now, completedById: doneById }, 'APPROVE', comment);
@@ -1014,8 +1049,17 @@ export async function cancelTask(ctx: AuthContext, id: string, input: { version:
   return withScope(scopeOf(ctx), async (tx) => {
     const { task, roles } = await forChange(tx, ctx, id, input.version);
     await allow(tx, ctx, task, roles, CREATE, roles.creator);
+    // K-8 (review 04, decision 6): a compliance task is cancelled only by who manages tasks, with a reason.
+    if (task.compliance && !roles.manage)
+      throw new AppError('PERMISSION_DENIED', 403, 'A compliance task is cancelled only by who manages tasks.', [
+        { field: 'permission', code: MANAGE, message: 'This right is missing.' },
+      ]);
     if (task.status === 'COMPLETED' || task.status === 'CANCELLED') throw invalidState('This task is closed already.');
     const reason = input.reason.trim();
+    if (!reason)
+      throw new AppError('REASON_REQUIRED', 422, 'Cancelling a task needs a reason.', [
+        { field: 'reason', code: 'required', message: 'Required' },
+      ]);
     await tell(tx, ctx, task, 'tasks.task.cancelled', task.assigneeUserId, { reason });
     await endTaskReminders(tx, task.id, 'cancelled');
     return move(tx, ctx, task, 'CANCELLED', { cancelReason: reason, completedById: null }, 'STATUS_CHANGE', reason);

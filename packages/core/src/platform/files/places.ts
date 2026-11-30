@@ -37,6 +37,12 @@ export interface PlaceRecord {
   open: boolean;
   /** The reader manages the record: may remove any file and change its facts. */
   manage: boolean;
+  /**
+   * K-7 (review 04, F-02): the record's files are what was handed in: none is removed now, by anybody (proof on
+   * a task that waits for review or is closed; the photo a checklist item asked for). Sending the task back
+   * or reopening it makes them removable again.
+   */
+  fixed?: boolean;
 }
 
 export interface FilePlace {

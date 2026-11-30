@@ -270,7 +270,9 @@ export function NewTask({
           <DateField
             id="task-due"
             value={form.dueOn}
-            invalid={Boolean(errors.fields.dueOn)}
+            // RC-6: a recurring task starts today or later; a single task may carry a day that has passed.
+            min={repeat.on && mayRepeat ? todayInBerlin() : undefined}
+            invalid={Boolean(errors.fields.dueOn ?? errors.fields.startsOn)}
             onChange={(value) => change({ dueOn: value })}
           />
         </Field>

@@ -900,7 +900,11 @@ export async function fileDetail(
         download,
         newVersion: writable && download && seen.some((entry) => entry.record.open) && holdsAll(ctx, UPLOAD, file.unitId),
         edit: writable && (mine || manages),
-        remove: writable && Boolean(from) && (from?.record.manage === true || fromLink?.linkedById === ctx.principal.userId),
+        remove:
+          writable &&
+          Boolean(from) &&
+          !from?.record.fixed &&
+          (from?.record.manage === true || fromLink?.linkedById === ctx.principal.userId),
       },
     };
   });
@@ -1016,6 +1020,8 @@ export async function removeFromRecord(ctx: AuthContext, fileId: string, linkId:
     const record = await place.load(tx, ctx, link.entityId);
     if (!record.manage && link.linkedById !== ctx.principal.userId)
       throw denied('Only who added the file or manages the record may remove it.');
+    // K-7: what was handed in stays; the task is sent back or reopened first.
+    if (record.fixed) throw new AppError('INVALID_STATE', 409, 'This file belongs to what was handed in: it cannot be removed now.');
     // X-20: the same way out as a file removed because a virus was found.
     await detachLink(
       tx,

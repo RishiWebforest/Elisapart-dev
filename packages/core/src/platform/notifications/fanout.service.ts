@@ -29,6 +29,12 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       await getTask(ctx, job.recordId);
       return true;
     }
+    if (job.recordType === 'TaskSeries') {
+      // Review 04 (RC-8): who may open the series (they manage tasks in its hotel).
+      const { getSeries } = await import('../../modules/tasks/series.service');
+      await getSeries(ctx, job.recordId);
+      return true;
+    }
     if (job.recordType === 'MasterValue') {
       await getMasterValue(ctx, job.recordId);
       return true;

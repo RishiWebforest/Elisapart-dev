@@ -45,7 +45,8 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
           historyUnits: [task.unitId],
           label: `${task.number} · ${task.title}`,
           href: `/tasks/${id}`,
-          manage: task.may.edit,
+          // CM-9: who manages the task, in every state (comments are written on a finished task too).
+          manage: task.may.manage,
         };
       };
     }

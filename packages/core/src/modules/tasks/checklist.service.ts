@@ -14,7 +14,18 @@ import { notify } from '../../platform/notifications/notify';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { can } from '../../platform/rights/engine/authorize';
 import type { AuthContext } from '../../platform/rights/engine/types';
-import { WORK, allow, invalidState, loadVisible, notFound, rolesOf, validation, versionConflict, type Loaded } from './tasks.service';
+import {
+  WORK,
+  allow,
+  handedIn,
+  invalidState,
+  loadVisible,
+  notFound,
+  rolesOf,
+  validation,
+  versionConflict,
+  type Loaded,
+} from './tasks.service';
 
 export type ChecklistItemKind = 'CHECK' | 'PASS_FAIL' | 'NUMBER' | 'TEXT';
 export type ChecklistResult = 'OPEN' | 'DONE' | 'FAILED';
@@ -248,10 +259,10 @@ export async function checklistItemForFiles(
   tx: Tx,
   ctx: AuthContext,
   itemId: string,
-): Promise<{ unitId: string; label: string; href: string; open: boolean; manage: boolean }> {
+): Promise<{ unitId: string; label: string; href: string; open: boolean; manage: boolean; fixed: boolean }> {
   const item = await tx.checklistItem.findUnique({
     where: { id: itemId },
-    select: { label: true, position: true, run: { select: { taskId: true } } },
+    select: { label: true, position: true, photoRequired: true, run: { select: { taskId: true } } },
   });
   if (!item) throw notFound();
   const task = await loadVisible(tx, ctx, item.run.taskId);
@@ -260,8 +271,28 @@ export async function checklistItemForFiles(
     unitId: task.unitId,
     label: `${task.number} · ${item.position}. ${item.label}`,
     href: `/tasks/${task.id}/checklist`,
-    // Photos are added by the responsible person while the items may be answered.
-    open: open(task.status) && roles.assignee,
+    // CL-7 (review 04, F-19): photos are added while the items may be answered, by who may answer them:
+    // the responsible person, or who manages the task.
+    open: open(task.status) && (roles.assignee || roles.manage),
     manage: roles.manage,
+    // K-7: the photo an item asked for stays once the task is handed in.
+    fixed: item.photoRequired && handedIn(task.status),
   };
+}
+
+/** K-7: the positions of answered items that ask for a photo and have none (it was removed for a virus). */
+export async function missingPhotos(tx: Tx, taskId: string): Promise<number[]> {
+  const items = await tx.checklistItem.findMany({
+    where: { run: { taskId }, photoRequired: true, result: { not: 'OPEN' } },
+    select: { id: true, position: true },
+    orderBy: { position: 'asc' },
+  });
+  const missing: number[] = [];
+  for (const item of items) {
+    const photos = await tx.fileLink.count({
+      where: { entityType: 'ChecklistItem', entityId: item.id, purpose: 'photo', unlinkedAt: null },
+    });
+    if (photos === 0) missing.push(item.position);
+  }
+  return missing;
 }

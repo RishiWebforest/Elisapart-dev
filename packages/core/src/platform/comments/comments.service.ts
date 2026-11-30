@@ -129,8 +129,13 @@ async function viewsOf(tx: Tx, ctx: AuthContext, target: Target, rows: Row[]): P
       body: withdrawn ? null : row.body,
       edited: row.editedAt !== null,
       editableUntil: mine && open ? row.editableUntil.toISOString() : null,
+      // CM-9: why a comment was withdrawn is for its author and for who manages the record.
       withdrawn: withdrawn
-        ? { at: (row.withdrawnAt as Date).toISOString(), by: row.withdrawnBy?.displayName ?? '', reason: row.withdrawReason }
+        ? {
+            at: (row.withdrawnAt as Date).toISOString(),
+            by: row.withdrawnBy?.displayName ?? '',
+            reason: mine || target.manage ? row.withdrawReason : null,
+          }
         : null,
       corrects: row.corrects
         ? { id: row.corrects.id, author: row.corrects.author.displayName, at: row.corrects.createdAt.toISOString() }
@@ -265,11 +270,11 @@ async function checkMentions(ctx: AuthContext, target: Target, userIds: readonly
     if (!known.has(userId) || !(await mayRead(userId, target.type, target.id))) refused.push(userId);
   }
   if (refused.length > 0) {
-    const names = await withScope(scopeOf(ctx), (tx) =>
-      tx.user.findMany({ where: { id: { in: refused } }, select: { displayName: true } }),
-    );
+    // CM-9 (review 04, F-21): a refusal names only people of the record's hotel, whom the picker offers
+    // anyway; an id from anywhere else gets no name back.
+    const names = refused.map((userId) => known.get(userId)).filter((name): name is string => name !== undefined);
     throw new AppError('MENTION_NOT_ALLOWED', 422, 'These people cannot open the record and cannot be mentioned.', [
-      { field: 'mentions', code: 'not_allowed', message: names.map((n) => n.displayName).join(', ') || 'Unknown' },
+      { field: 'mentions', code: 'not_allowed', message: names.join(', ') || 'Unknown' },
     ]);
   }
   return wanted;
@@ -430,7 +435,13 @@ export async function editComment(
     const body = await textOf(tx, input.body);
     await tx.comment.update({
       where: { id },
-      data: { body, category: categoryOf(input.category), editedAt: ctx.now, version: { increment: 1 } },
+      // A change that leaves the category out keeps it; `null` removes it (AGENT.md §3).
+      data: {
+        body,
+        ...(input.category === undefined ? {} : { category: categoryOf(input.category) }),
+        editedAt: ctx.now,
+        version: { increment: 1 },
+      },
     });
     const before = new Set(
       (await tx.commentMention.findMany({ where: { commentId: id }, select: { mentionedUserId: true } })).map((m) => m.mentionedUserId),

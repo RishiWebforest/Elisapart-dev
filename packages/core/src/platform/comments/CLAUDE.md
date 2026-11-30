@@ -34,3 +34,11 @@ The comment row (`FOR UPDATE`), then nothing else. Mentions are checked before t
 ## Tests
 
 `packages/core/tests/comments.test.ts`; `apps/web/e2e/comments.spec.ts`.
+
+## After review 04 (1 Dec 2026; CM-9)
+
+- Who manages the record withdraws a comment in every state in which comments can be written (for a task: `may.manage`, not `may.edit`).
+- A change that leaves the category out keeps it; `null` removes it.
+- The reason of a withdrawal is shown to the author and to who manages the record.
+- A refused mention names only people of the record's hotel.
+- X-19: the same comment sent twice at once is one comment; another hotel's id answers "not found". The limit of five files holds when two arrive at once (X-20, `attachFile`).

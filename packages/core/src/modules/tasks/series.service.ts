@@ -13,7 +13,9 @@ import { AppError } from '../../platform/errors';
 import { sameIdAgain } from '../../platform/same-id';
 import { newId } from '../../platform/ids';
 import { isUuid } from '../../platform/lists';
+import { captureError } from '../../platform/error-log/capture';
 import { logger } from '../../platform/logger';
+import { notifyOnce } from '../../platform/notifications/notify';
 import { authorize, scopeFilter } from '../../platform/rights/engine/authorize';
 import { actorOf, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext, EffectiveGrants } from '../../platform/rights/engine/types';
@@ -194,13 +196,40 @@ type Series = NonNullable<Awaited<ReturnType<Tx['taskSeries']['findUnique']>>>;
 /**
  * Makes the occurrences of a series that are due to be made by `horizon` (and the first one, `first`),
  * advancing `nextDueOn`. The caller holds the series row lock. Returns the ids of the tasks made.
+ *
+ * RC-7 (review 04, F-03): of the days the series missed (before `today`: it waited for a repair, or the
+ * job was down), only the latest one is made, once, as an overdue task; the earlier ones are skipped and
+ * the series' history says how many. A series never makes a pile of tasks from the past.
  */
-async function makeOccurrences(tx: Tx, by: Maker, series: Series, horizon: string, first: boolean): Promise<string[]> {
+async function makeOccurrences(tx: Tx, by: Maker, series: Series, horizon: string, first: boolean, today: string): Promise<string[]> {
   const rule = ruleOf(series);
   const template = await templateOfSeries(tx, series);
   const made: string[] = [];
   let next = dayOf(series.nextDueOn);
-  while (next && (next <= horizon || (first && made.length === 0))) {
+  const missed: string[] = [];
+  while (next && next < today) {
+    missed.push(next);
+    next = nextOccurrence(rule, addDays(next, 1));
+  }
+  const latestMissed = missed.pop();
+  if (missed.length > 0) {
+    await writeAudit(tx, by.actor, {
+      unitId: series.unitId,
+      module: 'tasks',
+      entityType: 'TaskSeries',
+      entityId: series.id,
+      action: 'UPDATE',
+      changes: [{ field: 'skippedDays', old: null, new: missed.length }],
+      reason: `missed days from ${missed[0]} to ${missed.at(-1)}: only the latest one is made`,
+    });
+  }
+  // The latest missed day first, then the coming ones.
+  const days: string[] = latestMissed ? [latestMissed] : [];
+  while (next && (next <= horizon || (first && days.length === 0))) {
+    days.push(next);
+    next = nextOccurrence(rule, addDays(next, 1));
+  }
+  for (const day of days) {
     const id = newId();
     await insertTask(
       tx,
@@ -212,7 +241,7 @@ async function makeOccurrences(tx: Tx, by: Maker, series: Series, horizon: strin
         title: series.title,
         description: series.description,
         assigneeUserId: series.assigneeUserId,
-        dueOn: next,
+        dueOn: day,
         dueTime: series.dueTime,
         reviewRequired: series.reviewRequired,
         reviewerUserId: series.reviewerUserId,
@@ -220,11 +249,10 @@ async function makeOccurrences(tx: Tx, by: Maker, series: Series, horizon: strin
         compliance: series.compliance,
         createdById: series.createdById,
         template,
-        series: { id: series.id, occurrenceOn: next },
+        series: { id: series.id, occurrenceOn: day },
       },
     );
     made.push(id);
-    next = nextOccurrence(rule, addDays(next, 1));
   }
   await tx.taskSeries.update({ where: { id: series.id }, data: { nextDueOn: next ? dateOf(next) : null } });
   return made;
@@ -274,6 +302,8 @@ const seriesAudit = (
 /** RC-1, RC-2, RC-5: a recurring task and its first occurrence (made at once), with the ones due within the lead days. */
 export async function createSeries(ctx: AuthContext, id: string, input: SeriesInput): Promise<SeriesDetail> {
   const rule = checkSeries(input);
+  // RC-6 (review 04, F-03): a series makes the tasks that are coming; its first day is today or later.
+  if (rule.startsOn < berlinDate(ctx.now)) throw validation('startsOn', 'in_past', 'The first day is today or later.');
   const reviewerGiven = input.reviewerUserId ?? null;
   const grants = await grantsFor({ assigneeUserId: input.assigneeUserId, reviewerUserId: reviewerGiven }, ctx.now);
   return withScope(scopeOf(ctx), async (tx) => {
@@ -343,6 +373,7 @@ export async function createSeries(ctx: AuthContext, id: string, input: SeriesIn
       series,
       await horizonOf(tx, ctx.now),
       true,
+      berlinDate(ctx.now),
     );
     return detailOf((await loadSeries(tx, id)) as SeriesRow, true, made[0] ?? null);
   }).catch((error: unknown) =>
@@ -509,52 +540,102 @@ export async function endSeries(ctx: AuthContext, id: string, version: number): 
  * waits and then finds nothing to make. The responsible person's rights are judged as for "New task"
  * (K-2); someone who lost them gets no occurrence, and the series waits (logged).
  */
-export async function runRecurringTasks(now: Date = new Date()): Promise<{ series: number; made: number; waiting: number }> {
+export async function runRecurringTasks(
+  now: Date = new Date(),
+): Promise<{ series: number; made: number; waiting: number; failed: number }> {
   const scope = systemScope('tasks: recurring occurrences');
   const due = await withScope(scope, async (tx) => {
     const horizon = await horizonOf(tx, now);
     return tx.taskSeries.findMany({
       where: { active: true, nextDueOn: { not: null, lte: dateOf(horizon) } },
-      select: { id: true, assigneeUserId: true },
+      select: { id: true, assigneeUserId: true, reviewerUserId: true },
       orderBy: { nextDueOn: 'asc' },
       take: 500,
     });
   });
+  const today = berlinDate(now);
   let made = 0;
   let waiting = 0;
+  let failed = 0;
   for (const entry of due) {
-    const grants = await grantsOfAccount(entry.assigneeUserId, now);
     try {
+      // K-2: read before the transaction (see `grantsOfAccount`).
+      const grants = await grantsFor(entry, now);
       made += await withScope(scope, async (tx) => {
         await tx.$queryRaw`SELECT id FROM task_series WHERE id = ${entry.id}::uuid FOR UPDATE`;
         const series = await tx.taskSeries.findUnique({ where: { id: entry.id } });
         const horizon = await horizonOf(tx, now);
         if (!series || !series.active || !series.nextDueOn || (dayOf(series.nextDueOn) ?? '') > horizon) return 0;
-        await assertAssignable(
-          tx,
-          series.unitId,
-          series.assigneeUserId,
-          series.assigneeUserId === entry.assigneeUserId ? grants : null,
-          now,
-          'assigneeUserId',
-        );
+        // RC-8 (review 04, F-19): what "New task" asks is asked here too. The responsible person and the
+        // reviewer can work tasks in the hotel, and the template is still in use. Otherwise the series waits.
+        const reason = await whyWaiting(tx, series, { ...grants, people: entry }, now);
+        if (reason) {
+          await notifyOnce(tx, {
+            event: 'tasks.series.waiting',
+            recordType: 'TaskSeries',
+            recordId: series.id,
+            unitId: series.unitId,
+            recipients: { holders: { right: MANAGE, unitId: series.unitId } },
+            actorUserId: null,
+            params: { title: series.title, reason, href: '/tasks?scope=all' },
+            dedupeKey: `tasks.series.waiting:${series.id}:${dayOf(series.nextDueOn)}:${reason}`,
+          });
+          return -1;
+        }
         const ids = await makeOccurrences(
           tx,
           { actor: SYSTEM_ACTOR, userId: null, displayName: SYSTEM_ACTOR.label },
           series,
           horizon,
           false,
+          today,
         );
         return ids.length;
+      }).then((count) => {
+        if (count >= 0) return count;
+        waiting += 1;
+        logger.warn({ seriesId: entry.id }, 'recurring task: the series waits; no occurrence made');
+        return 0;
       });
     } catch (error) {
-      if (error instanceof AppError && error.code === 'ASSIGNEE_NOT_IN_HOTEL') {
-        waiting += 1;
-        logger.warn({ seriesId: entry.id }, 'recurring task: the responsible person no longer reaches the hotel; no occurrence made');
-        continue;
-      }
-      throw error;
+      // One series that fails does not stop the others: it is kept as an error and tried again next hour.
+      failed += 1;
+      logger.error({ seriesId: entry.id, err: error }, 'recurring task: a series failed');
+      await captureError({ source: 'JOB', route: 'tasks.recurring', error, unitId: null });
     }
   }
-  return { series: due.length, made, waiting };
+  return { series: due.length, made, waiting, failed };
+}
+
+/** RC-8: why a series cannot make its next task right now, or null. */
+async function whyWaiting(
+  tx: Tx,
+  series: Series,
+  read: {
+    assignee: EffectiveGrants | null;
+    reviewer: EffectiveGrants | null;
+    people: { assigneeUserId: string; reviewerUserId: string | null };
+  },
+  now: Date,
+): Promise<'assignee' | 'reviewer' | 'template' | null> {
+  const fits = async (userId: string, grants: EffectiveGrants | null, field: string) =>
+    assertAssignable(tx, series.unitId, userId, grants, now, field).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof AppError && error.code === 'ASSIGNEE_NOT_IN_HOTEL') return false;
+        throw error;
+      },
+    );
+  // The people may have been changed since their rights were read: then the rights count as unknown.
+  if (!(await fits(series.assigneeUserId, series.assigneeUserId === read.people.assigneeUserId ? read.assignee : null, 'assigneeUserId')))
+    return 'assignee';
+  if (
+    series.reviewRequired &&
+    series.reviewerUserId &&
+    !(await fits(series.reviewerUserId, series.reviewerUserId === read.people.reviewerUserId ? read.reviewer : null, 'reviewerUserId'))
+  )
+    return 'reviewer';
+  if (series.templateId && !(await tx.template.findFirst({ where: { id: series.templateId, active: true }, select: { id: true } })))
+    return 'template';
+  return null;
 }
