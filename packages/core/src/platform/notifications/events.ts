@@ -370,6 +370,24 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       '{outcome, select, MERGE {Merged into "{target}"} KEEP_LOCAL {Confirmed as a local value} other {Adopted as a central value}} · {note}',
     ),
   },
+  // ── Retention (slice 2f, RT-4) ─────────────────────────────────────────────
+  {
+    key: 'retention.due',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'RetentionCandidate',
+    title: both(
+      '{count, plural, one {# Datensatz hat} other {# Datensätze haben}} das Ende der Aufbewahrung erreicht',
+      '{count, plural, one {# record has} other {# records have}} reached the end of retention',
+    ),
+    line: both(
+      'Nichts wird ohne Ihre Bestätigung gelöscht. Die Liste steht unter „Aufbewahrung“.',
+      'Nothing is deleted without your confirmation. The list is under "Retention".',
+    ),
+  },
   // ── Approvals (slice 2e, AP-5; mandatory) ─────────────────────────────────
   {
     key: 'approvals.requested',

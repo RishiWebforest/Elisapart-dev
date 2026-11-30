@@ -2,6 +2,7 @@
 // SA-11 (frames 315:26096 desktop, 315:26554 phone, edit sheet 342:43991). Cards: quiet period and
 // bundling, reminder templates, mandatory notifications; "Edit" opens the sheet with "effective from".
 // Module overrides and the other templates come with their modules (plan, differences 8 and 9).
+import { RulesTabs } from '@/components/admin/rules-tabs';
 import type { NotificationRulesView, RuleValues } from '@elisapart/core';
 import { BellRing, CalendarClock, Lock, Moon, Pencil } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -50,7 +51,16 @@ const formOf = (values: RuleValues): Form => ({
   reason: '',
 });
 
-export function NotificationRules({ initial, viewing }: { initial: NotificationRulesView; viewing: boolean }) {
+export function NotificationRules({
+  initial,
+  viewing,
+  retention = false,
+}: {
+  initial: NotificationRulesView;
+  viewing: boolean;
+  /** The person may also open the Retention tab (slice 2f). */
+  retention?: boolean;
+}) {
   const t = useTranslations('rules');
   const tCommon = useTranslations('common');
   const tGroups = useTranslations('notifications');
@@ -158,6 +168,7 @@ export function NotificationRules({ initial, viewing }: { initial: NotificationR
           )
         }
       />
+      <RulesTabs current="/settings/notifications" retention={retention} />
       {notice ? <Alert tone="success" title={notice} /> : null}
       {problem ? <Alert tone="danger" title={problem} /> : null}
       {rules.upcoming.map((change) => (

@@ -5,6 +5,7 @@ import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { orNotFound } from '@/server/admin-page';
 import { requirePage } from '@/server/pages';
+import { holdsGroupRight } from '@/server/session';
 import { NotificationRules } from './notification-rules';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -13,7 +14,13 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function Page() {
-  const { ctx } = await requirePage();
+  const { ctx, overview } = await requirePage();
   const rules = await orNotFound(() => notificationRules(ctx));
-  return <NotificationRules initial={JSON.parse(JSON.stringify(rules))} viewing={Boolean(ctx.viewAs)} />;
+  return (
+    <NotificationRules
+      initial={JSON.parse(JSON.stringify(rules))}
+      viewing={Boolean(ctx.viewAs)}
+      retention={holdsGroupRight(overview, 'admin.retention_manage')}
+    />
+  );
 }

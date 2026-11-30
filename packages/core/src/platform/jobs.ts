@@ -51,6 +51,8 @@ export const QUEUES = {
   searchReindex: 'search.reindex',
   /** Every night: read Info Board messages past their keeping days are archived (slice 2f, AR-4). */
   notificationsArchive: 'notifications.archive',
+  /** Every Monday: the records whose retention period has ended (slice 2f, RT-4). */
+  retentionScan: 'retention.scan',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -72,6 +74,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.exportsExpire, cron: '40 3 * * *' },
   { queue: QUEUES.tasksRecurring, cron: '5 * * * *' },
   { queue: QUEUES.notificationsArchive, cron: '50 2 * * *' },
+  { queue: QUEUES.retentionScan, cron: '0 3 * * 1' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

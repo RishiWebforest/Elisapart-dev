@@ -97,7 +97,7 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
     also: ['/settings/roles', '/settings/group', '/settings/support'],
   },
   'master-data': { href: '/settings/master-data', section: 'system', label: 'master-data', Icon: ListTree, also: ['/settings/templates'] },
-  rules: { href: '/settings/notifications', section: 'system', label: 'rules', Icon: Scale },
+  rules: { href: '/settings/notifications', section: 'system', label: 'rules', Icon: Scale, also: ['/settings/retention'] },
   audit: { href: '/settings/audit', section: 'system', label: 'audit-support', Icon: History, also: ['/settings/view-as'] },
 };
 /** What "New" can start (core `CREATE_TYPES`), with its text in the `shell` group. */

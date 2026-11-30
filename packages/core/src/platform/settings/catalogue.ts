@@ -1,5 +1,6 @@
 // Settings registered in build step 1 (docs/plans/foundation.md B7). Each module adds its own list
 // here when it is built. Sessions and accounts belong to no hotel, so these are central values.
+import { RETENTION_CATEGORIES } from '../files/catalogue';
 import { z } from 'zod';
 import { defineSetting, type SettingDefinition } from './definition';
 
@@ -263,6 +264,23 @@ export const COMMENT_SETTINGS = {
   }),
 } as const;
 
+/**
+ * Retention periods (slice 2f, RT-1, RT-2, decision D-9): one setting per category, in years, central,
+ * effective from a date; never below the category's minimum (the schema refuses it, the service says so).
+ */
+export const RETENTION_SETTINGS: Readonly<Record<string, SettingDefinition<number>>> = Object.fromEntries(
+  RETENTION_CATEGORIES.map((category) => [
+    category.key,
+    defineSetting({
+      key: `retention.period.${category.key}`,
+      schema: z.number().int().min(category.minimumYears).max(30),
+      default: category.years,
+      overridePolicy: 'CENTRAL_ONLY',
+      source: 'OQ-25 (proposed default); slice 2f plan (D-9)',
+    }),
+  ]),
+);
+
 /** Search (slice 2f, SE-1). */
 export const SEARCH_SETTINGS = {
   minQueryLength: defineSetting({
@@ -333,5 +351,6 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(TASK_TEMPLATE_SETTINGS),
     ...Object.values(SEARCH_SETTINGS),
     ...Object.values(ARCHIVE_SETTINGS),
+    ...Object.values(RETENTION_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

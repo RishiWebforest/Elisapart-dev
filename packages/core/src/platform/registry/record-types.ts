@@ -54,6 +54,10 @@ export const RECORD_TYPES = {
   ApprovalRequest: { module: 'platform', owner: 'either' },
   // Saved views (slice 2f): a named view of a list, personal or a published default
   SavedView: { module: 'platform', owner: 'either' },
+  // Retention (slice 2f): a hold that keeps records from removal
+  LegalHold: { module: 'admin', owner: 'either' },
+  // Retention (slice 2f): a record whose retention period has ended (the message about it, its history)
+  RetentionCandidate: { module: 'admin', owner: 'either' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;
@@ -85,6 +89,7 @@ export const RECORD_TYPE_COLUMNS = [
   { table: 'acknowledgments', column: 'entity_type', constraint: 'acknowledgments_entity_type_registered', nullable: false },
   { table: 'approval_requests', column: 'entity_type', constraint: 'approval_requests_entity_type_registered', nullable: false },
   { table: 'search_documents', column: 'entity_type', constraint: 'search_documents_entity_type_registered', nullable: false },
+  { table: 'retention_candidates', column: 'entity_type', constraint: 'retention_candidates_entity_type_registered', nullable: false },
 ] as const;
 
 /** The check of one column, as the migration writes it. */

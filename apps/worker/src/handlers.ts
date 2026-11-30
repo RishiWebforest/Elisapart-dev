@@ -21,6 +21,7 @@ import {
   indexRecord,
   reindexSearch,
   archiveNotifications,
+  runRetentionScan,
   type IndexJob,
   type AccountMailJob,
   type FanoutJob,
@@ -61,6 +62,8 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.searchReindex]: async (job) => reindexSearch(job.data as { kind?: null }),
   // Every night: old read Info Board messages archived (AR-4).
   [QUEUES.notificationsArchive]: async () => archiveNotifications(),
+  // Every Monday: the records whose retention period has ended (RT-4); nothing is deleted.
+  [QUEUES.retentionScan]: async () => runRetentionScan(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),
     push: await sendDuePushes(),

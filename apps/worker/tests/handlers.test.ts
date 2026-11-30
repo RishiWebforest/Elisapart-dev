@@ -24,6 +24,7 @@ describe('worker handlers', () => {
         QUEUES.modulesActivateGoLive,
         QUEUES.notificationsArchive,
         QUEUES.notificationsTick,
+        QUEUES.retentionScan,
         QUEUES.supportExpire,
         QUEUES.systemHeartbeat,
         QUEUES.tasksRecurring,

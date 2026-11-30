@@ -23,7 +23,8 @@
     "cli:env": "tsx scripts/cli.ts",
     "demo:setup": "dotenv run -q -f ../../.env.development -- tsx scripts/demo-setup.ts",
     "push:keys": "tsx scripts/push-keys.ts",
-    "search:reindex": "dotenv run -q -f ../../.env.development -- tsx scripts/search-reindex.ts"
+    "search:reindex": "dotenv run -q -f ../../.env.development -- tsx scripts/search-reindex.ts",
+    "retention:scan": "dotenv run -q -f ../../.env.development -- tsx scripts/retention-scan.ts"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",

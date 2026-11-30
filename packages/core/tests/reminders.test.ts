@@ -224,7 +224,8 @@ describe('SA-11 central rules (SA-1)', () => {
       taskOverdueHours: 24,
     });
     // Slice 2d: "Read and understood" cannot be switched off either; slice 2e: nor "Approvals".
-    expect(view.mandatory).toEqual(['account', 'acknowledgments', 'approvals']);
+    // Slice 2f: the weekly retention message is the first of the group "System" (mandatory).
+    expect(view.mandatory).toEqual(['account', 'acknowledgments', 'approvals', 'system']);
     const today = berlinDate(new Date());
     expect(await answer(changeNotificationRules(ctx, { values: { quietStart: '23:00' }, effectiveFrom: dayFromToday(-1) }))).toBe(
       'VALIDATION_ERROR',

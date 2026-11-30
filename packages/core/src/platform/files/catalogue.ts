@@ -49,23 +49,50 @@ export interface RetentionCategoryDef {
   label: { de: string; en: string };
   anchor: 'RECORD_CLOSED' | 'FISCAL_YEAR_END' | 'EMPLOYEE_EXIT' | 'CREATED' | 'VALID_UNTIL';
   action: 'DELETE' | 'ANONYMISE';
+  /** Slice 2f (D-9): the period in years, from OQ-25 (our proposal where OQ-25 is silent). */
+  years: number;
+  /** Slice 2f (D-9): the shortest period allowed; the default until the tax adviser names others (OQ-25). */
+  minimumYears: number;
 }
 
 /**
- * The data categories (data model RetentionCategory; OQ-25). Periods and the run come with slice 2f;
- * `emergency-incidents` waits for OQ-126. `general` is for files whose place names no category.
+ * The data categories (data model RetentionCategory; OQ-25). Periods (slice 2f, decision D-9) are the
+ * settings `retention.period.<key>`; the run comes with step 3 (D-13). `emergency-incidents` waits for
+ * OQ-126. `general` is for files whose place names no category. The personnel file and time records are
+ * anonymised, not deleted: former employees stay referenced (spec §23, p. 43; D-9).
  */
 export const RETENTION_CATEGORIES: readonly RetentionCategoryDef[] = [
-  { key: 'accounting', label: { de: 'Buchhaltung', en: 'Accounting' }, anchor: 'FISCAL_YEAR_END', action: 'DELETE' },
-  { key: 'payroll', label: { de: 'Lohn', en: 'Payroll' }, anchor: 'FISCAL_YEAR_END', action: 'DELETE' },
-  { key: 'personnel-file', label: { de: 'Personalakte', en: 'Personnel file' }, anchor: 'EMPLOYEE_EXIT', action: 'DELETE' },
-  { key: 'time-records', label: { de: 'Zeiterfassung', en: 'Time records' }, anchor: 'EMPLOYEE_EXIT', action: 'DELETE' },
-  { key: 'tasks', label: { de: 'Aufgaben', en: 'Tasks' }, anchor: 'RECORD_CLOSED', action: 'DELETE' },
-  { key: 'notices', label: { de: 'Mitteilungen', en: 'Notices' }, anchor: 'RECORD_CLOSED', action: 'DELETE' },
-  { key: 'audit', label: { de: 'Protokolle', en: 'Audit' }, anchor: 'CREATED', action: 'ANONYMISE' },
-  { key: 'comments', label: { de: 'Kommentare', en: 'Comments' }, anchor: 'RECORD_CLOSED', action: 'DELETE' },
-  { key: 'media', label: { de: 'Medien', en: 'Media' }, anchor: 'CREATED', action: 'DELETE' },
-  { key: 'general', label: { de: 'Allgemein', en: 'General' }, anchor: 'CREATED', action: 'DELETE' },
+  {
+    key: 'accounting',
+    label: { de: 'Buchhaltung', en: 'Accounting' },
+    anchor: 'FISCAL_YEAR_END',
+    action: 'DELETE',
+    years: 10,
+    minimumYears: 10,
+  },
+  { key: 'payroll', label: { de: 'Lohn', en: 'Payroll' }, anchor: 'FISCAL_YEAR_END', action: 'DELETE', years: 10, minimumYears: 10 },
+  {
+    key: 'personnel-file',
+    label: { de: 'Personalakte', en: 'Personnel file' },
+    anchor: 'EMPLOYEE_EXIT',
+    action: 'ANONYMISE',
+    years: 3,
+    minimumYears: 3,
+  },
+  {
+    key: 'time-records',
+    label: { de: 'Zeiterfassung', en: 'Time records' },
+    anchor: 'EMPLOYEE_EXIT',
+    action: 'ANONYMISE',
+    years: 3,
+    minimumYears: 3,
+  },
+  { key: 'tasks', label: { de: 'Aufgaben', en: 'Tasks' }, anchor: 'RECORD_CLOSED', action: 'DELETE', years: 2, minimumYears: 2 },
+  { key: 'notices', label: { de: 'Mitteilungen', en: 'Notices' }, anchor: 'RECORD_CLOSED', action: 'DELETE', years: 2, minimumYears: 2 },
+  { key: 'audit', label: { de: 'Protokolle', en: 'Audit' }, anchor: 'CREATED', action: 'ANONYMISE', years: 10, minimumYears: 10 },
+  { key: 'comments', label: { de: 'Kommentare', en: 'Comments' }, anchor: 'RECORD_CLOSED', action: 'DELETE', years: 2, minimumYears: 2 },
+  { key: 'media', label: { de: 'Medien', en: 'Media' }, anchor: 'CREATED', action: 'DELETE', years: 10, minimumYears: 10 },
+  { key: 'general', label: { de: 'Allgemein', en: 'General' }, anchor: 'CREATED', action: 'DELETE', years: 10, minimumYears: 10 },
 ];
 
 /**

@@ -106,6 +106,8 @@ model Unit {
   approvalRequests         ApprovalRequest[]
   searchDocuments          SearchDocument[]
   savedViews               SavedView[]
+  legalHolds               LegalHold[]
+  retentionCandidates      RetentionCandidate[]
 
   @@map("units")
   @@schema("public")
@@ -312,6 +314,9 @@ model User {
   savedViewsPublished        SavedView[]             @relation("SavedViewPublishedBy")
   savedViewsCreated          SavedView[]             @relation("SavedViewCreatedBy")
   savedViewsUpdated          SavedView[]             @relation("SavedViewUpdatedBy")
+  legalHoldsSet              LegalHold[]             @relation("LegalHoldSetBy")
+  legalHoldsLifted           LegalHold[]             @relation("LegalHoldLiftedBy")
+  retentionKept              RetentionCandidate[]    @relation("RetentionCandidateKeptBy")
 
   @@map("users")
   @@schema("public")
@@ -2073,6 +2078,7 @@ model RetentionCategory {
 
   documentTypes DocumentType[]
   files         File[]
+  candidates    RetentionCandidate[]
 
   @@map("retention_categories")
   @@schema("public")
@@ -2779,5 +2785,73 @@ model SavedView {
   updatedBy   User        @relation("SavedViewUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "saved_views_updated_by_id_fkey")
 
   @@map("saved_views")
+  @@schema("public")
+}
+
+// ── Retention (slice 2f part 3) ─────────────────────────────────────────────
+
+enum RetentionCandidateState {
+  DUE
+  ON_HOLD
+  KEPT
+  DONE
+
+  @@map("retention_candidate_state")
+  @@schema("public")
+}
+
+/// A hold (RT-3, decision D-11): keeps the records of its categories, hotel (or all) and period from
+/// removal, until lifted or until a date.
+model LegalHold {
+  id           String    @id @db.Uuid
+  unitId       String?   @map("unit_id") @db.Uuid
+  categoryKeys String[]  @map("category_keys")
+  periodFrom   DateTime  @map("period_from") @db.Date
+  periodTo     DateTime  @map("period_to") @db.Date
+  reason       String
+  until        DateTime? @db.Date
+  setById      String    @map("set_by_id") @db.Uuid
+  setAt        DateTime  @default(now()) @map("set_at") @db.Timestamptz(6)
+  liftedById   String?   @map("lifted_by_id") @db.Uuid
+  liftedAt     DateTime? @map("lifted_at") @db.Timestamptz(6)
+  liftReason   String?   @map("lift_reason")
+  version      Int       @default(1)
+
+  unit       Unit?                @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "legal_holds_unit_id_fkey")
+  setBy      User                 @relation("LegalHoldSetBy", fields: [setById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "legal_holds_set_by_id_fkey")
+  liftedBy   User?                @relation("LegalHoldLiftedBy", fields: [liftedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "legal_holds_lifted_by_id_fkey")
+  candidates RetentionCandidate[]
+
+  @@map("legal_holds")
+  @@schema("public")
+}
+
+/// A record whose retention period has ended (RT-4, RT-5, decision D-10): found by the weekly scan.
+model RetentionCandidate {
+  id          String                  @id @db.Uuid
+  categoryKey String                  @map("category_key")
+  entityType  String                  @map("entity_type")
+  entityId    String                  @map("entity_id") @db.Uuid
+  unitId      String?                 @map("unit_id") @db.Uuid
+  /// How the record is named in the list (its number and title).
+  label       String
+  anchorOn    DateTime                @map("anchor_on") @db.Date
+  dueOn       DateTime                @map("due_on") @db.Date
+  state       RetentionCandidateState @default(DUE)
+  holdId      String?                 @map("hold_id") @db.Uuid
+  keptUntil   DateTime?               @map("kept_until") @db.Date
+  keptReason  String?                 @map("kept_reason")
+  keptById    String?                 @map("kept_by_id") @db.Uuid
+  foundAt     DateTime                @default(now()) @map("found_at") @db.Timestamptz(6)
+  version     Int                     @default(1)
+
+  category RetentionCategory @relation(fields: [categoryKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "retention_candidates_category_key_fkey")
+  unit     Unit?             @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "retention_candidates_unit_id_fkey")
+  hold     LegalHold?        @relation(fields: [holdId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "retention_candidates_hold_id_fkey")
+  keptBy   User?             @relation("RetentionCandidateKeptBy", fields: [keptById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "retention_candidates_kept_by_id_fkey")
+
+  @@unique([entityType, entityId, categoryKey], map: "retention_candidates_record_key")
+  @@index([state, dueOn], map: "retention_candidates_state_idx")
+  @@map("retention_candidates")
   @@schema("public")
 }

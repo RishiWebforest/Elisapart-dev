@@ -90,6 +90,16 @@ export const PAGES: readonly PageDef[] = [
   },
   // SA-11 (slice 2b): the central rules; its first tab is notifications and reminders.
   { key: 'rules', href: '/settings/notifications', section: 'system', module: 'admin', groupRight: 'admin.settings_central' },
+  // SA-15 (slice 2f, RT-1 to RT-6): a tab next to the notification rules.
+  {
+    key: 'retention',
+    href: '/settings/retention',
+    section: 'system',
+    module: 'admin',
+    groupRight: 'admin.retention_manage',
+    hidden: true,
+    entry: 'rules',
+  },
   // SA-13 (slice 2d) and SA-14: "Audit & Support". The Super Admin holds all three rights; a hotel
   // director the hotel's audit right only, and sees the "Audit" tab alone (decision 8 of 25 Nov 2026).
   {

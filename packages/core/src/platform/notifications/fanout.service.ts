@@ -55,6 +55,11 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       await getApproval(ctx, job.recordId);
       return true;
     }
+    if (job.recordType === 'RetentionCandidate') {
+      // RT-4 (slice 2f): the due list is the Super Admin's (admin.retention_manage, group level).
+      const info = ctx.grants.group.get('admin.retention_manage');
+      return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+    }
     if (job.recordType === 'ExportJob') {
       // An export is its person's own (row-level security).
       const row = await withScope(scopeOf(ctx), (tx) => tx.exportJob.findUnique({ where: { id: job.recordId }, select: { id: true } }));
