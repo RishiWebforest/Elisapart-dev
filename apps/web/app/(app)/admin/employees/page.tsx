@@ -6,6 +6,7 @@ import { getTranslations } from 'next-intl/server';
 import { pagingOf, sortParam } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
 import { requirePage } from '@/server/pages';
+import { columnsParam, pageView } from '@/server/views';
 import { Departments } from './departments';
 import { EmployeesList } from './employees-list';
 
@@ -28,14 +29,25 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     const list = await orNotFound(() => listDepartments(ctx, hotel?.id ?? null));
     return <Departments list={JSON.parse(JSON.stringify(list))} hotel={hotel} />;
   }
+  // A saved view (slice 2f, SV-4): the address, else the view the list opens with.
+  const shown = await pageView(ctx, 'employees', raw, hotel?.id ?? null);
+  const fromView = shown.one;
   const query = {
-    departmentId: uuid(one('departmentId')),
-    status: EMPLOYEE_STATUSES.find((s) => s === one('status')),
-    showDeactivated: one('showDeactivated') === 'true',
-    q: one('q')?.slice(0, 100),
-    sort: sortParam(one('sort'), EMPLOYEE_SORTS),
+    departmentId: uuid(fromView('departmentId')),
+    status: EMPLOYEE_STATUSES.find((s) => s === fromView('status')),
+    showDeactivated: fromView('showDeactivated') === 'true',
+    q: fromView('q')?.slice(0, 100),
+    sort: sortParam(fromView('sort'), EMPLOYEE_SORTS),
     ...pagingOf(one),
   };
   const list = await orNotFound(() => listEmployees(ctx, { ...query, unitId: hotel?.id ?? null }));
-  return <EmployeesList list={JSON.parse(JSON.stringify(list))} query={query} hotel={hotel} units={units} />;
+  return (
+    <EmployeesList
+      list={JSON.parse(JSON.stringify(list))}
+      query={{ ...query, view: shown.view?.id, columns: shown.columns ? columnsParam(shown.columns) : undefined }}
+      hotel={hotel}
+      units={units}
+      columns={shown.columns}
+    />
+  );
 }

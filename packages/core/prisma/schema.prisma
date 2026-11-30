@@ -105,6 +105,7 @@ model Unit {
   notifications            Notification[]
   approvalRequests         ApprovalRequest[]
   searchDocuments          SearchDocument[]
+  savedViews               SavedView[]
 
   @@map("units")
   @@schema("public")
@@ -307,6 +308,10 @@ model User {
   approvalsRequested         ApprovalRequest[]       @relation("ApprovalRequestedBy")
   approvalsDecided           ApprovalRequest[]       @relation("ApprovalDecidedBy")
   approvalsDecidedFor        ApprovalRequest[]       @relation("ApprovalDecidedFor")
+  savedViews                 SavedView[]             @relation("SavedViewOwner")
+  savedViewsPublished        SavedView[]             @relation("SavedViewPublishedBy")
+  savedViewsCreated          SavedView[]             @relation("SavedViewCreatedBy")
+  savedViewsUpdated          SavedView[]             @relation("SavedViewUpdatedBy")
 
   @@map("users")
   @@schema("public")
@@ -1007,6 +1012,7 @@ model Role {
   unitPermissions RoleUnitPermission[]
   assignments     RoleAssignment[]
   supportGrants   SupportAccessGrant[]
+  savedViews      SavedView[]
 
   @@map("roles")
   @@schema("public")
@@ -2728,5 +2734,50 @@ model SearchDocument {
   @@index([units], map: "search_documents_units_idx", type: Gin)
   @@index([ownUserIds], map: "search_documents_own_idx", type: Gin)
   @@map("search_documents")
+  @@schema("public")
+}
+
+// ── Saved views (slice 2f part 2) ───────────────────────────────────────────
+
+enum SavedViewKind {
+  PERSONAL
+  ROLE_DEFAULT
+  HOTEL_DEFAULT
+
+  @@map("saved_view_kind")
+  @@schema("public")
+}
+
+/// A named view of a list (SV-1 to SV-7): personal, or published by the Super Admin as the default of a
+/// role or a hotel. Settings: filters, sort, columns, rows per page (checked in code per list).
+model SavedView {
+  id            String        @id @db.Uuid
+  listKey       String        @map("list_key")
+  name          String
+  kind          SavedViewKind
+  ownerUserId   String?       @map("owner_user_id") @db.Uuid
+  roleId        String?       @map("role_id") @db.Uuid
+  unitId        String?       @map("unit_id") @db.Uuid
+  basedOnId     String?       @map("based_on_id") @db.Uuid
+  settings      Json          @default("{}")
+  isStart       Boolean       @default(false) @map("is_start")
+  publishedById String?       @map("published_by_id") @db.Uuid
+  publishedAt   DateTime?     @map("published_at") @db.Timestamptz(6)
+  version       Int           @default(1)
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById   String        @map("created_by_id") @db.Uuid
+  updatedAt     DateTime      @default(now()) @map("updated_at") @db.Timestamptz(6)
+  updatedById   String        @map("updated_by_id") @db.Uuid
+
+  owner       User?       @relation("SavedViewOwner", fields: [ownerUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "saved_views_owner_user_id_fkey")
+  role        Role?       @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "saved_views_role_id_fkey")
+  unit        Unit?       @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "saved_views_unit_id_fkey")
+  basedOn     SavedView?  @relation("SavedViewCopies", fields: [basedOnId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "saved_views_based_on_id_fkey")
+  copies      SavedView[] @relation("SavedViewCopies")
+  publishedBy User?       @relation("SavedViewPublishedBy", fields: [publishedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "saved_views_published_by_id_fkey")
+  createdBy   User        @relation("SavedViewCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "saved_views_created_by_id_fkey")
+  updatedBy   User        @relation("SavedViewUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "saved_views_updated_by_id_fkey")
+
+  @@map("saved_views")
   @@schema("public")
 }

@@ -17,10 +17,24 @@ import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import { setPaging } from '@/lib/paging';
 import { DuePill, TaskMarks, TaskStatus, useSource } from './task-bits';
+import { ViewButton } from '@/components/views/views-sheet';
 
 const TABS: TaskTab[] = ['today', 'upcoming', 'overdue', 'in-progress', 'for-review', 'history'];
 
-export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: string | null; userId: string }) {
+export function TasksList({
+  list,
+  hotel,
+  userId,
+  unitId = null,
+  viewId = null,
+}: {
+  list: TaskList;
+  hotel: string | null;
+  userId: string;
+  unitId?: string | null;
+  /** The saved view shown (slice 2f, COM-19). */
+  viewId?: string | null;
+}) {
   const t = useTranslations('tasks');
   const tabLabel: Record<TaskTab, string> = {
     today: t('tab-today'),
@@ -34,8 +48,16 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
   const source = useSource();
   // U-9: the order goes along from page to page; a tab starts in its own order (the history by last change).
   const ownOrder = (tab: TaskTab) => (tab === 'history' ? '-updated' : 'due');
-  const href = (tab: TaskTab, scope = list.scope, page = 1, limit = list.pagination.limit, sort = tab === list.tab ? list.sort : '') => {
+  const href = (
+    tab: TaskTab,
+    scope = list.scope,
+    page = 1,
+    limit = list.pagination.limit,
+    sort = tab === list.tab ? list.sort : '',
+    view: string | null = viewId,
+  ) => {
     const params = new URLSearchParams();
+    if (view) params.set('view', view);
     if (tab !== 'today') params.set('tab', tab);
     if (scope !== 'mine') params.set('scope', scope);
     if (sort && sort !== ownOrder(tab)) params.set('sort', sort);
@@ -95,6 +117,36 @@ export function TasksList({ list, hotel, userId }: { list: TaskList; hotel: stri
       />
 
       <ListToolbar>
+        <div className="mb-3 flex justify-end">
+          <ViewButton
+            listKey="tasks"
+            unitId={unitId}
+            current={{
+              filters: { ...(list.tab !== 'today' ? { tab: list.tab } : {}), ...(list.scope !== 'mine' ? { scope: list.scope } : {}) },
+              sort: list.sort || null,
+              limit: list.pagination.limit,
+              columns: null,
+            }}
+            currentViewId={viewId}
+            columns={[]}
+            sorts={[
+              { name: 'due', label: t('sort-due') },
+              { name: 'title', label: t('title') },
+              { name: 'created', label: t('sort-created') },
+              { name: 'updated', label: t('sort-updated') },
+            ]}
+            hrefFor={(settings, view) =>
+              href(
+                (TABS.find((tab) => tab === settings.filters.tab) ?? 'today') as TaskTab,
+                (['mine', 'given', 'all'].find((scope) => scope === settings.filters.scope) ?? 'mine') as TaskList['scope'],
+                1,
+                settings.limit ?? 25,
+                settings.sort ?? '',
+                view,
+              )
+            }
+          />
+        </div>
         <nav aria-label={t('my-tasks')} className="overflow-x-auto border-b border-border">
           <ul className="flex gap-1">
             {TABS.map((tab) => (

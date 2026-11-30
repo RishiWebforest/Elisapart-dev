@@ -52,6 +52,8 @@ export const RECORD_TYPES = {
   ChecklistItem: { module: 'tasks', owner: 'unit' },
   // My Approvals (slice 2e): a request for a decision, for its history and its message
   ApprovalRequest: { module: 'platform', owner: 'either' },
+  // Saved views (slice 2f): a named view of a list, personal or a published default
+  SavedView: { module: 'platform', owner: 'either' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

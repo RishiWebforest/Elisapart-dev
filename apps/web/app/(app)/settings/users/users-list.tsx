@@ -30,6 +30,8 @@ import { formatDateTime } from '@/lib/format';
 import { newId } from '@/lib/ids';
 import { setPaging } from '@/lib/paging';
 import { SortHeading, SortSelect } from '@/components/admin/sort';
+import { ViewButton } from '@/components/views/views-sheet';
+import type { ViewSettings } from '@elisapart/core';
 
 interface Query {
   filter: 'ALL' | 'EXTERNAL' | 'DEACTIVATED' | 'SUPPORT';
@@ -39,6 +41,9 @@ interface Query {
   sort?: string;
   page: number;
   limit: number;
+  /** The saved view shown (slice 2f), and the columns as the address carries them. */
+  view?: string;
+  columns?: string;
 }
 
 type InternalKind = 'INTERNAL' | 'OWNER_INVESTOR' | 'SUPPORT';
@@ -74,7 +79,23 @@ const blankUser = {
   reason: '',
 };
 
-export function UsersList({ list, query, supportTab }: { list: AccountList; query: Query; supportTab: boolean }) {
+/** The columns of the table after the name (COM-19: ordered and hidden by a saved view). */
+const USER_COLUMNS = ['role', 'units', 'signin', 'status', 'lastSignIn'] as const;
+type UserColumn = (typeof USER_COLUMNS)[number];
+
+export function UsersList({
+  list,
+  query,
+  supportTab,
+  columns = null,
+  unitId = null,
+}: {
+  list: AccountList;
+  query: Query;
+  supportTab: boolean;
+  columns?: { key: string; shown: boolean }[] | null;
+  unitId?: string | null;
+}) {
   const t = useTranslations('users');
   const tSystem = useTranslations('system');
   const tNav = useTranslations('nav');
@@ -92,6 +113,9 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
   const [user, setUser] = useState(blankUser);
 
   const { total, page, limit } = list.pagination;
+  const order = (columns ?? USER_COLUMNS.map((key) => ({ key, shown: true })))
+    .filter((column) => column.shown)
+    .map((column) => column.key as UserColumn);
 
   function urlOf(change: Partial<Query>) {
     const next = { ...query, page: 1, ...change };
@@ -101,9 +125,23 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
     if (next.unitId) params.set('unitId', next.unitId);
     if (next.q) params.set('q', next.q);
     if (next.sort && next.sort !== 'name') params.set('sort', next.sort);
+    if (next.columns) params.set('columns', next.columns);
+    if (next.view) params.set('view', next.view);
     const suffix = setPaging(params, next.page, next.limit).toString();
     return suffix ? `/settings/users?${suffix}` : '/settings/users';
   }
+  /** A saved view as this list's address (SV-4). */
+  const viewHref = (settings: ViewSettings, viewId: string | null) =>
+    urlOf({
+      filter: (settings.filters.filter as Query['filter'] | undefined) ?? 'ALL',
+      roleId: settings.filters.roleId,
+      unitId: undefined,
+      q: undefined,
+      sort: settings.sort ?? undefined,
+      limit: settings.limit ?? 25,
+      columns: settings.columns ? settings.columns.map((column) => `${column.shown ? '' : '-'}${column.key}`).join(',') : undefined,
+      view: viewId ?? undefined,
+    });
   const go = (change: Partial<Query>) => router.push(urlOf(change));
   const filtered = Boolean(query.q || query.roleId || query.unitId || query.filter !== 'ALL');
   const resetFilters = () => {
@@ -127,6 +165,17 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
   const signInOf = (account: AccountRow) =>
     account.signIn === 'NONE' ? '—' : t(`signin-${account.signIn.toLowerCase().replace('_', '-')}` as 'signin-passkey');
   const badgeOf = (account: AccountRow) => t(`badge-${account.badge.toLowerCase().replace('_', '-')}` as 'badge-active');
+  /** The text of a column, for the table and the phone's card lines. */
+  const textOf = (account: AccountRow, key: UserColumn): string =>
+    key === 'role'
+      ? rolesOf(account)
+      : key === 'units'
+        ? unitsOf(account)
+        : key === 'signin'
+          ? signInOf(account)
+          : key === 'lastSignIn'
+            ? recent(account.lastLoginAt)
+            : badgeOf(account);
 
   // UI rule U-8: a create form starts fresh each time it is opened.
   function openSheet(which: 'external' | 'user') {
@@ -275,7 +324,7 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
       <ListToolbar>
         <form
           role="search"
-          className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]"
+          className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
           onSubmit={(event) => {
             event.preventDefault();
             go({ q: search.trim() || undefined });
@@ -325,6 +374,30 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
             <option value="DEACTIVATED">{tSystem('deactivated-accounts')}</option>
             <option value="SUPPORT">{t('support-accounts')}</option>
           </select>
+          <ViewButton
+            listKey="accounts"
+            unitId={unitId}
+            current={{
+              filters: { ...(query.filter !== 'ALL' ? { filter: query.filter } : {}), ...(query.roleId ? { roleId: query.roleId } : {}) },
+              sort: query.sort ?? null,
+              limit: query.limit,
+              columns,
+            }}
+            currentViewId={query.view ?? null}
+            columns={[
+              { key: 'role', label: t('col-role') },
+              { key: 'units', label: tSystem('units') },
+              { key: 'signin', label: tSystem('signin') },
+              { key: 'status', label: tCommon('status') },
+              { key: 'lastSignIn', label: tSystem('last-signin') },
+            ]}
+            sorts={[
+              { name: 'name', label: t('col-name') },
+              { name: 'status', label: tCommon('status') },
+              { name: 'lastSignIn', label: tSystem('last-signin') },
+            ]}
+            hrefFor={viewHref}
+          />
           {/* U-9: the table's headings sort it; the phone's cards have none. */}
           <SortSelect
             className="md:hidden"
@@ -359,15 +432,21 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
               <SortHeading name="name" sort={list.sort} href={(sort) => urlOf({ sort })}>
                 {t('col-name')}
               </SortHeading>
-              <th className="px-3 py-2 text-start font-medium">{t('col-role')}</th>
-              <th className="px-3 py-2 text-start font-medium">{tSystem('units')}</th>
-              <th className="px-3 py-2 text-start font-medium">{tSystem('signin')}</th>
-              <SortHeading name="status" sort={list.sort} href={(sort) => urlOf({ sort })}>
-                {tCommon('status')}
-              </SortHeading>
-              <SortHeading name="lastSignIn" sort={list.sort} href={(sort) => urlOf({ sort })}>
-                {tSystem('last-signin')}
-              </SortHeading>
+              {order.map((key) =>
+                key === 'status' ? (
+                  <SortHeading key={key} name="status" sort={list.sort} href={(sort) => urlOf({ sort })}>
+                    {tCommon('status')}
+                  </SortHeading>
+                ) : key === 'lastSignIn' ? (
+                  <SortHeading key={key} name="lastSignIn" sort={list.sort} href={(sort) => urlOf({ sort })}>
+                    {tSystem('last-signin')}
+                  </SortHeading>
+                ) : (
+                  <th key={key} className="px-3 py-2 text-start font-medium">
+                    {key === 'role' ? t('col-role') : key === 'units' ? tSystem('units') : tSystem('signin')}
+                  </th>
+                ),
+              )}
               <th className="w-8" />
             </tr>
           </thead>
@@ -380,13 +459,17 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
                   </Link>
                   {account.organisationName ? <p className="text-xs text-fg-muted">{account.organisationName}</p> : null}
                 </td>
-                <td className="px-3 py-3 text-fg-muted">{rolesOf(account)}</td>
-                <td className="px-3 py-3 text-fg-muted">{unitsOf(account)}</td>
-                <td className="px-3 py-3 text-fg-muted">{signInOf(account)}</td>
-                <td className="px-3 py-3">
-                  <Badge tone={BADGE[account.badge]}>{badgeOf(account)}</Badge>
-                </td>
-                <td className="px-3 py-3 text-fg-muted">{recent(account.lastLoginAt)}</td>
+                {order.map((key) =>
+                  key === 'status' ? (
+                    <td key={key} className="px-3 py-3">
+                      <Badge tone={BADGE[account.badge]}>{badgeOf(account)}</Badge>
+                    </td>
+                  ) : (
+                    <td key={key} className="px-3 py-3 text-fg-muted">
+                      {textOf(account, key)}
+                    </td>
+                  ),
+                )}
                 <RowArrow />
               </ClickableRow>
             ))}
@@ -401,14 +484,15 @@ export function UsersList({ list, query, supportTab }: { list: AccountList; quer
               >
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{account.displayName}</p>
+                  {/* COM-19: on the phone the column order sets the lines of the card; hidden columns are missing. */}
                   <p className="truncate text-xs text-fg-muted">
-                    {rolesOf(account)} · {unitsOf(account)}
-                  </p>
-                  <p className="text-xs text-fg-muted">
-                    {signInOf(account)} · {recent(account.lastLoginAt)}
+                    {order
+                      .filter((key) => key !== 'status')
+                      .map((key) => textOf(account, key))
+                      .join(' · ')}
                   </p>
                 </div>
-                <Badge tone={BADGE[account.badge]}>{badgeOf(account)}</Badge>
+                {order.includes('status') ? <Badge tone={BADGE[account.badge]}>{badgeOf(account)}</Badge> : null}
                 <ChevronRight aria-hidden className="size-4 text-fg-muted rtl:rotate-180" />
               </Link>
             </li>

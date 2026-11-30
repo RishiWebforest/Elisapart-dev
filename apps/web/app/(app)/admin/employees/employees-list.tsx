@@ -33,6 +33,12 @@ import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 import { setPaging } from '@/lib/paging';
 import { useUnitDepartments } from './use-unit-departments';
+import { ViewButton } from '@/components/views/views-sheet';
+import type { ViewSettings } from '@elisapart/core';
+
+/** The columns after the name (COM-19: ordered and hidden by a saved view). */
+const EMPLOYEE_COLUMNS = ['department', 'function', 'status', 'hotels'] as const;
+type EmployeeColumn = (typeof EMPLOYEE_COLUMNS)[number];
 
 interface Query {
   departmentId?: string;
@@ -42,6 +48,9 @@ interface Query {
   sort?: string;
   page: number;
   limit: number;
+  /** The saved view shown (slice 2f), and the columns as the address carries them. */
+  view?: string;
+  columns?: string;
 }
 
 interface Hotel {
@@ -98,11 +107,13 @@ export function EmployeesList({
   query,
   hotel,
   units,
+  columns = null,
 }: {
   list: EmployeeList;
   query: Query;
   hotel: Hotel | null;
   units: { id: string; shortName: string; type: string }[];
+  columns?: { key: string; shown: boolean }[] | null;
 }) {
   const t = useTranslations('employees');
   const tCommon = useTranslations('common');
@@ -128,9 +139,26 @@ export function EmployeesList({
     if (next.showDeactivated) params.set('showDeactivated', 'true');
     if (next.q) params.set('q', next.q);
     if (next.sort && next.sort !== 'name') params.set('sort', next.sort);
+    if (next.columns) params.set('columns', next.columns);
+    if (next.view) params.set('view', next.view);
     const suffix = setPaging(params, next.page, next.limit).toString();
     return suffix ? `/admin/employees?${suffix}` : '/admin/employees';
   }
+  /** A saved view as this list's address (SV-4). */
+  const viewHref = (settings: ViewSettings, viewId: string | null) =>
+    urlOf({
+      departmentId: settings.filters.departmentId,
+      status: settings.filters.status as Query['status'],
+      showDeactivated: settings.filters.showDeactivated === 'true',
+      q: undefined,
+      sort: settings.sort ?? undefined,
+      limit: settings.limit ?? 25,
+      columns: settings.columns ? settings.columns.map((column) => `${column.shown ? '' : '-'}${column.key}`).join(',') : undefined,
+      view: viewId ?? undefined,
+    });
+  const order = (columns ?? EMPLOYEE_COLUMNS.map((key) => ({ key, shown: true })))
+    .filter((column) => column.shown)
+    .map((column) => column.key as EmployeeColumn);
   const go = (change: Partial<Query>) => router.push(urlOf(change));
   const filtered = Boolean(query.q || query.departmentId || query.status || query.showDeactivated);
   const resetFilters = () => {
@@ -221,7 +249,7 @@ export function EmployeesList({
       <ListToolbar>
         <form
           role="search"
-          className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center"
+          className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto_auto] md:items-center"
           onSubmit={(event) => {
             event.preventDefault();
             go({ q: search.trim() || undefined });
@@ -267,6 +295,33 @@ export function EmployeesList({
             />
             {t('show-deactivated')}
           </label>
+          <ViewButton
+            listKey="employees"
+            unitId={hotel?.id ?? null}
+            current={{
+              filters: {
+                ...(query.status ? { status: query.status } : {}),
+                ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+                ...(query.showDeactivated ? { showDeactivated: 'true' } : {}),
+              },
+              sort: query.sort ?? null,
+              limit: query.limit,
+              columns,
+            }}
+            currentViewId={query.view ?? null}
+            columns={[
+              { key: 'department', label: t('department') },
+              { key: 'function', label: t('function') },
+              { key: 'status', label: tCommon('status') },
+              { key: 'hotels', label: t('hotels') },
+            ]}
+            sorts={[
+              { name: 'name', label: tCommon('name') },
+              { name: 'number', label: t('employee-number') },
+              { name: 'status', label: tCommon('status') },
+            ]}
+            hrefFor={viewHref}
+          />
           {/* U-9: the table's headings sort it; the phone's cards have none. */}
           <SortSelect
             className="md:hidden"
@@ -306,12 +361,17 @@ export function EmployeesList({
               >
                 {t('employee')}
               </SortHeading>
-              <th className="px-3 py-2 text-start font-medium">{t('department')}</th>
-              <th className="px-3 py-2 text-start font-medium">{t('function')}</th>
-              <SortHeading name="status" sort={list.sort} href={(sort) => urlOf({ sort })}>
-                {tCommon('status')}
-              </SortHeading>
-              <th className="px-3 py-2 text-start font-medium">{t('hotels')}</th>
+              {order.map((key) =>
+                key === 'status' ? (
+                  <SortHeading key={key} name="status" sort={list.sort} href={(sort) => urlOf({ sort })}>
+                    {tCommon('status')}
+                  </SortHeading>
+                ) : (
+                  <th key={key} className="px-3 py-2 text-start font-medium">
+                    {key === 'department' ? t('department') : key === 'function' ? t('function') : t('hotels')}
+                  </th>
+                ),
+              )}
               <th className="w-8" />
             </tr>
           </thead>
@@ -324,12 +384,17 @@ export function EmployeesList({
                   </Link>
                   <span className="text-fg-muted"> · {row.employeeNumber}</span>
                 </td>
-                <td className="px-3 py-3 text-fg-muted">{row.departmentName ?? '—'}</td>
-                <td className="px-3 py-3 text-fg-muted">{row.functionTitle ?? '—'}</td>
-                <td className="px-3 py-3">
-                  <Badge tone={STATUS_TONE[row.status]}>{statusLabel(row.status)}</Badge>
-                </td>
-                <td className="px-3 py-3 text-fg-muted">{hotelsOf(row)}</td>
+                {order.map((key) =>
+                  key === 'status' ? (
+                    <td key={key} className="px-3 py-3">
+                      <Badge tone={STATUS_TONE[row.status]}>{statusLabel(row.status)}</Badge>
+                    </td>
+                  ) : (
+                    <td key={key} className="px-3 py-3 text-fg-muted">
+                      {key === 'department' ? (row.departmentName ?? '—') : key === 'function' ? (row.functionTitle ?? '—') : hotelsOf(row)}
+                    </td>
+                  ),
+                )}
                 <RowArrow />
               </ClickableRow>
             ))}
@@ -343,12 +408,21 @@ export function EmployeesList({
                   <p className="truncate font-medium">
                     {row.firstName} {row.lastName} <span className="font-normal text-fg-muted">· {row.employeeNumber}</span>
                   </p>
+                  {/* COM-19: on the phone the column order sets the lines of the card; hidden columns are missing. */}
                   <p className="truncate text-xs text-fg-muted">
-                    {row.departmentName ?? '—'} · {row.functionTitle ?? '—'}
+                    {order
+                      .filter((key) => key !== 'status')
+                      .map((key) =>
+                        key === 'department'
+                          ? (row.departmentName ?? '—')
+                          : key === 'function'
+                            ? (row.functionTitle ?? '—')
+                            : hotelsOf(row),
+                      )
+                      .join(' · ')}
                   </p>
-                  <p className="truncate text-xs text-fg-muted">{hotelsOf(row)}</p>
                 </div>
-                <Badge tone={STATUS_TONE[row.status]}>{statusLabel(row.status)}</Badge>
+                {order.includes('status') ? <Badge tone={STATUS_TONE[row.status]}>{statusLabel(row.status)}</Badge> : null}
                 <ChevronRight aria-hidden className="size-4 text-fg-muted rtl:rotate-180" />
               </Link>
             </li>

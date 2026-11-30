@@ -6,6 +6,7 @@ import { getTranslations } from 'next-intl/server';
 import { pagingOf, sortParam } from '@/lib/paging';
 import { orNotFound } from '@/server/admin-page';
 import { requirePage } from '@/server/pages';
+import { pageView } from '@/server/views';
 import { TasksList } from './tasks-list';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -15,10 +16,12 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const raw = await searchParams;
-  const one = (name: string) => (typeof raw[name] === 'string' ? raw[name] : undefined);
   const { overview, ctx } = await requirePage();
   const units = overview.units ?? [];
   const unit = units.length === 1 ? units[0] : units.find((u) => u.id === overview.session.activeUnitId);
+  // A saved view (slice 2f, SV-4): the address, else the view the list opens with.
+  const shown = await pageView(ctx, 'tasks', raw, unit?.id ?? null);
+  const one = shown.one;
   const list = await orNotFound(() =>
     listTasks(ctx, {
       tab: TASK_TABS.find((tab) => tab === one('tab')) ?? 'today',
@@ -28,5 +31,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       ...pagingOf(one),
     }),
   );
-  return <TasksList list={JSON.parse(JSON.stringify(list))} hotel={unit?.shortName ?? null} userId={overview.user.id ?? ''} />;
+  return (
+    <TasksList
+      list={JSON.parse(JSON.stringify(list))}
+      hotel={unit?.shortName ?? null}
+      unitId={unit?.id ?? null}
+      userId={overview.user.id ?? ''}
+      viewId={shown.view?.id ?? null}
+    />
+  );
 }

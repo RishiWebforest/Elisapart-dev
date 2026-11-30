@@ -204,6 +204,7 @@ export { allocateProcessNumber, PROCESS_TYPES } from './platform/numbering/numbe
 export type { ProcessType } from './platform/numbering/numbering.service';
 export * from './platform/rights/engine';
 export * from './platform/search';
+export * from './platform/views';
 export { CREATE_TYPES, PAGES, pageForPath, type PageAccess, type PageDef, type PageSection } from './platform/navigation/pages';
 export * from './modules/auth';
 export * from './modules/access';
