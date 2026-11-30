@@ -24,11 +24,12 @@ import { FILE_SETTINGS } from '../settings/catalogue';
 import { getSetting } from '../settings/settings.service';
 import { FILE_KINDS, kindOfMime, type FileKindKey } from './catalogue';
 import { detectKind, endingFits } from './detect';
-import { placeOf, type FilePlace, type PlaceRecord } from './places';
+import { attachFile, detachLink, fileChanged, kindsOf } from './attach';
+import { fileActorOf, placeOf, SYSTEM_FILE_ACTOR, type FilePlace, type PlaceRecord } from './places';
 import { scanner } from './scanner';
 import { checkValidity, documentTypesFor, usableType, type DocumentTypeOption } from './document-types';
-import { askAgainForVersion, cancelForFile } from '../acknowledgments/acknowledgments.service';
-import { endFileReminders, planFileReminders } from './file-reminders';
+import { askAgainForVersion } from '../acknowledgments/acknowledgments.service';
+import { planFileReminders } from './file-reminders';
 import { blobKey, fileStorage, pageName, previewKey, THUMBNAIL } from './storage';
 
 /** Prisma's byte columns take a plain Uint8Array. */
@@ -47,11 +48,6 @@ const invalid = (field: string, code: string, message: string) =>
 function holdsAll(ctx: AuthContext, key: string, unitId: string): boolean {
   const info = ctx.grants.units.get(unitId)?.get(key);
   return info !== undefined && info.missing.length === 0 && info.scopes.includes('ALL');
-}
-
-/** The kinds a place takes: its own list, or the central setting (UP-1). */
-async function kindsOf(tx: Tx, place: FilePlace): Promise<FileKindKey[]> {
-  return place.kinds ? [...place.kinds] : await getSetting(tx, FILE_SETTINGS.allowedKinds);
 }
 
 export interface UploadLimits {
@@ -297,29 +293,6 @@ async function tileByLink(tx: Tx, ctx: AuthContext, linkId: string): Promise<Fil
 }
 
 /** Links a file that is already stored to a record, once (UP-3). */
-async function linkExisting(
-  tx: Tx,
-  ctx: AuthContext,
-  fileId: string,
-  link: { entityType: string; entityId: string; purpose: string },
-  unitId: string,
-) {
-  const existing = await tx.fileLink.findFirst({ where: { fileId, ...link, unlinkedAt: null }, select: { id: true } });
-  if (existing) return existing.id;
-  const id = newId();
-  await tx.fileLink.create({ data: { id, unitId, fileId, ...link, linkedById: ctx.principal.userId } });
-  const file = await tx.file.findUniqueOrThrow({ where: { id: fileId }, select: { title: true } });
-  await writeAudit(tx, actorOf(ctx, unitId), {
-    unitId,
-    module: 'platform',
-    entityType: link.entityType as 'Task',
-    entityId: link.entityId,
-    action: 'LINK',
-    changes: [{ field: 'file', old: null, new: file.title }],
-  });
-  return id;
-}
-
 /** UP-3: a file with the same content on a record the reader may see in this hotel. */
 async function findDuplicate(tx: Tx, ctx: AuthContext, unitId: string, sha: Buffer): Promise<DuplicateOffer | null> {
   const blob = await tx.fileBlob.findFirst({
@@ -389,13 +362,17 @@ export async function announceUpload(ctx: AuthContext, uploadId: string, input: 
       ]);
     }
 
-    if (target.link) {
+    // UP-3: "use the existing file" is offered only where a record holds several files. A place with one
+    // file (a logo, a processor's document) always gets a file of its own, so two records never share one
+    // (review 04, F-12); the content is still stored once.
+    if (target.link && target.place.many) {
       const choice = input.onDuplicate ?? 'ask';
       if (choice !== 'new') {
         const duplicate = await findDuplicate(tx, ctx, target.unitId, sha);
         if (duplicate && choice === 'ask') return { status: 'duplicate' as const, duplicate };
         if (duplicate && choice === 'link') {
-          const linkId = await linkExisting(tx, ctx, duplicate.fileId, target.link, target.unitId);
+          // X-20: the same way in as an upload.
+          const linkId = await attachFile(tx, fileActorOf(ctx, target.unitId), target.place, target.link, target.unitId, duplicate.fileId);
           return { status: 'linked' as const, file: await tileByLink(tx, ctx, linkId) };
         }
       }
@@ -632,8 +609,7 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
       });
       await tx.file.update({ where: { id: fileId }, data: { currentVersionId: versionId } });
       const link = target.link as NonNullable<typeof target.link>;
-      linkId = await linkExisting(tx, ctx, fileId, link, unitId);
-      if (target.place.onLinked) await target.place.onLinked(tx, ctx, link.entityId, fileId);
+      linkId = await attachFile(tx, fileActorOf(ctx, unitId), target.place, link, unitId, fileId);
     }
     if (meta.validUntil || target.fileId) await planFileReminders(tx, fileId, ctx.now);
     await tx.uploadSession.update({
@@ -758,6 +734,9 @@ export async function scanBlob(job: { blobId: string }): Promise<{ verdict: stri
       // The pictures of every version of this content can be made now.
       const versions = await tx.fileVersion.findMany({ where: { blobId: blob.id, previewStatus: 'PENDING' }, select: { id: true } });
       for (const version of versions) await enqueue(tx, QUEUES.filesProcess, { versionId: version.id }, { retryLimit: 2 });
+      // X-20: a file whose current content is checked now counts where it is (a processor's document).
+      const files = await tx.file.findMany({ where: { currentVersion: { blobId: blob.id } }, select: { id: true } });
+      for (const file of files) await fileChanged(tx, SYSTEM_FILE_ACTOR, file.id);
     });
     return { verdict: 'CLEAN' };
   }
@@ -1037,26 +1016,12 @@ export async function removeFromRecord(ctx: AuthContext, fileId: string, linkId:
     const record = await place.load(tx, ctx, link.entityId);
     if (!record.manage && link.linkedById !== ctx.principal.userId)
       throw denied('Only who added the file or manages the record may remove it.');
-    const why = reason?.trim() || null;
-    await tx.fileLink.update({
-      where: { id: link.id },
-      data: { unlinkedAt: ctx.now, unlinkedById: ctx.principal.userId, unlinkReason: why },
-    });
-    if (place.onUnlinked) await place.onUnlinked(tx, ctx, link.entityId, fileId);
-    // On no record any more: its validity reminders stop.
-    if ((await tx.fileLink.count({ where: { fileId, unlinkedAt: null } })) === 0) {
-      await endFileReminders(tx, fileId, 'removed from its records');
-      // AK-6 (slice 2d): and nobody needs to confirm it any more.
-      await cancelForFile(tx, fileId, 'removed from its records', ctx.now);
-    }
-    await writeAudit(tx, actorOf(ctx, link.unitId), {
-      unitId: link.unitId,
-      module: place.module,
-      entityType: place.recordType,
-      entityId: link.entityId,
-      action: 'UNLINK',
-      changes: [{ field: 'file', old: link.file.title, new: null }],
-      ...(why ? { reason: why } : {}),
-    });
+    // X-20: the same way out as a file removed because a virus was found.
+    await detachLink(
+      tx,
+      fileActorOf(ctx, link.unitId),
+      { id: link.id, fileId, entityType: link.entityType, entityId: link.entityId, purpose: link.purpose, unitId: link.unitId },
+      { reason: reason?.trim() || null, now: ctx.now, fileName: link.file.title },
+    );
   });
 }

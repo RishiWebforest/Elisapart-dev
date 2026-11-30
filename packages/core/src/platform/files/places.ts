@@ -2,6 +2,7 @@
 // has no rights of its own (X-11): the place answers who may see the record, who may add files and who
 // manages them. A module that wants files on its records adds a place here.
 import type { Tx } from '../../db/scope';
+import { SYSTEM_ACTOR, SYSTEM_USER_ID, type Actor } from '../actor';
 import { AppError } from '../errors';
 import type { RecordType } from '../registry/record-types';
 import type { AuthContext } from '../rights/engine/types';
@@ -10,6 +11,20 @@ import { writeAudit } from '../audit/audit.service';
 import { authorize } from '../rights/engine/authorize';
 import { actorOf } from '../rights/engine/context';
 import { newId } from '../ids';
+
+/**
+ * Who makes a file come onto or leave a record: a person, or the system (a file removed because a virus
+ * was found). The steps of a place run for both (rule X-20).
+ */
+export interface FileActor {
+  userId: string;
+  actor: Actor;
+}
+export const fileActorOf = (ctx: AuthContext, unitId?: string | null): FileActor => ({
+  userId: ctx.principal.userId,
+  actor: actorOf(ctx, unitId ?? undefined),
+});
+export const SYSTEM_FILE_ACTOR: FileActor = { userId: SYSTEM_USER_ID, actor: SYSTEM_ACTOR };
 
 /** A record as the file service sees it. Loading it throws `NOT_FOUND` when the reader may not see it. */
 export interface PlaceRecord {
@@ -40,19 +55,21 @@ export interface FilePlace {
   /** The document type chosen in the upload dialog to start with: by the kind of the files (codes of the list). */
   defaultType: { image: string; other: string };
   load(tx: Tx, ctx: AuthContext, recordId: string): Promise<PlaceRecord>;
-  /** After a new file is linked here (a logo becomes the hotel's logo). */
-  onLinked?(tx: Tx, ctx: AuthContext, recordId: string, fileId: string): Promise<void>;
-  /** After a file is removed from here. */
-  onUnlinked?(tx: Tx, ctx: AuthContext, recordId: string, fileId: string): Promise<void>;
+  /** After a file comes onto a record here, by an upload or by "use the existing file" (a logo becomes the hotel's logo). */
+  onLinked?(tx: Tx, by: FileActor, recordId: string, fileId: string): Promise<void>;
+  /** After a file leaves a record here, removed by a person or because a virus was found. */
+  onUnlinked?(tx: Tx, by: FileActor, recordId: string, fileId: string): Promise<void>;
+  /** After the usable content of a file here changed: its virus check finished, or a version was taken out. */
+  onChanged?(tx: Tx, by: FileActor, recordId: string, fileId: string): Promise<void>;
 }
 
 /** LG-1: a hotel's logo for light or dark backgrounds; one file each, replaced by new versions. */
 function logoPlace(purpose: 'logo' | 'logo-dark'): FilePlace {
   const column = purpose === 'logo' ? 'logoFileId' : 'logoDarkFileId';
-  const setLogo = async (tx: Tx, ctx: AuthContext, unitId: string, fileId: string | null) => {
+  const setLogo = async (tx: Tx, by: FileActor, unitId: string, fileId: string | null) => {
     const changed = await tx.unitBranding.updateMany({
       where: { unitId },
-      data: { [column]: fileId, version: { increment: 1 }, updatedById: ctx.principal.userId },
+      data: { [column]: fileId, version: { increment: 1 }, updatedById: by.userId },
     });
     if (changed.count === 0) {
       // A hotel made before its branding row existed: the row is made now, named like the hotel.
@@ -63,12 +80,12 @@ function logoPlace(purpose: 'logo' | 'logo-dark'): FilePlace {
           unitId,
           displayName: unit.name,
           [column]: fileId,
-          createdById: ctx.principal.userId,
-          updatedById: ctx.principal.userId,
+          createdById: by.userId,
+          updatedById: by.userId,
         },
       });
     }
-    await writeAudit(tx, actorOf(ctx, unitId), {
+    await writeAudit(tx, by.actor, {
       unitId,
       module: 'admin',
       entityType: 'Unit',
@@ -94,8 +111,8 @@ function logoPlace(purpose: 'logo' | 'logo-dark'): FilePlace {
       const manage = holdsGroup(ctx, 'admin.units_manage');
       return { unitId, label: unit.name, href: `/settings/hotels/${unitId}`, open: true, manage };
     },
-    onLinked: (tx, ctx, unitId, fileId) => setLogo(tx, ctx, unitId, fileId),
-    onUnlinked: (tx, ctx, unitId) => setLogo(tx, ctx, unitId, null),
+    onLinked: (tx, by, unitId, fileId) => setLogo(tx, by, unitId, fileId),
+    onUnlinked: (tx, by, unitId) => setLogo(tx, by, unitId, null),
   };
 }
 
@@ -110,9 +127,9 @@ function holdsGroup(ctx: AuthContext, key: string): boolean {
  * register belongs to the group, a file to a unit: the files are Central's.
  */
 function processorPlace(purpose: 'agreement' | 'privacy'): FilePlace {
-  const refresh = async (tx: Tx, ctx: AuthContext, processorId: string) => {
+  const refresh = async (tx: Tx, by: FileActor, processorId: string) => {
     const { refreshProcessorState } = await import('../processors/processors.service');
-    await refreshProcessorState(tx, ctx, processorId);
+    await refreshProcessorState(tx, by, processorId);
   };
   return {
     recordType: 'Processor',
@@ -131,8 +148,10 @@ function processorPlace(purpose: 'agreement' | 'privacy'): FilePlace {
       if (!processor || !central) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
       return { unitId: central.id, label: processor.name, href: '/settings/processors', open: processor.state !== 'RETIRED', manage: true };
     },
-    onLinked: (tx, ctx, processorId) => refresh(tx, ctx, processorId),
-    onUnlinked: (tx, ctx, processorId) => refresh(tx, ctx, processorId),
+    onLinked: (tx, by, processorId) => refresh(tx, by, processorId),
+    onUnlinked: (tx, by, processorId) => refresh(tx, by, processorId),
+    // PR-2: a document counts once its virus check is done; a version taken out changes it too.
+    onChanged: (tx, by, processorId) => refresh(tx, by, processorId),
   };
 }
 
@@ -202,6 +221,9 @@ const PLACES: readonly FilePlace[] = [
     },
   },
 ];
+
+/** Every place a file can sit, for what walks them all (the rule test of X-20, the retention scan). */
+export const FILE_PLACES: readonly FilePlace[] = PLACES;
 
 export function placeOf(recordType: string, purpose: string): FilePlace {
   const place = PLACES.find((entry) => entry.recordType === recordType && entry.purpose === purpose);

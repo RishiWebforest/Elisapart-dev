@@ -236,8 +236,8 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     recordType: 'Task',
     title: both('Datei entfernt: Virus gefunden in „{name}“', 'File removed: virus found in "{name}"'),
     line: both(
-      'Die Datei wurde gelöscht und ist nirgends mehr zu sehen. Prüfe das Gerät, von dem sie kam.',
-      'The file was deleted and is nowhere to be seen. Check the device it came from.',
+      '{kept, select, yes {Diese Version wurde gelöscht; die Datei zeigt wieder ihre letzte geprüfte Version.} other {Die Datei wurde gelöscht und ist nirgends mehr zu sehen.}} Prüfe das Gerät, von dem sie kam.',
+      '{kept, select, yes {This version was deleted; the file shows its last checked version again.} other {The file was deleted and is nowhere to be seen.}} Check the device it came from.',
     ),
     generic: both('Hinweis zu deinem Upload', 'A notice about your upload'),
   },

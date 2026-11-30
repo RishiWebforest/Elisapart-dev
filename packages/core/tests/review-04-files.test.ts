@@ -98,7 +98,7 @@ afterAll(async () => {
 });
 
 describe('files probes', () => {
-  it.fails('P9 a processor whose agreement is removed as infected', async () => {
+  it('P9 a processor whose agreement is removed as infected', async () => {
     const id = newId();
     await saveProcessor(await as(admin), id, {
       name: `Probe Dienst ${newId().slice(-6)}`,
@@ -114,7 +114,10 @@ describe('files probes', () => {
     });
     let detail = await processorDetail(await as(admin), id);
     detail = await changeProcessor(await as(admin), id, { version: detail.version, agreementSignedOn: '2026-11-12' } as never);
-    if (detail.state !== 'DOCUMENTED') throw new Error(`setup: state ${detail.state}`);
+    // Changed with the fix (PR-2 as corrected): a document counts once its virus check is done, so the
+    // service is not "documented" while the two uploads wait for theirs. The probe's question stays: after
+    // the agreement is removed as infected, the service must not count it.
+    if (detail.state !== 'DOCUMENTATION_MISSING') throw new Error(`setup: state ${detail.state}`);
     const blob = await system((tx) =>
       tx.fileVersion.findFirstOrThrow({
         where: { fileId: agreement.id },
@@ -127,9 +130,11 @@ describe('files probes', () => {
     const obs = `state=${after.state} documents=${JSON.stringify(after.documents)} missing=${JSON.stringify(after.missing)}`;
     out(`P9 ${obs}`);
     expect(after.state, `P9 ${obs}`).not.toBe('DOCUMENTED');
+    expect(after.documents.agreement, `P9 ${obs}`).toBe(false);
+    expect(after.missing, `P9 ${obs}`).toContain('agreement');
   });
 
-  it.fails('P16 link the existing file as the dark logo', async () => {
+  it('P16 link the existing file as the dark logo', async () => {
     const bytes = await png(7);
     const light = await put(admin, { recordType: 'Unit', recordId: unit, purpose: 'logo' }, bytes, 'logo.png');
     const ctx = await as(admin);
@@ -153,7 +158,16 @@ describe('files probes', () => {
     const obs = `announce=${result.status} lightFile=${light.id === branding[0]?.logo_file_id ? 'set' : branding[0]?.logo_file_id} darkFile=${branding[0]?.logo_dark_file_id === light.id ? 'set(same file)' : branding[0]?.logo_dark_file_id} links=${links.map((l) => l.purpose).join(',')}`;
     out(`P16 ${obs}`);
     expect(branding[0]?.logo_file_id, `control ${obs}`).toBe(light.id);
-    expect(branding[0]?.logo_dark_file_id, `P16 ${obs}`).toBe(light.id);
+    // Changed with the fix (rule X-20, decision 7): a place with one file is never offered another record's
+    // file, so the announcement asks for the content ("ready") and the light logo's file is linked nowhere
+    // else. The probe expected the shared file to be set as the dark logo; a file of its own is set instead
+    // (rule-file-paths.test.ts, "the same picture as light and as dark logo").
+    expect(result.status, `P16 ${obs}`).toBe('ready');
+    expect(
+      links.map((link) => link.purpose),
+      `P16 ${obs}`,
+    ).toEqual(['logo']);
+    expect(branding[0]?.logo_dark_file_id ?? null, `P16 ${obs}`).toBeNull();
   });
 
   it.fails('P17 a title change on a file whose document type was deactivated', async () => {

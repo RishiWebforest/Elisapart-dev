@@ -521,10 +521,13 @@ export async function askAgainForVersion(tx: Tx, fileId: string, versionNo: numb
   return asked;
 }
 
-/** AK-6: a file on no record any more needs no confirmation. */
-export async function cancelForFile(tx: Tx, fileId: string, reason: string, now: Date): Promise<number> {
+/**
+ * AK-6: a file on no record any more needs no confirmation. With `versionNo`: only what is open for that
+ * version (it was taken out because a virus was found; whoever manages the file asks again, FL-13).
+ */
+export async function cancelForFile(tx: Tx, fileId: string, reason: string, now: Date, versionNo?: number): Promise<number> {
   const open = await tx.acknowledgment.findMany({
-    where: { entityType: 'File', entityId: fileId, status: 'PENDING' },
+    where: { entityType: 'File', entityId: fileId, status: 'PENDING', ...(versionNo === undefined ? {} : { entityVersion: versionNo }) },
     select: { id: true },
   });
   for (const row of open) {

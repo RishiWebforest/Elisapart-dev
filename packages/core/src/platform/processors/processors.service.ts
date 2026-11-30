@@ -11,6 +11,7 @@ import { withScope, type Tx } from '../../db/scope';
 import { diffChanges, writeAudit } from '../audit/audit.service';
 import { berlinDate, isCalendarDay } from '../dates';
 import { AppError } from '../errors';
+import { fileActorOf, type FileActor } from '../files/places';
 import { isUuid } from '../lists';
 import { authorize } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
@@ -79,9 +80,18 @@ export interface ProcessorInput {
 
 type Row = Awaited<ReturnType<Tx['processor']['findUniqueOrThrow']>>;
 
+/**
+ * PR-2: which of its documents a service has on file. A document counts once its virus check is done:
+ * clean, or "not checked" where no scanner runs. One still being checked does not count yet.
+ */
 async function documentsOf(tx: Tx, ids: string[]): Promise<Map<string, Set<string>>> {
   const links = await tx.fileLink.findMany({
-    where: { entityType: 'Processor', entityId: { in: ids }, unlinkedAt: null },
+    where: {
+      entityType: 'Processor',
+      entityId: { in: ids },
+      unlinkedAt: null,
+      file: { currentVersion: { blob: { scanStatus: { in: ['CLEAN', 'NOT_SCANNED'] } } } },
+    },
     select: { entityId: true, purpose: true },
   });
   const map = new Map<string, Set<string>>();
@@ -201,15 +211,15 @@ const nameTaken = () => new AppError('DUPLICATE', 409, 'A service with this name
  * after a change of the service and by the file place when a document is added or removed. A service
  * that is no longer documented switches off the optional interfaces that send personal data to it (D-5).
  */
-export async function refreshProcessorState(tx: Tx, ctx: AuthContext, id: string): Promise<void> {
+export async function refreshProcessorState(tx: Tx, by: FileActor, id: string): Promise<void> {
   const row = await tx.processor.findUnique({ where: { id } });
   if (!row || row.state === 'RETIRED') return;
   const documents = (await documentsOf(tx, [id])).get(id);
   const documented = Boolean(documents?.has('agreement') && documents.has('privacy') && row.agreementSignedOn);
   const next = documented ? ('DOCUMENTED' as const) : ('DOCUMENTATION_MISSING' as const);
   if (next === row.state) return;
-  await tx.processor.update({ where: { id }, data: { state: next, version: { increment: 1 }, updatedById: ctx.principal.userId } });
-  await writeAudit(tx, actorOf(ctx), {
+  await tx.processor.update({ where: { id }, data: { state: next, version: { increment: 1 }, updatedById: by.userId } });
+  await writeAudit(tx, by.actor, {
     unitId: null,
     module: 'admin',
     entityType: 'Processor',
@@ -218,10 +228,30 @@ export async function refreshProcessorState(tx: Tx, ctx: AuthContext, id: string
     changes: [{ field: 'state', old: row.state, new: next }],
   });
   if (!documented) {
-    await tx.interfaceConnection.updateMany({
+    // D-5 the other way round: an interface that sends personal data to it is switched off, each with its
+    // own entry in the history (review 04, F-25).
+    const using = await tx.interfaceConnection.findMany({
       where: { processorId: id, active: true, core: false, sendsPersonalData: true },
-      data: { active: false, health: 'UNKNOWN', version: { increment: 1 } },
+      select: { id: true, unitId: true, interfaceKey: true },
     });
+    for (const connection of using) {
+      await tx.interfaceConnection.update({
+        where: { id: connection.id },
+        data: { active: false, health: 'UNKNOWN', version: { increment: 1 } },
+      });
+      await writeAudit(tx, by.actor, {
+        unitId: connection.unitId,
+        module: 'admin',
+        entityType: 'InterfaceConnection',
+        entityId: connection.id,
+        action: 'CONFIG_CHANGE',
+        changes: [
+          { field: 'interface', old: connection.interfaceKey, new: connection.interfaceKey },
+          { field: 'active', old: true, new: false },
+        ],
+        reason: 'its service is no longer documented',
+      });
+    }
   }
 }
 
@@ -324,7 +354,7 @@ export async function changeProcessor(
       });
     }
     // The agreement's date, or coming back from retired, can change "documented".
-    await refreshProcessorState(tx, ctx, id);
+    await refreshProcessorState(tx, fileActorOf(ctx), id);
     return one(tx, ctx, id);
   }).catch((error: unknown) => {
     if (isUniqueViolation(error)) throw nameTaken();

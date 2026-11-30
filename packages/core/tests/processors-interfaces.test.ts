@@ -21,7 +21,7 @@ import {
   uploadContent,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
-import { ownerPool, ownerQuery } from '../src/testing';
+import { ownerPool, ownerQuery, scanUploads } from '../src/testing';
 import { assignRole, createUnit, createUser, system } from './helpers';
 
 const pool = ownerPool();
@@ -51,7 +51,10 @@ async function addDocument(processorId: string, purpose: 'agreement' | 'privacy'
     target: { recordType: 'Processor', recordId: processorId, purpose },
   });
   if (announced.status !== 'ready') throw new Error(`upload not ready: ${announced.status}`);
-  return uploadContent(ctx, id, bytes);
+  const tile = await uploadContent(ctx, id, bytes);
+  // PR-2 as corrected by review 04: a document counts once its virus check is done.
+  await scanUploads();
+  return tile;
 }
 
 const service = (name: string) => ({
