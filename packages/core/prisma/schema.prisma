@@ -317,6 +317,9 @@ model User {
   legalHoldsSet              LegalHold[]             @relation("LegalHoldSetBy")
   legalHoldsLifted           LegalHold[]             @relation("LegalHoldLiftedBy")
   retentionKept              RetentionCandidate[]    @relation("RetentionCandidateKeptBy")
+  dataAccessRequests         DataAccessRequest[]     @relation("DataAccessRequestSubject")
+  dataAccessRequestsEntered  DataAccessRequest[]     @relation("DataAccessRequestCreatedBy")
+  dataAccessRequestsAnswered DataAccessRequest[]     @relation("DataAccessRequestAnsweredBy")
 
   @@map("users")
   @@schema("public")
@@ -2373,6 +2376,8 @@ enum AcknowledgmentStatus {
 enum ExportFormat {
   XLSX
   CSV
+  /// Slice 2g: a person's data export (a workbook or CSV per part, and the person's files).
+  ZIP
 
   @@map("export_format")
   @@schema("public")
@@ -2449,6 +2454,7 @@ model ExportJob {
 
   unit        Unit? @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "export_jobs_unit_id_fkey")
   requestedBy User  @relation(fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "export_jobs_requested_by_id_fkey")
+  answers     DataAccessRequest[]
 
   @@index([requestedById, createdAt(sort: Desc)], map: "export_jobs_person_idx")
   @@map("export_jobs")
@@ -2853,5 +2859,51 @@ model RetentionCandidate {
   @@unique([entityType, entityId, categoryKey], map: "retention_candidates_record_key")
   @@index([state, dueOn], map: "retention_candidates_state_idx")
   @@map("retention_candidates")
+  @@schema("public")
+}
+
+/// Slice 2g (DP-2 to DP-4, decision D-4): a person asks for their data, in the portal or by letter or
+/// e-mail as entered by the Super Admin. One open request per person; answered when the export was
+/// handed over. The export itself is an ExportJob of kind `person` (D-5).
+enum DataAccessSource {
+  PORTAL
+  ENTERED
+
+  @@map("data_access_source")
+  @@schema("public")
+}
+
+enum DataAccessState {
+  OPEN
+  ANSWERED
+  WITHDRAWN
+
+  @@map("data_access_state")
+  @@schema("public")
+}
+
+model DataAccessRequest {
+  id            String           @id @db.Uuid
+  subjectUserId String           @map("subject_user_id") @db.Uuid
+  source        DataAccessSource
+  reference     String?
+  receivedOn    DateTime         @map("received_on") @db.Date
+  answerBy      DateTime         @map("answer_by") @db.Date
+  state         DataAccessState  @default(OPEN)
+  answeredOn    DateTime?        @map("answered_on") @db.Date
+  answeredById  String?          @map("answered_by_id") @db.Uuid
+  exportJobId   String?          @map("export_job_id") @db.Uuid
+  withdrawnAt   DateTime?        @map("withdrawn_at") @db.Timestamptz(6)
+  createdById   String           @map("created_by_id") @db.Uuid
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  version       Int              @default(1)
+
+  subject    User       @relation("DataAccessRequestSubject", fields: [subjectUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "data_access_requests_subject_user_id_fkey")
+  createdBy  User       @relation("DataAccessRequestCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "data_access_requests_created_by_id_fkey")
+  answeredBy User?      @relation("DataAccessRequestAnsweredBy", fields: [answeredById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "data_access_requests_answered_by_id_fkey")
+  exportJob  ExportJob? @relation(fields: [exportJobId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "data_access_requests_export_job_id_fkey")
+
+  @@index([subjectUserId, createdAt(sort: Desc)], map: "data_access_requests_subject_idx")
+  @@map("data_access_requests")
   @@schema("public")
 }

@@ -197,6 +197,7 @@ export {
   FILE_SETTINGS,
   NOTIFICATION_SETTINGS,
   RIGHTS_SETTINGS,
+  PRIVACY_SETTINGS,
 } from './platform/settings/catalogue';
 export { defineSetting } from './platform/settings/definition';
 export type { SettingDefinition, OverridePolicy } from './platform/settings/definition';
@@ -207,6 +208,7 @@ export * from './platform/search';
 export * from './platform/views';
 export * from './platform/retention';
 export * from './platform/languages';
+export * from './platform/privacy';
 export { CREATE_TYPES, PAGES, pageForPath, type PageAccess, type PageDef, type PageSection } from './platform/navigation/pages';
 export * from './modules/auth';
 export * from './modules/access';

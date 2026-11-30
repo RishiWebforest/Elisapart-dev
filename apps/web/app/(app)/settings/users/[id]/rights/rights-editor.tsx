@@ -35,7 +35,16 @@ type Line =
 const FIRST_PAGE_SIZE = 10;
 const LEVELS = ['READ', 'EDIT', 'APPROVE'] as const;
 
-export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalogue: CataloguePermission[] }) {
+export function RightsEditor({
+  view,
+  catalogue,
+  dataExport = false,
+}: {
+  view: UserRightsView;
+  catalogue: CataloguePermission[];
+  /** Slice 2g: "Data export" (SA-24) for who makes a person's data export. */
+  dataExport?: boolean;
+}) {
   const t = useTranslations('users');
   const tSystem = useTranslations('system');
   const tNav = useTranslations('nav');
@@ -286,6 +295,11 @@ export function RightsEditor({ view, catalogue }: { view: UserRightsView; catalo
         {view.may.sessions ? (
           <Link href={`/settings/users/${account.id}/sessions`} className={buttonVariants({ variant: 'outline' })}>
             {tSystem('sessions-devices')}
+          </Link>
+        ) : null}
+        {dataExport ? (
+          <Link href={`/settings/users/${account.id}/export`} className={buttonVariants({ variant: 'outline' })}>
+            {tSystem('data-export')}
           </Link>
         ) : null}
       </div>

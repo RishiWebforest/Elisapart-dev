@@ -41,11 +41,14 @@ export function RetentionPage({
   due,
   state,
   viewing,
+  contact = null,
 }: {
   overview: RetentionOverview;
   due: { items: DueRow[]; pagination: { page: number; limit: number; total: number } };
   state: string | null;
   viewing: boolean;
+  /** Slice 2g (DP-1): the privacy contact shown on My data & privacy; null for who may not set it. */
+  contact?: { name: string; email: string } | null;
 }) {
   const t = useTranslations('retention');
   const tCommon = useTranslations('common');
@@ -185,6 +188,8 @@ export function RetentionPage({
           {t('due-banner-text')}
         </Alert>
       ) : null}
+
+      {contact ? <PrivacyContact contact={contact} viewing={viewing} /> : null}
 
       <Panel title={t('categories')}>
         {/* U-3 exception: a short table of the ten categories, never longer than the screen. */}
@@ -478,5 +483,61 @@ export function RetentionPage({
         ) : null}
       </Sheet>
     </div>
+  );
+}
+
+/** Slice 2g (DP-1): who people contact about privacy; shown on My data & privacy. */
+function PrivacyContact({ contact, viewing }: { contact: { name: string; email: string }; viewing: boolean }) {
+  const t = useTranslations('privacy');
+  const router = useRouter();
+  const [form, setForm] = useState(contact);
+  const [state, setState] = useState<'idle' | 'saved' | 'invalid' | 'error'>('idle');
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await api('/settings/privacy-contact', { method: 'PUT', body: { name: form.name.trim(), email: form.email.trim() } });
+      setState('saved');
+      router.refresh();
+    } catch (error) {
+      setState(error instanceof ApiError && error.code === 'VALIDATION_ERROR' ? 'invalid' : 'error');
+    }
+  }
+  return (
+    <Panel title={t('contact-card')}>
+      <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)} noValidate>
+        <p className="text-sm text-fg-muted">{t('contact-card-note')}</p>
+        {state === 'saved' ? <Alert tone="success" title={t('contact-saved')} /> : null}
+        {state === 'invalid' ? <Alert tone="danger" title={t('contact-invalid')} /> : null}
+        {state === 'error' ? <Alert tone="danger" title={t('error-admin')} /> : null}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('contact-name')} htmlFor="privacy-contact-name">
+            <Input
+              id="privacy-contact-name"
+              value={form.name}
+              maxLength={120}
+              disabled={viewing}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
+          </Field>
+          <Field label={t('contact-email')} htmlFor="privacy-contact-email">
+            <Input
+              id="privacy-contact-email"
+              type="email"
+              value={form.email}
+              maxLength={254}
+              disabled={viewing}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+            />
+          </Field>
+        </div>
+        {viewing ? null : (
+          <div>
+            <Button type="submit" variant="outline">
+              {t('contact-save')}
+            </Button>
+          </div>
+        )}
+      </form>
+    </Panel>
   );
 }

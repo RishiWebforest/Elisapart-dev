@@ -61,7 +61,10 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
       // The request opens on Home (the dialog); "not confirmed" names the file's first record.
       return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : '/';
     case 'exports':
-      return `/settings/audit?export=${row.entityId}`;
+      // A person's data export (slice 2g) names its page; the audit export opens the audit search.
+      return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : `/settings/audit?export=${row.entityId}`;
+    case 'privacy':
+      return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : '/account/privacy';
     case 'comments':
       return row.entityType === 'Task' ? `/tasks/${row.entityId}?comments=1` : null;
     case 'masterdata':

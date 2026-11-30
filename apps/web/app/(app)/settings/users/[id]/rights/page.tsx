@@ -14,9 +14,15 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { session } = await requirePageSession();
+  const { session, overview } = await requirePageSession();
   if (!isUuid(id)) notFound();
   const ctx = await pageContext(session);
   const view = await orNotFound(() => userRights(ctx, id));
-  return <RightsEditor view={JSON.parse(JSON.stringify(view))} catalogue={permissionCatalogue()} />;
+  return (
+    <RightsEditor
+      view={JSON.parse(JSON.stringify(view))}
+      catalogue={permissionCatalogue()}
+      dataExport={!ctx.viewAs && (overview.permissions?.group ?? []).includes('admin.data_export_person')}
+    />
+  );
 }

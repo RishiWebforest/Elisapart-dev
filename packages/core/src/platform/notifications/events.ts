@@ -404,6 +404,36 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       '{kind, select, localValue {A new local value from {hotel}} other {A request}}, by {actor}.',
     ),
   },
+  // ── Privacy (slice 2g, DP-2, DP-4; the group "System", which cannot be switched off) ──────────
+  {
+    key: 'privacy.request.received',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'DataAccessRequest',
+    title: both('{name} fragt nach den eigenen Daten', '{name} asks for their data'),
+    line: both(
+      'Antwort bis {date}. Der Datenexport steht unter Nutzer & Rechte.',
+      'Answer by {date}. The data export is under Users & rights.',
+    ),
+    generic: both('Eine Anfrage nach Daten ist eingegangen', 'A request for data has come in'),
+  },
+  {
+    key: 'privacy.request.answered',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'DataAccessRequest',
+    title: both('Deine Anfrage nach deinen Daten ist beantwortet', 'Your request for your data is answered'),
+    line: both(
+      'Die zentrale Verwaltung hat dir deine Daten am {date} übergeben.',
+      'The central administration handed your data to you on {date}.',
+    ),
+  },
   // ── System ────────────────────────────────────────────────────────────────
   {
     key: 'system.push.test',

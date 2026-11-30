@@ -1,6 +1,6 @@
 # platform/exports: exports a person asks for (slice 2d part 3, from 27 Nov 2026)
 
-Plan: `../../../../../../docs/plans/shared-services-2d.md` (rules EX-1 to EX-4; decision D-10; X-17). Screen: the export on SA-13 (dialog and banner). The person's data export of slice 2g uses the same table and queue.
+Plan: `../../../../../../docs/plans/shared-services-2d.md` (rules EX-1 to EX-4; decision D-10; X-17). Screen: the export on SA-13 (dialog and banner). The person's data export of slice 2g uses the same table and queue: kind `person`, format `ZIP` (added in 2g), made by `../privacy/person-export.ts` when `runExport` meets that kind, kept `privacy.dataExport.fileValidityDays`; its messages link to SA-24 (`params.href`). See `../privacy/CLAUDE.md`.
 
 ## What it is
 

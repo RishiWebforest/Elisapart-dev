@@ -35,7 +35,8 @@ import { languageIn } from '../languages/text';
 export const EXPORT_KINDS = ['audit', 'audit-access'] as const;
 export type ExportKind = (typeof EXPORT_KINDS)[number];
 export const EXPORT_FORMATS = ['XLSX', 'CSV'] as const;
-export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+/** ZIP: a person's data export (slice 2g), never asked for through `requestExport`. */
+export type ExportFormat = (typeof EXPORT_FORMATS)[number] | 'ZIP';
 const BATCH = 500;
 
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
@@ -209,7 +210,12 @@ export async function exportContent(ctx: AuthContext, id: string): Promise<{ fil
   return {
     fileName: job.fileName,
     bytes,
-    contentType: job.format === 'XLSX' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv; charset=utf-8',
+    contentType:
+      job.format === 'ZIP'
+        ? 'application/zip'
+        : job.format === 'XLSX'
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'text/csv; charset=utf-8',
   };
 }
 
@@ -315,6 +321,11 @@ async function tell(job: Row, event: 'exports.export.ready' | 'exports.export.fa
 export async function runExport({ jobId }: { jobId: string }): Promise<{ rows: number; state: string }> {
   const job = await withScope(systemScope('exports: run'), (tx) => tx.exportJob.findUnique({ where: { id: jobId } }));
   if (!job || job.status !== 'QUEUED') return { rows: 0, state: job?.status ?? 'missing' };
+  // Slice 2g (D-5): a person's data export runs on the same queue, made by the privacy module.
+  if (job.kind === 'person') {
+    const { runPersonExport } = await import('../privacy/person-export');
+    return runPersonExport(jobId);
+  }
   await finish(jobId, { status: 'RUNNING', startedAt: new Date() });
   const kind = job.kind as ExportKind;
   const parameters = job.parameters as unknown as { filters: AuditFilters & AccessFilters; period: { from: string; to: string } };

@@ -1,6 +1,6 @@
 // GET /api/v1/exports/:id/content (slice 2d, EX-4): the export's file, for the person who asked, while it
-// is kept. Always a download that the browser never shows inside the portal.
-import { exportContent } from '@elisapart/core';
+// is kept. A person's data export (slice 2g) is a ZIP. Always a download that the browser never shows inside the portal.
+import { exportContent, logPersonDownload } from '@elisapart/core';
 import { z } from 'zod';
 import { route } from '@/server/route';
 
@@ -16,6 +16,8 @@ function disposition(name: string): string {
 
 export const GET = route({ auth: 'session', params }, async ({ ctx, params }) => {
   const file = await exportContent(ctx, params.id);
+  // Slice 2g (DX-5): a person's data export is logged at each download, in the person's access log too.
+  await logPersonDownload(ctx, params.id);
   return new Response(new Uint8Array(file.bytes), {
     headers: {
       'content-type': file.contentType,

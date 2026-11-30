@@ -58,6 +58,8 @@ export const RECORD_TYPES = {
   LegalHold: { module: 'admin', owner: 'either' },
   // Retention (slice 2f): a record whose retention period has ended (the message about it, its history)
   RetentionCandidate: { module: 'admin', owner: 'either' },
+  // Privacy (slice 2g): a person's request for their data (its history and its messages)
+  DataAccessRequest: { module: 'admin', owner: 'group' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

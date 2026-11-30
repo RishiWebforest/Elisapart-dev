@@ -60,6 +60,16 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       const info = ctx.grants.group.get('admin.retention_manage');
       return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
     }
+    if (job.recordType === 'DataAccessRequest') {
+      // Slice 2g (DP-2, DP-4): the person themselves, or who makes person exports (group level).
+      const row = await withScope(systemScope('fanout: data access request'), (tx) =>
+        tx.dataAccessRequest.findUnique({ where: { id: job.recordId }, select: { subjectUserId: true } }),
+      );
+      if (!row) return false;
+      if (row.subjectUserId === ctx.principal.userId) return true;
+      const info = ctx.grants.group.get('admin.data_export_person');
+      return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+    }
     if (job.recordType === 'ExportJob') {
       // An export is its person's own (row-level security).
       const row = await withScope(scopeOf(ctx), (tx) => tx.exportJob.findUnique({ where: { id: job.recordId }, select: { id: true } }));

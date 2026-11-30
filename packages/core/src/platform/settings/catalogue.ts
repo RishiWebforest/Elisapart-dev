@@ -337,6 +337,31 @@ export const EXPORT_SETTINGS = {
   }),
 } as const;
 
+/** Slice 2g (DP-1, DP-2): who to contact about privacy, and how long the answer to a request may take. */
+export const PRIVACY_SETTINGS = {
+  contactName: defineSetting({
+    key: 'privacy.contact.name',
+    schema: z.string().trim().max(120),
+    default: '',
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec §5.6 (privacy contact on My Data & Privacy); slice 2g plan',
+  }),
+  contactEmail: defineSetting({
+    key: 'privacy.contact.email',
+    schema: z.union([z.literal(''), z.email().max(254)]),
+    default: '',
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec §5.6; slice 2g plan',
+  }),
+  answerDays: defineSetting({
+    key: 'privacy.dataAccess.answerDays',
+    schema: z.number().int().min(1).max(90),
+    default: 30,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'COM-21 design text ("within one month"); slice 2g plan, decision D-4',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
@@ -352,5 +377,6 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(SEARCH_SETTINGS),
     ...Object.values(ARCHIVE_SETTINGS),
     ...Object.values(RETENTION_SETTINGS),
+    ...Object.values(PRIVACY_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

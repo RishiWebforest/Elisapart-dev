@@ -12,6 +12,7 @@ import {
   Eye,
   Contact,
   Ellipsis,
+  FileLock2,
   History,
   House,
   Inbox,
@@ -141,6 +142,7 @@ export function AppShell({
   const tUsers = useTranslations('users');
   const tAudit = useTranslations('audit');
   const tAccount = useTranslations('account');
+  const tPrivacy = useTranslations('privacy');
   const locale = useLocale();
   const router = useRouter();
   const pathname = usePathname();
@@ -566,6 +568,19 @@ export function AppShell({
                         <span className="flex flex-col">
                           {tAccount('my-profile')}
                           <span className="text-xs text-fg-muted">{t('my-profile-note')}</span>
+                        </span>
+                      </Link>
+                    )}
+                    {view || restricted ? null : (
+                      <Link
+                        href="/account/privacy"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
+                      >
+                        <FileLock2 aria-hidden className="size-4" />
+                        <span className="flex flex-col">
+                          {tPrivacy('my-data-privacy')}
+                          <span className="text-xs text-fg-muted">{t('my-data-note')}</span>
                         </span>
                       </Link>
                     )}
