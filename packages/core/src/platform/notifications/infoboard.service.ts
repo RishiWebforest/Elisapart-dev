@@ -66,6 +66,8 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
     case 'problems':
       // The report on System status for who handles it (slice 2h); a reply has no page of its own.
       return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : null;
+    case 'interfaces':
+      return `/settings/interfaces?open=${row.entityId}`;
     case 'errors':
       return `/settings/system?error=${row.entityId}`;
     case 'privacy':

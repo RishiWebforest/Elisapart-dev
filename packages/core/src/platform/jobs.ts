@@ -63,6 +63,8 @@ export const QUEUES = {
   errorsPrune: 'errors.prune',
   /** Every night: job run rows past their keeping days are removed (slice 2h). */
   jobRunsPrune: 'job-runs.prune',
+  /** Every minute: the interfaces whose check is due are checked; an outage and its end are told once (slice 2h, IF-2, IF-4). */
+  interfacesCheck: 'interfaces.check',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -88,6 +90,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.importsExpire, cron: '20 4 * * *' },
   { queue: QUEUES.errorsPrune, cron: '30 4 * * *' },
   { queue: QUEUES.jobRunsPrune, cron: '35 4 * * *' },
+  { queue: QUEUES.interfacesCheck, cron: '* * * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

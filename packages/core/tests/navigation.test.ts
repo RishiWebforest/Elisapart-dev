@@ -52,14 +52,27 @@ describe('N-1: the menu of each profile', () => {
   it('Super Admin, hotel director, employee, owner and the external offices each get the pages they can open', async () => {
     expect(await menuOf(superAdmin)).toMatchObject({
       // Slice 2e: "My approvals" for who reviews the hotels' list values.
-      menu: ['home', 'tasks', 'archive', 'approvals', 'employees', 'hotel-settings', 'hotels', 'users', 'master-data', 'rules', 'audit'],
+      menu: [
+        'home',
+        'tasks',
+        'archive',
+        'approvals',
+        'employees',
+        'hotel-settings',
+        'hotels',
+        'users',
+        'master-data',
+        'rules',
+        'interfaces',
+        'audit',
+      ],
       create: ['task'],
     });
     const director = await accountWith('LA', live);
     expect(await menuOf(director)).toEqual({
       // The hotel's own settings (local master data) are the director's; the central lists are not.
       // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026).
-      menu: ['home', 'tasks', 'archive', 'employees', 'hotel-settings', 'hotels', 'audit'],
+      menu: ['home', 'tasks', 'archive', 'employees', 'hotel-settings', 'hotels', 'interfaces', 'audit'],
       create: ['task'],
       createIn: { task: [live] },
     });

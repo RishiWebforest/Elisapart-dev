@@ -111,6 +111,7 @@ model Unit {
   importRows               ImportRow[]
   problemReports           ProblemReport[]
   errorEvents              ErrorEvent[]
+  interfaceConnections     InterfaceConnection[]
   retentionCandidates      RetentionCandidate[]
 
   @@map("units")
@@ -332,6 +333,8 @@ model User {
   problemReportsAssigned     ProblemReport[]         @relation("ProblemReportAssignee")
   problemReportReplies       ProblemReportReply[]
   errorGroupsCompleted       ErrorGroup[]
+  processorsCreated          Processor[]             @relation("ProcessorCreatedBy")
+  processorsUpdated          Processor[]             @relation("ProcessorUpdatedBy")
   errorEvents                ErrorEvent[]
 
   @@map("users")
@@ -3144,5 +3147,94 @@ model ProblemReportReply {
 
   @@index([reportId, createdAt], map: "problem_report_replies_report_idx")
   @@map("problem_report_replies")
+  @@schema("public")
+}
+
+/// Slice 2h part 2 (PR-1 to PR-6, decision D-4): the processor register. Every outside service that
+/// receives personal data, for the whole group: its purpose, which data, where it is processed, and its
+/// documents (the agreement and the privacy information, as files on the processor). Documented means
+/// both files and the agreement's date. Retired, never deleted.
+enum ProcessorState {
+  DOCUMENTED
+  DOCUMENTATION_MISSING
+  RETIRED
+
+  @@map("processor_state")
+  @@schema("public")
+}
+
+model Processor {
+  id                String         @id @db.Uuid
+  name              String
+  kind              String
+  provider          String?
+  purpose           String
+  dataCategories    String         @map("data_categories")
+  location          String?
+  agreementSignedOn DateTime?      @map("agreement_signed_on") @db.Date
+  reviewDueOn       DateTime?      @map("review_due_on") @db.Date
+  state             ProcessorState @default(DOCUMENTATION_MISSING)
+  /// A service the portal cannot run without (hosting, e-mail, push): written from code, never retired.
+  coreKey           String?        @unique(map: "processors_core_key_key") @map("core_key")
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById       String?        @map("created_by_id") @db.Uuid
+  updatedAt         DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById       String?        @map("updated_by_id") @db.Uuid
+  version           Int            @default(1)
+
+  createdBy   User?                 @relation("ProcessorCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "processors_created_by_id_fkey")
+  updatedBy   User?                 @relation("ProcessorUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "processors_updated_by_id_fkey")
+  connections InterfaceConnection[]
+
+  @@map("processors")
+  @@schema("public")
+}
+
+/// Slice 2h part 2 (IF-1 to IF-8, decisions D-1 to D-3, D-5): one interface for the group or one hotel.
+/// The interfaces themselves are a list in code (`platform/interfaces/registry.ts`); the row holds what
+/// changes: on or off, automatic or manual, the health from the regular check, the outage told once.
+enum InterfaceMode {
+  AUTOMATIC
+  MANUAL
+
+  @@map("interface_mode")
+  @@schema("public")
+}
+
+enum InterfaceHealth {
+  OK
+  ERROR
+  UNKNOWN
+
+  @@map("interface_health")
+  @@schema("public")
+}
+
+model InterfaceConnection {
+  id                  String          @id @db.Uuid
+  interfaceKey        String          @map("interface_key")
+  unitId              String?         @map("unit_id") @db.Uuid
+  active              Boolean         @default(true)
+  mode                InterfaceMode   @default(AUTOMATIC)
+  health              InterfaceHealth @default(UNKNOWN)
+  /// How the service runs here (the adapter in use: "file", "webpush", "local", "clamav" …).
+  runsAs              String?         @map("runs_as")
+  /// From the registry, for the rule in the database: a core service is never blocked; an interface
+  /// that sends personal data needs a documented processor before it is switched on (D-5).
+  core                Boolean         @default(false)
+  sendsPersonalData   Boolean         @default(false) @map("sends_personal_data")
+  lastCheckAt         DateTime?       @map("last_check_at") @db.Timestamptz(6)
+  lastSuccessAt       DateTime?       @map("last_success_at") @db.Timestamptz(6)
+  lastErrorAt         DateTime?       @map("last_error_at") @db.Timestamptz(6)
+  lastError           String?         @map("last_error")
+  consecutiveFailures Int             @default(0) @map("consecutive_failures")
+  outageNotifiedAt    DateTime?       @map("outage_notified_at") @db.Timestamptz(6)
+  processorId         String?         @map("processor_id") @db.Uuid
+  version             Int             @default(1)
+
+  unit      Unit?      @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "interface_connections_unit_id_fkey")
+  processor Processor? @relation(fields: [processorId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "interface_connections_processor_id_fkey")
+
+  @@map("interface_connections")
   @@schema("public")
 }

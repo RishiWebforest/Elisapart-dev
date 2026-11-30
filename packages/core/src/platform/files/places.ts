@@ -104,6 +104,38 @@ function holdsGroup(ctx: AuthContext, key: string): boolean {
   return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
 }
 
+/**
+ * Slice 2h (PR-2, PR-3, decision D-4): the two documents of a service in the processor register: its data
+ * processing agreement and its privacy information. One file each, replaced by new versions; PDF. The
+ * register belongs to the group, a file to a unit: the files are Central's.
+ */
+function processorPlace(purpose: 'agreement' | 'privacy'): FilePlace {
+  const refresh = async (tx: Tx, ctx: AuthContext, processorId: string) => {
+    const { refreshProcessorState } = await import('../processors/processors.service');
+    await refreshProcessorState(tx, ctx, processorId);
+  };
+  return {
+    recordType: 'Processor',
+    purpose,
+    many: false,
+    addRequiresManage: true,
+    kinds: ['pdf'],
+    retentionCategory: 'general',
+    module: 'admin',
+    defaultType: { image: 'document', other: 'document' },
+    async load(tx, ctx, processorId) {
+      // The register is the Super Admin's (admin.processors_manage, group level): seen and kept by them alone.
+      if (!holdsGroup(ctx, 'admin.processors_manage')) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+      const processor = await tx.processor.findUnique({ where: { id: processorId }, select: { name: true, state: true } });
+      const central = await tx.unit.findFirst({ where: { type: 'CENTRAL' }, select: { id: true }, orderBy: { createdAt: 'asc' } });
+      if (!processor || !central) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+      return { unitId: central.id, label: processor.name, href: '/settings/processors', open: processor.state !== 'RETIRED', manage: true };
+    },
+    onLinked: (tx, ctx, processorId) => refresh(tx, ctx, processorId),
+    onUnlinked: (tx, ctx, processorId) => refresh(tx, ctx, processorId),
+  };
+}
+
 const PLACES: readonly FilePlace[] = [
   {
     // D-1: photos and documents on a task, for everyone who may see it, while it is open.
@@ -136,6 +168,8 @@ const PLACES: readonly FilePlace[] = [
   },
   logoPlace('logo'),
   logoPlace('logo-dark'),
+  processorPlace('agreement'),
+  processorPlace('privacy'),
   {
     // Slice 2d (CM-6, D-5): up to five files on a comment, added by its author while it may be edited;
     // seen by whoever may see the comment: who may open its record and read its comments.

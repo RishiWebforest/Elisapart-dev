@@ -66,6 +66,9 @@ export const RECORD_TYPES = {
   ProblemReport: { module: 'platform', owner: 'either' },
   // System status (slice 2h): a group of identical errors, for its message and history
   ErrorGroup: { module: 'admin', owner: 'group' },
+  // Processor register and interfaces (slice 2h): a service with its documents; an interface, for its messages
+  Processor: { module: 'admin', owner: 'group' },
+  InterfaceConnection: { module: 'admin', owner: 'either' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

@@ -205,6 +205,8 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/imports` | The import helper (ADM-80): jobs and rows, the CSV reader, check then import, the types (`IMPORT_TYPES`; central list values first) | `imports*` | `src/platform/imports/CLAUDE.md` |
 | `platform/problems` | "Report a problem" (COM-22): the report, its reference, the screenshot, who is told | `problem-reports*` | `src/platform/problems/CLAUDE.md` |
 | `platform/error-log` | Errors of the portal: kept without personal data by the route wrapper, Next's hook and the worker (`captureError`), grouped, with the reference `E-…`; System status (SA-16): groups, environment, jobs; pruning | `system/status`, `system/errors*`, `errors/reference`, `system/test-error` | `src/platform/error-log/CLAUDE.md` |
+| `platform/interfaces` | The interfaces of the portal (SA-12): the list in code, a row per interface, the regular check, outage and "restored" messages, on/off/manual for interfaces that can be off; `interfaceState` for modules | `interfaces*` | `src/platform/interfaces/CLAUDE.md` |
+| `platform/processors` | The processor register (SA-28): outside services that receive personal data, documented by two files and the agreement's date; the three core services | `processors*` | `src/platform/processors/CLAUDE.md` |
 
 ## 12. Packages
 

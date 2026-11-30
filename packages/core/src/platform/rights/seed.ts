@@ -6,7 +6,9 @@
 import pg from 'pg';
 import { SYSTEM_USER_ID } from '../actor';
 import { newId } from '../ids';
+import { INTERFACES } from '../interfaces/registry';
 import { MASTER_LISTS } from '../masterdata/lists';
+import { CORE_PROCESSORS } from '../processors/core';
 import { RETENTION_CATEGORIES, STARTER_DOCUMENT_TYPES } from '../files/catalogue';
 import { EVENT_TYPES, NOTIFICATION_GROUPS } from '../notifications/events';
 import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
@@ -207,6 +209,29 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
          ON CONFLICT (list_key) DO UPDATE SET label = EXCLUDED.label, module = EXCLUDED.module, storage = EXCLUDED.storage,
            allows_local = EXCLUDED.allows_local, review_local = EXCLUDED.review_local, sort_order = EXCLUDED.sort_order`,
         [list.key, JSON.stringify(list.label), list.module, list.storage, list.allowsLocal, list.reviewLocal, (index + 1) * 10],
+      );
+    }
+
+    // ── core processors (slice 2h, D-4): the three services the portal needs to run, once each; the
+    //    Super Admin fills in the provider and the documents on SA-28 ──
+    for (const processor of CORE_PROCESSORS) {
+      await client.query(
+        `INSERT INTO processors (id, name, kind, purpose, data_categories, core_key)
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (core_key) DO NOTHING`,
+        [newId(), processor.name, processor.kind, processor.purpose, processor.dataCategories, processor.coreKey],
+      );
+    }
+
+    // ── interface connections (slice 2h, IF-1): one row per interface of the list in code; what the
+    //    list says about it (core, sends personal data) is kept in step, its state is left alone ──
+    for (const entry of INTERFACES) {
+      await client.query(
+        `INSERT INTO interface_connections (id, interface_key, unit_id, core, sends_personal_data, processor_id)
+         VALUES ($1, $2, NULL, $3, $4, (SELECT id FROM processors WHERE core_key = $5))
+         ON CONFLICT (interface_key, coalesce(unit_id, '00000000-0000-0000-0000-000000000000'::uuid))
+         DO UPDATE SET core = EXCLUDED.core, sends_personal_data = EXCLUDED.sends_personal_data,
+           processor_id = coalesce(interface_connections.processor_id, EXCLUDED.processor_id)`,
+        [newId(), entry.key, entry.core, entry.sendsPersonalData, entry.processorCoreKey],
       );
     }
 

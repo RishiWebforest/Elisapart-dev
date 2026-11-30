@@ -201,6 +201,7 @@ export {
   IMPORT_SETTINGS,
   PROBLEM_REPORT_SETTINGS,
   SYSTEM_SETTINGS,
+  INTERFACE_SETTINGS,
 } from './platform/settings/catalogue';
 export { defineSetting } from './platform/settings/definition';
 export type { SettingDefinition, OverridePolicy } from './platform/settings/definition';
@@ -215,6 +216,8 @@ export * from './platform/privacy';
 export * from './platform/imports';
 export * from './platform/problems';
 export * from './platform/error-log';
+export * from './platform/processors';
+export * from './platform/interfaces';
 export { CREATE_TYPES, PAGES, pageForPath, type PageAccess, type PageDef, type PageSection } from './platform/navigation/pages';
 export * from './modules/auth';
 export * from './modules/access';

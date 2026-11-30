@@ -120,6 +120,19 @@ export const PAGES: readonly PageDef[] = [
     hidden: true,
     entry: 'rules',
   },
+  // SA-12 (slice 2h, IF-8, D-3): the interfaces. The Super Admin sees and changes them; a hotel director
+  // sees the list.
+  { key: 'interfaces', href: '/settings/interfaces', section: 'system', module: 'admin', right: 'admin.interfaces_view' },
+  // SA-28 (slice 2h, PR-6): the processor register, a tab of "Interfaces".
+  {
+    key: 'processors',
+    href: '/settings/processors',
+    section: 'system',
+    module: 'admin',
+    groupRight: 'admin.processors_manage',
+    hidden: true,
+    entry: 'interfaces',
+  },
   // SA-13 (slice 2d) and SA-14: "Audit & Support". The Super Admin holds all three rights; a hotel
   // director the hotel's audit right only, and sees the "Audit" tab alone (decision 8 of 25 Nov 2026).
   {

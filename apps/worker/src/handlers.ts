@@ -24,6 +24,7 @@ import {
   runRetentionScan,
   validateImport,
   runImport,
+  checkInterfaces,
   expireImports,
   pruneErrors,
   pruneJobRuns,
@@ -76,6 +77,8 @@ export const handlers: Record<QueueName, Handler> = {
   // Slice 2h: old error occurrences and job run rows removed nightly (ER-8).
   [QUEUES.errorsPrune]: async () => pruneErrors(),
   [QUEUES.jobRunsPrune]: async () => pruneJobRuns(),
+  // Slice 2h: every minute, the interfaces whose check is due (IF-2); an outage and its end are told once.
+  [QUEUES.interfacesCheck]: async () => checkInterfaces(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),
     push: await sendDuePushes(),

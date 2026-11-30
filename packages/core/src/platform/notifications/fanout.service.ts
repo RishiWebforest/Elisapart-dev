@@ -70,6 +70,17 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       );
       return row?.reporterUserId === ctx.principal.userId;
     }
+    if (job.recordType === 'InterfaceConnection') {
+      // Slice 2h (IF-4, D-3): system administration; for a hotel's own interface, who may see interfaces there.
+      const group = ctx.grants.group.get('admin.system_status_view');
+      if (group !== undefined && group.missing.length === 0 && group.scopes.length > 0) return true;
+      const row = await withScope(scopeOf(ctx), (tx) =>
+        tx.interfaceConnection.findUnique({ where: { id: job.recordId }, select: { unitId: true } }),
+      );
+      if (!row?.unitId) return false;
+      const info = ctx.grants.units.get(row.unitId)?.get('admin.interfaces_view');
+      return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+    }
     if (job.recordType === 'ErrorGroup') {
       // Slice 2h (ER-6, ER-9): who may see System status, at group level.
       const info = ctx.grants.group.get('admin.system_status_view');

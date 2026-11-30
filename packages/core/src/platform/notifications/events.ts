@@ -480,6 +480,32 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     ),
     generic: both('Im Portal ist ein Fehler aufgetreten', 'An error occurred in the portal'),
   },
+  // ── Interfaces (slice 2h, IF-4; an outage and its end, once each) ───────────────────────────
+  {
+    key: 'interfaces.outage',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'InterfaceConnection',
+    title: both('{name} antwortet nicht', '{nameEn} does not answer'),
+    line: both(
+      'Seit {time} Uhr schlagen die Prüfungen fehl. Alle Seiten bleiben nutzbar. Einzelheiten unter Schnittstellen.',
+      'The checks have failed since {time}. Every page stays usable. Details under Interfaces.',
+    ),
+  },
+  {
+    key: 'interfaces.restored',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'InterfaceConnection',
+    title: both('Verbindung wiederhergestellt: {name}', 'Connection restored: {nameEn}'),
+    line: both('Wieder erreichbar seit {time} Uhr.', 'Reachable again since {time}.'),
+  },
   // ── System ────────────────────────────────────────────────────────────────
   {
     key: 'system.push.test',

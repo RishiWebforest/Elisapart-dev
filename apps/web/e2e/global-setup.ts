@@ -14,6 +14,8 @@ export default async function setup(): Promise<void> {
   const testing = await import('@elisapart/core/testing');
 
   const hotel = await testing.createUnit('POT');
+  // Every installation has Central (the bootstrap command makes it): the processor register keeps its documents there.
+  await testing.createUnit('ZEN', 'CENTRAL');
   const admin = await testing.createUserWithPassword(PASSWORD);
   await testing.assignRole(admin.id, 'SA');
   const employee = await testing.createUserWithPassword(PASSWORD);

@@ -423,6 +423,24 @@ export const SYSTEM_SETTINGS = {
   }),
 } as const;
 
+/** Slice 2h (IF-2, IF-4): how often an interface is checked, and after how many failed checks an outage is told. */
+export const INTERFACE_SETTINGS = {
+  checkIntervalMinutes: defineSetting({
+    key: 'interfaces.check.intervalMinutes',
+    schema: z.number().int().min(1).max(1440),
+    default: 5,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2h plan (IF-2)',
+  }),
+  notifyAfterConsecutive: defineSetting({
+    key: 'interfaces.failure.notifyAfterConsecutive',
+    schema: z.number().int().min(1).max(20),
+    default: 2,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'data model 02 (proposal 1); slice 2h plan: 2, so one blip tells nobody',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
@@ -442,5 +460,6 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(IMPORT_SETTINGS),
     ...Object.values(PROBLEM_REPORT_SETTINGS),
     ...Object.values(SYSTEM_SETTINGS),
+    ...Object.values(INTERFACE_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

@@ -13,6 +13,8 @@ export interface MailMessage {
 }
 
 export interface MailTransport {
+  /** How e-mail leaves the portal here ("file", "memory"; "ses" with the hosting), shown on SA-12. */
+  readonly name: string;
   send(message: MailMessage): Promise<void>;
 }
 
@@ -20,12 +22,14 @@ export interface MailTransport {
 export const sentMail: MailMessage[] = [];
 
 const memoryTransport: MailTransport = {
+  name: 'memory',
   async send(message) {
     sentMail.push(message);
   },
 };
 
 const fileTransport: MailTransport = {
+  name: 'file',
   async send(message) {
     const directory = process.env.MAIL_DIR ?? resolve(import.meta.dirname, '../../../../../.mail');
     await mkdir(directory, { recursive: true });

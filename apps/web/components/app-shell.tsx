@@ -8,6 +8,7 @@ import {
   Archive,
   Bell,
   Building2,
+  Cable,
   Check,
   Eye,
   Contact,
@@ -108,6 +109,8 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
     also: ['/settings/templates', '/settings/languages'],
   },
   rules: { href: '/settings/notifications', section: 'system', label: 'rules', Icon: Scale, also: ['/settings/retention'] },
+  // SA-12 and SA-28 (slice 2h): the interfaces and the processor register.
+  interfaces: { href: '/settings/interfaces', section: 'system', label: 'interfaces', Icon: Cable, also: ['/settings/processors'] },
   audit: {
     href: '/settings/audit',
     section: 'system',
