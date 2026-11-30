@@ -44,6 +44,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       query={{ ...query, list }}
       hotel={hotel}
       templatesTab={Boolean(hotel && (overview.permissions?.[hotel.id] ?? []).includes('admin.templates_local'))}
+      importTab={Object.values(overview.permissions ?? {}).some((keys) => keys.includes('admin.data_import'))}
     />
   );
 }

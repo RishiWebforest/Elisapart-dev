@@ -60,6 +60,11 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       const info = ctx.grants.group.get('admin.retention_manage');
       return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
     }
+    if (job.recordType === 'ProblemReport') {
+      // Slice 2g (RP-5, D-10): system administration at group level, never a support account.
+      const { handlesProblemReports } = await import('../problems/problems.service');
+      return handlesProblemReports(ctx);
+    }
     if (job.recordType === 'DataAccessRequest') {
       // Slice 2g (DP-2, DP-4): the person themselves, or who makes person exports (group level).
       const row = await withScope(systemScope('fanout: data access request'), (tx) =>

@@ -63,6 +63,9 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
     case 'exports':
       // A person's data export (slice 2g) names its page; the audit export opens the audit search.
       return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : `/settings/audit?export=${row.entityId}`;
+    case 'problems':
+      // The screenshot when there is one; the report itself is listed on SA-16 from slice 2h.
+      return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : null;
     case 'privacy':
       return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : '/account/privacy';
     case 'comments':

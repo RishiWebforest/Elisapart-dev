@@ -89,6 +89,16 @@ export const PAGES: readonly PageDef[] = [
     hidden: true,
     entry: 'master-data',
   },
+  // ADM-80 (slice 2g, IM-1): the data import, a tab of "Hotel settings"; central list values first.
+  {
+    key: 'import',
+    href: '/admin/import',
+    section: 'administration',
+    module: 'admin',
+    right: 'admin.data_import',
+    hidden: true,
+    entry: 'hotel-settings',
+  },
   {
     key: 'hotel-templates',
     href: '/admin/templates',

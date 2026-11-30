@@ -198,6 +198,8 @@ export {
   NOTIFICATION_SETTINGS,
   RIGHTS_SETTINGS,
   PRIVACY_SETTINGS,
+  IMPORT_SETTINGS,
+  PROBLEM_REPORT_SETTINGS,
 } from './platform/settings/catalogue';
 export { defineSetting } from './platform/settings/definition';
 export type { SettingDefinition, OverridePolicy } from './platform/settings/definition';
@@ -209,6 +211,8 @@ export * from './platform/views';
 export * from './platform/retention';
 export * from './platform/languages';
 export * from './platform/privacy';
+export * from './platform/imports';
+export * from './platform/problems';
 export { CREATE_TYPES, PAGES, pageForPath, type PageAccess, type PageDef, type PageSection } from './platform/navigation/pages';
 export * from './modules/auth';
 export * from './modules/access';

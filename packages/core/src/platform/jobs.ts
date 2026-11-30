@@ -53,6 +53,12 @@ export const QUEUES = {
   notificationsArchive: 'notifications.archive',
   /** Every Monday: the records whose retention period has ended (slice 2f, RT-4). */
   retentionScan: 'retention.scan',
+  /** An uploaded import file: every row checked, nothing written (slice 2g, IM-3). */
+  importsValidate: 'imports.validate',
+  /** A checked import: the valid rows written (slice 2g, IM-5). */
+  importsExecute: 'imports.execute',
+  /** Every night: import rows and files past their keeping days are removed (slice 2g, IM-7). */
+  importsExpire: 'imports.expire',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -75,6 +81,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.tasksRecurring, cron: '5 * * * *' },
   { queue: QUEUES.notificationsArchive, cron: '50 2 * * *' },
   { queue: QUEUES.retentionScan, cron: '0 3 * * 1' },
+  { queue: QUEUES.importsExpire, cron: '20 4 * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

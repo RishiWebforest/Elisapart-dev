@@ -17,7 +17,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
 import { CentralDataTabs } from '@/components/admin/central-data-tabs';
-import { SectionTabs } from '@/components/admin/section-tabs';
+import { HotelSettingsTabs } from '@/components/admin/hotel-settings-tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
@@ -36,6 +36,7 @@ export function TemplatesPage({
   hotel,
   units,
   languagesTab = false,
+  importTab = false,
 }: {
   mode: Mode;
   list: TemplateList;
@@ -46,6 +47,8 @@ export function TemplatesPage({
   units: Hotel[];
   /** Central mode, slice 2g: "Languages" beside this page. */
   languagesTab?: boolean;
+  /** Local mode, slice 2g: "Data import" beside the hotel's templates. */
+  importTab?: boolean;
 }) {
   const t = useTranslations('templates');
   const tNav = useTranslations('nav');
@@ -89,14 +92,7 @@ export function TemplatesPage({
       {mode === 'central' ? (
         <CentralDataTabs current="/settings/templates" masterData templates languages={languagesTab} />
       ) : (
-        <SectionTabs
-          label={tNav('hotel-settings')}
-          tabs={[
-            { href: '/admin/master-data', label: tNav('local-master-data-tab') },
-            { href: '/admin/templates', label: t('title') },
-          ]}
-          current={base}
-        />
+        <HotelSettingsTabs current="/admin/templates" masterData templates imports={importTab} />
       )}
       <ListToolbar>
         <form

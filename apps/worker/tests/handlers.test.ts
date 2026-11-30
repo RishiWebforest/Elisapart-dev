@@ -21,6 +21,7 @@ describe('worker handlers', () => {
         QUEUES.authCleanup,
         QUEUES.exportsExpire,
         QUEUES.filesCleanup,
+        QUEUES.importsExpire,
         QUEUES.modulesActivateGoLive,
         QUEUES.notificationsArchive,
         QUEUES.notificationsTick,

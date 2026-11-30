@@ -22,6 +22,9 @@ import {
   reindexSearch,
   archiveNotifications,
   runRetentionScan,
+  validateImport,
+  runImport,
+  expireImports,
   type IndexJob,
   type AccountMailJob,
   type FanoutJob,
@@ -64,6 +67,10 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.notificationsArchive]: async () => archiveNotifications(),
   // Every Monday: the records whose retention period has ended (RT-4); nothing is deleted.
   [QUEUES.retentionScan]: async () => runRetentionScan(),
+  // Slice 2g: an uploaded import file checked row by row (IM-3); its valid rows written (IM-5); old rows removed (IM-7).
+  [QUEUES.importsValidate]: async (job) => validateImport(job.data as { jobId: string }),
+  [QUEUES.importsExecute]: async (job) => runImport(job.data as { jobId: string }),
+  [QUEUES.importsExpire]: async () => expireImports(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),
     push: await sendDuePushes(),

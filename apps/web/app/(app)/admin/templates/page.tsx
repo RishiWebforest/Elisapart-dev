@@ -34,6 +34,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   };
   const list = await orNotFound(() => listTemplates(ctx, query));
   return (
-    <TemplatesPage mode="local" list={JSON.parse(JSON.stringify(list))} query={{ ...query, unit: undefined }} hotel={hotel} units={[]} />
+    <TemplatesPage
+      mode="local"
+      list={JSON.parse(JSON.stringify(list))}
+      query={{ ...query, unit: undefined }}
+      hotel={hotel}
+      units={[]}
+      importTab={Object.values(overview.permissions ?? {}).some((keys) => keys.includes('admin.data_import'))}
+    />
   );
 }

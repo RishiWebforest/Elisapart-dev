@@ -107,6 +107,9 @@ model Unit {
   searchDocuments          SearchDocument[]
   savedViews               SavedView[]
   legalHolds               LegalHold[]
+  importJobs               ImportJob[]
+  importRows               ImportRow[]
+  problemReports           ProblemReport[]
   retentionCandidates      RetentionCandidate[]
 
   @@map("units")
@@ -320,6 +323,9 @@ model User {
   dataAccessRequests         DataAccessRequest[]     @relation("DataAccessRequestSubject")
   dataAccessRequestsEntered  DataAccessRequest[]     @relation("DataAccessRequestCreatedBy")
   dataAccessRequestsAnswered DataAccessRequest[]     @relation("DataAccessRequestAnsweredBy")
+  importJobs                 ImportJob[]
+  problemReports             ProblemReport[]         @relation("ProblemReportReporter")
+  problemReportsAssigned     ProblemReport[]         @relation("ProblemReportAssignee")
 
   @@map("users")
   @@schema("public")
@@ -1745,6 +1751,8 @@ model MasterValue {
   deactivatedById  String?            @map("deactivated_by_id") @db.Uuid
   createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   createdById      String?            @map("created_by_id") @db.Uuid
+  /// Slice 2g (IM-5): the import that made the value.
+  importJobId      String?            @map("import_job_id") @db.Uuid
   updatedAt        DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   updatedById      String?            @map("updated_by_id") @db.Uuid
   version          Int                @default(1)
@@ -1755,6 +1763,7 @@ model MasterValue {
   mappedLocals   MasterValue[]  @relation("MasterValueMapping")
   replacedBy     MasterValue?   @relation("MasterValueReplacement", fields: [replacedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_replaced_by_id_fkey")
   replaces       MasterValue[]  @relation("MasterValueReplacement")
+  importJob      ImportJob?     @relation(fields: [importJobId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_import_job_id_fkey")
   reviewedBy     User?          @relation("MasterValueReviewedBy", fields: [reviewedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_reviewed_by_id_fkey")
   deactivatedBy  User?          @relation("MasterValueDeactivatedBy", fields: [deactivatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_deactivated_by_id_fkey")
   createdBy      User?          @relation("MasterValueCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "master_values_created_by_id_fkey")
@@ -2905,5 +2914,127 @@ model DataAccessRequest {
 
   @@index([subjectUserId, createdAt(sort: Desc)], map: "data_access_requests_subject_idx")
   @@map("data_access_requests")
+  @@schema("public")
+}
+
+/// Slice 2g part 3 (IM-1 to IM-7, decisions D-8, D-9): an import from a CSV file. Central (no hotel) or a
+/// hotel's; uploaded, checked row by row, then the valid rows written; rows and the file go after
+/// `imports.keepDays`, the job stays.
+enum ImportState {
+  UPLOADED
+  VALIDATING
+  VALIDATED
+  IMPORTING
+  IMPORTED
+  FAILED
+  CANCELLED
+
+  @@map("import_state")
+  @@schema("public")
+}
+
+enum ImportRowState {
+  VALID
+  ERROR
+  SKIPPED
+  IMPORTED
+
+  @@map("import_row_state")
+  @@schema("public")
+}
+
+model ImportJob {
+  id             String      @id @db.Uuid
+  unitId         String?     @map("unit_id") @db.Uuid
+  importType     String      @map("import_type")
+  /// What the type needs besides the file, e.g. the list of list values.
+  options        Json        @default("{}")
+  effectiveDate  DateTime?   @map("effective_date") @db.Date
+  sourceNote     String      @map("source_note")
+  fileName       String      @map("file_name")
+  sizeBytes      Int         @map("size_bytes")
+  storageKey     String?     @map("storage_key")
+  state          ImportState @default(UPLOADED)
+  rowCount       Int         @default(0) @map("row_count")
+  validCount     Int         @default(0) @map("valid_count")
+  errorCount     Int         @default(0) @map("error_count")
+  skippedCount   Int         @default(0) @map("skipped_count")
+  importedCount  Int         @default(0) @map("imported_count")
+  error          String?
+  createdById    String      @map("created_by_id") @db.Uuid
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  validatedAt    DateTime?   @map("validated_at") @db.Timestamptz(6)
+  importedAt     DateTime?   @map("imported_at") @db.Timestamptz(6)
+  rowsRemovedAt  DateTime?   @map("rows_removed_at") @db.Timestamptz(6)
+  version        Int         @default(1)
+
+  unit         Unit?         @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "import_jobs_unit_id_fkey")
+  createdBy    User          @relation(fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "import_jobs_created_by_id_fkey")
+  rows         ImportRow[]
+  masterValues MasterValue[]
+
+  @@index([createdAt(sort: Desc)], map: "import_jobs_created_idx")
+  @@map("import_jobs")
+  @@schema("public")
+}
+
+model ImportRow {
+  id               String         @id @db.Uuid
+  importJobId      String         @map("import_job_id") @db.Uuid
+  unitId           String?        @map("unit_id") @db.Uuid
+  rowNo            Int            @map("row_no")
+  raw              Json
+  parsed           Json?
+  state            ImportRowState
+  errors           Json           @default("[]")
+  targetEntityType String?        @map("target_entity_type")
+  targetEntityId   String?        @map("target_entity_id") @db.Uuid
+
+  job  ImportJob @relation(fields: [importJobId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "import_rows_import_job_id_fkey")
+  unit Unit?     @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "import_rows_unit_id_fkey")
+
+  @@unique([importJobId, rowNo], map: "import_rows_job_row_key")
+  @@map("import_rows")
+  @@schema("public")
+}
+
+/// Slice 2g part 3 (RP-1 to RP-6, decisions D-10 to D-12): "Report a problem". Its own reference; the
+/// error page's reference kept when sent from one. Seen by its reporter and by system administration
+/// (holders of admin.system_status_view, not support accounts). Statuses and replies come with SA-16 (2h).
+enum ProblemReportState {
+  OPEN
+  IN_PROGRESS
+  COMPLETED
+
+  @@map("problem_report_state")
+  @@schema("public")
+}
+
+model ProblemReport {
+  id                   String             @id @db.Uuid
+  reference            String             @unique(map: "problem_reports_reference_key")
+  unitId               String?            @map("unit_id") @db.Uuid
+  reporterUserId       String             @map("reporter_user_id") @db.Uuid
+  area                 String
+  page                 String
+  clientOccurredAt     DateTime           @map("client_occurred_at") @db.Timestamptz(6)
+  description          String
+  errorReference       String?            @map("error_reference")
+  screenshotKey        String?            @map("screenshot_key")
+  screenshotType       String?            @map("screenshot_type")
+  screenshotBytes      Int?               @map("screenshot_bytes")
+  clientContext        Json               @default("{}") @map("client_context")
+  state                ProblemReportState @default(OPEN)
+  assigneeUserId       String?            @map("assignee_user_id") @db.Uuid
+  forwardedToSupportAt DateTime?          @map("forwarded_to_support_at") @db.Timestamptz(6)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  version              Int                @default(1)
+
+  unit     Unit? @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_unit_id_fkey")
+  reporter User  @relation("ProblemReportReporter", fields: [reporterUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_reporter_user_id_fkey")
+  assignee User? @relation("ProblemReportAssignee", fields: [assigneeUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_assignee_user_id_fkey")
+
+  @@index([state, createdAt(sort: Desc)], map: "problem_reports_state_idx")
+  @@map("problem_reports")
   @@schema("public")
 }

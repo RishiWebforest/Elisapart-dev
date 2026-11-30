@@ -60,6 +60,10 @@ export const RECORD_TYPES = {
   RetentionCandidate: { module: 'admin', owner: 'either' },
   // Privacy (slice 2g): a person's request for their data (its history and its messages)
   DataAccessRequest: { module: 'admin', owner: 'group' },
+  // Imports (slice 2g): one import from a file, for its audit entry
+  ImportJob: { module: 'admin', owner: 'either' },
+  // Report a problem (slice 2g): a report to system administration, for its message and history
+  ProblemReport: { module: 'platform', owner: 'either' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

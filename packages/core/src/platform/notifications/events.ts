@@ -434,6 +434,22 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       'The central administration handed your data to you on {date}.',
     ),
   },
+  // ── Report a problem (slice 2g, RP-5; to system administration) ──────────────────────────
+  {
+    key: 'problems.report.received',
+    group: 'system',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'ProblemReport',
+    title: both('Problem gemeldet ({reference}): {area}', 'Problem reported ({reference}): {area}'),
+    line: both(
+      '{name} auf {page}, Fehlerreferenz {errorReference}{screenshot, select, yes {, mit Bildschirmfoto} other {}}: „{description}“',
+      '{name} on {page}, error reference {errorReference}{screenshot, select, yes {, with a screenshot} other {}}: "{description}"',
+    ),
+    generic: both('Ein Problem wurde gemeldet', 'A problem was reported'),
+  },
   // ── System ────────────────────────────────────────────────────────────────
   {
     key: 'system.push.test',

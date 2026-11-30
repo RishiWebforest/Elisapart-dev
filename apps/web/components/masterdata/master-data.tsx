@@ -21,7 +21,7 @@ import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { textIn } from '@/lib/text-in';
 import { CentralDataTabs } from '@/components/admin/central-data-tabs';
-import { SectionTabs } from '@/components/admin/section-tabs';
+import { HotelSettingsTabs } from '@/components/admin/hotel-settings-tabs';
 import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
@@ -92,6 +92,7 @@ export function MasterData({
   hotel,
   templatesTab = false,
   languagesTab = false,
+  importTab = false,
 }: {
   mode: Mode;
   lists: MasterListsView;
@@ -102,6 +103,8 @@ export function MasterData({
   templatesTab?: boolean;
   /** Slice 2g: "Languages" beside this page, for who sets central settings. */
   languagesTab?: boolean;
+  /** Slice 2g: "Data import" beside the hotel's own list values, for who may import. */
+  importTab?: boolean;
 }) {
   const t = useTranslations('masterdata');
   const tNav = useTranslations('nav');
@@ -187,16 +190,9 @@ export function MasterData({
       />
       {mode === 'central' ? (
         <CentralDataTabs current="/settings/master-data" masterData templates={templatesTab} languages={languagesTab} />
-      ) : templatesTab ? (
-        <SectionTabs
-          label={tNav('hotel-settings')}
-          tabs={[
-            { href: '/admin/master-data', label: tNav('local-master-data-tab') },
-            { href: '/admin/templates', label: tNav('templates') },
-          ]}
-          current="/admin/master-data"
-        />
-      ) : null}
+      ) : (
+        <HotelSettingsTabs current="/admin/master-data" masterData templates={templatesTab} imports={importTab} />
+      )}
       {mode === 'local' ? <p className="max-w-3xl text-sm text-fg-muted">{t('add-a-local-value-only')}</p> : null}
       {mode === 'local' && !hotel ? <Alert tone="info" title={t('no-hotel')} /> : null}
       {mode === 'central' && values && values.counts.toReview > 0 && query.status !== 'to-review' ? (

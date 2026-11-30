@@ -362,6 +362,49 @@ export const PRIVACY_SETTINGS = {
   }),
 } as const;
 
+/** Slice 2g (IM-2, IM-7): how large an import file may be, and how long its rows are kept. */
+export const IMPORT_SETTINGS = {
+  keepDays: defineSetting({
+    key: 'imports.keepDays',
+    schema: z.number().int().min(7).max(365),
+    default: 90,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'data model 02 (proposal 90 days); slice 2g plan',
+  }),
+  maxRows: defineSetting({
+    key: 'imports.maxRows',
+    schema: z.number().int().min(10).max(100_000),
+    default: 5000,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2g plan (IM-2)',
+  }),
+  maxBytes: defineSetting({
+    key: 'imports.maxBytes',
+    schema: z.number().int().min(10_000).max(50_000_000),
+    default: 5_000_000,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2g plan (IM-2)',
+  }),
+} as const;
+
+/** Slice 2g (RP-3): the screenshot of "Report a problem", off unless ticked, and its size. */
+export const PROBLEM_REPORT_SETTINGS = {
+  screenshotDefault: defineSetting({
+    key: 'problemReport.screenshotDefault',
+    schema: z.boolean(),
+    default: false,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'decision of 2 Nov 2026 (audit C06): off by default, previewed',
+  }),
+  maxScreenshotBytes: defineSetting({
+    key: 'problemReport.maxScreenshotBytes',
+    schema: z.number().int().min(100_000).max(10_000_000),
+    default: 3_000_000,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2g plan (RP-3)',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
@@ -378,5 +421,7 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(ARCHIVE_SETTINGS),
     ...Object.values(RETENTION_SETTINGS),
     ...Object.values(PRIVACY_SETTINGS),
+    ...Object.values(IMPORT_SETTINGS),
+    ...Object.values(PROBLEM_REPORT_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

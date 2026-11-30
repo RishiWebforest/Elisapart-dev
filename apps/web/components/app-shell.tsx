@@ -19,6 +19,7 @@ import {
   Languages,
   ListTree,
   LogOut,
+  MessageSquareWarning,
   Monitor,
   Moon,
   Plus,
@@ -40,6 +41,7 @@ import { useEndView } from '@/components/admin/use-end-view';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { Button, buttonVariants } from '@/components/ui/button';
 import type { OfferedLanguage } from '@/i18n/locales';
+import { openProblemReport, ProblemReportDialog, REPORT_EVENT, type ReportContext } from '@/components/problem-report';
 import { api, setShownView } from '@/lib/api';
 import { useDismiss } from '@/lib/use-dismiss';
 import { cn } from '@/lib/cn';
@@ -88,7 +90,7 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
     section: 'administration',
     label: 'hotel-settings',
     Icon: SlidersHorizontal,
-    also: ['/admin/templates'],
+    also: ['/admin/templates', '/admin/import'],
   },
   hotels: { href: '/settings/hotels', section: 'system', label: 'hotels-central', Icon: Building2, also: ['/settings/rollout'] },
   users: {
@@ -202,6 +204,27 @@ export function AppShell({
       ? pathname === '/'
       : [entry.href, ...(entry.also ?? [])].some((href) => pathname === href || pathname.startsWith(`${href}/`));
   const moreActive = inMore.some((group) => group.items.some(isActive));
+
+  // COM-22 (slice 2g): "Report a problem", for who holds the right in a hotel or centrally.
+  const permissions = overview.permissions ?? {};
+  const mayReport = !restricted && Object.values(permissions).some((keys) => keys.includes('platform.report_problem'));
+  const [report, setReport] = useState<(ReportContext & { key: number }) | null>(null);
+  useEffect(() => {
+    if (!mayReport) return;
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<{ errorReference: string | null }>).detail;
+      const here = allowed.find(isActive);
+      setReport({
+        key: Date.now(),
+        area: here ? tNav(here.label as never) : 'Portal',
+        page: window.location.pathname,
+        errorReference: detail?.errorReference ?? null,
+        activeUnitId: activeUnit || null,
+      });
+    };
+    window.addEventListener(REPORT_EVENT, open);
+    return () => window.removeEventListener(REPORT_EVENT, open);
+  });
 
   async function switchUnit(unitId: string) {
     const before = activeUnit;
@@ -659,6 +682,19 @@ export function AppShell({
                         ))}
                       </MenuChoice>
                     )}
+                    {mayReport && !view ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          openProblemReport();
+                        }}
+                        className="flex items-center gap-2 rounded-sm px-3 py-2 text-start text-sm hover:bg-muted"
+                      >
+                        <MessageSquareWarning aria-hidden className="size-4" />
+                        {t('report-problem')}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={signOut}
@@ -766,6 +802,7 @@ export function AppShell({
           ))}
         </BottomSheet>
       </div>
+      {report ? <ProblemReportDialog key={report.key} context={report} onClose={() => setReport(null)} /> : null}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import { checkClass, Choices, noErrors, selectClass, SheetFooter } from '@/compo
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
+import { openProblemReport } from '@/components/problem-report';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { DateField } from '@/components/ui/date-field';
@@ -256,6 +257,9 @@ export function PersonExport({ view, viewing }: { view: PersonDataExport; viewin
               <span>
                 <Button size="small" onClick={() => void create(undefined, current)} disabled={busy}>
                   {t('try-again')}
+                </Button>
+                <Button size="small" variant="outline" className="ms-2" onClick={() => openProblemReport(null)}>
+                  {t('report-problem')}
                 </Button>
               </span>
             )}

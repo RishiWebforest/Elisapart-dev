@@ -202,6 +202,8 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/navigation` | The one list of pages and "New" types with their right and module; `navigationFor`, `pageAccess`, `pageForPath` (rule N-1) | – (read by the session overview and `accessToPath`) | this file §3 |
 | `platform/languages` | The languages of the portal (SA-23): rows of `locales`, which files exist (the web app says), `textIn` / `languageIn` for core's own texts. A new language is its file in `apps/web/messages/` and its row, nothing else (LG-1) | `languages*` | `src/platform/languages/CLAUDE.md` |
 | `platform/privacy` | My data & privacy (COM-21), requests for one's data, the person export (SA-24) with its parts; a module adds its part there, as it adds a search mapper | `account/privacy`, `account/data-requests*`, `admin/users/:id/data-export`, `admin/users/:id/data-requests/:rid`, `admin/users/:id/data-exports/:eid`, `admin/data-requests/:rid/answer`, `settings/privacy-contact` | `src/platform/privacy/CLAUDE.md` |
+| `platform/imports` | The import helper (ADM-80): jobs and rows, the CSV reader, check then import, the types (`IMPORT_TYPES`; central list values first) | `imports*` | `src/platform/imports/CLAUDE.md` |
+| `platform/problems` | "Report a problem" (COM-22): the report, its reference, the screenshot, who is told | `problem-reports*` | `src/platform/problems/CLAUDE.md` |
 
 ## 12. Packages
 
