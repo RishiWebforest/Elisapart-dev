@@ -6,10 +6,10 @@
 // level, not support accounts (a description or screenshot can show personal data). The list, statuses
 // and the reply come with System status (SA-16, slice 2h). No device queue before step 6 (D-12): the id
 // is made by the device, so sending twice gives one report.
-import { isUniqueViolation } from '../../db/conflicts';
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
+import { sameIdAgain } from '../same-id';
 import { fileStorage } from '../files/storage';
 import { shortReference } from '../ids';
 import { isUuid, pageRequest, pageWithin } from '../lists';
@@ -172,11 +172,16 @@ export async function reportProblem(
     });
     return viewOf(row);
   });
-  // Another person's id is invisible here; the insert then meets it: for this person it does not exist.
-  return made.catch((error: unknown) => {
-    if (isUniqueViolation(error)) throw notFound();
-    throw error;
-  });
+  // X-19: the same report sent twice at once (the second answer is the report the first one made), or
+  // another person's id, which is invisible here: for this person it does not exist.
+  return made.catch((error: unknown) =>
+    sameIdAgain(error, () =>
+      withScope(scopeOf(ctx), async (tx) => {
+        const row = await tx.problemReport.findUnique({ where: { id } });
+        return row && row.reporterUserId === reporter ? viewOf(row) : null;
+      }),
+    ),
+  );
 }
 
 function viewOf(row: {

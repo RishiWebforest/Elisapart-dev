@@ -16,6 +16,20 @@ export function isUniqueViolation(error: unknown): boolean {
   return e.code === 'P2002' || e.code === '23505' || asError(e.cause).code === '23505';
 }
 
+/**
+ * The row refused was the record's own id (its primary key), not another unique rule of its table: the
+ * same request arrived twice, or the id belongs to a record the caller cannot see (rule X-19).
+ */
+export function isSameId(error: unknown): boolean {
+  return isUniqueViolation(error) && /_pkey"/.test(violatedConstraint(error));
+}
+
+/** A row the change refers to does not exist (Prisma P2003, PostgreSQL 23503). */
+export function isMissingReference(error: unknown): boolean {
+  const e = asError(error);
+  return e.code === 'P2003' || e.code === '23503' || asError(e.cause).code === '23503';
+}
+
 /** What the refusal names (index, constraint or fields), for telling two unique rules of one table apart. */
 export function violatedConstraint(error: unknown): string {
   const meta = asError(error).meta;

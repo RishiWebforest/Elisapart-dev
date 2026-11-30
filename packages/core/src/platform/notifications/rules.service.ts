@@ -2,7 +2,7 @@
 // by holders of `admin.settings_central` from a day (today or later). Each change is a setting row
 // with its history (X-6); a hotel cannot change them in 2b. And "send me a test push".
 import { withScope, type Tx } from '../../db/scope';
-import { berlinDate, berlinDayStart } from '../dates';
+import { berlinDate, berlinDayStart, isCalendarDay } from '../dates';
 import { AppError } from '../errors';
 import { authorize } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
@@ -107,7 +107,8 @@ export interface NotificationRulesChange {
 /** SA-1: changes the central values from a day. Only values that differ from those in effect then are written. */
 export async function changeNotificationRules(ctx: AuthContext, change: NotificationRulesChange): Promise<NotificationRulesView> {
   const today = berlinDate(ctx.now);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(change.effectiveFrom) || change.effectiveFrom < today) {
+  // A real calendar day: "2027-12-32" has the right form and is no day (review 04, F-18).
+  if (!isCalendarDay(change.effectiveFrom) || change.effectiveFrom < today) {
     throw new AppError('VALIDATION_ERROR', 400, 'The day must be today or later.', [
       { field: 'effectiveFrom', code: 'not_before_today', message: 'Today or later' },
     ]);

@@ -13,6 +13,7 @@ import { systemScope, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
 import { isCalendarDay } from '../dates';
 import { AppError } from '../errors';
+import { sameIdAgain } from '../same-id';
 import { fileStorage } from '../files/storage';
 import { newId } from '../ids';
 import { enqueue, QUEUES } from '../jobs';
@@ -259,7 +260,15 @@ export async function startImport(ctx: AuthContext, id: string, input: StartImpo
       ],
     });
     return viewOf(row);
-  });
+  }).catch((error: unknown) =>
+    // X-19: the same file sent twice at once: the second answer is the job the first one made.
+    sameIdAgain(error, () =>
+      withScope(scopeOf(ctx), async (tx) => {
+        const row = await tx.importJob.findUnique({ where: { id }, include });
+        return row ? viewOf(row) : null;
+      }),
+    ),
+  );
 }
 
 /** The rows of the file as column → value, by the header. */

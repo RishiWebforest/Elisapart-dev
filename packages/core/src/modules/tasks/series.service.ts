@@ -10,6 +10,7 @@ import { SYSTEM_ACTOR } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
+import { sameIdAgain } from '../../platform/same-id';
 import { newId } from '../../platform/ids';
 import { isUuid } from '../../platform/lists';
 import { logger } from '../../platform/logger';
@@ -344,7 +345,15 @@ export async function createSeries(ctx: AuthContext, id: string, input: SeriesIn
       true,
     );
     return detailOf((await loadSeries(tx, id)) as SeriesRow, true, made[0] ?? null);
-  });
+  }).catch((error: unknown) =>
+    // X-19: the same series sent twice at once, or the id of a series in a hotel the caller cannot see.
+    sameIdAgain(error, () =>
+      withScope(scopeOf(ctx), async (tx) => {
+        const row = await loadSeries(tx, id);
+        return row && row.unitId === input.unitId ? detailOf(row, true) : null;
+      }),
+    ),
+  );
 }
 
 /** A series, for who may see its tasks (its tasks' rule: all in the hotel, or own as responsible, creator or reviewer). */

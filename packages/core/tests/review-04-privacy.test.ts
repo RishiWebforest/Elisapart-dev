@@ -170,7 +170,7 @@ describe('privacy probes', () => {
     expect(offending, `P14 ${obs}`).toEqual([]);
   });
 
-  it.fails('P20 requestMyData with the id of another person’s request', async () => {
+  it('P20 requestMyData with the id of another person’s request', async () => {
     const id = newId();
     await requestMyData(await as(ben), id);
     const result = await answer(requestMyData(await as(anna), id));

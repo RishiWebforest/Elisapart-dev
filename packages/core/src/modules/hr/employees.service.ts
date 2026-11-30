@@ -3,7 +3,7 @@
 // person's assignments to hotels (employee_units, unit-owned and under row-level security). Every
 // read of `employees` therefore goes through `visibleAssignments`; there is no other way in (E-1).
 // Salary, bank details, working conditions and the personnel file are not part of this slice.
-import { isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
+import { isSameId, isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
 import { inOrder, withScope, type Tx } from '../../db/scope';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
@@ -460,6 +460,8 @@ export async function createEmployee(ctx: AuthContext, id: string, input: Create
       return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
     }
     await lockUnit(tx, input.unitId);
+    // X-19: the same request sent twice at once waited for the lock above; the first one has made the record.
+    if (await tx.employee.findUnique({ where: { id }, select: { id: true } })) return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
     await activeDepartment(tx, input.unitId, input.unitDepartmentId);
     const functionName = await assertValueUsable(tx, FUNCTION_LIST, input.unitId, input.functionValueId, 'functionValueId');
     const data = masterData(input);
@@ -497,6 +499,8 @@ export async function createEmployee(ctx: AuthContext, id: string, input: Create
     if (!isUniqueViolation(error)) throw error;
     const existing = await again();
     if (existing) return existing;
+    // The id of a record this reader cannot see does not exist for them; any other unique rule is the number.
+    if (isSameId(error)) throw notFound();
     throw numberTaken();
   });
 }

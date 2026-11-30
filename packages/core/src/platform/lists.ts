@@ -59,7 +59,9 @@ export const encodeCursor = (at: Date, id: string): string => Buffer.from(`${at.
 export function decodeCursor(cursor: string): { at: Date; id: string } {
   const [moment, id] = Buffer.from(cursor, 'base64url').toString().split('|');
   const at = new Date(moment ?? '');
-  if (!isUuid(id) || Number.isNaN(at.getTime()))
+  // A moment the database can hold: a date far outside our years is a made-up marker (review 04, F-18).
+  const year = at.getUTCFullYear();
+  if (!isUuid(id) || Number.isNaN(at.getTime()) || year < 1900 || year > 2200)
     throw new AppError('VALIDATION_ERROR', 400, 'The cursor is not valid.', [
       { field: 'query.cursor', code: 'invalid', message: 'Not valid' },
     ]);

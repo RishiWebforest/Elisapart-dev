@@ -5,9 +5,10 @@
 // with (SV-4): the person's start view, else their role's default, else their hotel's, else the list's
 // own. A view never widens what the person sees (SV-5): it is only an address, read with their rights.
 import { withScope, type Tx } from '../../db/scope';
-import { isUniqueViolation } from '../../db/conflicts';
+import { isSameId, isUniqueViolation, violatedConstraint } from '../../db/conflicts';
 import { writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
+import { sameIdAgain } from '../same-id';
 import { isUuid } from '../lists';
 import { authorize, can } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
@@ -244,6 +245,20 @@ export interface SaveViewInput {
   replace?: boolean;
 }
 
+/**
+ * Which unique rule of the table refused the row: a name the person already uses, a default that exists
+ * for this role or hotel, or a second start view made at the same moment (the person's other window won).
+ */
+function uniqueRuleOf(error: unknown): unknown {
+  if (!isUniqueViolation(error)) return error;
+  const rule = violatedConstraint(error);
+  if (rule.includes('saved_views_start_key'))
+    return new AppError('VERSION_CONFLICT', 409, 'Someone else changed this in the meantime. Please reload.');
+  if (rule.includes('saved_views_role_default_key')) return duplicate('roleId');
+  if (rule.includes('saved_views_hotel_default_key')) return duplicate('unitId');
+  return duplicate('name');
+}
+
 /** PUT /saved-views/:id (SV-2, SV-3). The same id sent twice returns the view. */
 export async function saveView(ctx: AuthContext, id: string, input: SaveViewInput): Promise<SavedViewView> {
   const list = listOf(input.listKey);
@@ -324,8 +339,16 @@ export async function saveView(ctx: AuthContext, id: string, input: SaveViewInpu
     });
     return viewOf(ctx, (await load(tx, id)) as Loaded, await mayPublish(tx, ctx));
   }).catch((error: unknown) => {
-    if (isUniqueViolation(error)) throw duplicate('name');
-    throw error;
+    // X-19: the same view sent twice at once, or the id of a view that is not this person's.
+    if (isSameId(error))
+      return sameIdAgain(error, () =>
+        withScope(scopeOf(ctx), async (tx) => {
+          const row = await load(tx, id);
+          if (!row || row.listKey !== input.listKey || (row.kind === 'PERSONAL' && row.ownerUserId !== ctx.principal.userId)) return null;
+          return viewOf(ctx, row, await mayPublish(tx, ctx));
+        }),
+      );
+    throw uniqueRuleOf(error);
   });
 }
 
@@ -391,8 +414,7 @@ export async function changeView(ctx: AuthContext, id: string, input: ChangeView
     });
     return viewOf(ctx, (await load(tx, id)) as Loaded, await mayPublish(tx, ctx));
   }).catch((error: unknown) => {
-    if (isUniqueViolation(error)) throw duplicate('name');
-    throw error;
+    throw uniqueRuleOf(error);
   });
 }
 

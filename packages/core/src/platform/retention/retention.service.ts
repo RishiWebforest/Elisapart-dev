@@ -9,6 +9,7 @@
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
 import { berlinDate, isCalendarDay } from '../dates';
+import { isSameId } from '../../db/conflicts';
 import { AppError } from '../errors';
 import { RETENTION_CATEGORIES } from '../files/catalogue';
 import { newId } from '../ids';
@@ -221,6 +222,9 @@ export async function setHold(ctx: AuthContext, id: string, input: HoldInput): P
       reason,
     });
     await markHeld(tx, ctx.now);
+  }).catch((error: unknown) => {
+    // X-19: the same hold sent twice at once: it is set once.
+    if (!isSameId(error)) throw error;
   });
   return retentionOverview(ctx);
 }

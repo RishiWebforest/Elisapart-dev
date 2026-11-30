@@ -21,6 +21,7 @@ import {
 } from '../audit/search';
 import { berlinDate, berlinTime } from '../dates';
 import { AppError } from '../errors';
+import { sameIdAgain } from '../same-id';
 import { fileStorage } from '../files/storage';
 import { isUuid } from '../lists';
 import { enqueue, QUEUES } from '../jobs';
@@ -108,10 +109,11 @@ export async function requestExport(ctx: AuthContext, id: string, input: ExportR
   }
   const { period, where, table } = conditionsOf(ctx, input.kind, input.filters ?? {});
   return withScope(scopeOf(ctx), async (tx) => {
+    // One export of a person at a time (EX-1); their own row is locked by the person's lock. The lock comes
+    // first, so the same request sent twice at once finds its own job and not "an export is running" (X-19).
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('export:' || ${ctx.principal.userId}))`;
     const again = await tx.exportJob.findUnique({ where: { id } });
     if (again) return viewOf(again);
-    // One export of a person at a time (EX-1); their own row is locked by the person's lock.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('export:' || ${ctx.principal.userId}))`;
     const running = await tx.exportJob.findFirst({
       where: { requestedById: ctx.principal.userId, status: { in: ['QUEUED', 'RUNNING'] } },
       select: { id: true },
@@ -165,7 +167,15 @@ export async function requestExport(ctx: AuthContext, id: string, input: ExportR
       permissionKey: input.kind === 'audit-access' || !unit ? 'admin.audit_search_central' : 'platform.audit_view_unit',
     });
     return viewOf(row);
-  });
+  }).catch((error: unknown) =>
+    // X-19: the id of another person's export (their rows are hidden from this caller).
+    sameIdAgain(error, () =>
+      withScope(scopeOf(ctx), async (tx) => {
+        const row = await tx.exportJob.findUnique({ where: { id } });
+        return row ? viewOf(row) : null;
+      }),
+    ),
+  );
 }
 
 /** One export of the person. */

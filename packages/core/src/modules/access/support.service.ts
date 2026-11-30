@@ -8,6 +8,7 @@ import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, berlinTime } from '../../platform/dates';
 import { notify } from '../../platform/notifications/notify';
 import { AppError } from '../../platform/errors';
+import { sameIdAgain } from '../../platform/same-id';
 import { decodeCursor, encodeCursor } from '../../platform/lists';
 import { lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
@@ -406,7 +407,15 @@ export async function grantSupportAccess(
     const created = await tx.supportAccessGrant.findUniqueOrThrow({ where: { id }, include: grantInclude });
     await tellSupport(tx, 'account.support.started', created, { userId: ctx.principal.userId, name: ctx.principal.displayName });
     return (await toViews(tx, [created], now))[0] as SupportGrantView;
-  });
+  }).catch((error: unknown) =>
+    // X-19: the same grant sent twice at once for two accounts, or an id that is another account's grant.
+    sameIdAgain(error, () =>
+      withScope(scopeOf(ctx), async (tx) => {
+        const row = await tx.supportAccessGrant.findUnique({ where: { id }, include: grantInclude });
+        return row && row.supportUserId === input.supportUserId ? ((await toViews(tx, [row], now))[0] as SupportGrantView) : null;
+      }),
+    ),
+  );
 }
 
 /** Closes a grant's rights and, when no other access runs, the support account's sessions. */

@@ -1,7 +1,7 @@
 // A person's notification settings and their devices' push (slice 2b, COM-08; rules NT-3, PS-1, PS-2).
 // Everything here is the person's own: row-level security on the person, and nothing changes during a
 // view as another person (X-15).
-import { Prisma } from '../../generated/prisma/client';
+import { isUniqueViolation } from '../../db/conflicts';
 import { withScope } from '../../db/scope';
 import { AppError } from '../errors';
 import { scopeOf } from '../rights/engine/context';
@@ -143,8 +143,8 @@ export async function savePushSubscription(
     ]);
   }
   const userId = ctx.principal.userId;
-  try {
-    return await withScope(scopeOf(ctx), async (tx) => {
+  const register = () =>
+    withScope(scopeOf(ctx), async (tx) => {
       const session = await tx.session.findUnique({ where: { id: sessionId }, select: { deviceId: true, userId: true } });
       if (!session || session.userId !== userId) throw notFound();
       const deviceId = session.deviceId;
@@ -165,10 +165,17 @@ export async function savePushSubscription(
       });
       return result;
     });
+  try {
+    return await register();
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      throw new AppError('PUSH_DEVICE_TAKEN', 409, 'This browser is registered for push with another account.');
-    }
+    if (!isUniqueViolation(error)) throw error;
+  }
+  // X-19: the same device registered twice at the same moment: the second look finds this person's own row.
+  // Only an address that still cannot be written belongs to another account.
+  try {
+    return await register();
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new AppError('PUSH_DEVICE_TAKEN', 409, 'This browser is registered for push with another account.');
     throw error;
   }
 }

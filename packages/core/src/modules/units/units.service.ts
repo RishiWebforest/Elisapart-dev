@@ -1,6 +1,6 @@
 // Units (hotels and Central): master data, branding, module stages, go-lives and parallel runs
 // (SA-01, SA-03, SA-17). Rules: docs/plans/foundation.md M-1…M-14 and foundation-1b.md M-15…M-21.
-import { raisedByDatabase } from '../../db/conflicts';
+import { isSameId, isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
 import { inOrder, systemScope, withScope, type Tx } from '../../db/scope';
 import { SYSTEM_ACTOR } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
@@ -473,6 +473,14 @@ export async function createHotel(ctx: AuthContext, id: string, input: NewHotelI
         { field: 'shortName', old: null, new: input.shortName },
       ],
     });
+  }).catch((error: unknown) => {
+    // X-19: the same hotel sent twice at once: the second finds the first. Another unique rule is the code.
+    if (isSameId(error)) return;
+    if (isUniqueViolation(error))
+      throw new AppError('UNIT_CODE_TAKEN', 409, 'Another unit already uses this code.', [
+        { field: 'code', code: 'taken', message: 'Another unit already uses this code.' },
+      ]);
+    throw error;
   });
   // A fresh context: the creator's grants now include the new unit.
   return getUnit(await buildAuthContext(ctx.principal.userId, { sessionId: ctx.sessionId }), id);

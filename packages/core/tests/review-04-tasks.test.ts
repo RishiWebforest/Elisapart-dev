@@ -170,7 +170,7 @@ describe('tasks probes', () => {
     expect(result !== 'ok' || (rows[0]?.n ?? 0) <= 10, `P4 ${obs}`).toBe(true);
   });
 
-  it.fails('P5 createSeries same id at once, and another hotel’s series id', async () => {
+  it('P5 createSeries same id at once, and another hotel’s series id', async () => {
     const codes: string[] = [];
     const input = () =>
       ({
@@ -259,7 +259,7 @@ describe('tasks probes', () => {
     expect(newRows.filter((r) => r.reviewer_user_id === reviewer).length, `P23 ${obs}`).toBe(0);
   });
 
-  it.fails('P26 comment with the same id at once, and another hotel’s comment id', async () => {
+  it('P26 comment with the same id at once, and another hotel’s comment id', async () => {
     const say = (record: string, body: string) => ({ record: { type: 'Task', id: record }, body });
     const made = await createTask(await as(director), newId(), task());
     const codes: string[] = [];

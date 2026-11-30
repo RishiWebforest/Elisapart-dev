@@ -14,6 +14,7 @@ import { systemScope, withScope, type Tx } from '../../db/scope';
 import { recordSensitiveAccess, writeAudit } from '../audit/audit.service';
 import { berlinDate } from '../dates';
 import { AppError } from '../errors';
+import { sameIdAgain } from '../same-id';
 import { newId } from '../ids';
 import { enqueue, QUEUES } from '../jobs';
 import { isUuid } from '../lists';
@@ -362,14 +363,16 @@ export async function announceUpload(ctx: AuthContext, uploadId: string, input: 
   return withScope(scopeOf(ctx), async (tx) => {
     const again = await tx.uploadSession.findUnique({
       where: { id: uploadId },
-      select: { status: true, resultFileId: true, userId: true },
+      select: { status: true, resultFileId: true, userId: true, expiresAt: true },
     });
     if (again && again.userId !== userId) throw notFound();
     if (again?.status === 'COMPLETED' && again.resultFileId) {
       const link = await tx.fileLink.findFirst({ where: { fileId: again.resultFileId, unlinkedAt: null }, select: { id: true } });
       if (link) return { status: 'completed' as const, file: await tileByLink(tx, ctx, link.id) };
     }
-    if (again?.status === 'CREATED') return { status: 'ready' as const, uploadId };
+    if (again?.status === 'CREATED' && again.expiresAt > ctx.now) return { status: 'ready' as const, uploadId };
+    // An upload whose time ran out, or that failed, is announced again by "retry" under the same id: it is
+    // checked as a new one below and its session renewed (X-19: never a second row under the id).
 
     const target = await resolveTarget(tx, ctx, input.target);
     assertMayAdd(ctx, target.record, target.place);
@@ -400,32 +403,40 @@ export async function announceUpload(ctx: AuthContext, uploadId: string, input: 
 
     const typed = await typeOfUpload(tx, target, input);
     const minutes = await getSetting(tx, FILE_SETTINGS.uploadMinutes);
-    await tx.uploadSession.create({
-      data: {
-        id: uploadId,
-        userId,
-        targetUnitId: target.unitId,
-        fileName,
-        declaredSize: BigInt(input.sizeBytes),
-        declaredSha256: bytesOf(sha),
-        targetFileId: target.fileId,
-        targetEntityType: target.link?.entityType ?? null,
-        targetEntityId: target.link?.entityId ?? null,
-        targetPurpose: target.link?.purpose ?? null,
-        metadata: {
-          title: input.title?.trim() || null,
-          tags,
-          note: input.note?.trim() || null,
-          source: input.source ?? 'UPLOAD',
-          documentTypeId: typed.documentTypeId,
-          validUntil: typed.validUntil,
-          retentionCategory: typed.retentionCategory,
-        },
-        expiresAt: new Date(ctx.now.getTime() + minutes * 60_000),
+    const session = {
+      userId,
+      targetUnitId: target.unitId,
+      fileName,
+      declaredSize: BigInt(input.sizeBytes),
+      declaredSha256: bytesOf(sha),
+      targetFileId: target.fileId,
+      targetEntityType: target.link?.entityType ?? null,
+      targetEntityId: target.link?.entityId ?? null,
+      targetPurpose: target.link?.purpose ?? null,
+      metadata: {
+        title: input.title?.trim() || null,
+        tags,
+        note: input.note?.trim() || null,
+        source: input.source ?? 'UPLOAD',
+        documentTypeId: typed.documentTypeId,
+        validUntil: typed.validUntil,
+        retentionCategory: typed.retentionCategory,
       },
-    });
+      expiresAt: new Date(ctx.now.getTime() + minutes * 60_000),
+    };
+    if (again) await tx.uploadSession.update({ where: { id: uploadId }, data: { ...session, status: 'CREATED' } });
+    else await tx.uploadSession.create({ data: { id: uploadId, ...session } });
     return { status: 'ready' as const, uploadId };
-  });
+  }).catch((error: unknown) =>
+    // X-19: announced twice at the same moment (the second finds the first), or the id of another person's
+    // upload, which this person's scope hides.
+    sameIdAgain(error, () =>
+      withScope(scopeOf(ctx), async (tx) => {
+        const row = await tx.uploadSession.findUnique({ where: { id: uploadId }, select: { userId: true } });
+        return row && row.userId === userId ? { status: 'ready' as const, uploadId } : null;
+      }),
+    ),
+  );
 }
 
 interface SessionMeta {

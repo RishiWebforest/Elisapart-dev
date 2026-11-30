@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import type { Prisma } from '../../generated/prisma/client';
 import { withScope, type Tx } from '../../db/scope';
-import { isUniqueViolation } from '../../db/conflicts';
+import { isSameId, isUniqueViolation } from '../../db/conflicts';
 import { writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
 import { newId } from '../ids';
@@ -327,8 +327,12 @@ export async function createTemplate(ctx: AuthContext, id: string, input: Create
       });
     });
   } catch (error) {
-    if (isUniqueViolation(error)) throw duplicate();
-    throw error;
+    // X-19: the same template sent twice at once, or an id that is another hotel's template: the read below
+    // answers the template or "not found". Another unique rule of the table is the name.
+    if (!isSameId(error)) {
+      if (isUniqueViolation(error)) throw duplicate();
+      throw error;
+    }
   }
   return getTemplate(ctx, id);
 }

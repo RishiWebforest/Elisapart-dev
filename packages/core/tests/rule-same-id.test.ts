@@ -1,0 +1,487 @@
+// Rule X-19 (review 04, decision 7): a record made under an id from the page answers plainly when that id
+// exists already. This test walks every route that creates a record under a new id (`newIdParams` in
+// apps/web): the same request twice at the same moment gives one record and two declared answers, never
+// a database error; the id of a record the caller cannot see answers "not found". A route that is not in
+// the table below fails the first test, so a new module cannot leave itself out.
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  announceUpload,
+  AppError,
+  buildAuthContext,
+  clearGrantCache,
+  createAccount,
+  createDepartment,
+  createEmployee,
+  createHotel,
+  createMasterValue,
+  createRole,
+  createSeries,
+  createTask,
+  createTemplate,
+  disconnectDb,
+  grantSupportAccess,
+  newId,
+  recordBackupRun,
+  recordRestoreTest,
+  reportProblem,
+  requestExport,
+  requestMyData,
+  saveProcessor,
+  savePushSubscription,
+  saveView,
+  setHold,
+  setUnitDepartment,
+  startImport,
+  writeComment,
+} from '../src';
+import { berlinDate } from '../src/platform/dates';
+import { stopSenderBoss } from '../src/platform/jobs';
+import { ownerPool, ownerQuery } from '../src/testing';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+
+const pool = ownerPool();
+const as = (userId: string) => buildAuthContext(userId);
+const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 160)}`);
+const answer = (promise: Promise<unknown>) =>
+  promise.then(
+    () => 'ok',
+    (error: unknown) => code(error),
+  );
+const ROUNDS = 12;
+const fresh = { stepUpAt: new Date() };
+const pdf = (seed: string) => Buffer.from(`%PDF-1.7\n% ${seed}\n%%EOF\n`);
+const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+const letters = (n: number) => String.fromCharCode(65 + (n % 26)) + String.fromCharCode(65 + (Math.floor(n / 26) % 26));
+
+let unitA: string;
+let unitB: string;
+let admin: string;
+let directorA: string;
+let directorB: string;
+let anna: string;
+let berta: string;
+let support: string;
+let taskA: string;
+let taskB: string;
+let departmentA: string;
+let functionId: string;
+let backupRun: string;
+const roles = new Map<string, string>();
+const tag = Date.now().toString(36).slice(-5);
+
+interface Row {
+  /** The route under apps/web/app/api/v1 that takes the new id. */
+  route: string;
+  /** The table the record lands in, to count it. */
+  table: string;
+  /** Creates the record under `id`; `n` is different in every round (names, codes). */
+  make: (id: string, n: number) => Promise<unknown>;
+  /**
+   * What the second of two same-moment requests may answer besides the record. Empty: both get the record.
+   * (A second export while one runs is its own rule, EX-1.)
+   */
+  alsoAllowed?: string[];
+  /** The same call with an id that is a record of someone the caller cannot see: answers NOT_FOUND. */
+  foreign?: () => Promise<{ id: string; again: (id: string) => Promise<unknown> }>;
+}
+
+const rows: Row[] = [
+  {
+    route: 'account/data-requests/[id]',
+    table: 'data_access_requests',
+    // Each round its own person: one open request per person.
+    make: async (id, n) => requestMyData(await as(requesters[n] ?? anna), id),
+    foreign: async () => {
+      const id = newId();
+      await requestMyData(await as(berta), id);
+      return { id, again: async (same) => requestMyData(await as(anna), same) };
+    },
+  },
+  {
+    route: 'admin/departments/[id]',
+    table: 'departments',
+    make: async (id, n) =>
+      createDepartment(await as(admin), id, { code: `Q${tag}${n}`.toUpperCase().slice(0, 10), name: `Abteilung ${tag} ${n}` }),
+  },
+  {
+    route: 'admin/employees/[id]',
+    table: 'employees',
+    make: async (id, n) =>
+      createEmployee(await as(directorA), id, {
+        employeeNumber: `SI-${tag}-${n}`,
+        firstName: 'Ida',
+        lastName: `Probe ${n}`,
+        email: `ida-${tag}-${n}@example.test`,
+        phone: '+49 331 555 0100',
+        entryDate: dayFromToday(-30),
+        unitId: unitA,
+        unitDepartmentId: departmentA,
+        functionValueId: functionId,
+      }),
+  },
+  {
+    route: 'admin/roles/[id]',
+    table: 'roles',
+    make: async (id, n) =>
+      createRole(await as(admin), id, {
+        name: `Prüfung ${tag} ${n}`,
+        basedOnRoleId: roles.get('AST') ?? '',
+        permissionKeys: ['technology.ticket_view'],
+      }),
+  },
+  {
+    route: 'admin/support-grants/[id]',
+    table: 'support_access_grants',
+    // One access at a time per support account: every round has its own account.
+    make: async (id, n) => {
+      const account = supportAccounts[n] ?? support;
+      return grantSupportAccess(await as(admin), fresh, id, {
+        supportUserId: account,
+        unitId: unitA,
+        areas: ['roster-time'],
+        endsAt: new Date(Date.now() + 2 * 3_600_000),
+        reason: 'Probe',
+      });
+    },
+  },
+  {
+    route: 'admin/units/[id]',
+    table: 'units',
+    make: async (id, n) =>
+      createHotel(await as(admin), id, { code: `Y${letters(n + hotelSeed)}`, name: `Probehaus ${tag} ${n}`, shortName: `Probe ${n}` }),
+  },
+  {
+    route: 'admin/users/[id]',
+    table: 'users',
+    make: async (id, n) =>
+      createAccount(await as(admin), fresh, id, {
+        kind: 'INTERNAL' as const,
+        email: `konto-${tag}-${n}@example.test`,
+        firstName: 'Kai',
+        lastName: `Probe ${n}`,
+        assignments: [{ id: newId(), roleId: roles.get('EMP') ?? '', scopeType: 'UNIT' as const, scopeUnitId: unitA }],
+      } as never),
+  },
+  {
+    route: 'comments/[id]',
+    table: 'comments',
+    make: async (id, n) => writeComment(await as(anna), id, { record: { type: 'Task', id: taskA }, body: `Kommentar ${n}` }),
+    foreign: async () => {
+      const id = newId();
+      await writeComment(await as(directorB), id, { record: { type: 'Task', id: taskB }, body: 'Im anderen Hotel' });
+      return { id, again: async (same) => writeComment(await as(anna), same, { record: { type: 'Task', id: taskA }, body: 'x' }) };
+    },
+  },
+  {
+    route: 'exports/[id]',
+    table: 'export_jobs',
+    // Each round its own person: one export of a person at a time (EX-1).
+    make: async (id, n) => requestExport(await as(exporters[n] ?? directorA), id, { kind: 'audit', format: 'CSV', filters: {} }),
+    foreign: async () => {
+      const id = newId();
+      await requestExport(await as(directorB), id, { kind: 'audit', format: 'CSV', filters: {} });
+      return { id, again: async (same) => requestExport(await as(foreignExporter), same, { kind: 'audit', format: 'CSV', filters: {} }) };
+    },
+  },
+  {
+    route: 'imports/[id]',
+    table: 'import_jobs',
+    make: async (id, n) =>
+      startImport(await as(admin), id, {
+        type: 'list-values',
+        options: { listKey: 'employee-function' },
+        sourceNote: `Probe ${n}`,
+        fileName: 'werte.csv',
+        bytes: Buffer.from(`label;label_en;synonyms\nProbewert ${tag} ${n};;\n`),
+      }),
+  },
+  {
+    route: 'legal-holds/[id]',
+    table: 'legal_holds',
+    make: async (id) =>
+      setHold(await as(admin), id, {
+        unitId: unitA,
+        categories: ['tasks'],
+        periodFrom: '2025-01-01',
+        periodTo: '2025-12-31',
+        reason: 'Probe',
+        until: null,
+      }),
+  },
+  {
+    route: 'master-values/[id]',
+    table: 'master_values',
+    make: async (id, n) => createMasterValue(await as(admin), id, { listKey: 'employee-function', label: `Probefunktion ${tag} ${n}` }),
+  },
+  {
+    route: 'problem-reports/[id]',
+    table: 'problem_reports',
+    make: async (id, n) =>
+      reportProblem(
+        await as(anna),
+        id,
+        { area: 'Home', page: '/', occurredAt: new Date().toISOString(), description: `Etwas stimmt nicht, Runde ${n}.` },
+        unitA,
+      ),
+    foreign: async () => {
+      const id = newId();
+      await reportProblem(
+        await as(berta),
+        id,
+        { area: 'Home', page: '/', occurredAt: new Date().toISOString(), description: 'Im anderen Hotel gemeldet.' },
+        unitB,
+      );
+      return {
+        id,
+        again: async (same) =>
+          reportProblem(
+            await as(anna),
+            same,
+            { area: 'Home', page: '/', occurredAt: new Date().toISOString(), description: 'Noch eine Meldung.' },
+            unitA,
+          ),
+      };
+    },
+  },
+  {
+    route: 'processors/[id]',
+    table: 'processors',
+    make: async (id, n) =>
+      saveProcessor(await as(admin), id, { name: `Dienst ${tag} ${n}`, kind: 'other', purpose: 'Probe', dataCategories: 'Namen' }),
+  },
+  {
+    route: 'saved-views/[id]',
+    table: 'saved_views',
+    make: async (id, n) => saveView(await as(directorA), id, { listKey: 'employees', name: `Ansicht ${tag} ${n}`, settings: {} }),
+    foreign: async () => {
+      const id = newId();
+      await saveView(await as(directorB), id, { listKey: 'employees', name: `Fremd ${tag}`, settings: {} });
+      return {
+        id,
+        again: async (same) => saveView(await as(directorA), same, { listKey: 'employees', name: `Eigen ${tag}`, settings: {} }),
+      };
+    },
+  },
+  {
+    route: 'system/restore-tests/[id]',
+    table: 'restore_tests',
+    make: async (id) =>
+      recordRestoreTest(await as(admin), id, { performedOn: berlinDate(new Date()), backupRunId: backupRun, result: 'PASSED' }),
+  },
+  {
+    route: 'task-series/[id]',
+    table: 'task_series',
+    make: async (id, n) =>
+      createSeries(await as(directorA), id, {
+        unitId: unitA,
+        title: `Serie ${n}`,
+        assigneeUserId: anna,
+        rule: { every: 3, unit: 'DAY' },
+        startsOn: dayFromToday(1),
+      } as never),
+    foreign: async () => {
+      const id = newId();
+      const input = (unitId: string, assigneeUserId: string) =>
+        ({ unitId, title: 'Serie', assigneeUserId, rule: { every: 3, unit: 'DAY' }, startsOn: dayFromToday(1) }) as never;
+      await createSeries(await as(directorB), id, input(unitB, berta));
+      return { id, again: async (same) => createSeries(await as(directorA), same, input(unitA, anna)) };
+    },
+  },
+  {
+    route: 'tasks/[id]',
+    table: 'tasks',
+    make: async (id, n) =>
+      createTask(await as(directorA), id, { unitId: unitA, title: `Aufgabe ${n}`, assigneeUserId: anna, dueOn: dayFromToday(1) }),
+    foreign: async () => {
+      const id = newId();
+      await createTask(await as(directorB), id, {
+        unitId: unitB,
+        title: 'Im anderen Hotel',
+        assigneeUserId: berta,
+        dueOn: dayFromToday(1),
+      });
+      return {
+        id,
+        again: async (same) =>
+          createTask(await as(directorA), same, { unitId: unitA, title: 'x', assigneeUserId: anna, dueOn: dayFromToday(1) }),
+      };
+    },
+  },
+  {
+    route: 'templates/[id]',
+    table: 'templates',
+    make: async (id, n) =>
+      createTemplate(await as(admin), id, {
+        kind: 'TASK',
+        name: `Vorlage ${tag} ${n}`,
+        use: 'LOCKED',
+        content: { title: 'Prüfen' },
+      } as never),
+    foreign: async () => {
+      const id = newId();
+      const local = (unitId: string, name: string) => ({ kind: 'TASK', name, use: 'LOCAL', unitId, content: { title: 'Prüfen' } }) as never;
+      await createTemplate(await as(directorB), id, local(unitB, `Fremd ${tag}`));
+      return { id, again: async (same) => createTemplate(await as(directorA), same, local(unitA, `Eigen ${tag}`)) };
+    },
+  },
+  {
+    route: 'uploads/[id]',
+    table: 'upload_sessions',
+    make: async (id, n) => {
+      const bytes = pdf(`${tag}-${n}`);
+      return announceUpload(await as(anna), id, {
+        fileName: 'probe.pdf',
+        sizeBytes: bytes.length,
+        sha256: sha(bytes),
+        target: { recordType: 'Task', recordId: taskA },
+      });
+    },
+    foreign: async () => {
+      const id = newId();
+      const announce = async (userId: string, taskId: string, seed: string) => {
+        const bytes = pdf(seed);
+        return announceUpload(await as(userId), id, {
+          fileName: 'probe.pdf',
+          sizeBytes: bytes.length,
+          sha256: sha(bytes),
+          target: { recordType: 'Task', recordId: taskId },
+        });
+      };
+      await announce(berta, taskB, `${tag}-b`);
+      return { id, again: async () => announce(anna, taskA, `${tag}-a`) };
+    },
+  },
+];
+
+const supportAccounts: string[] = [];
+const exporters: string[] = [];
+const requesters: string[] = [];
+let foreignExporter: string;
+let hotelSeed = 0;
+
+beforeAll(async () => {
+  unitA = await createUnit('SIA');
+  unitB = await createUnit('SIB');
+  admin = await createUser();
+  await assignRole(admin, 'SA');
+  directorA = await createUser();
+  await assignRole(directorA, 'LA', unitA);
+  directorB = await createUser();
+  await assignRole(directorB, 'LA', unitB);
+  anna = await createUser();
+  await assignRole(anna, 'EMP', unitA);
+  berta = await createUser();
+  await assignRole(berta, 'EMP', unitB);
+  support = await createUser({ kind: 'SUPPORT' });
+  for (let n = 0; n < ROUNDS; n += 1) {
+    supportAccounts.push(await createUser({ kind: 'SUPPORT' }));
+    const exporter = await createUser();
+    await assignRole(exporter, 'LA', unitA);
+    exporters.push(exporter);
+    const requester = await createUser();
+    await assignRole(requester, 'EMP', unitA);
+    requesters.push(requester);
+  }
+  foreignExporter = await createUser();
+  await assignRole(foreignExporter, 'LA', unitA);
+  for (const role of await system((tx) => tx.role.findMany({ select: { id: true, key: true } }))) roles.set(role.key, role.id);
+  functionId = (await functionValues(['Rezeption'])).Rezeption as string;
+  const department = await createDepartment(await as(admin), newId(), {
+    code: `S${tag}`.toUpperCase().slice(0, 10),
+    name: `Front Office ${tag}`,
+  });
+  departmentA = (await setUnitDepartment(await as(directorA), unitA, department.id, true)).inUnit?.unitDepartmentId as string;
+  taskA = (
+    await createTask(await as(directorA), newId(), { unitId: unitA, title: 'Für Kommentare', assigneeUserId: anna, dueOn: dayFromToday(1) })
+  ).id;
+  taskB = (
+    await createTask(await as(directorB), newId(), {
+      unitId: unitB,
+      title: 'Für Kommentare',
+      assigneeUserId: berta,
+      dueOn: dayFromToday(1),
+    })
+  ).id;
+  backupRun = (
+    await recordBackupRun({
+      kind: 'FILES',
+      state: 'SUCCEEDED',
+      startedAt: new Date(Date.now() - 400 * 86_400_000).toISOString(),
+      finishedAt: new Date(Date.now() - 400 * 86_400_000 + 60_000).toISOString(),
+    })
+  ).id;
+  // Hotel codes are three letters and unique for ever: start where earlier runs of this file stopped.
+  const taken = await ownerQuery<{ n: string }>(pool, `SELECT count(*) AS n FROM units WHERE code LIKE 'Y%'`);
+  hotelSeed = Number(taken[0]?.n ?? 0);
+});
+beforeEach(() => clearGrantCache());
+afterAll(async () => {
+  await stopSenderBoss();
+  await pool.end();
+  await disconnectDb();
+});
+
+function routesWithNewId(dir: string, found: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) routesWithNewId(path, found);
+    else if (entry.name === 'route.ts' && readFileSync(path, 'utf8').includes('newIdParams')) found.push(path);
+  }
+  return found;
+}
+
+describe('X-19: an id that exists already gets a declared answer', () => {
+  it('every route that creates a record under a new id is in this test', () => {
+    const api = join(import.meta.dirname, '../../../apps/web/app/api/v1');
+    const routes = routesWithNewId(api)
+      .map((path) => path.slice(api.length + 1).replace(/\/route\.ts$/, ''))
+      .sort();
+    expect(routes.length).toBeGreaterThanOrEqual(20);
+    expect(rows.map((row) => row.route).sort()).toEqual(routes);
+  });
+
+  for (const row of rows) {
+    it(`${row.route}: the same request twice at the same moment is one record and no database error`, async () => {
+      for (let round = 0; round < ROUNDS; round += 1) {
+        const id = newId();
+        const answers = await Promise.all([answer(row.make(id, round)), answer(row.make(id, round))]);
+        const allowed = ['ok', ...(row.alsoAllowed ?? [])];
+        expect(answers.filter((value) => !allowed.includes(value))).toEqual([]);
+        expect(answers).toContain('ok');
+        const count = await ownerQuery<{ n: string }>(pool, `SELECT count(*) AS n FROM ${row.table} WHERE id = $1`, [id]);
+        expect(Number(count[0]?.n)).toBe(1);
+      }
+    });
+
+    if (row.foreign) {
+      const foreign = row.foreign;
+      it(`${row.route}: the id of a record the caller cannot see answers "not found"`, async () => {
+        const { id, again } = await foreign();
+        expect(await answer(again(id))).toBe('NOT_FOUND');
+        const count = await ownerQuery<{ n: string }>(pool, `SELECT count(*) AS n FROM ${row.table} WHERE id = $1`, [id]);
+        expect(Number(count[0]?.n)).toBe(1);
+      });
+    }
+  }
+
+  it('a device registered for push twice at the same moment is one device, not "another account"', async () => {
+    const { authTx, startSession } = await import('../src/modules/auth/session.service');
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const user = await createUser();
+      await assignRole(user, 'EMP', unitA);
+      const { sessionId } = await authTx((tx) =>
+        startSession(tx, { user: { id: user, kind: 'INTERNAL' }, method: 'PASSWORD', client: { ip: '127.0.0.1', userAgent: 'rule test' } }),
+      );
+      const input = { endpoint: `https://fcm.googleapis.com/fcm/send/${tag}-${round}`, p256dh: 'p'.repeat(87), auth: 'a'.repeat(22) };
+      const ctx = await as(user);
+      const answers = await Promise.all([
+        answer(savePushSubscription(ctx, sessionId, newId(), input)),
+        answer(savePushSubscription(ctx, sessionId, newId(), input)),
+      ]);
+      expect(answers).toEqual(['ok', 'ok']);
+    }
+  });
+});

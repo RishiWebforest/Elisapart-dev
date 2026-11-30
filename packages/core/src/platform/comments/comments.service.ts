@@ -9,6 +9,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
+import { sameIdAgain } from '../same-id';
 import { decodeCursor, encodeCursor, isUuid, likeText } from '../lists';
 import { newId } from '../ids';
 import { notify } from '../notifications/notify';
@@ -383,7 +384,16 @@ export async function writeComment(ctx: AuthContext, id: string, input: WriteCom
     });
     const row = await tx.comment.findUniqueOrThrow({ where: { id }, select: commentSelect });
     return (await viewsOf(tx, ctx, target, [row]))[0] as CommentView;
-  });
+  }).catch((error: unknown) =>
+    // X-19: the same comment sent twice at once, or the id of a comment the caller cannot see.
+    sameIdAgain(error, () =>
+      withScope(scopeOf(ctx), async (tx) => {
+        const row = await tx.comment.findUnique({ where: { id }, select: { ...commentSelect, entityId: true } });
+        if (!row || row.authorUserId !== ctx.principal.userId || row.entityId !== target.id) return null;
+        return (await viewsOf(tx, ctx, target, [row]))[0] as CommentView;
+      }),
+    ),
+  );
 }
 
 async function loadOwn(tx: Tx, id: string) {

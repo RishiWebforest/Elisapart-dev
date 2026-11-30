@@ -8,6 +8,7 @@ import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
 import { berlinDate, isCalendarDay } from '../dates';
 import { AppError } from '../errors';
+import { sameIdAgain } from '../same-id';
 import { isUuid } from '../lists';
 import { lockPerson } from '../locks';
 import { notify } from '../notifications/notify';
@@ -136,8 +137,12 @@ async function openRequest(
   input: { source: 'PORTAL' | 'ENTERED'; receivedOn: string; reference: string | null },
 ): Promise<RequestRow> {
   await lockPerson(tx, subjectUserId);
-  if (await tx.dataAccessRequest.findFirst({ where: { subjectUserId, state: 'OPEN' }, select: { id: true } }))
+  const open = await tx.dataAccessRequest.findFirst({ where: { subjectUserId, state: 'OPEN' }, include });
+  if (open) {
+    // X-19: the same request sent twice at once waited for the lock above: this is the request the first made.
+    if (open.id === id) return open;
     throw new AppError('DUPLICATE', 409, 'A request of this person is still open.');
+  }
   const answerDays = await getSetting(tx, PRIVACY_SETTINGS.answerDays);
   const row = await tx.dataAccessRequest.create({
     data: {
@@ -195,7 +200,15 @@ export async function requestMyData(ctx: AuthContext, id: string): Promise<DataR
       dedupeKey: `privacy.request.received:${id}`,
     });
     return viewOf(row, today);
-  });
+  }).catch((error: unknown) =>
+    // X-19: the same request sent twice at once, or the id of another person's request.
+    sameIdAgain(error, () =>
+      withScope(scopeOf(ctx), async (tx) => {
+        const row = await tx.dataAccessRequest.findUnique({ where: { id }, include });
+        return row && row.subjectUserId === me ? viewOf(row, today) : null;
+      }),
+    ),
+  );
 }
 
 /** DP-2: the person takes back their open request. */

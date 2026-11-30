@@ -187,7 +187,7 @@ describe('files probes', () => {
     expect(result, `P17 ${obs}`).toBe('ok');
   });
 
-  it.fails('P18 announce an upload again after it expired', async () => {
+  it('P18 announce an upload again after it expired', async () => {
     const made = await createTask(await as(lena), newId(), task());
     const ctx = await as(anna);
     const id = newId();

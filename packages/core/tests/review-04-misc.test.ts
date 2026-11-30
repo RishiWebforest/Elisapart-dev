@@ -141,7 +141,7 @@ describe('misc probes', () => {
     ).toEqual([]);
   });
 
-  it.fails('P21 central notification rules with an impossible day', async () => {
+  it('P21 central notification rules with an impossible day', async () => {
     const result = await answer(changeNotificationRules(await as(admin), { values: {}, effectiveFrom: '2027-12-32' } as never));
     const control = await answer(changeNotificationRules(await as(admin), { values: {}, effectiveFrom: dayFromToday(30) } as never));
     const obs = `impossible day=${result} control(valid later day)=${control}`;
