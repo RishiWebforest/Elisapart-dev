@@ -38,23 +38,36 @@ export interface LanguageRow {
 // ── The switched-on languages, for every page (cached) ────────────────────────────────────────────────
 
 let cache: { at: number; rows: LanguageRow[] } | null = null;
+/** The read under way, shared: many pages at once ask for the languages; one read answers them all. */
+let loading: Promise<LanguageRow[]> | null = null;
 const CACHE_MS = 30_000;
 
-/** Every language row, read as the system: who may see a page in a language is not a right. Cached 30 s; a change here clears it. */
+/**
+ * Every language row, read as the system: who may see a page in a language is not a right. Cached 30 s
+ * per process, and one read at a time (the root layout, the app frame and the texts of a page ask at the
+ * same moment; each read would take a connection from the pool); a change here clears it.
+ */
 export async function languageRows(): Promise<LanguageRow[]> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.rows;
-  const rows = await withScope(systemScope('languages offered on every page'), (tx) =>
+  loading ??= withScope(systemScope('languages offered on every page'), (tx) =>
     tx.locale.findMany({
       select: { code: true, name: true, nativeName: true, direction: true, enabled: true, isDefault: true },
       orderBy: [{ isDefault: 'desc' }, { enabled: 'desc' }, { code: 'asc' }],
     }),
-  );
-  cache = { at: Date.now(), rows };
-  return rows;
+  )
+    .then((rows) => {
+      cache = { at: Date.now(), rows };
+      return rows;
+    })
+    .finally(() => {
+      loading = null;
+    });
+  return loading;
 }
 
 export function clearLanguageCache(): void {
   cache = null;
+  loading = null;
 }
 
 // ── SA-23 ──────────────────────────────────────────────────────────────────────────────────────────
