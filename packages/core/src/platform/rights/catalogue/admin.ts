@@ -340,7 +340,9 @@ export const adminPermissions: readonly PermissionDef[] = [
     selfApprovalForbidden: false,
     defaults: { SA: 'ALL' },
   },
-  // The only GROUP key with a default outside SA: SUP holds it (effective only during a SupportAccessGrant).
+  // The only GROUP key with a default outside SA: the support profile lists it. It never takes effect there: a
+  // support access is for one hotel, and a GROUP key works only at group level (slice 2h, decision D-8: no
+  // change now; System status is the Super Admin's).
   {
     key: 'admin.system_status_view',
     module: 'admin',
