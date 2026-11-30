@@ -70,6 +70,10 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
       return `/settings/interfaces?open=${row.entityId}`;
     case 'errors':
       return `/settings/system?error=${row.entityId}`;
+    case 'backups':
+      return '/settings/system';
+    case 'processors':
+      return `/settings/processors?open=${row.entityId}`;
     case 'privacy':
       return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : '/account/privacy';
     case 'comments':

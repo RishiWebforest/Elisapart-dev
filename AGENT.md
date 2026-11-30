@@ -165,6 +165,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | One package's tests | `pnpm --filter @elisapart/core test` |
 | Apply migrations and job queues to dev | `pnpm db:migrate` |
 | First Super Admin, or one more hotel | `pnpm cli bootstrap --central ZEN "Name" --hotel POT "Name" --short Potsdam --admin you@example.com "First" "Last"` (prints a single-use link; safe to run again) |
+| Report a backup run (the hosting side, after every backup) | `pnpm cli ops backup-run --kind database --state succeeded --started 2026-11-30T05:55:00Z --finished 2026-11-30T06:00:00Z --location "…" --size 734003200` (`--kind files`, `--state failed --error "…"`; in production the same script with the production environment) |
 | Rebuild the dev database from scratch | `pnpm db:reset` (dev and test databases only) |
 | Format | `pnpm format` (Prettier; `check` runs `format:check`) |
 | Right-to-left safe classes | `pnpm lint:css` (no `ml-`, `pr-`, `left-`, `text-right`…; use `ms-`, `pe-`, `start-`, `text-end`) |
@@ -207,6 +208,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/error-log` | Errors of the portal: kept without personal data by the route wrapper, Next's hook and the worker (`captureError`), grouped, with the reference `E-…`; System status (SA-16): groups, environment, jobs; pruning | `system/status`, `system/errors*`, `errors/reference`, `system/test-error` | `src/platform/error-log/CLAUDE.md` |
 | `platform/interfaces` | The interfaces of the portal (SA-12): the list in code, a row per interface, the regular check, outage and "restored" messages, on/off/manual for interfaces that can be off; `interfaceState` for modules | `interfaces*` | `src/platform/interfaces/CLAUDE.md` |
 | `platform/processors` | The processor register (SA-28): outside services that receive personal data, documented by two files and the agreement's date; the three core services | `processors*` | `src/platform/processors/CLAUDE.md` |
+| `platform/backups` | Backups as the hosting side reports them (`pnpm cli ops backup-run`), restore tests recorded by hand, the hourly watch (overdue backup, restore test due, a processor's review day) | `system/backups`, `system/restore-tests/*` | `src/platform/backups/CLAUDE.md` |
 
 ## 12. Packages
 

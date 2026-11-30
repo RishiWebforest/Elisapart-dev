@@ -81,6 +81,16 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       const info = ctx.grants.units.get(row.unitId)?.get('admin.interfaces_view');
       return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
     }
+    if (job.recordType === 'BackupRun' || job.recordType === 'RestoreTest') {
+      // Slice 2h (BK-6): who may see System status, at group level.
+      const info = ctx.grants.group.get('admin.system_status_view');
+      return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+    }
+    if (job.recordType === 'Processor') {
+      // Slice 2h (PR-6): who keeps the processor register.
+      const info = ctx.grants.group.get('admin.processors_manage');
+      return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+    }
     if (job.recordType === 'ErrorGroup') {
       // Slice 2h (ER-6, ER-9): who may see System status, at group level.
       const info = ctx.grants.group.get('admin.system_status_view');

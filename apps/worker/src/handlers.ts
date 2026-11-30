@@ -25,6 +25,7 @@ import {
   validateImport,
   runImport,
   checkInterfaces,
+  monitorBackups,
   expireImports,
   pruneErrors,
   pruneJobRuns,
@@ -79,6 +80,7 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.jobRunsPrune]: async () => pruneJobRuns(),
   // Slice 2h: every minute, the interfaces whose check is due (IF-2); an outage and its end are told once.
   [QUEUES.interfacesCheck]: async () => checkInterfaces(),
+  [QUEUES.backupsMonitor]: async () => monitorBackups(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),
     push: await sendDuePushes(),

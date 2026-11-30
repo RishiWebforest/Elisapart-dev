@@ -1,8 +1,10 @@
 // System status (slice 2h part 1; SA-16; rules ER-6 to ER-9). The error groups with their latest
 // occurrences, completing and reopening a group, what the portal knows about itself (environment,
 // release, the worker's last sign of life, the scheduled jobs with their last run and failures), and the
-// nightly clean-up of old occurrences and job run rows. Backups and restore tests join in part 3.
+// nightly clean-up of old occurrences and job run rows. The backups and restore tests come from
+// `platform/backups` (part 3).
 import { systemScope, withScope } from '../../db/scope';
+import { backupStatusIn, type BackupStatus } from '../backups/backups.service';
 import { AppError } from '../errors';
 import { QUEUES, SCHEDULES } from '../jobs';
 import { isUuid, pageRequest, pageWithin } from '../lists';
@@ -108,6 +110,8 @@ export interface SystemStatus {
   openProblemReports: number;
   environment: { name: string; release: string; workerLastSeenAt: string | null; checkedAt: string };
   jobs: JobHealth[];
+  /** Part 3: the backups the hosting side reported, and the restore tests. */
+  backups: BackupStatus;
 }
 
 /** SA-16: the tiles, the environment and the jobs. */
@@ -150,6 +154,7 @@ export async function systemStatus(ctx: AuthContext): Promise<SystemStatus> {
         checkedAt: ctx.now.toISOString(),
       },
       jobs,
+      backups: await backupStatusIn(tx, ctx.now),
     };
   });
 }

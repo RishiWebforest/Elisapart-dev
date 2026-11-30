@@ -218,6 +218,7 @@ export * from './platform/problems';
 export * from './platform/error-log';
 export * from './platform/processors';
 export * from './platform/interfaces';
+export * from './platform/backups';
 export { CREATE_TYPES, PAGES, pageForPath, type PageAccess, type PageDef, type PageSection } from './platform/navigation/pages';
 export * from './modules/auth';
 export * from './modules/access';

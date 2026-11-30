@@ -69,6 +69,9 @@ export const RECORD_TYPES = {
   // Processor register and interfaces (slice 2h): a service with its documents; an interface, for its messages
   Processor: { module: 'admin', owner: 'group' },
   InterfaceConnection: { module: 'admin', owner: 'either' },
+  // Backups and restore tests (slice 2h): for their messages and the audit entry of a recorded test
+  BackupRun: { module: 'admin', owner: 'group' },
+  RestoreTest: { module: 'admin', owner: 'group' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

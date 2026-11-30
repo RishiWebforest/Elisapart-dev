@@ -17,7 +17,7 @@ PLAT-74 · SA-28 Processor register (a tab of "Interfaces"). Plan: `../../../../
 | PR-2: documented means both documents and the agreement's date; the view names what is missing (`missing`). Nobody sets the state by hand | `refreshProcessorState`, `viewOf` | – |
 | PR-3: a document is replaced by a new version; nothing is deleted | the file place (`many: false`) | – |
 | PR-4: a service is retired, not deleted; a core service, or one an active interface uses, cannot be retired | `changeProcessor` | `PROCESSOR_IN_USE` 409 |
-| PR-5: the next-review day reminds system administration | part 2h-3 (`backups.monitor`) | – |
+| PR-5: the next-review day reminds who keeps the register, once per day set (`processors.review`) | `monitorBackups` in `platform/backups` (the hourly watch) | – |
 | PR-6: `admin.processors_manage` at group level; every change is in the audit log (`Processor`) | every function | `PERMISSION_DENIED` 403 |
 | D-5: a service that is no longer documented switches off the interfaces that send personal data to it, except core services | `refreshProcessorState` | – |
 

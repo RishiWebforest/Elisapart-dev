@@ -65,6 +65,8 @@ export const QUEUES = {
   jobRunsPrune: 'job-runs.prune',
   /** Every minute: the interfaces whose check is due are checked; an outage and its end are told once (slice 2h, IF-2, IF-4). */
   interfacesCheck: 'interfaces.check',
+  /** Slice 2h (BK-3, BK-5, PR-5): every hour, an overdue backup, a restore test coming up or due, a processor's review day. */
+  backupsMonitor: 'backups.monitor',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -91,6 +93,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.errorsPrune, cron: '30 4 * * *' },
   { queue: QUEUES.jobRunsPrune, cron: '35 4 * * *' },
   { queue: QUEUES.interfacesCheck, cron: '* * * * *' },
+  { queue: QUEUES.backupsMonitor, cron: '10 * * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

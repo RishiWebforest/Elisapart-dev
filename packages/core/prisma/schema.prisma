@@ -333,6 +333,7 @@ model User {
   problemReportsAssigned     ProblemReport[]         @relation("ProblemReportAssignee")
   problemReportReplies       ProblemReportReply[]
   errorGroupsCompleted       ErrorGroup[]
+  restoreTestsPerformed      RestoreTest[]
   processorsCreated          Processor[]             @relation("ProcessorCreatedBy")
   processorsUpdated          Processor[]             @relation("ProcessorUpdatedBy")
   errorEvents                ErrorEvent[]
@@ -3236,5 +3237,74 @@ model InterfaceConnection {
   processor Processor? @relation(fields: [processorId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "interface_connections_processor_id_fkey")
 
   @@map("interface_connections")
+  @@schema("public")
+}
+
+// ── Backups and restore tests (migration 20261130230000_backups; slice 2h part 3) ──────────────
+// Group tables, read at group level, never changed after they are written (no UPDATE, no DELETE).
+
+enum BackupKind {
+  DATABASE
+  FILES
+
+  @@map("backup_kind")
+  @@schema("public")
+}
+
+enum BackupState {
+  SUCCEEDED
+  FAILED
+
+  @@map("backup_state")
+  @@schema("public")
+}
+
+enum RestoreResult {
+  PASSED
+  FAILED
+
+  @@map("restore_result")
+  @@schema("public")
+}
+
+/// BackupRun (area 02): one backup as the hosting side reported it (`pnpm cli ops backup-run`). PLAT-57 · SA-16.
+model BackupRun {
+  id         String      @id @db.Uuid
+  kind       BackupKind
+  startedAt  DateTime    @map("started_at") @db.Timestamptz(6)
+  finishedAt DateTime    @map("finished_at") @db.Timestamptz(6)
+  state      BackupState
+  /// Where the backup is kept (a bucket and key, a path): no secret.
+  location   String?
+  sizeBytes  BigInt?     @map("size_bytes")
+  error      String?
+  reportedAt DateTime    @default(now()) @map("reported_at") @db.Timestamptz(6)
+
+  restoreTests RestoreTest[]
+
+  @@index([kind, finishedAt(sort: Desc)], map: "backup_runs_kind_idx")
+  @@map("backup_runs")
+  @@schema("public")
+}
+
+/// RestoreTest (area 02): a restore test recorded by hand: the day, which backup, the result. PLAT-57 · SA-16.
+model RestoreTest {
+  id                String        @id @db.Uuid
+  /// The reported backup that was restored, or a description when it is not in the list.
+  backupRunId       String?       @map("backup_run_id") @db.Uuid
+  backupDescription String?       @map("backup_description")
+  performedOn       DateTime      @map("performed_on") @db.Date
+  performedById     String        @map("performed_by_id") @db.Uuid
+  result            RestoreResult
+  notes             String?
+  /// Worked out when recorded: the day plus `system.restoreTest.intervalDays`.
+  nextDueOn         DateTime      @map("next_due_on") @db.Date
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  backupRun   BackupRun? @relation(fields: [backupRunId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "restore_tests_backup_run_id_fkey")
+  performedBy User       @relation(fields: [performedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "restore_tests_performed_by_id_fkey")
+
+  @@index([performedOn(sort: Desc)], map: "restore_tests_performed_idx")
+  @@map("restore_tests")
   @@schema("public")
 }

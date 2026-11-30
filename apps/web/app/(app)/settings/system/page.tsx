@@ -1,6 +1,6 @@
 // SA-16 System status (/settings/system, slice 2h part 1; ER-1 to ER-9, PB-1 to PB-4): a tab of "Audit &
-// Support". Errors grouped, the problem reports, the environment and the jobs. Backups and restore tests
-// join in part 3.
+// Support". Errors grouped, the problem reports, the backups and restore tests (part 3; BK-1 to BK-6), the
+// environment and the jobs.
 import { listErrorGroups, listProblemReports, systemStatus } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';

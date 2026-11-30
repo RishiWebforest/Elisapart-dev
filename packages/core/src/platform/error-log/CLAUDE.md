@@ -9,7 +9,7 @@ PLAT-58, PLAT-59 · SA-16 System status (a tab of Audit & Support), COM-23 (the 
 - Both tables: row-level security at group level (`prisma/sql/errors-status.sql`); written as the system.
 - `summary.ts` (pure): `scrub` (takes out quoted values, e-mail addresses, ids, numbers), `summarise`, `routePattern`, `moduleOf`, `fingerprintOf`.
 - `capture.ts`: `captureError` (never throws, never keeps an error that happened while keeping one, at most `MAX_PER_HOUR` = 20 stored occurrences of a group per hour; tells the holders of `admin.system_status_view` about a new group and one that fails again: `errors.group.new`), `errorReferenceFor` (a person finds the reference of their own failed page by its digest; an occurrence without a person becomes theirs).
-- `status.service.ts`: `systemStatus` (tiles, environment, jobs), `listErrorGroups`, `errorGroupDetail`, `setErrorGroupState`, `pruneErrors` (job `errors.prune`, 04:30), `pruneJobRuns` (job `job-runs.prune`, 04:35; `system.jobLog.keepDays`, 30).
+- `status.service.ts`: `systemStatus` (tiles, environment, jobs, and the backups and restore tests from `platform/backups`), `listErrorGroups`, `errorGroupDetail`, `setErrorGroupState`, `pruneErrors` (job `errors.prune`, 04:30), `pruneJobRuns` (job `job-runs.prune`, 04:35; `system.jobLog.keepDays`, 30).
 
 ## Who calls `captureError`
 

@@ -506,6 +506,73 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     title: both('Verbindung wiederhergestellt: {name}', 'Connection restored: {nameEn}'),
     line: both('Wieder erreichbar seit {time} Uhr.', 'Reachable again since {time}.'),
   },
+  // ── Backups and restore tests (slice 2h, BK-3, BK-5; to system administration) ─────────────
+  {
+    key: 'backups.failed',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'BackupRun',
+    title: both(
+      '{kind, select, DATABASE {Datenbanksicherung} other {Dokumentensicherung}} fehlgeschlagen',
+      '{kind, select, DATABASE {Database backup} other {Document backup}} failed',
+    ),
+    line: both(
+      'Die Sicherung vom {time} ist fehlgeschlagen. {last, select, none {Eine gültige Sicherung ist noch nicht gemeldet.} other {Letzte gültige Sicherung: {last}.}} Einzelheiten unter Systemstatus.',
+      'The backup of {time} failed. {last, select, none {No valid backup has been reported yet.} other {Last valid backup: {last}.}} Details under System status.',
+    ),
+  },
+  {
+    key: 'backups.overdue',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'BackupRun',
+    title: both(
+      '{kind, select, DATABASE {Datenbanksicherung} other {Dokumentensicherung}} überfällig',
+      '{kind, select, DATABASE {Database backup} other {Document backup}} overdue',
+    ),
+    line: both(
+      'Seit mehr als {hours} Stunden ist keine erfolgreiche Sicherung gemeldet. {last, select, none {Eine gültige Sicherung gibt es noch nicht.} other {Letzte gültige Sicherung: {last}.}}',
+      'No successful backup has been reported for more than {hours} hours. {last, select, none {There is no valid backup yet.} other {Last valid backup: {last}.}}',
+    ),
+  },
+  {
+    key: 'backups.restore-test',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'RestoreTest',
+    title: both(
+      '{due, select, yes {Wiederherstellungstest fällig} other {Wiederherstellungstest steht an}}',
+      '{due, select, yes {Restore test due} other {Restore test coming up}}',
+    ),
+    line: both(
+      '{last, select, none {Bisher ist kein Test erfasst.} other {Der letzte Test war am {last}.}} Bitte bis {date} einplanen und unter Systemstatus erfassen.',
+      '{last, select, none {No test has been recorded so far.} other {The last test was on {last}.}} Please plan it by {date} and record it on System status.',
+    ),
+  },
+  // ── Processor register (slice 2h, PR-5) ───────────────────────────────────────────────────
+  {
+    key: 'processors.review',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Processor',
+    title: both('Prüfung fällig: {name}', 'Review due: {name}'),
+    line: both(
+      'Die nächste Prüfung dieses Dienstes war für den {date} vorgesehen. Vertrag und Datenschutzinformation ansehen, dann den nächsten Termin setzen.',
+      'The next review of this service was set for {date}. Look at the agreement and the privacy information, then set the next day.',
+    ),
+  },
   // ── System ────────────────────────────────────────────────────────────────
   {
     key: 'system.push.test',

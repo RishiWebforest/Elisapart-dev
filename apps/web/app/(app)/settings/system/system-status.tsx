@@ -4,7 +4,8 @@
 // affected, error code, the reference of the latest occurrence, the place in the code, and "Mark as
 // completed"; the problem reports people sent, by state, with their text, screenshot, the error they
 // belong to, a reply (it goes to the reporter's Info Board) and "forwarded to support"; what the portal
-// knows about itself: environment, release, the worker, the jobs. Backups and restore tests join in part 3.
+// knows about itself: environment, release, the worker, the jobs. The backups and restore tests are in
+// `backups-panel.tsx` (part 3).
 import type { ErrorGroupDetail, ErrorGroupView, ProblemReportDetail, ProblemReportRow, SystemStatus } from '@elisapart/core';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -25,6 +26,7 @@ import { Field } from '@/components/ui/label';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { newId } from '@/lib/ids';
+import { BackupBanners, BackupsPanel, backupTiles, RestoreTestSheet } from './backups-panel';
 
 type Paged<T> = { items: T[]; pagination: { page: number; limit: number; total: number } };
 type Query = { errors: 'OPEN' | 'COMPLETED'; reports: 'OPEN' | 'IN_PROGRESS' | 'COMPLETED' | null };
@@ -62,6 +64,13 @@ export function SystemStatusPage({
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
+  // The sheet is made anew each time it opens, so it starts with today and the newest backup.
+  const [recording, setRecording] = useState(0);
+  const [recordOpen, setRecordOpen] = useState(false);
+  const record = () => {
+    setRecording((count) => count + 1);
+    setRecordOpen(true);
+  };
 
   const openGroup = (id: string) =>
     api<ErrorGroupDetail>(`/system/errors/${id}`).then(
@@ -185,10 +194,12 @@ export function SystemStatusPage({
       />
       <AuditTabs current="/settings/system" audit={tabs.audit} viewAs={tabs.viewAs} status />
       {problem && !group && !report ? <Alert tone="danger" title={problem} /> : null}
+      <BackupBanners backups={status.backups} viewing={viewing} onRecord={record} />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="status-tiles">
         {[
           { label: t('tile-errors'), value: String(status.openErrorGroups24h), tone: status.openErrorGroups24h > 0 },
+          ...backupTiles(status.backups, t),
           { label: t('tile-reports'), value: String(status.openProblemReports), tone: false },
           { label: t('tile-jobs'), value: String(failing), tone: failing > 0 },
           {
@@ -297,6 +308,8 @@ export function SystemStatusPage({
           hrefFor={(page) => href({ rp: page })}
         />
       </Panel>
+
+      <BackupsPanel backups={status.backups} viewing={viewing} onRecord={record} />
 
       <Panel title={t('environment')}>
         <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[12rem_1fr]">
@@ -612,6 +625,7 @@ export function SystemStatusPage({
           </>
         ) : null}
       </Sheet>
+      <RestoreTestSheet key={recording} open={recordOpen} onClose={() => setRecordOpen(false)} backups={status.backups} />
     </div>
   );
 }

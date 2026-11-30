@@ -3,8 +3,15 @@
 //   --admin name@example.com "First" "Last"
 // Every part is optional: `--hotel` alone adds a hotel, `--admin` alone invites another Super Admin
 // or prints a fresh link for one who has not signed in yet.
+//
+// `pnpm cli ops backup-run --kind database --state succeeded --started <ISO> --finished <ISO> …` reports a
+// backup run (slice 2h, decision D-9): the hosting side calls it after every backup. System status shows
+// it; a failed run tells system administration.
 import { disconnectDb } from '../src/db/client';
 import { bootstrap, type BootstrapInput } from '../src/modules/auth/bootstrap';
+import { recordBackupRun } from '../src/platform/backups/backups.service';
+import { BACKUP_RUN_USAGE, parseBackupRunArgs } from '../src/platform/backups/command';
+import { AppError } from '../src/platform/errors';
 import { stopSenderBoss } from '../src/platform/jobs';
 
 function fail(message: string): never {
@@ -13,8 +20,33 @@ function fail(message: string): never {
 }
 
 const [command, ...rest] = process.argv.slice(2);
+if (command === 'ops') {
+  if (rest[0] !== 'backup-run') fail(BACKUP_RUN_USAGE);
+  let parsed: ReturnType<typeof parseBackupRunArgs>;
+  try {
+    parsed = parseBackupRunArgs(rest.slice(1));
+  } catch (error) {
+    fail(`${error instanceof Error ? error.message : String(error)}\n${BACKUP_RUN_USAGE}`);
+  }
+  try {
+    const { id, ...input } = parsed;
+    const run = await recordBackupRun(input, id);
+    process.stdout.write(`Backup run recorded: ${run.kind} ${run.state} ${run.finishedAt} (${run.id})\n`);
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    process.exitCode = 1;
+    process.stderr.write(`${error.details.map((detail) => `${detail.field}: ${detail.message}`).join('; ') || error.message}\n`);
+  } finally {
+    await stopSenderBoss();
+    await disconnectDb();
+  }
+  process.exit();
+}
 if (command !== 'bootstrap')
-  fail('Usage: pnpm cli bootstrap [--central CODE "Name"] [--hotel CODE "Name" [--short "Short name"]] [--admin email "First" "Last"]');
+  fail(
+    'Usage: pnpm cli bootstrap [--central CODE "Name"] [--hotel CODE "Name" [--short "Short name"]] [--admin email "First" "Last"]\n' +
+      BACKUP_RUN_USAGE,
+  );
 
 const input: BootstrapInput = {};
 const args = [...rest];

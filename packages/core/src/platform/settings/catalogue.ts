@@ -421,6 +421,30 @@ export const SYSTEM_SETTINGS = {
     overridePolicy: 'CENTRAL_ONLY',
     source: 'data model 02 (proposal 30 days); slice 2h plan',
   }),
+  /** BK-3: a successful backup older than this is overdue (the database is backed up several times a day). */
+  backupDatabaseMaxAgeHours: defineSetting({
+    key: 'system.backup.database.maxAgeHours',
+    schema: z.number().int().min(1).max(168),
+    default: 8,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2h plan (BK-3); PLAT-57 "several times a day"',
+  }),
+  /** BK-3: documents are backed up daily; two hours of slack. */
+  backupFilesMaxAgeHours: defineSetting({
+    key: 'system.backup.files.maxAgeHours',
+    schema: z.number().int().min(1).max(336),
+    default: 26,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2h plan (BK-3)',
+  }),
+  /** BK-5: the first reminder of a restore test, this many days before it is due. */
+  restoreTestRemindDaysBefore: defineSetting({
+    key: 'system.restoreTest.remindDaysBefore',
+    schema: z.number().int().min(0).max(60),
+    default: 14,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'slice 2h plan (BK-5)',
+  }),
 } as const;
 
 /** Slice 2h (IF-2, IF-4): how often an interface is checked, and after how many failed checks an outage is told. */
