@@ -25,6 +25,8 @@ import {
   validateImport,
   runImport,
   expireImports,
+  pruneErrors,
+  pruneJobRuns,
   type IndexJob,
   type AccountMailJob,
   type FanoutJob,
@@ -71,6 +73,9 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.importsValidate]: async (job) => validateImport(job.data as { jobId: string }),
   [QUEUES.importsExecute]: async (job) => runImport(job.data as { jobId: string }),
   [QUEUES.importsExpire]: async () => expireImports(),
+  // Slice 2h: old error occurrences and job run rows removed nightly (ER-8).
+  [QUEUES.errorsPrune]: async () => pruneErrors(),
+  [QUEUES.jobRunsPrune]: async () => pruneJobRuns(),
   [QUEUES.notificationsTick]: async () => ({
     reminders: await fireDueReminders(),
     push: await sendDuePushes(),

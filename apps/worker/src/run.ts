@@ -1,6 +1,6 @@
-// Wraps a handler: sets the log context, records every run in the job run log (SA-16), rethrows
-// failures so pg-boss retries them.
-import { logger, newId, recordJobRun, runWithContext } from '@elisapart/core';
+// Wraps a handler: sets the log context, records every run in the job run log (SA-16), keeps a failure
+// as an error (slice 2h) and rethrows it so pg-boss retries.
+import { captureError, logger, newId, recordJobRun, runWithContext, summarise } from '@elisapart/core';
 import type { Job } from 'pg-boss';
 import type { Handler } from './handlers';
 
@@ -14,14 +14,17 @@ export function withRunLog(queue: string, handler: Handler) {
           summary = await handler(job);
         } catch (error) {
           logger.error({ err: error, queue }, 'job failed');
-          const message = error instanceof Error ? error.message : String(error);
+          // Slice 2h (ER-1): the failure is kept for System status; its run carries the reference. The
+          // run's own summary holds the cleaned message, never the raw one (D-6).
+          const kept = await captureError({ source: 'JOB', route: queue, error });
           await recordJobRun({
             jobType: queue,
             jobId: job.id,
             startedAt,
             finishedAt: new Date(),
             status: 'FAILED',
-            summary: { error: message },
+            summary: { error: summarise(error).message, ...(kept ? { reference: kept.reference } : {}) },
+            errorEventId: kept?.eventId ?? null,
           }).catch((logError: unknown) => logger.error({ err: logError, queue }, 'job run log failed'));
           throw error;
         }

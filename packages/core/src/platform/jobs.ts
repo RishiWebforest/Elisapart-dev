@@ -59,6 +59,10 @@ export const QUEUES = {
   importsExecute: 'imports.execute',
   /** Every night: import rows and files past their keeping days are removed (slice 2g, IM-7). */
   importsExpire: 'imports.expire',
+  /** Every night: error occurrences past their keeping days are removed; the groups stay (slice 2h, ER-8). */
+  errorsPrune: 'errors.prune',
+  /** Every night: job run rows past their keeping days are removed (slice 2h). */
+  jobRunsPrune: 'job-runs.prune',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -82,6 +86,8 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.notificationsArchive, cron: '50 2 * * *' },
   { queue: QUEUES.retentionScan, cron: '0 3 * * 1' },
   { queue: QUEUES.importsExpire, cron: '20 4 * * *' },
+  { queue: QUEUES.errorsPrune, cron: '30 4 * * *' },
+  { queue: QUEUES.jobRunsPrune, cron: '35 4 * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

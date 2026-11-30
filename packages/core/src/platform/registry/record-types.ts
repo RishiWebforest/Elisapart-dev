@@ -64,6 +64,8 @@ export const RECORD_TYPES = {
   ImportJob: { module: 'admin', owner: 'either' },
   // Report a problem (slice 2g): a report to system administration, for its message and history
   ProblemReport: { module: 'platform', owner: 'either' },
+  // System status (slice 2h): a group of identical errors, for its message and history
+  ErrorGroup: { module: 'admin', owner: 'group' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

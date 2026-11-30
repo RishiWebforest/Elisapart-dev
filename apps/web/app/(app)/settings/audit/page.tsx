@@ -17,6 +17,8 @@ export default async function Page() {
   const { ctx, overview } = await requirePage();
   const viewAs = ctx.grants.group.get('admin.view_as');
   const mayViewAs = viewAs !== undefined && viewAs.missing.length === 0 && viewAs.scopes.length > 0;
+  const status = ctx.grants.group.get('admin.system_status_view');
+  const mayStatus = status !== undefined && status.missing.length === 0 && status.scopes.length > 0;
   const reach = auditReach(ctx);
   if (!reach) redirect('/settings/view-as');
   const first = await searchAudit(ctx, {});
@@ -31,6 +33,7 @@ export default async function Page() {
       actions={[...AUDIT_ACTIONS]}
       accessKinds={[...ACCESS_KINDS]}
       mayViewAs={mayViewAs && !ctx.viewAs}
+      mayStatus={mayStatus && !ctx.viewAs}
     />
   );
 }

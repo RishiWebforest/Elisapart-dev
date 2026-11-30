@@ -62,7 +62,7 @@ describe('route wrapper', () => {
     expect((await response.json()).error.code).toBe('REASON_REQUIRED');
   });
 
-  it('hides unexpected errors behind INTERNAL_ERROR with the request id as reference', async () => {
+  it('hides unexpected errors behind INTERNAL_ERROR with a short reference (slice 2h: the failure is kept)', async () => {
     const crash = route({ auth: 'public' }, async () => {
       throw new Error('secret internals');
     });
@@ -70,7 +70,8 @@ describe('route wrapper', () => {
     expect(response.status).toBe(500);
     const body = await response.json();
     expect(body.error.code).toBe('INTERNAL_ERROR');
-    expect(body.error.message).toContain(response.headers.get('x-request-id'));
+    expect(body.error.message).toMatch(/Reference: E-[2-9A-HJKMNP-Z]{5}$/);
+    expect(response.headers.get('x-request-id')).toBeTruthy();
     expect(JSON.stringify(body)).not.toContain('secret internals');
   });
 

@@ -131,7 +131,18 @@ export const PAGES: readonly PageDef[] = [
       { module: 'admin', groupRight: 'admin.audit_search_central' },
       { module: 'platform', right: 'platform.audit_view_unit' },
       { module: 'admin', groupRight: 'admin.view_as' },
+      { module: 'admin', groupRight: 'admin.system_status_view' },
     ],
+  },
+  // SA-16 (slice 2h): System status, a tab of "Audit & Support".
+  {
+    key: 'system-status',
+    href: '/settings/system',
+    section: 'system',
+    module: 'admin',
+    groupRight: 'admin.system_status_view',
+    hidden: true,
+    entry: 'audit',
   },
   {
     key: 'view-as',

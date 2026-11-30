@@ -6,13 +6,13 @@
 // level, not support accounts (a description or screenshot can show personal data). The list, statuses
 // and the reply come with System status (SA-16, slice 2h). No device queue before step 6 (D-12): the id
 // is made by the device, so sending twice gives one report.
-import { randomInt } from 'node:crypto';
 import { isUniqueViolation } from '../../db/conflicts';
-import { systemScope, withScope } from '../../db/scope';
+import { systemScope, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
 import { fileStorage } from '../files/storage';
-import { isUuid } from '../lists';
+import { shortReference } from '../ids';
+import { isUuid, pageRequest, pageWithin } from '../lists';
 import { notify } from '../notifications/notify';
 import { authorize } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
@@ -22,8 +22,6 @@ import { getSetting } from '../settings/settings.service';
 
 const RIGHT = 'platform.report_problem';
 export const HANDLER_RIGHT = 'admin.system_status_view';
-/** Letters and digits that cannot be mistaken for each other (no 0/O, 1/I/L). */
-const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
 const invalid = (field: string, code: string, message: string) =>
@@ -56,7 +54,7 @@ export interface ProblemReportSettings {
   maxScreenshotBytes: number;
 }
 
-const referenceOf = () => `P-${Array.from({ length: 5 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')}`;
+const referenceOf = () => shortReference('P');
 
 /** What the dialog needs before it opens: whether the screenshot starts ticked, how large it may be. */
 export async function problemReportSettings(ctx: AuthContext): Promise<ProblemReportSettings> {
@@ -84,6 +82,15 @@ export async function reportProblem(
   const errorReference = input.errorReference?.trim().slice(0, 100) || null;
   if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
   const reporter = ctx.principal.userId;
+  // Slice 2h: the error this report belongs to, when its error reference is one of the portal's (`E-…`).
+  // Read before the transaction, as the system: error occurrences are system administration's rows.
+  const errorEventId = errorReference?.startsWith('E-')
+    ? ((
+        await withScope(systemScope('problem report: the error it names'), (tx) =>
+          tx.errorEvent.findUnique({ where: { reference: errorReference }, select: { id: true } }),
+        )
+      )?.id ?? null)
+    : null;
   const made = withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, RIGHT, {
       unitId: activeUnitId && ctx.grants.unitIds.includes(activeUnitId) ? activeUnitId : 'ANY',
@@ -123,6 +130,8 @@ export async function reportProblem(
         screenshotKey: screenshot?.key ?? null,
         screenshotType: screenshot?.type ?? null,
         screenshotBytes: screenshot?.bytes ?? null,
+        // Slice 2h: the error this report belongs to, when its error reference is one of ours.
+        errorEventId,
         clientContext: Object.fromEntries(
           Object.entries(input.context ?? {})
             .slice(0, 20)
@@ -157,7 +166,7 @@ export async function reportProblem(
         description: description.length > 300 ? `${description.slice(0, 299)}…` : description,
         errorReference: errorReference ?? '–',
         screenshot: screenshot ? 'yes' : 'no',
-        ...(screenshot ? { href: `/api/v1/problem-reports/${id}/screenshot` } : {}),
+        href: `/settings/system?report=${id}`,
       },
       dedupeKey: `problems.report.received:${id}`,
     });
@@ -213,4 +222,198 @@ export async function problemReportScreenshot(
     contentType: row.screenshotType,
     fileName: `${row.reference}.${row.screenshotType === 'image/png' ? 'png' : 'jpg'}`,
   };
+}
+
+// ── System status: the list, the reply, the state (slice 2h part 1; rules PB-1 to PB-4, decision D-7) ──
+
+export interface ProblemReportRow {
+  id: string;
+  reference: string;
+  state: 'OPEN' | 'IN_PROGRESS' | 'COMPLETED';
+  reporter: string;
+  unit: string | null;
+  area: string;
+  createdAt: string;
+  screenshot: boolean;
+  replies: number;
+  forwarded: boolean;
+  version: number;
+}
+
+export interface ProblemReportDetail extends ProblemReportRow {
+  page: string;
+  occurredAt: string;
+  description: string;
+  errorReference: string | null;
+  /** The error group the report belongs to, when its reference is one of the portal's errors. */
+  errorGroupId: string | null;
+  context: Record<string, string | number | boolean>;
+  forwardedAt: string | null;
+  forwardedNote: string | null;
+  replyList: { id: string; author: string; text: string; createdAt: string }[];
+}
+
+const handlerOnly = (ctx: AuthContext) => {
+  if (!handlesProblemReports(ctx)) throw new AppError('PERMISSION_DENIED', 403, 'Only system administration sees problem reports.');
+};
+const listInclude = {
+  reporter: { select: { displayName: true } },
+  unit: { select: { shortName: true } },
+  _count: { select: { replies: true } },
+} as const;
+
+function rowOf(row: {
+  id: string;
+  reference: string;
+  state: 'OPEN' | 'IN_PROGRESS' | 'COMPLETED';
+  reporter: { displayName: string };
+  unit: { shortName: string } | null;
+  area: string;
+  createdAt: Date;
+  screenshotKey: string | null;
+  forwardedToSupportAt: Date | null;
+  version: number;
+  _count: { replies: number };
+}): ProblemReportRow {
+  return {
+    id: row.id,
+    reference: row.reference,
+    state: row.state,
+    reporter: row.reporter.displayName,
+    unit: row.unit?.shortName ?? null,
+    area: row.area,
+    createdAt: row.createdAt.toISOString(),
+    screenshot: row.screenshotKey !== null,
+    replies: row._count.replies,
+    forwarded: row.forwardedToSupportAt !== null,
+    version: row.version,
+  };
+}
+
+/** PB-1: the reports by state, newest first. Read as the system after the handler check (reports are their reporters' rows). */
+export async function listProblemReports(ctx: AuthContext, query: { state?: string; page?: number; limit?: number }) {
+  handlerOnly(ctx);
+  const state = (['OPEN', 'IN_PROGRESS', 'COMPLETED'] as const).find((value) => value === query.state);
+  const { page, limit } = pageRequest(query, 10, 50);
+  return withScope(scopeOf(ctx), async (tx) => {
+    const where = state ? { state } : {};
+    const total = await tx.problemReport.count({ where });
+    const current = pageWithin(page, limit, total);
+    const rows = await tx.problemReport.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (current - 1) * limit,
+      take: limit,
+      include: listInclude,
+    });
+    return { items: rows.map(rowOf), pagination: { page: current, limit, total } };
+  });
+}
+
+async function detailOf(tx: Tx, id: string): Promise<ProblemReportDetail> {
+  const row = await tx.problemReport.findUnique({
+    where: { id },
+    include: {
+      ...listInclude,
+      errorEvent: { select: { groupId: true } },
+      replies: { orderBy: { createdAt: 'asc' }, include: { author: { select: { displayName: true } } } },
+    },
+  });
+  if (!row) throw notFound();
+  return {
+    ...rowOf(row),
+    page: row.page,
+    occurredAt: row.clientOccurredAt.toISOString(),
+    description: row.description,
+    errorReference: row.errorReference,
+    errorGroupId: row.errorEvent?.groupId ?? null,
+    context: row.clientContext as Record<string, string | number | boolean>,
+    forwardedAt: row.forwardedToSupportAt?.toISOString() ?? null,
+    forwardedNote: row.forwardedNote,
+    replyList: row.replies.map((reply) => ({
+      id: reply.id,
+      author: reply.author.displayName,
+      text: reply.body,
+      createdAt: reply.createdAt.toISOString(),
+    })),
+  };
+}
+
+export async function problemReportDetail(ctx: AuthContext, id: string): Promise<ProblemReportDetail> {
+  handlerOnly(ctx);
+  if (!isUuid(id)) throw notFound();
+  return withScope(scopeOf(ctx), (tx) => detailOf(tx, id));
+}
+
+/** PB-4: the state by hand; "forwarded to support" as a mark with a note of what was passed on and how. */
+export async function changeProblemReport(
+  ctx: AuthContext,
+  id: string,
+  input: { version: number; state?: 'OPEN' | 'IN_PROGRESS' | 'COMPLETED'; forwardedNote?: string | null },
+): Promise<ProblemReportDetail> {
+  if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+  handlerOnly(ctx);
+  if (!isUuid(id)) throw notFound();
+  const note = input.forwardedNote === undefined ? undefined : input.forwardedNote?.trim() || null;
+  if (note && note.length > 500) throw invalid('forwardedNote', 'length', 'At most 500 characters');
+  return withScope(scopeOf(ctx), async (tx) => {
+    await tx.$queryRaw`SELECT 1 AS locked FROM problem_reports WHERE id = ${id}::uuid FOR UPDATE`;
+    const row = await tx.problemReport.findUnique({ where: { id } });
+    if (!row) throw notFound();
+    if (row.version !== input.version)
+      throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this in the meantime. Please reload.');
+    const changes = [
+      ...(input.state && input.state !== row.state ? [{ field: 'state', old: row.state, new: input.state }] : []),
+      ...(note !== undefined && note !== row.forwardedNote ? [{ field: 'forwardedNote', old: row.forwardedNote, new: note }] : []),
+    ];
+    if (changes.length > 0) {
+      await tx.problemReport.update({
+        where: { id },
+        data: {
+          ...(input.state ? { state: input.state } : {}),
+          ...(note !== undefined ? { forwardedNote: note, forwardedToSupportAt: note ? (row.forwardedToSupportAt ?? ctx.now) : null } : {}),
+          version: { increment: 1 },
+        },
+      });
+      await writeAudit(tx, actorOf(ctx), {
+        unitId: null,
+        module: 'platform',
+        entityType: 'ProblemReport',
+        entityId: id,
+        action: 'UPDATE',
+        changes,
+      });
+    }
+    return detailOf(tx, id);
+  });
+}
+
+/** PB-3: the answer goes to the reporter's Info Board and stays on the report; an open report is then in progress. */
+export async function replyToProblemReport(ctx: AuthContext, id: string, replyId: string, text: string): Promise<ProblemReportDetail> {
+  if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+  handlerOnly(ctx);
+  if (!isUuid(id) || !isUuid(replyId)) throw notFound();
+  const body = text.trim();
+  if (body.length < 1 || body.length > 2000) throw invalid('text', 'length', '1 to 2,000 characters');
+  return withScope(scopeOf(ctx), async (tx) => {
+    await tx.$queryRaw`SELECT 1 AS locked FROM problem_reports WHERE id = ${id}::uuid FOR UPDATE`;
+    const row = await tx.problemReport.findUnique({ where: { id } });
+    if (!row) throw notFound();
+    // The same reply sent twice is one reply.
+    if (!(await tx.problemReportReply.findUnique({ where: { id: replyId }, select: { id: true } }))) {
+      await tx.problemReportReply.create({ data: { id: replyId, reportId: id, authorUserId: ctx.principal.userId, body } });
+      if (row.state === 'OPEN') await tx.problemReport.update({ where: { id }, data: { state: 'IN_PROGRESS', version: { increment: 1 } } });
+      await notify(tx, {
+        event: 'problems.report.replied',
+        recordType: 'ProblemReport',
+        recordId: id,
+        unitId: null,
+        recipients: { users: [row.reporterUserId] },
+        actorUserId: ctx.principal.userId,
+        params: { reference: row.reference, text: body },
+        dedupeKey: `problems.report.replied:${replyId}`,
+      });
+    }
+    return detailOf(tx, id);
+  });
 }

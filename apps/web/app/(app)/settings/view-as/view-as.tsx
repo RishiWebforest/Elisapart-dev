@@ -9,7 +9,7 @@ import { useState, type FormEvent } from 'react';
 import { useCellText, useRoleName, useRowName } from '@/components/admin/access';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
-import { SectionTabs } from '@/components/admin/section-tabs';
+import { AuditTabs } from '@/components/admin/audit-tabs';
 import { useStepUp } from '@/components/admin/step-up';
 import { useEndView } from '@/components/admin/use-end-view';
 import { Alert } from '@/components/ui/alert';
@@ -25,20 +25,12 @@ import { formatDate, formatTime } from '@/lib/format';
 function Heading() {
   const t = useTranslations('users');
   const tNav = useTranslations('nav');
-  const tAudit = useTranslations('audit');
   return (
     <>
       <PageHeader title={tNav('view-as-user')} subtitle={t('view-subtitle')} />
-      {/* "Audit" (SA-13, slice 2d) beside it: whoever may view as a person is a Super Admin with the
-          central audit right. System status joins with slice 2h. */}
-      <SectionTabs
-        label={tNav('audit-support')}
-        tabs={[
-          { href: '/settings/audit', label: tAudit('tab-audit') },
-          { href: '/settings/view-as', label: tNav('view-as-user') },
-        ]}
-        current="/settings/view-as"
-      />
+      {/* "Audit" (SA-13, slice 2d) and "System status" (SA-16, slice 2h) beside it: whoever may view as a
+          person is a Super Admin, who holds the central audit right and sees System status. */}
+      <AuditTabs current="/settings/view-as" audit viewAs status />
     </>
   );
 }

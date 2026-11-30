@@ -450,6 +450,36 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     ),
     generic: both('Ein Problem wurde gemeldet', 'A problem was reported'),
   },
+  {
+    key: 'problems.report.replied',
+    group: 'system',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'ProblemReport',
+    title: both('Antwort auf deine Meldung {reference}', 'Reply to your report {reference}'),
+    line: both('{text}', '{text}'),
+  },
+  // ── Errors (slice 2h, ER-6; to system administration) ──────────────────────────────────────
+  {
+    key: 'errors.group.new',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'ErrorGroup',
+    title: both(
+      '{again, select, yes {Fehler wieder aufgetreten} other {Neuer Fehler}}: {title}',
+      '{again, select, yes {Error occurred again} other {New error}}: {title}',
+    ),
+    line: both(
+      '{module} · Referenz {reference}. Details unter Systemstatus.',
+      '{module} · reference {reference}. Details under System status.',
+    ),
+    generic: both('Im Portal ist ein Fehler aufgetreten', 'An error occurred in the portal'),
+  },
   // ── System ────────────────────────────────────────────────────────────────
   {
     key: 'system.push.test',

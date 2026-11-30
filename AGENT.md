@@ -204,6 +204,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/privacy` | My data & privacy (COM-21), requests for one's data, the person export (SA-24) with its parts; a module adds its part there, as it adds a search mapper | `account/privacy`, `account/data-requests*`, `admin/users/:id/data-export`, `admin/users/:id/data-requests/:rid`, `admin/users/:id/data-exports/:eid`, `admin/data-requests/:rid/answer`, `settings/privacy-contact` | `src/platform/privacy/CLAUDE.md` |
 | `platform/imports` | The import helper (ADM-80): jobs and rows, the CSV reader, check then import, the types (`IMPORT_TYPES`; central list values first) | `imports*` | `src/platform/imports/CLAUDE.md` |
 | `platform/problems` | "Report a problem" (COM-22): the report, its reference, the screenshot, who is told | `problem-reports*` | `src/platform/problems/CLAUDE.md` |
+| `platform/error-log` | Errors of the portal: kept without personal data by the route wrapper, Next's hook and the worker (`captureError`), grouped, with the reference `E-…`; System status (SA-16): groups, environment, jobs; pruning | `system/status`, `system/errors*`, `errors/reference`, `system/test-error` | `src/platform/error-log/CLAUDE.md` |
 
 ## 12. Packages
 

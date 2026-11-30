@@ -13,6 +13,8 @@ export interface JobRun {
   finishedAt: Date;
   status: JobRunStatus;
   summary?: Record<string, unknown>;
+  /** Slice 2h: the kept error of a failed run. */
+  errorEventId?: string | null;
 }
 
 export async function recordJobRun(run: JobRun): Promise<void> {
@@ -27,6 +29,7 @@ export async function recordJobRun(run: JobRun): Promise<void> {
         finishedAt: run.finishedAt,
         status: run.status,
         summary: (run.summary ?? {}) as object,
+        errorEventId: run.errorEventId ?? null,
       },
     }),
   );

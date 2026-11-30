@@ -19,9 +19,11 @@ describe('worker handlers', () => {
       [
         QUEUES.auditPartitionMaintenance,
         QUEUES.authCleanup,
+        QUEUES.errorsPrune,
         QUEUES.exportsExpire,
         QUEUES.filesCleanup,
         QUEUES.importsExpire,
+        QUEUES.jobRunsPrune,
         QUEUES.modulesActivateGoLive,
         QUEUES.notificationsArchive,
         QUEUES.notificationsTick,
@@ -49,6 +51,10 @@ describe('worker handlers', () => {
       })([fakeJob(id)]),
     ).rejects.toThrow('provider down');
     const rows = await withScope(systemScope('test'), (tx) => tx.jobRunLog.findMany({ where: { jobId: id } }));
-    expect(rows.map((r) => [r.status, r.summary])).toEqual([['FAILED', { error: 'provider down' }]]);
+    // Slice 2h: the failure is kept as an error; its run names the reference.
+    expect(rows.map((r) => [r.status, r.summary])).toEqual([
+      ['FAILED', { error: 'provider down', reference: expect.stringMatching(/^E-/) }],
+    ]);
+    expect(rows[0]?.errorEventId).toEqual(expect.any(String));
   });
 });

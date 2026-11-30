@@ -405,6 +405,24 @@ export const PROBLEM_REPORT_SETTINGS = {
   }),
 } as const;
 
+/** Slice 2h (ER-8, row 22): how long error occurrences and job run rows are kept. */
+export const SYSTEM_SETTINGS = {
+  errorsKeepDays: defineSetting({
+    key: 'system.errors.keepDays',
+    schema: z.number().int().min(7).max(730),
+    default: 90,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'data model 02 (proposal 90 days); slice 2h plan',
+  }),
+  jobLogKeepDays: defineSetting({
+    key: 'system.jobLog.keepDays',
+    schema: z.number().int().min(1).max(365),
+    default: 30,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'data model 02 (proposal 30 days); slice 2h plan',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
@@ -423,5 +441,6 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(PRIVACY_SETTINGS),
     ...Object.values(IMPORT_SETTINGS),
     ...Object.values(PROBLEM_REPORT_SETTINGS),
+    ...Object.values(SYSTEM_SETTINGS),
   ].map((definition) => [definition.key, definition as SettingDefinition<unknown>]),
 );

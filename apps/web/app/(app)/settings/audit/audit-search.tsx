@@ -18,7 +18,7 @@ import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
 import { More, useMore } from '@/components/admin/more';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
-import { SectionTabs } from '@/components/admin/section-tabs';
+import { AuditTabs } from '@/components/admin/audit-tabs';
 import { Sheet } from '@/components/admin/sheet';
 import { initials, useEntryText } from '@/components/history/entry-text';
 import { Alert } from '@/components/ui/alert';
@@ -53,6 +53,7 @@ export function AuditSearch({
   actions,
   accessKinds,
   mayViewAs,
+  mayStatus = false,
 }: {
   initial: AuditPage;
   units: Unit[];
@@ -60,6 +61,8 @@ export function AuditSearch({
   actions: string[];
   accessKinds: string[];
   mayViewAs: boolean;
+  /** Slice 2h: the "System status" tab, for who may see it. */
+  mayStatus?: boolean;
 }) {
   const t = useTranslations('audit');
   const tNav = useTranslations('nav');
@@ -97,14 +100,7 @@ export function AuditSearch({
           </Button>
         }
       />
-      <SectionTabs
-        label={tNav('audit-support')}
-        tabs={[
-          { href: '/settings/audit', label: t('tab-audit') },
-          ...(mayViewAs ? [{ href: '/settings/view-as', label: tNav('view-as-user') }] : []),
-        ]}
-        current="/settings/audit"
-      />
+      <AuditTabs current="/settings/audit" audit viewAs={mayViewAs} status={mayStatus} />
       {job ? <ExportBanner job={job} onChange={setJob} /> : null}
       {exporting ? (
         <ExportDialog

@@ -28,7 +28,8 @@ describe('withRunLog', () => {
         throw new Error('provider down');
       })([fakeJob(id)]),
     ).rejects.toThrow('provider down');
-    expect(await runsOf(id)).toEqual([{ status: 'FAILED', summary: { error: 'provider down' } }]);
+    // Slice 2h: the run also names the reference of the kept error.
+    expect(await runsOf(id)).toEqual([{ status: 'FAILED', summary: { error: 'provider down', reference: expect.stringMatching(/^E-/) } }]);
   });
 
   it('a handler that throws something other than an Error is logged with its text', async () => {
@@ -38,7 +39,7 @@ describe('withRunLog', () => {
         throw 'plain text';
       })([fakeJob(id)]),
     ).rejects.toBe('plain text');
-    expect(await runsOf(id)).toEqual([{ status: 'FAILED', summary: { error: 'plain text' } }]);
+    expect(await runsOf(id)).toEqual([{ status: 'FAILED', summary: { error: 'plain text', reference: expect.stringMatching(/^E-/) } }]);
   });
 
   it('every job of a batch runs and is logged', async () => {

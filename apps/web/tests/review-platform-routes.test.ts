@@ -139,16 +139,28 @@ describe('route wrapper', () => {
     });
   });
 
-  it('anything that is not an AppError is 500 INTERNAL_ERROR with only the request id as reference', async () => {
+  it('anything that is not an AppError is 500 INTERNAL_ERROR with only its short reference (slice 2h, ER-2)', async () => {
     const crash = route({ auth: 'public' }, async () => {
       throw Object.assign(new TypeError('cannot read secret_column of undefined'), { code: 'P2002', meta: { table: 'users' } });
     });
     const response = await crash(request('GET', '/api/v1/x'));
     expect(response.status).toBe(500);
-    const requestId = response.headers.get('x-request-id');
-    expect(await response.json()).toEqual({
-      error: { code: 'INTERNAL_ERROR', message: `Something went wrong. Reference: ${requestId}`, details: [] },
+    const body = (await response.json()) as {
+      error: { code: string; message: string; details: { field: string; code: string; message: string }[] };
+    };
+    const reference = body.error.details[0]?.code ?? '';
+    // The failure was kept: a short reference a person can quote, in place of the long request id.
+    expect(reference).toMatch(/^E-[2-9A-HJKMNP-Z]{5}$/);
+    expect(body).toEqual({
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: `Something went wrong. Reference: ${reference}`,
+        details: [{ field: 'reference', code: reference, message: reference }],
+      },
     });
+    // Nothing of the error itself reaches the answer.
+    expect(JSON.stringify(body)).not.toContain('secret_column');
+    expect(response.headers.get('x-request-id')).toBeTruthy();
   });
 });
 

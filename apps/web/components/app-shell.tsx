@@ -108,7 +108,13 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
     also: ['/settings/templates', '/settings/languages'],
   },
   rules: { href: '/settings/notifications', section: 'system', label: 'rules', Icon: Scale, also: ['/settings/retention'] },
-  audit: { href: '/settings/audit', section: 'system', label: 'audit-support', Icon: History, also: ['/settings/view-as'] },
+  audit: {
+    href: '/settings/audit',
+    section: 'system',
+    label: 'audit-support',
+    Icon: History,
+    also: ['/settings/view-as', '/settings/system'],
+  },
 };
 /** What "New" can start (core `CREATE_TYPES`), with its text in the `shell` group. */
 const CREATE: Record<string, { href: string; label: string }> = { task: { href: '/tasks/new', label: 'task' } };

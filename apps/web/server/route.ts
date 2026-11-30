@@ -6,6 +6,7 @@ import {
   authenticateSession,
   contextForSession,
   extendContext,
+  captureError,
   isAppError,
   logger,
   newId,
@@ -267,15 +268,29 @@ export function route<
         const payload = result.meta ? { data: result.data, meta: result.meta } : { data: result.data };
         return respond(result.status ?? 200, payload, requestId, result.cookies);
       } catch (error) {
+        const path = new URL(request.url).pathname;
         if (isAppError(error)) {
           const level = error.status >= 500 ? 'error' : 'warn';
           log[level]({ code: error.code, status: error.status }, error.message);
           // "Signed out" also removes a cookie that no longer means anything.
           const cookies = error.code === 'UNAUTHENTICATED' || error.code === 'UNLOCK_ATTEMPTS_EXHAUSTED' ? clearSessionCookie() : [];
-          return respond(error.status, errorBody(error.code, error.message, error.details), requestId, cookies);
+          // Slice 2h (ER-1, ER-2): a failure the portal answers with 5xx is kept, and names its reference.
+          const kept = error.status >= 500 ? await captureError({ source: 'API', route: path, error }) : null;
+          const details = kept ? [...error.details, { field: 'reference', code: kept.reference, message: kept.reference }] : error.details;
+          return respond(error.status, errorBody(error.code, error.message, details), requestId, cookies);
         }
         log.error({ err: error }, 'unhandled error');
-        return respond(500, errorBody('INTERNAL_ERROR', `Something went wrong. Reference: ${requestId}`), requestId);
+        // Slice 2h (ER-2): the short reference a person can quote; the long request id only if the error
+        // could not be kept (ER-5: keeping never makes the failure worse).
+        const kept = await captureError({ source: 'API', route: path, error });
+        const reference = kept?.reference ?? requestId;
+        return respond(
+          500,
+          errorBody('INTERNAL_ERROR', `Something went wrong. Reference: ${reference}`, [
+            { field: 'reference', code: reference, message: reference },
+          ]),
+          requestId,
+        );
       }
     });
   };

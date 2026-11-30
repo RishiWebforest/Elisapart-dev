@@ -17,11 +17,17 @@ describe('job run log', () => {
     expect(rows[0]?.summary).toEqual({ count: 3 });
   });
 
-  it('is append-only for the app role', async () => {
+  it('is never changed; only the system removes old rows (slice 2h: the nightly clean-up)', async () => {
     await expect(withScope(systemScope('test'), (tx) => tx.jobRunLog.updateMany({ data: { status: 'FAILED' } }))).rejects.toThrow(
       /permission denied/,
     );
-    await expect(withScope(systemScope('test'), (tx) => tx.jobRunLog.deleteMany({}))).rejects.toThrow(/permission denied/);
+    // A person's scope removes nothing, whatever it asks for: the delete rule lets only the system through.
+    const asPerson = await withScope({ kind: 'units', unitIds: [], groupLevel: true }, (tx) => tx.jobRunLog.deleteMany({}));
+    expect(asPerson.count).toBe(0);
+    const old = new Date(Date.now() - 400 * 86_400_000);
+    await recordJobRun({ jobType: 'test.old', startedAt: old, finishedAt: old, status: 'SUCCEEDED' });
+    const asSystem = await withScope(systemScope('test'), (tx) => tx.jobRunLog.deleteMany({ where: { jobType: 'test.old' } }));
+    expect(asSystem.count).toBeGreaterThanOrEqual(1);
   });
 
   it('a run can’t finish before it started', async () => {

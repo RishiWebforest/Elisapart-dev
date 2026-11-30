@@ -110,6 +110,7 @@ model Unit {
   importJobs               ImportJob[]
   importRows               ImportRow[]
   problemReports           ProblemReport[]
+  errorEvents              ErrorEvent[]
   retentionCandidates      RetentionCandidate[]
 
   @@map("units")
@@ -140,6 +141,9 @@ model JobRunLog {
   status     JobRunStatus
   summary    Json         @default("{}")
   createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Slice 2h: the error of a failed run (SA-16).
+  errorEventId String?    @map("error_event_id") @db.Uuid
+  errorEvent ErrorEvent?  @relation(fields: [errorEventId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "job_run_logs_error_event_id_fkey")
 
   @@index([jobType, startedAt(sort: Desc)], map: "job_run_logs_type_started_idx")
   @@index([unitId], map: "job_run_logs_unit_idx")
@@ -326,6 +330,9 @@ model User {
   importJobs                 ImportJob[]
   problemReports             ProblemReport[]         @relation("ProblemReportReporter")
   problemReportsAssigned     ProblemReport[]         @relation("ProblemReportAssignee")
+  problemReportReplies       ProblemReportReply[]
+  errorGroupsCompleted       ErrorGroup[]
+  errorEvents                ErrorEvent[]
 
   @@map("users")
   @@schema("public")
@@ -3027,14 +3034,115 @@ model ProblemReport {
   state                ProblemReportState @default(OPEN)
   assigneeUserId       String?            @map("assignee_user_id") @db.Uuid
   forwardedToSupportAt DateTime?          @map("forwarded_to_support_at") @db.Timestamptz(6)
+  /// Slice 2h (PB-4): what was passed on to support, and how.
+  forwardedNote        String?            @map("forwarded_note")
+  /// Slice 2h: the error this report belongs to, when its error reference is one of ours.
+  errorEventId         String?            @map("error_event_id") @db.Uuid
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   version              Int                @default(1)
 
   unit     Unit? @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_unit_id_fkey")
   reporter User  @relation("ProblemReportReporter", fields: [reporterUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_reporter_user_id_fkey")
   assignee User? @relation("ProblemReportAssignee", fields: [assigneeUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_assignee_user_id_fkey")
+  errorEvent ErrorEvent? @relation(fields: [errorEventId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "problem_reports_error_event_id_fkey")
+  replies    ProblemReportReply[]
 
   @@index([state, createdAt(sort: Desc)], map: "problem_reports_state_idx")
   @@map("problem_reports")
+  @@schema("public")
+}
+
+/// Slice 2h part 1 (ER-1 to ER-9, decision D-6): errors of the portal, kept without personal data.
+/// A group is one kind of failure at one place; an event is one occurrence with the reference a person
+/// can quote (`E-` and five characters). Read and written at group level (and by the system).
+enum ErrorGroupState {
+  OPEN
+  COMPLETED
+
+  @@map("error_group_state")
+  @@schema("public")
+}
+
+enum ErrorSource {
+  API
+  PAGE
+  JOB
+
+  @@map("error_source")
+  @@schema("public")
+}
+
+model ErrorGroup {
+  id            String          @id @db.Uuid
+  fingerprint   String          @unique(map: "error_groups_fingerprint_key")
+  source        ErrorSource
+  module        String
+  title         String
+  errorCode     String?         @map("error_code")
+  route         String?
+  firstSeenAt   DateTime        @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt    DateTime        @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  eventCount    Int             @default(1) @map("event_count")
+  state         ErrorGroupState @default(OPEN)
+  completedAt   DateTime?       @map("completed_at") @db.Timestamptz(6)
+  completedById String?         @map("completed_by_id") @db.Uuid
+  lastRelease   String?         @map("last_release")
+  lastReference String?         @map("last_reference")
+  version       Int             @default(1)
+
+  completedBy User?        @relation(fields: [completedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "error_groups_completed_by_id_fkey")
+  events      ErrorEvent[]
+
+  @@index([state, lastSeenAt(sort: Desc)], map: "error_groups_state_idx")
+  @@map("error_groups")
+  @@schema("public")
+}
+
+model ErrorEvent {
+  id         String      @id @db.Uuid
+  groupId    String      @map("group_id") @db.Uuid
+  reference  String      @unique(map: "error_events_reference_key")
+  occurredAt DateTime    @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  source     ErrorSource
+  route      String?
+  module     String
+  unitId     String?     @map("unit_id") @db.Uuid
+  userId     String?     @map("user_id") @db.Uuid
+  requestId  String?     @map("request_id") @db.Uuid
+  /// The framework's own code of a failed page, to find the reference from the error page.
+  digest     String?
+  kind       String
+  message    String
+  frames     Json        @default("[]")
+  errorCode  String?     @map("error_code")
+  release    String?
+
+  group          ErrorGroup      @relation(fields: [groupId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "error_events_group_id_fkey")
+  unit           Unit?           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "error_events_unit_id_fkey")
+  user           User?           @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "error_events_user_id_fkey")
+  problemReports ProblemReport[]
+  jobRuns        JobRunLog[]
+
+  @@index([groupId, occurredAt(sort: Desc)], map: "error_events_group_idx")
+  @@index([digest], map: "error_events_digest_idx")
+  @@index([occurredAt], map: "error_events_occurred_idx")
+  @@map("error_events")
+  @@schema("public")
+}
+
+/// Slice 2h part 1 (PB-3, decision D-7): an answer of system administration to a problem report; it also
+/// goes to the reporter's Info Board.
+model ProblemReportReply {
+  id           String   @id @db.Uuid
+  reportId     String   @map("report_id") @db.Uuid
+  authorUserId String   @map("author_user_id") @db.Uuid
+  body         String
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  report ProblemReport @relation(fields: [reportId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_report_replies_report_id_fkey")
+  author User          @relation(fields: [authorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_report_replies_author_user_id_fkey")
+
+  @@index([reportId, createdAt], map: "problem_report_replies_report_idx")
+  @@map("problem_report_replies")
   @@schema("public")
 }

@@ -61,9 +61,19 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
     }
     if (job.recordType === 'ProblemReport') {
-      // Slice 2g (RP-5, D-10): system administration at group level, never a support account.
+      // Slice 2g (RP-5, D-10): system administration at group level, never a support account; and the
+      // reporter, for the reply to their own report (slice 2h, PB-3).
       const { handlesProblemReports } = await import('../problems/problems.service');
-      return handlesProblemReports(ctx);
+      if (handlesProblemReports(ctx)) return true;
+      const row = await withScope(systemScope('fanout: problem report'), (tx) =>
+        tx.problemReport.findUnique({ where: { id: job.recordId }, select: { reporterUserId: true } }),
+      );
+      return row?.reporterUserId === ctx.principal.userId;
+    }
+    if (job.recordType === 'ErrorGroup') {
+      // Slice 2h (ER-6, ER-9): who may see System status, at group level.
+      const info = ctx.grants.group.get('admin.system_status_view');
+      return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
     }
     if (job.recordType === 'DataAccessRequest') {
       // Slice 2g (DP-2, DP-4): the person themselves, or who makes person exports (group level).

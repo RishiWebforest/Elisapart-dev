@@ -16,6 +16,11 @@ export class ApiError extends Error {
     super(message);
   }
 
+  /** Slice 2h (ER-2): the short reference of a failure the server kept (`E-7K2M9`), to show and to quote. */
+  get reference(): string | undefined {
+    return this.detail('reference');
+  }
+
   /** The value of one detail, e.g. detail('attemptsLeft'). */
   detail(field: string): string | undefined {
     return this.details.find((d) => d.field === field)?.code;
