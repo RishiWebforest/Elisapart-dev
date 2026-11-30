@@ -57,8 +57,10 @@ export interface ProcessorView {
   reviewDueOn: string | null;
   state: 'DOCUMENTED' | 'DOCUMENTATION_MISSING' | 'RETIRED';
   core: boolean;
-  /** Which of the two documents are on file. */
+  /** Which of the two documents are on file (PR-2: once their virus check is done). */
   documents: { agreement: boolean; privacy: boolean };
+  /** Documents that are uploaded and still being checked: they count as soon as the check is done. */
+  checking: ('agreement' | 'privacy')[];
   /** What "documentation missing" names (PR-2). */
   missing: ('agreement' | 'agreementDate' | 'privacy')[];
   /** Interfaces that use the service, by key. */
@@ -96,6 +98,17 @@ async function documentsOf(tx: Tx, ids: string[]): Promise<Map<string, Set<strin
   });
   const map = new Map<string, Set<string>>();
   for (const link of links) map.set(link.entityId, (map.get(link.entityId) ?? new Set()).add(link.purpose));
+  // A document whose check is still running: kept apart ("agreement:checking"), so the page can say so.
+  const waiting = await tx.fileLink.findMany({
+    where: {
+      entityType: 'Processor',
+      entityId: { in: ids },
+      unlinkedAt: null,
+      file: { currentVersion: { blob: { scanStatus: 'PENDING' } } },
+    },
+    select: { entityId: true, purpose: true },
+  });
+  for (const link of waiting) map.set(link.entityId, (map.get(link.entityId) ?? new Set()).add(`${link.purpose}:checking`));
   return map;
 }
 
@@ -120,6 +133,7 @@ function viewOf(row: Row, documents: Set<string> | undefined, usedBy: string[], 
     state: row.state,
     core: row.coreKey !== null,
     documents: has,
+    checking: PROCESSOR_DOCUMENTS.filter((purpose) => documents?.has(`${purpose}:checking`) ?? false),
     missing: row.state === 'RETIRED' ? [] : missing,
     usedBy,
     reviewDue: row.state !== 'RETIRED' && reviewDueOn !== null && reviewDueOn <= today,

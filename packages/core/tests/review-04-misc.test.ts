@@ -70,7 +70,7 @@ afterAll(async () => {
 });
 
 describe('misc probes', () => {
-  it.fails('P11 saved views: a hotel default of another hotel', async () => {
+  it('P11 saved views: a hotel default of another hotel', async () => {
     const id = newId();
     await saveView(await as(admin), id, {
       listKey: 'employees',
@@ -89,7 +89,7 @@ describe('misc probes', () => {
     expect(returned, `P11 ${obs}`).toBe(false);
   });
 
-  it.fails('P12 master data of another hotel', async () => {
+  it('P12 master data of another hotel', async () => {
     const reader = await createUser();
     await assignRole(reader, 'LA', unitA);
     await assignRole(reader, 'EMP', unitB);
@@ -114,6 +114,7 @@ describe('misc probes', () => {
     expect(one, `P12b ${obs}`).toBe('NOT_FOUND');
   });
 
+  // KNOWN-ISSUE: review 04, F-04 (probe P15); fixed in the fix round for review 04.
   it.fails('P15 push addresses on the local network', async () => {
     const anna = await createUser();
     await assignRole(anna, 'EMP', unitA);
@@ -150,6 +151,7 @@ describe('misc probes', () => {
     expect(result, `P21 ${obs}`).toBe('VALIDATION_ERROR');
   });
 
+  // KNOWN-ISSUE: review 04, F-22 (probe P24); fixed in the fix round for review 04.
   it.fails('P24 mark all as read and a late message', async () => {
     const anna = await createUser();
     await assignRole(anna, 'EMP', unitA);
@@ -196,7 +198,7 @@ describe('misc probes', () => {
     expect(lateRow?.read_at ?? null, `P24 ${obs}`).toBeNull();
   });
 
-  it.fails('P25 a hotel-scoped interface manager presses Check now', async () => {
+  it('P25 a hotel-scoped interface manager presses Check now', async () => {
     const manager = await createUser();
     await assignRole(manager, 'LA', unitA);
     const granted = await answer(

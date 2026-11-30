@@ -162,7 +162,8 @@ test('a service is added and documented; an interface that sends personal data s
   await again.getByLabel('Vertrag vom').fill('12.11.2026');
   await again.getByRole('button', { name: 'Speichern' }).click();
   const row = page.locator(`[data-processor="${service}"]`);
-  await expect(row).toContainText('Dokumentiert');
+  // A document counts once its virus check is done; the list looks again by itself until then.
+  await expect(row).toContainText('Dokumentiert', { timeout: 30_000 });
   await expect(row).toContainText('Vertrag 12.11.2026');
   await expect(page.getByTestId('missing-documentation')).not.toContainText(service);
   await shot(page, 'sa28');

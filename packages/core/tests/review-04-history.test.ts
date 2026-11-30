@@ -41,7 +41,7 @@ afterAll(async () => {
 });
 
 describe('P1', () => {
-  it.fails('P1 account history does not show hotel B entries to a reader who directs A and is only EMP in B', async () => {
+  it('P1 account history does not show hotel B entries to a reader who directs A and is only EMP in B', async () => {
     const reader = await createUser();
     await assignRole(reader, 'LA', unitA);
     await assignRole(reader, 'EMP', unitB);

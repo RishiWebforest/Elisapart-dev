@@ -24,6 +24,27 @@ function effective(info: GrantInfo | undefined): info is GrantInfo {
   return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
 }
 
+/**
+ * Rule X-18 (review 04, decision 7): the hotels where this person holds a unit right: granted, not denied,
+ * with a reach. A list, a count or a record's parts are cut by this, never by the database scope alone:
+ * the scope says "holds any role in this hotel", which is wider than "holds this right there".
+ * `all` only when the right itself comes from a group-wide grant and counts in every hotel in reach.
+ * Reads the grants and nothing else; a module that is off is the business of `authorize` and `scopeFilter`.
+ */
+export function unitsWhere(ctx: AuthContext, key: string): { all: boolean; unitIds: string[] } {
+  const definition = permissionByKey(key);
+  if (!definition) throw new Error(`permission ${key} is not in the catalogue`);
+  if (definition.scopeKind === 'GROUP') throw new Error(`${key} is a group permission: it has no hotels`);
+  const unitIds = [...ctx.grants.units].filter(([, map]) => effective(map.get(key))).map(([unitId]) => unitId);
+  const everywhere = ctx.grants.unitIds.length > 0 && ctx.grants.unitIds.every((id) => unitIds.includes(id));
+  return { all: ctx.grants.groupLevel && everywhere && (ctx.grants.groupWideKeys?.has(key) ?? false), unitIds };
+}
+
+/** Whether this person holds a group right (X-18 for records of the group: no hotel decides). */
+export function holdsGroupRight(ctx: AuthContext, key: string): boolean {
+  return effective(ctx.grants.group.get(key));
+}
+
 /** The grant for a key at a target, or the reason why there is none. */
 function grantAt(ctx: AuthContext, key: string, unitId: Target['unitId']): { info?: GrantInfo; inScope: boolean } {
   const definition = permissionByKey(key);

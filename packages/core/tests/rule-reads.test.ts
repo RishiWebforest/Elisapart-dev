@@ -1,0 +1,417 @@
+// Rule X-18 (review 04, decision 7): a read is cut by the hotels where the reader holds the right, never by
+// the database scope alone. The scope says "holds any role in this hotel"; this test's reader directs hotel
+// A and is only an employee in hotel B. For every record type of the register, a record is made in both
+// hotels with a word nobody else uses; every read of the type is asked as that reader: B's word never
+// comes back, A's does (so nothing is cut too far). A record type without a row in the table below fails
+// the first test, so a new module cannot leave itself out. This pattern was found by three reviews in a
+// row (review 02 F-01, review 03 F-03, review 04 F-14).
+import { createHash } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  announceUpload,
+  AppError,
+  buildAuthContext,
+  clearGrantCache,
+  createDepartment,
+  createEmployee,
+  createMasterValue,
+  createSeries,
+  createTask,
+  createTemplate,
+  disconnectDb,
+  fileDetail,
+  getAccount,
+  getEmployee,
+  getMasterValue,
+  getSeries,
+  getTask,
+  getTemplate,
+  getUnit,
+  grantRight,
+  groupStructure,
+  listAccounts,
+  listEmployees,
+  listInterfaces,
+  listMasterValues,
+  listTasks,
+  listTemplates,
+  listUnits,
+  listViews,
+  newId,
+  recordComments,
+  recordFiles,
+  recordHistoryPage,
+  RECORD_TYPE_NAMES,
+  saveView,
+  search,
+  setUnitDepartment,
+  uploadContent,
+  writeComment,
+  type AuthContext,
+  type RecordType,
+} from '../src';
+import { stopSenderBoss } from '../src/platform/jobs';
+import { indexSearch, ownerPool, ownerQuery } from '../src/testing';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+
+const pool = ownerPool();
+const as = (userId: string) => buildAuthContext(userId);
+const tag = Date.now().toString(36).slice(-5);
+let counter = 0;
+/** A word that occurs in one record only. */
+const word = (hotel: 'A' | 'B') => `Zq${hotel}${tag}x${(counter += 1)}`;
+
+interface Hotel {
+  id: string;
+  director: string;
+  employee: string;
+  unitDepartmentId: string;
+}
+let a: Hotel;
+let b: Hotel;
+let admin: string;
+/** Directs hotel A (and may view accounts there), and is an employee in hotel B. */
+let reader: string;
+let functionId: string;
+
+type Read = { name: string; run: (ctx: AuthContext) => Promise<unknown>; control?: boolean };
+interface Made {
+  word: string;
+  reads: Read[];
+}
+
+/** What a read gives this reader, as text; a refusal gives nothing. */
+async function textOf(read: Read): Promise<string> {
+  try {
+    return JSON.stringify(await read.run(await as(reader)));
+  } catch (error) {
+    if (error instanceof AppError) return '';
+    throw error;
+  }
+}
+
+const history = (type: string, id: string): Read => ({
+  name: `history of ${type}`,
+  run: (ctx) => recordHistoryPage(ctx, type, id),
+  control: false,
+});
+
+/** Per record type: a record in one hotel and the reads that could show it; or why the type has no such read. */
+const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promise<Made> } | { none: string }> = {
+  Task: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const task = await createTask(await as(hotel.director), newId(), {
+        unitId: hotel.id,
+        title: marker,
+        assigneeUserId: hotel.employee,
+        dueOn: dayFromToday(0),
+      });
+      await indexSearch();
+      return {
+        word: marker,
+        reads: [
+          { name: 'listTasks', run: (ctx) => listTasks(ctx, { scope: 'all', limit: 100 }) },
+          { name: 'listTasks (hotel named)', run: (ctx) => listTasks(ctx, { scope: 'all', unitId: hotel.id, limit: 100 }) },
+          { name: 'getTask', run: (ctx) => getTask(ctx, task.id) },
+          { name: 'search', run: async (ctx) => (await search(ctx, { q: marker })).items },
+          history('Task', task.id),
+        ],
+      };
+    },
+  },
+  TaskSeries: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const id = newId();
+      await createSeries(await as(hotel.director), id, {
+        unitId: hotel.id,
+        title: marker,
+        assigneeUserId: hotel.employee,
+        rule: { every: 3, unit: 'DAY' },
+        startsOn: dayFromToday(1),
+      } as never);
+      return { word: marker, reads: [{ name: 'getSeries', run: (ctx) => getSeries(ctx, id) }, history('TaskSeries', id)] };
+    },
+  },
+  Comment: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const task = await createTask(await as(hotel.director), newId(), {
+        unitId: hotel.id,
+        title: 'Mit Kommentar',
+        assigneeUserId: hotel.employee,
+        dueOn: dayFromToday(2),
+      });
+      await writeComment(await as(hotel.employee), newId(), { record: { type: 'Task', id: task.id }, body: marker });
+      return { word: marker, reads: [{ name: 'recordComments', run: (ctx) => recordComments(ctx, 'Task', task.id) }] };
+    },
+  },
+  File: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const task = await createTask(await as(hotel.director), newId(), {
+        unitId: hotel.id,
+        title: 'Mit Datei',
+        assigneeUserId: hotel.employee,
+        dueOn: dayFromToday(2),
+      });
+      const bytes = Buffer.from(`%PDF-1.7\n% ${marker}\n%%EOF\n`);
+      const ctx = await as(hotel.employee);
+      const uploadId = newId();
+      await announceUpload(ctx, uploadId, {
+        fileName: `${marker}.pdf`,
+        sizeBytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        target: { recordType: 'Task', recordId: task.id },
+        onDuplicate: 'new',
+      });
+      const tile = await uploadContent(ctx, uploadId, bytes);
+      return {
+        word: marker,
+        reads: [
+          { name: 'recordFiles', run: (reading) => recordFiles(reading, 'Task', task.id) },
+          { name: 'fileDetail', run: (reading) => fileDetail(reading, tile.id) },
+          history('File', tile.id),
+        ],
+      };
+    },
+  },
+  Template: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const id = newId();
+      await createTemplate(await as(hotel.director), id, {
+        kind: 'TASK',
+        name: marker,
+        use: 'LOCAL',
+        unitId: hotel.id,
+        content: { title: 'Prüfen' },
+      } as never);
+      return {
+        word: marker,
+        reads: [
+          { name: 'listTemplates', run: (ctx) => listTemplates(ctx, { q: marker, limit: 100 }) },
+          { name: 'listTemplates (hotel named)', run: (ctx) => listTemplates(ctx, { unit: hotel.id, q: marker, limit: 100 }) },
+          { name: 'getTemplate', run: (ctx) => getTemplate(ctx, id) },
+          history('Template', id),
+        ],
+      };
+    },
+  },
+  MasterValue: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const central = await createMasterValue(await as(admin), newId(), {
+        listKey: 'employee-function',
+        label: `Zentral ${tag} ${(counter += 1)}`,
+      });
+      const id = newId();
+      await createMasterValue(await as(hotel.director), id, {
+        listKey: 'employee-function',
+        label: marker,
+        unitId: hotel.id,
+        centralMappingId: central.id,
+      });
+      return {
+        word: marker,
+        reads: [
+          { name: 'listMasterValues', run: (ctx) => listMasterValues(ctx, 'employee-function', { q: marker, limit: 100 }) },
+          // The central value names the hotels' values that are mapped to it.
+          { name: 'getMasterValue (the central value)', run: (ctx) => getMasterValue(ctx, central.id) },
+          { name: 'getMasterValue', run: (ctx) => getMasterValue(ctx, id) },
+          history('MasterValue', id),
+        ],
+      };
+    },
+  },
+  Employee: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const id = newId();
+      await createEmployee(await as(hotel.director), id, {
+        employeeNumber: `RR-${tag}-${(counter += 1)}`,
+        firstName: 'Ria',
+        lastName: marker,
+        email: `${marker.toLowerCase()}@example.test`,
+        phone: '+49 331 555 0101',
+        entryDate: dayFromToday(-30),
+        unitId: hotel.id,
+        unitDepartmentId: hotel.unitDepartmentId,
+        functionValueId: functionId,
+      });
+      await indexSearch();
+      return {
+        word: marker,
+        reads: [
+          { name: 'listEmployees', run: (ctx) => listEmployees(ctx, { q: marker, limit: 100 }) },
+          { name: 'getEmployee', run: (ctx) => getEmployee(ctx, id) },
+          { name: 'search', run: async (ctx) => (await search(ctx, { q: marker })).items },
+          history('Employee', id),
+        ],
+      };
+    },
+  },
+  User: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const id = await createUser();
+      await system((tx) => tx.user.update({ where: { id }, data: { firstName: 'Uwe', lastName: marker, displayName: `Uwe ${marker}` } }));
+      await assignRole(id, 'EMP', hotel.id);
+      await indexSearch();
+      return {
+        word: marker,
+        reads: [
+          { name: 'listAccounts', run: (ctx) => listAccounts(ctx, { q: marker }) },
+          { name: 'getAccount', run: (ctx) => getAccount(ctx, id) },
+          // The fixture writes the name straight into the table, so the search index does not know it: no control.
+          { name: 'search', run: async (ctx) => (await search(ctx, { q: marker })).items, control: false },
+          history('User', id),
+        ],
+      };
+    },
+  },
+  Unit: {
+    make: async (hotel, name) => {
+      // The hotel itself: its name is the word.
+      const marker = word(name);
+      await system((tx) => tx.unit.update({ where: { id: hotel.id }, data: { name: marker, shortName: marker } }));
+      clearGrantCache();
+      return {
+        word: marker,
+        reads: [
+          { name: 'listUnits', run: (ctx) => listUnits(ctx) },
+          { name: 'getUnit', run: (ctx) => getUnit(ctx, hotel.id) },
+          { name: 'groupStructure', run: (ctx) => groupStructure(ctx) },
+          history('Unit', hotel.id),
+        ],
+      };
+    },
+  },
+  SavedView: {
+    make: async (hotel, name) => {
+      const marker = word(name).slice(0, 40);
+      await saveView(await as(admin), newId(), {
+        listKey: 'employees',
+        name: marker,
+        kind: 'HOTEL_DEFAULT',
+        unitId: hotel.id,
+        settings: {},
+      });
+      return {
+        word: marker,
+        reads: [
+          { name: 'listViews', run: (ctx) => listViews(ctx, 'employees', null) },
+          { name: 'listViews (hotel named)', run: (ctx) => listViews(ctx, 'employees', hotel.id) },
+        ],
+      };
+    },
+  },
+  InterfaceConnection: {
+    make: async (hotel, name) => {
+      // A hotel's own interface, as a later module's deploy writes it.
+      const marker = `probe-${word(name).toLowerCase()}`;
+      await ownerQuery(
+        pool,
+        `INSERT INTO interface_connections (id, interface_key, unit_id, active, core) VALUES ($1, $2, $3, false, false)`,
+        [newId(), marker, hotel.id],
+      );
+      return { word: marker, reads: [{ name: 'listInterfaces', run: (ctx) => listInterfaces(ctx) }] };
+    },
+  },
+  // Read through the record they belong to, by that record's own check.
+  ChecklistItem: { none: 'read through its task' },
+  Acknowledgment: { none: 'read through its file, and by the person asked' },
+  EmployeeUnit: { none: 'read through its employee (E-8)' },
+  RoleAssignment: { none: 'read through its account' },
+  PermissionOverride: { none: 'read through its account' },
+  UnitModule: { none: 'read through its hotel' },
+  GoLiveRecord: { none: 'read through its hotel' },
+  ModuleParallelRun: { none: 'read through its hotel' },
+  UnitDepartment: { none: 'read through its hotel and the central list of departments' },
+  // A person's own records.
+  ExportJob: { none: "a person's own; no hotel decides" },
+  DataAccessRequest: { none: "a person's own, and who makes person exports (group right)" },
+  ProblemReport: { none: "a person's own, and system administration (group right)" },
+  // Records of the group: read with a group right, in no hotel.
+  Role: { none: 'of the group' },
+  SupportAccessGrant: { none: 'of the group (admin.support_access_manage)' },
+  Setting: { none: 'of the group' },
+  Department: { none: 'the central list; a name is no hotel’s' },
+  ApprovalRequest: { none: 'decided with a group right; the asker sees their own' },
+  LegalHold: { none: 'of the group (admin.retention_manage)' },
+  RetentionCandidate: { none: 'of the group (admin.retention_manage)' },
+  ImportJob: { none: 'of the group until a hotel imports (build step 3)' },
+  ErrorGroup: { none: 'of the group (admin.system_status_view)' },
+  Processor: { none: 'of the group (admin.processors_manage)' },
+  BackupRun: { none: 'of the group (admin.system_status_view)' },
+  RestoreTest: { none: 'of the group (admin.system_status_view)' },
+};
+
+async function hotel(code: string, departmentId: string): Promise<Hotel> {
+  const id = await createUnit(code);
+  const director = await createUser();
+  await assignRole(director, 'LA', id);
+  const employee = await createUser();
+  await assignRole(employee, 'EMP', id);
+  const unitDepartmentId = (await setUnitDepartment(await as(director), id, departmentId, true)).inUnit?.unitDepartmentId as string;
+  return { id, director, employee, unitDepartmentId };
+}
+
+beforeAll(async () => {
+  admin = await createUser();
+  await assignRole(admin, 'SA');
+  const department = await createDepartment(await as(admin), newId(), {
+    code: `R${tag}`.toUpperCase().slice(0, 10),
+    name: `Empfang ${tag}`,
+  });
+  a = await hotel('DRA', department.id);
+  b = await hotel('DRB', department.id);
+  functionId = (await functionValues(['Rezeption'])).Rezeption as string;
+  reader = await createUser();
+  await assignRole(reader, 'LA', a.id);
+  await assignRole(reader, 'EMP', b.id);
+  // What a person may reach is remembered for a moment: the admin's memory is from before the two hotels.
+  clearGrantCache();
+  // The one right a director does not hold by their profile: viewing accounts, given for hotel A only.
+  await grantRight(await as(admin), { stepUpAt: new Date() }, reader, newId(), {
+    permissionKey: 'admin.users_view',
+    effect: 'GRANT',
+    recordScope: 'ALL',
+    scopeType: 'UNIT',
+    scopeUnitId: a.id,
+    reason: 'rule test',
+  });
+  clearGrantCache();
+});
+beforeEach(() => clearGrantCache());
+afterAll(async () => {
+  await stopSenderBoss();
+  await pool.end();
+  await disconnectDb();
+});
+
+describe('X-18: a read is cut by the right, not by "holds any role in the hotel"', () => {
+  it('every record type of the register is in this test', () => {
+    expect(Object.keys(table).sort()).toEqual([...RECORD_TYPE_NAMES].sort());
+  });
+
+  for (const [type, row] of Object.entries(table)) {
+    if ('none' in row) continue;
+    it(`${type}: the other hotel's records do not come back; the reader's own hotel's do`, async () => {
+      const own = await row.make(a, 'A');
+      const other = await row.make(b, 'B');
+      for (const read of other.reads) {
+        expect(await textOf(read), `${type}, ${read.name}: hotel B's record`).not.toContain(other.word);
+      }
+      // The same reads in the reader's own hotel: nothing is cut too far.
+      for (const read of own.reads.filter((entry) => entry.control !== false)) {
+        expect(await textOf(read), `${type}, ${read.name}: hotel A's record`).toContain(own.word);
+      }
+      // And hotel A's reads never carry hotel B's word.
+      for (const read of own.reads) {
+        expect(await textOf(read), `${type}, ${read.name}: hotel B's word among hotel A's`).not.toContain(other.word);
+      }
+    });
+  }
+});

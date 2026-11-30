@@ -58,3 +58,14 @@ The upload session, then the file (a new version, a change of title or tags); a 
 ## Tests
 
 `packages/core/tests/files.test.ts`, `packages/core/tests/files-viewer.test.ts` (with `samplePdf` from `testing`), `packages/core/tests/files-rules.test.ts`; `apps/web/e2e/files.spec.ts` (includes a 15 MB upload through the framework, and the viewer).
+
+## One way in and one way out (review 04, rule X-20; `attach.ts`)
+
+- `attachFile(tx, by, place, link, unitId, fileId)`: the only way a file comes onto a record (an upload and "use the existing file" both end here). Under a lock per record and purpose: the same file is linked once, the place's limit of files holds, the kind of the file's real content is one the place takes (`FILE_TYPE_NOT_ALLOWED`), the record's history gets its `LINK` entry, the place's `onLinked` runs.
+- `detachLink(tx, by, link, …)`: the only way a file leaves a record (removed by a person, removed because a virus was found). The place's `onUnlinked` runs; once the file is on no record any more its reminders and its open "read and understood" requests are closed; the record's history gets its `UNLINK` entry under the record's own module.
+- `fileChanged(tx, by, fileId)`: the usable content changed (the virus check finished, a version was taken out): every place the file is on runs `onChanged`.
+- `by` is a `FileActor`: a person (`fileActorOf(ctx, unitId)`) or the system (`SYSTEM_FILE_ACTOR`). A place's steps take it, so they run for both.
+- A place with one file (`many: false`: a logo, a processor's document) is never offered "use the existing file": it always gets a file of its own; the content is still stored once (FL-11).
+- FL-13 (`infected.ts`): a virus takes only its version out. A file with another usable version returns to it and stays on its records (requests open for the removed version are closed; who manages the file asks again). A file without one leaves its records through `detachLink`. The uploader is told wherever the file was (the message is their own; for a task it opens the task); for a processor's document also who keeps the register.
+- An upload announced again after its time ran out, or after it failed, renews its session (the dialog's "retry" keeps the id).
+- Test: `tests/rule-file-paths.test.ts` walks `FILE_PLACES`; a new place adds its row there.

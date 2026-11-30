@@ -24,3 +24,10 @@ PLAT-74 · SA-28 Processor register (a tab of "Interfaces"). Plan: `../../../../
 ## Tests
 
 `packages/core/tests/processors-interfaces.test.ts`, `apps/web/tests/processors-interfaces-routes.test.ts`, `apps/web/e2e/interfaces-processors.spec.ts`.
+
+## After review 04 (1 Dec 2026)
+
+- PR-2 as corrected: a document counts once its virus check is done (`CLEAN`, or `NOT_SCANNED` where no scanner runs). While it is checked the view names it under `checking` and the register page looks again by itself; the place's `onChanged` refreshes the state when the check finishes or a version is taken out.
+- `refreshProcessorState(tx, by, id)` takes who acts (a person or the system: a document removed for a virus).
+- An interface switched off because its service lost its documents gets its own history entry (`InterfaceConnection`, reason "its service is no longer documented").
+- X-19: "Add" sent twice at once is one service.

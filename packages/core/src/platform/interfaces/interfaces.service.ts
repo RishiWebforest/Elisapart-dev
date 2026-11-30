@@ -14,7 +14,7 @@ import { scrub } from '../error-log/summary';
 import { AppError } from '../errors';
 import { isUuid } from '../lists';
 import { notify } from '../notifications/notify';
-import { authorize } from '../rights/engine/authorize';
+import { authorize, holdsGroupRight, unitsWhere } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { INTERFACE_SETTINGS } from '../settings/catalogue';
@@ -26,6 +26,7 @@ const MANAGE = 'admin.interfaces_manage';
 
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
 const conflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this in the meantime. Please reload.');
+const denied = () => new AppError('PERMISSION_DENIED', 403, 'Interfaces are changed and checked by who manages them for the whole group.');
 
 /** IF-3: the state shown. */
 export type InterfaceState = 'INACTIVE' | 'MANUAL' | 'ERROR' | 'UNKNOWN' | 'ACTIVE';
@@ -69,20 +70,23 @@ const stateOf = (row: { active: boolean; mode: string; health: string }): Interf
           ? 'UNKNOWN'
           : 'ACTIVE';
 
-function holdsAnywhere(ctx: AuthContext, key: string): boolean {
-  for (const map of ctx.grants.units.values()) {
-    const info = map.get(key);
-    if (info && info.missing.length === 0 && info.scopes.length > 0) return true;
-  }
-  return false;
-}
+/**
+ * Rule X-18. Seeing: a group service for whoever may see interfaces in a hotel; a hotel's own interface
+ * where the reader holds that right. Changing and "Check now": the right held group-wide: the rows are
+ * written at group level, so a holder for single hotels changes nothing (review 04, F-14, F-18).
+ */
+const seesIn = (ctx: AuthContext, unitId: string | null): boolean => {
+  const held = unitsWhere(ctx, VIEW);
+  return unitId === null ? held.all || held.unitIds.length > 0 : held.all || held.unitIds.includes(unitId);
+};
+const manages = (ctx: AuthContext): boolean => unitsWhere(ctx, MANAGE).all && !ctx.viewAs;
 
 async function viewOf(tx: Tx, ctx: AuthContext, row: Row): Promise<InterfaceView> {
   const def = interfaceDef(row.interfaceKey);
-  const manage = holdsAnywhere(ctx, MANAGE) && !ctx.viewAs;
-  // The register is system administration's: its rows are read only at group level.
+  const manage = manages(ctx);
+  // The register is shown to who keeps it, not to everyone with some group-wide grant.
   const processor =
-    row.processorId && ctx.grants.groupLevel
+    row.processorId && holdsGroupRight(ctx, 'admin.processors_manage')
       ? await tx.processor.findUnique({ where: { id: row.processorId }, select: { id: true, name: true, state: true } })
       : null;
   return {
@@ -118,7 +122,7 @@ export async function listInterfaces(ctx: AuthContext, query: { unitId?: string;
       include,
     });
     const views: InterfaceView[] = [];
-    for (const row of rows) views.push(await viewOf(tx, ctx, row));
+    for (const row of rows) if (seesIn(ctx, row.unitId)) views.push(await viewOf(tx, ctx, row));
     return views
       .filter((view) => !query.state || view.state === query.state)
       .sort((a, b) => a.label.de.localeCompare(b.label.de, 'de') || (a.unit?.shortName ?? '').localeCompare(b.unit?.shortName ?? '', 'de'));
@@ -130,7 +134,7 @@ export async function interfaceDetail(ctx: AuthContext, id: string): Promise<Int
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
     const row = await tx.interfaceConnection.findUnique({ where: { id }, include });
-    if (!row) throw notFound();
+    if (!row || !seesIn(ctx, row.unitId)) throw notFound();
     return viewOf(tx, ctx, row);
   });
 }
@@ -224,9 +228,13 @@ export async function checkInterfaceNow(ctx: AuthContext, id: string, checks?: C
   if (!isUuid(id)) throw notFound();
   const row = await withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, MANAGE, { unitId: 'ANY', access: 'write' });
-    return tx.interfaceConnection.findUnique({ where: { id }, select: { id: true, interfaceKey: true } });
+    if (!manages(ctx)) throw denied();
+    return tx.interfaceConnection.findUnique({ where: { id }, select: { id: true, interfaceKey: true, active: true, mode: true } });
   });
   if (!row) throw notFound();
+  // IF-9: a check is for an interface that is switched on and runs by itself.
+  if (!row.active || row.mode !== 'AUTOMATIC')
+    throw new AppError('INVALID_STATE', 409, 'This interface is switched off or set to manual: there is nothing to check.');
   const check = checks?.[row.interfaceKey] ?? interfaceDef(row.interfaceKey)?.check;
   if (check) {
     const result = await check();
@@ -244,6 +252,7 @@ export async function changeInterface(
   if (!isUuid(id)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, MANAGE, { unitId: 'ANY', access: 'write' });
+    if (!manages(ctx)) throw denied();
     await tx.$queryRaw`SELECT 1 AS locked FROM interface_connections WHERE id = ${id}::uuid FOR UPDATE`;
     const row = await tx.interfaceConnection.findUnique({ where: { id } });
     if (!row) throw notFound();

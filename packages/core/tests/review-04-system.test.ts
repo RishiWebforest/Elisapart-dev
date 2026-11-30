@@ -57,6 +57,7 @@ afterAll(async () => {
 });
 
 describe('system probes', () => {
+  // KNOWN-ISSUE: review 04, F-08 (probe P8); fixed in the fix round for review 04.
   it.fails('P8 a failed restore test', async () => {
     const run = await recordBackupRun(
       {
@@ -87,6 +88,7 @@ describe('system probes', () => {
     expect(status.state, `P8 ${obs}`).not.toBe('OK');
   });
 
+  // KNOWN-ISSUE: review 04, F-10 (probe P10); fixed in the fix round for review 04.
   it.fails('P10 retention: a file with its own category on a closed task', async () => {
     const type = await createMasterValue(await as(admin), newId(), {
       listKey: 'document-type',

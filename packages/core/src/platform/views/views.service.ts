@@ -10,7 +10,7 @@ import { writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
 import { sameIdAgain } from '../same-id';
 import { isUuid } from '../lists';
-import { authorize, can } from '../rights/engine/authorize';
+import { authorize, can, unitsWhere } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { activeAssignment } from '../rights/visibility';
@@ -177,7 +177,21 @@ export async function listViews(ctx: AuthContext, listKey: string, activeUnitId:
   return withScope(scopeOf(ctx), async (tx) => {
     await mayOpen(tx, ctx, list);
     const roles = await rolesOf(tx, ctx);
-    const units = activeUnitId ? [activeUnitId] : ctx.grants.unitIds;
+    // X-18: a hotel's default view is for who holds the list's right in that hotel. Naming another hotel,
+    // or holding some other role there, gives nothing (review 04, F-14).
+    // For a list that shows more than the person's own record (Employees), the right has to reach beyond it.
+    const held = unitsWhere(ctx, list.right);
+    const beyondOwn = 'beyondOwn' in list && list.beyondOwn;
+    const reaches = (unitId: string) =>
+      !beyondOwn ||
+      (ctx.grants.units
+        .get(unitId)
+        ?.get(list.right)
+        ?.scopes.some((scope) => scope !== 'OWN') ??
+        false);
+    const units = (activeUnitId ? [activeUnitId] : ctx.grants.unitIds).filter(
+      (id) => (held.all || held.unitIds.includes(id)) && reaches(id),
+    );
     const rows = await tx.savedView.findMany({
       where: {
         listKey,

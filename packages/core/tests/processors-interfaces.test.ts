@@ -238,18 +238,21 @@ describe('interfaces (IF-1 to IF-8)', () => {
     expect(used.usedBy).toEqual([key]);
     expect(await answer(changeProcessor(await as(admin), processorId, { version: used.version, retired: true }))).toBe('PROCESSOR_IN_USE');
 
-    // Same moment: a check and a switch at once both finish and leave one consistent row.
+    // IF-9: "Check now" is for an interface that is switched on and runs by itself: not on this manual one.
     const working = { [key]: async () => ({ ok: true, runsAs: 'memory' }) };
-    view = await interfaceDetail(await as(admin), id);
+    expect(await answer(checkInterfaceNow(await as(admin), id, working))).toBe('INVALID_STATE');
+    view = await changeInterface(await as(admin), id, { version: view.version, mode: 'AUTOMATIC' });
+    // Same moment: a check and a switch to manual at once both get a declared answer (the check runs, or
+    // it finds the interface manual already) and leave one consistent row.
     const [checked, switched] = await Promise.all([
-      checkInterfaceNow(await as(admin), id, working),
-      changeInterface(await as(admin), id, { version: view.version, mode: 'AUTOMATIC' }),
+      answer(checkInterfaceNow(await as(admin), id, working)),
+      changeInterface(await as(admin), id, { version: view.version, mode: 'MANUAL' }),
     ]);
-    expect(checked.id).toBe(id);
-    expect(switched.mode).toBe('AUTOMATIC');
+    expect(['ok', 'INVALID_STATE']).toContain(checked);
+    expect(switched.mode).toBe('MANUAL');
     view = await interfaceDetail(await as(admin), id);
-    expect(view).toMatchObject({ mode: 'AUTOMATIC', active: true, version: switched.version });
-    expect(['ACTIVE', 'UNKNOWN']).toContain(view.state);
+    expect(view).toMatchObject({ mode: 'MANUAL', active: true, version: switched.version, state: 'MANUAL' });
+    view = await changeInterface(await as(admin), id, { version: view.version, mode: 'AUTOMATIC' });
     // Two switches at once with the same version: one is kept, the other is told to reload.
     const answers = await Promise.all([
       answer(changeInterface(await as(admin), id, { version: view.version, mode: 'MANUAL' })),

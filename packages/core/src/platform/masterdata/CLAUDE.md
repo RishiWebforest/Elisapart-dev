@@ -64,3 +64,7 @@ Checks: local means "has a hotel"; a local value has a mapping, a central one ha
 - `assertValueUsable` takes the list's lock shared; a caller that holds other locks takes them first (employee, hotel, …, then the list).
 - `LOCAL_NOT_ALLOWED` has no test: no generic list without local values exists yet.
 - Not built: telling the hotel about a review (2b), the date a value was last used (needs each module's records), a central admin adding a value for one hotel from SA-08 (the hotel adds it under "Hotel settings").
+
+## After review 04 (1 Dec 2026; rule X-18)
+
+Which hotels' own values a reader gets is `reachOf(ctx)`: every hotel for who keeps the central lists (`admin.master_data_central`), otherwise the hotels where they keep the hotel's lists (`admin.master_data_local`); never every hotel they hold some role in. It cuts the list without a hotel named, the counts of the catalogue, the "mapped local values" of a central value and the count of uses. One value: a reader who keeps no lists anywhere gets 403, one who keeps another hotel's gets 404.

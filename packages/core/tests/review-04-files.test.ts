@@ -170,6 +170,7 @@ describe('files probes', () => {
     expect(branding[0]?.logo_dark_file_id ?? null, `P16 ${obs}`).toBeNull();
   });
 
+  // KNOWN-ISSUE: review 04, F-20 (probe P17); fixed in the fix round for review 04.
   it.fails('P17 a title change on a file whose document type was deactivated', async () => {
     const type = await createMasterValue(await as(admin), newId(), { listKey: 'document-type', label: `Probe Typ ${newId().slice(-6)}` });
     const made = await createTask(await as(lena), newId(), task());

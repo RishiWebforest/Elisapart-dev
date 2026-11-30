@@ -103,6 +103,7 @@ afterAll(async () => {
 });
 
 describe('tasks probes', () => {
+  // KNOWN-ISSUE: review 04, F-01 (probe P2); fixed in the fix round for review 04.
   it.fails('P2 a file history does not name other people’s confirmations', async () => {
     const jonas = await createUser();
     await assignRole(jonas, 'EMP', unit);
@@ -134,6 +135,7 @@ describe('tasks probes', () => {
     expect(text.includes(fatima) || text.includes(fatimaName), `P2 Jonas's file history names Fatima: ${summary}`).toBe(false);
   });
 
+  // KNOWN-ISSUE: review 04, F-02 (probe P3); fixed in the fix round for review 04.
   it.fails('P3 proof removed after hand-in', async () => {
     const made = await createTask(await as(director), newId(), task({ proofRequired: true, reviewRequired: true }));
     const tile = await attach(anna, 'Task', made.id);
@@ -153,6 +155,7 @@ describe('tasks probes', () => {
     expect(removal !== 'ok' || approve !== 'ok', `P3 both succeeded: ${obs}`).toBe(true);
   });
 
+  // KNOWN-ISSUE: review 04, F-03 (probe P4); fixed in the fix round for review 04.
   it.fails('P4 a daily series starting 60 days ago', async () => {
     const id = newId();
     const result = await answer(
@@ -207,6 +210,7 @@ describe('tasks probes', () => {
     ).toEqual([]);
   });
 
+  // KNOWN-ISSUE: review 04, F-21 (probe P19); fixed in the fix round for review 04.
   it.fails('P19 the creator withdraws a colleague’s comment on a finished task', async () => {
     const say = (record: string, body: string) => ({ record: { type: 'Task', id: record }, body });
     // Control: open task.
@@ -229,6 +233,7 @@ describe('tasks probes', () => {
     expect(done, `P19 ${obs}`).toBe('ok');
   });
 
+  // KNOWN-ISSUE: review 04, F-19 (probe P23); fixed in the fix round for review 04.
   it.fails('P23 recurring job and a reviewer who lost access', async () => {
     const reviewer = await createUser();
     await assignRole(reviewer, 'EMP', unit);

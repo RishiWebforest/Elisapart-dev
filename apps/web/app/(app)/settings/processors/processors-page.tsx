@@ -106,6 +106,23 @@ function DocumentRow({
     };
   }, [path]);
   const file: FileTile | undefined = data?.files[0];
+  // PR-2: a document counts once its virus check is done. While it is being checked the row looks again
+  // every few seconds, and tells the sheet when the check has finished.
+  const checking = file?.state === 'checking';
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setInterval(() => {
+      api<RecordFiles>(path, { background: true }).then(
+        (next) => {
+          setData(next);
+          if (next.files[0]?.state !== 'checking') onChanged();
+        },
+        () => undefined,
+      );
+    }, 3000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the sheet's callback is made anew on every render
+  }, [checking, path]);
   const changed = () => {
     void reload().catch(() => undefined);
     onChanged();
@@ -285,11 +302,20 @@ export function ProcessorsPage({
     ) : (
       <Badge tone="warning">{t('state-missing')}</Badge>
     );
+  // PR-2: while a document is being checked for viruses the list looks again every few seconds: the
+  // service becomes "documented" by itself once the check is done.
+  const checkingAny = processors.some((row) => row.checking.length > 0);
+  useEffect(() => {
+    if (!checkingAny) return;
+    const timer = setInterval(() => router.refresh(), 3000);
+    return () => clearInterval(timer);
+  }, [checkingAny, router]);
   const meta = (row: ProcessorView) =>
     [
       row.purpose,
       row.agreementSignedOn ? t('meta-agreement', { date: formatDay(row.agreementSignedOn) }) : t('meta-no-agreement'),
-      row.documents.privacy ? t('meta-privacy') : t('meta-no-privacy'),
+      row.documents.privacy ? t('meta-privacy') : row.checking.includes('privacy') ? t('meta-privacy-checking') : t('meta-no-privacy'),
+      ...(row.checking.includes('agreement') ? [t('meta-agreement-checking')] : []),
       row.usedBy.length > 0 ? t('meta-used-by', { interfaces: usedBy(row) }) : t('meta-unused'),
     ].join(' · ');
   const readOnly = viewing || current?.state === 'RETIRED';

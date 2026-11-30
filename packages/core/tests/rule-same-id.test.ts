@@ -54,7 +54,6 @@ const ROUNDS = 12;
 const fresh = { stepUpAt: new Date() };
 const pdf = (seed: string) => Buffer.from(`%PDF-1.7\n% ${seed}\n%%EOF\n`);
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-const letters = (n: number) => String.fromCharCode(65 + (n % 26)) + String.fromCharCode(65 + (Math.floor(n / 26) % 26));
 
 let unitA: string;
 let unitB: string;
@@ -151,7 +150,7 @@ const rows: Row[] = [
     route: 'admin/units/[id]',
     table: 'units',
     make: async (id, n) =>
-      createHotel(await as(admin), id, { code: `Y${letters(n + hotelSeed)}`, name: `Probehaus ${tag} ${n}`, shortName: `Probe ${n}` }),
+      createHotel(await as(admin), id, { code: hotelCodes[n] ?? 'YZZ', name: `Probehaus ${tag} ${n}`, shortName: `Probe ${n}` }),
   },
   {
     route: 'admin/users/[id]',
@@ -360,11 +359,12 @@ const supportAccounts: string[] = [];
 const exporters: string[] = [];
 const requesters: string[] = [];
 let foreignExporter: string;
-let hotelSeed = 0;
+/** Three letters no hotel has yet, one per round: a code is unique for ever, also across test files. */
+const hotelCodes: string[] = [];
 
 beforeAll(async () => {
-  unitA = await createUnit('SIA');
-  unitB = await createUnit('SIB');
+  unitA = await createUnit('DSA');
+  unitB = await createUnit('DSB');
   admin = await createUser();
   await assignRole(admin, 'SA');
   directorA = await createUser();
@@ -413,9 +413,13 @@ beforeAll(async () => {
       finishedAt: new Date(Date.now() - 400 * 86_400_000 + 60_000).toISOString(),
     })
   ).id;
-  // Hotel codes are three letters and unique for ever: start where earlier runs of this file stopped.
-  const taken = await ownerQuery<{ n: string }>(pool, `SELECT count(*) AS n FROM units WHERE code LIKE 'Y%'`);
-  hotelSeed = Number(taken[0]?.n ?? 0);
+  const taken = new Set((await ownerQuery<{ code: string }>(pool, 'SELECT code FROM units')).map((row) => row.code));
+  // "O" starts no other test's hotel code.
+  for (let n = 0; n < 26 * 26 && hotelCodes.length < ROUNDS; n += 1) {
+    const code = `O${String.fromCharCode(65 + Math.floor(n / 26))}${String.fromCharCode(65 + (n % 26))}`;
+    if (!taken.has(code)) hotelCodes.push(code);
+  }
+  if (hotelCodes.length < ROUNDS) throw new Error('no free hotel code left: reset the test database (pnpm check does)');
 });
 beforeEach(() => clearGrantCache());
 afterAll(async () => {

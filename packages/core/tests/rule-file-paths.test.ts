@@ -168,16 +168,20 @@ const fixtures: Record<string, Fixture> = {
   },
 };
 
-let unitCount = 0;
-/** Three letters, different on every run of this file and for every hotel it makes. */
-const codeOfUnit = () => {
-  const n = (Date.now() + (unitCount += 1) * 7919) % (26 * 26);
-  return `W${String.fromCharCode(65 + Math.floor(n / 26))}${String.fromCharCode(65 + (n % 26))}`;
-};
+/** Three letters no hotel has yet: a code is unique for ever, also across test files and earlier runs. */
+async function freeCode(): Promise<string> {
+  const taken = new Set((await ownerQuery<{ code: string }>(pool, 'SELECT code FROM units')).map((row) => row.code));
+  // "N" starts no other test's hotel code.
+  for (let n = 0; n < 26 * 26; n += 1) {
+    const code = `N${String.fromCharCode(65 + Math.floor(n / 26))}${String.fromCharCode(65 + (n % 26))}`;
+    if (!taken.has(code)) return code;
+  }
+  throw new Error('no free hotel code left: reset the test database (pnpm check does)');
+}
 
 /** A new hotel; what a person may reach is remembered for a moment, so that memory is dropped. */
 async function newHotel(): Promise<string> {
-  const id = await createUnit(codeOfUnit());
+  const id = await createUnit(await freeCode());
   clearGrantCache();
   return id;
 }
@@ -199,8 +203,9 @@ async function observe(key: string, recordType: string, purpose: string, record:
 }
 
 beforeAll(async () => {
-  unit = await createUnit(codeOfUnit());
-  if (!(await system((tx) => tx.unit.findFirst({ where: { type: 'CENTRAL' }, select: { id: true } })))) await createUnit('WZZ', 'CENTRAL');
+  unit = await createUnit(await freeCode());
+  if (!(await system((tx) => tx.unit.findFirst({ where: { type: 'CENTRAL' }, select: { id: true } }))))
+    await createUnit(await freeCode(), 'CENTRAL');
   admin = await createUser();
   await assignRole(admin, 'SA');
   director = await createUser();

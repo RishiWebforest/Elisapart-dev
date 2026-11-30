@@ -72,6 +72,7 @@ afterAll(async () => {
 });
 
 describe('privacy probes', () => {
+  // KNOWN-ISSUE: review 04, F-17 (probe P6); fixed in the fix round for review 04.
   it.fails('P6 a person withdraws a request the Super Admin entered', async () => {
     const id = newId();
     const entered = await enterDataRequest(await as(admin), ben, id, { receivedOn: dayFromToday(-1), reference: 'Brief vom Montag' });
@@ -86,6 +87,7 @@ describe('privacy probes', () => {
     expect(result, `P6 ${obs}`).not.toBe('ok');
   });
 
+  // KNOWN-ISSUE: review 04, F-15 (probe P7); fixed in the fix round for review 04.
   it.fails('P7 a finished person export downloaded after the Super Admin role is gone', async () => {
     const s2 = await createUser();
     await assignRole(s2, 'SA');
@@ -105,6 +107,7 @@ describe('privacy probes', () => {
     expect(after, `P7 ${obs}`).not.toBe('ok');
   });
 
+  // KNOWN-ISSUE: review 04, F-15 (probe P13); fixed in the fix round for review 04.
   it.fails('P13 view as another person and export files', async () => {
     const d2 = await createUser();
     await assignRole(d2, 'LA', unit);
@@ -132,6 +135,7 @@ describe('privacy probes', () => {
     expect(obs.startsWith('refused'), `P13 ${obs}`).toBe(true);
   });
 
+  // KNOWN-ISSUE: review 04, F-07 (probe P14); fixed in the fix round for review 04.
   it.fails('P14 the messages part of a person export', async () => {
     const tag = newId().slice(-6);
     const made = await createTask(await as(director), newId(), {
@@ -178,6 +182,7 @@ describe('privacy probes', () => {
     expect(result, `P20 result=${result}`).toBe('NOT_FOUND');
   });
 
+  // KNOWN-ISSUE: review 04, F-16 (probe P22); fixed in the fix round for review 04.
   it.fails('P22 the audit export as CSV with a value starting with =', async () => {
     const made = await createTask(await as(director), newId(), {
       unitId: unit,

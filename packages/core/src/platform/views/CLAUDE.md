@@ -31,3 +31,7 @@ PLAT-38, MGMT-22 · COM-19 Views & columns. Plan: `../../../../../../docs/plans/
 ## Tests
 
 `packages/core/tests/views.test.ts` (4), `apps/web/tests/views-routes.test.ts` (1), `apps/web/e2e/views.spec.ts` (2).
+
+## After review 04 (1 Dec 2026; rules X-18, X-19)
+
+A hotel's default view is given to who holds the list's right in that hotel (for Employees: beyond their own record); naming another hotel gives nothing. The same view sent twice at once is one view; a second start view made at the same moment answers `VERSION_CONFLICT`; a default that exists answers `DUPLICATE` on its role or hotel.

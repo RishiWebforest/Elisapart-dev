@@ -37,3 +37,9 @@ Not built yet (decision D-2; with the first interface that synchronises data): f
 ## Tests
 
 `packages/core/tests/processors-interfaces.test.ts`, `apps/web/tests/processors-interfaces-routes.test.ts`, `apps/web/e2e/interfaces-processors.spec.ts`.
+
+## After review 04 (1 Dec 2026; rules X-18, IF-9)
+
+- Seeing: a group service for whoever may see interfaces in some hotel; a hotel's own interface only where the reader holds `admin.interfaces_view` (`seesIn`). The processor of an interface is shown to who keeps the register (`admin.processors_manage`), not to everyone with some group-wide grant.
+- Changing and "Check now": `admin.interfaces_manage` held group-wide (`manages`): the rows are written at group level. A holder for single hotels gets `PERMISSION_DENIED` (was a database error). When a hotel's own interface arrives (build step 11), who manages it there is decided with it.
+- IF-9: "Check now" only on an interface that is switched on and automatic (`INVALID_STATE` 409 otherwise).

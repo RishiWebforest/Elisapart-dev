@@ -3,6 +3,7 @@
 // by its own rule (the task list's conditions), newest closed first. Later modules add their closed
 // states here. The nightly job `notifications.archive` takes old read messages off the Info Board.
 import { systemScope, withScope } from '../../db/scope';
+import { berlinDate } from '../dates';
 import { AppError } from '../errors';
 import { likeText, pageRequest, pageWithin } from '../lists';
 import { authorize, scopeFilter } from '../rights/engine/authorize';
@@ -67,8 +68,19 @@ export async function listArchive(ctx: AuthContext, query: ArchiveQuery = {}): P
       take: limit,
       select: { id: true, number: true, title: true, status: true, archivedAt: true, unit: { select: { shortName: true } } },
     });
-    const years = await tx.$queryRaw<{ year: number }[]>`
-      SELECT DISTINCT extract(year FROM archived_at AT TIME ZONE 'Europe/Berlin')::int AS year FROM tasks WHERE archived_at IS NOT NULL ORDER BY year DESC`;
+    // X-18: the years offered are those of records the reader may see, not of every closed task of a hotel
+    // they hold some role in.
+    // From the first to the last year in which one of them was closed.
+    const span = await tx.task.aggregate({
+      where: { AND: [visible, { archivedAt: { not: null } }] },
+      _min: { archivedAt: true },
+      _max: { archivedAt: true },
+    });
+    const years: { year: number }[] = [];
+    if (span._min.archivedAt && span._max.archivedAt) {
+      const first = Number(berlinDate(span._min.archivedAt).slice(0, 4));
+      for (let year = Number(berlinDate(span._max.archivedAt).slice(0, 4)); year >= first; year -= 1) years.push({ year });
+    }
     return {
       items: rows.map((row) => ({
         kind: 'task' as const,

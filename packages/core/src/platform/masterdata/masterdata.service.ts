@@ -10,7 +10,7 @@ import { AppError } from '../errors';
 import { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText, type Sort } from '../lists';
 import { lockMasterList } from '../locks';
 import { notify } from '../notifications/notify';
-import { authorize, can } from '../rights/engine/authorize';
+import { authorize, can, holdsGroupRight, unitsWhere } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { MASTER_LISTS, masterList, type MasterListDef } from './lists';
@@ -117,7 +117,7 @@ const include = {
   centralMapping: { select: { id: true, label: true } },
   replacedBy: { select: { id: true, label: true } },
   mappedLocals: {
-    select: { id: true, label: true, active: true, unit: { select: { shortName: true } } },
+    select: { id: true, label: true, active: true, unitId: true, unit: { select: { shortName: true } } },
     orderBy: { label: 'asc' as const },
   },
 };
@@ -168,21 +168,46 @@ async function assertReads(tx: Tx, ctx: AuthContext, unitId: string | null): Pro
   return { central, local };
 }
 
-/** MD-9: how many records carry each value, per place of use. Row-level security narrows it to the reader's hotels. */
-async function usedCounts(tx: Tx, list: MasterListDef, ids: readonly string[]): Promise<Map<string, { noun: string; count: number }[]>> {
+/**
+ * Rule X-18: the hotels whose own values, and whose use of a value, a reader gets: every hotel for who keeps
+ * the central lists, otherwise the hotels where they keep the hotel's lists. Never every hotel the reader
+ * holds some role in (review 04, F-14).
+ */
+interface Reach {
+  all: boolean;
+  unitIds: string[];
+}
+const reachOf = (ctx: AuthContext): Reach => (holdsGroupRight(ctx, CENTRAL) ? { all: true, unitIds: [] } : unitsWhere(ctx, LOCAL));
+const localsIn = (reach: Reach) => (reach.all ? { unitId: { not: null } } : { unitId: { in: reach.unitIds } });
+const within = (reach: Reach, unitId: string | null) => unitId === null || reach.all || reach.unitIds.includes(unitId);
+
+/** MD-9: how many records carry each value, per place of use, in the hotels of the reader's reach. */
+async function usedCounts(
+  tx: Tx,
+  list: MasterListDef,
+  ids: readonly string[],
+  reach: Reach,
+): Promise<Map<string, { noun: string; count: number }[]>> {
   const result = new Map<string, { noun: string; count: number }[]>();
   if (ids.length === 0) return result;
   for (const use of list.uses) {
     const rows = await tx.$queryRaw<{ id: string; n: number }[]>(
       Prisma.sql`SELECT ${Prisma.raw(use.column)}::text AS id, count(*)::int AS n FROM ${Prisma.raw(use.table)}
-                  WHERE ${Prisma.raw(use.column)} = ANY(${[...ids]}::uuid[]) GROUP BY 1`,
+                  WHERE ${Prisma.raw(use.column)} = ANY(${[...ids]}::uuid[])
+                    ${reach.all ? Prisma.empty : Prisma.sql`AND unit_id = ANY(${reach.unitIds}::uuid[])`}
+                  GROUP BY 1`,
     );
     for (const row of rows) result.set(row.id, [...(result.get(row.id) ?? []), { noun: use.noun, count: row.n }]);
   }
   return result;
 }
 
-function rowOf(value: Loaded, uses: { noun: string; count: number }[] | undefined, may: MasterValueRow['may']): MasterValueRow {
+function rowOf(
+  value: Loaded,
+  uses: { noun: string; count: number }[] | undefined,
+  may: MasterValueRow['may'],
+  reach: Reach,
+): MasterValueRow {
   return {
     id: value.id,
     listKey: value.listKey,
@@ -192,12 +217,14 @@ function rowOf(value: Loaded, uses: { noun: string; count: number }[] | undefine
     origin: value.unitId ? 'LOCAL' : 'CENTRAL',
     unit: value.unit,
     centralMapping: value.centralMapping,
-    mappedLocals: value.mappedLocals.map((local) => ({
-      id: local.id,
-      label: local.label,
-      active: local.active,
-      unitShortName: local.unit?.shortName ?? '',
-    })),
+    mappedLocals: value.mappedLocals
+      .filter((local) => within(reach, local.unitId))
+      .map((local) => ({
+        id: local.id,
+        label: local.label,
+        active: local.active,
+        unitShortName: local.unit?.shortName ?? '',
+      })),
     reviewStatus: value.reviewStatus,
     reviewNote: value.reviewNote,
     active: value.active,
@@ -227,7 +254,7 @@ export async function listMasterLists(ctx: AuthContext, unitId: string | null = 
     const may = await assertReads(tx, ctx, unitId);
     const grouped = await tx.masterValue.groupBy({
       by: ['listKey', 'reviewStatus', 'active'],
-      where: { OR: [{ unitId: null }, ...(unitId ? [{ unitId }] : [{ unitId: { not: null } }])] },
+      where: { OR: [{ unitId: null }, unitId ? { unitId } : localsIn(reachOf(ctx))] },
       _count: { _all: true },
     });
     return {
@@ -281,7 +308,8 @@ export async function listMasterValues(ctx: AuthContext, listKey: string, query:
   return withScope(scopeOf(ctx), async (tx) => {
     await assertReads(tx, ctx, unitId);
     const rights = await rightsOf(tx, ctx, 'write');
-    const inReach = { listKey, OR: [{ unitId: null }, ...(unitId ? [{ unitId }] : [{ unitId: { not: null } }])] };
+    const reach = reachOf(ctx);
+    const inReach = { listKey, OR: [{ unitId: null }, unitId ? { unitId } : localsIn(reach)] };
     const conditions: Record<string, unknown>[] = [inReach];
     if (query.status === 'active') conditions.push({ active: true });
     if (query.status === 'deactivated') conditions.push({ active: false });
@@ -296,9 +324,10 @@ export async function listMasterValues(ctx: AuthContext, listKey: string, query:
       tx,
       list,
       values.map((value) => value.id),
+      reach,
     );
     const items: MasterValueRow[] = [];
-    for (const value of values) items.push(rowOf(value, uses.get(value.id), await mayOn(rights, value)));
+    for (const value of values) items.push(rowOf(value, uses.get(value.id), await mayOn(rights, value), reach));
     const grouped = await tx.masterValue.groupBy({ by: ['active', 'reviewStatus'], where: inReach, _count: { _all: true } });
     const count = (test: (group: (typeof grouped)[number]) => boolean) =>
       grouped.filter(test).reduce((sum, group) => sum + group._count._all, 0);
@@ -328,10 +357,11 @@ async function loadVisible(tx: Tx, id: string): Promise<Loaded> {
 
 async function detailOf(tx: Tx, ctx: AuthContext, value: Loaded): Promise<MasterValueDetail> {
   const list = genericList(value.listKey);
-  const uses = (await usedCounts(tx, list, [value.id])).get(value.id) ?? [];
+  const reach = reachOf(ctx);
+  const uses = (await usedCounts(tx, list, [value.id], reach)).get(value.id) ?? [];
   const rights = await rightsOf(tx, ctx, 'write');
   return {
-    ...rowOf(value, uses, await mayOn(rights, value)),
+    ...rowOf(value, uses, await mayOn(rights, value), reach),
     usedIn: uses,
   };
 }
@@ -340,7 +370,12 @@ async function detailOf(tx: Tx, ctx: AuthContext, value: Loaded): Promise<Master
 export async function getMasterValue(ctx: AuthContext, id: string): Promise<MasterValueDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     const value = await loadVisible(tx, id);
-    await assertReads(tx, ctx, value.unitId);
+    // X-18: a hotel's own value exists for who keeps that hotel's lists (or the central ones); for anyone
+    // else it does not exist, whatever role they hold in that hotel.
+    // Someone who keeps no lists anywhere lacks the right (403); someone who keeps another hotel's is told
+    // that this value does not exist (404).
+    await assertReads(tx, ctx, null);
+    if (!within(reachOf(ctx), value.unitId)) throw notFound();
     return detailOf(tx, ctx, value);
   });
 }

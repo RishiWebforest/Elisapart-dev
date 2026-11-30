@@ -6,7 +6,7 @@ import { withScope } from '../../db/scope';
 import { lockPerson } from '../../platform/locks';
 import { AppError } from '../../platform/errors';
 import { newId } from '../../platform/ids';
-import { authorize, can } from '../../platform/rights/engine/authorize';
+import { authorize, can, unitsWhere } from '../../platform/rights/engine/authorize';
 import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { activeAssignment, visibleUsersWhere } from '../../platform/rights/visibility';
@@ -95,8 +95,10 @@ export async function groupStructure(ctx: AuthContext): Promise<GroupStructure> 
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
     const visible = visibleUsersWhere(ctx, VIEW, now);
+    // X-18: the hotels named are those where the reader may view accounts, not every hotel they hold a role in.
+    const viewing = unitsWhere(ctx, VIEW);
     const units = await tx.unit.findMany({
-      where: { status: { not: 'ARCHIVED' } },
+      where: { status: { not: 'ARCHIVED' }, ...(viewing.all ? {} : { id: { in: viewing.unitIds } }) },
       select: { id: true, name: true, shortName: true, type: true },
       orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
     });
