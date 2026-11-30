@@ -26,5 +26,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   };
   const list = await orNotFound(() => listTemplates(ctx, query));
   const units = (overview.units ?? []).filter((unit) => unit.type === 'HOTEL').map((unit) => ({ id: unit.id, shortName: unit.shortName }));
-  return <TemplatesPage mode="central" list={JSON.parse(JSON.stringify(list))} query={query} hotel={null} units={units} />;
+  return (
+    <TemplatesPage
+      mode="central"
+      list={JSON.parse(JSON.stringify(list))}
+      query={query}
+      hotel={null}
+      units={units}
+      languagesTab={Boolean((overview.permissions?.group ?? []).includes('admin.settings_central'))}
+    />
+  );
 }

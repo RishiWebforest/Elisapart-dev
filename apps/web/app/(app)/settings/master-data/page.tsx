@@ -35,6 +35,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       query={{ ...query, list }}
       hotel={null}
       templatesTab={Boolean((overview.permissions?.group ?? []).includes('admin.templates_central'))}
+      languagesTab={Boolean((overview.permissions?.group ?? []).includes('admin.settings_central'))}
     />
   );
 }

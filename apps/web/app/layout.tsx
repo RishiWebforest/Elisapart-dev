@@ -4,8 +4,8 @@ import { NextIntlClientProvider } from 'next-intl';
 import { getLocale } from 'next-intl/server';
 import { Plus_Jakarta_Sans } from 'next/font/google';
 import type { ReactNode } from 'react';
-import { directionOf } from '@/i18n/locales';
-import { THEME_COOKIE } from '@/server/cookies';
+import { offeredLanguages } from '@/i18n/languages';
+import { TEXT_COOKIE, THEME_COOKIE } from '@/server/cookies';
 import './globals.css';
 
 // Downloaded at build time and served from the portal: no browser request to Google (data protection).
@@ -31,9 +31,19 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   await headers();
   const locale = await getLocale();
   // The person's choice of appearance; without one (or "system") the tokens follow the system setting.
-  const theme = (await cookies()).get(THEME_COOKIE)?.value;
+  const jar = await cookies();
+  const theme = jar.get(THEME_COOKIE)?.value;
+  // PLAT-54 (slice 2g): the larger type scale of the design tokens, chosen on My profile.
+  const large = jar.get(TEXT_COOKIE)?.value === 'large';
+  // LG-5: the direction is the language row's.
+  const direction = (await offeredLanguages()).find((language) => language.code === locale)?.direction === 'RTL' ? 'rtl' : 'ltr';
   return (
-    <html lang={locale} dir={directionOf(locale)} data-theme={theme === 'light' || theme === 'dark' ? theme : undefined}>
+    <html
+      lang={locale}
+      dir={direction}
+      data-theme={theme === 'light' || theme === 'dark' ? theme : undefined}
+      data-text={large ? 'large' : undefined}
+    >
       <body className={sans.variable}>
         <NextIntlClientProvider>{children}</NextIntlClientProvider>
       </body>

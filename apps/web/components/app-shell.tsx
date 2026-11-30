@@ -27,6 +27,7 @@ import {
   SlidersHorizontal,
   Stamp,
   Sun,
+  UserRound,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -37,7 +38,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useEndView } from '@/components/admin/use-end-view';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { LOCALES, type AppLocale } from '@/i18n/locales';
+import type { OfferedLanguage } from '@/i18n/locales';
 import { api, setShownView } from '@/lib/api';
 import { useDismiss } from '@/lib/use-dismiss';
 import { cn } from '@/lib/cn';
@@ -96,7 +97,13 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
     Icon: Users,
     also: ['/settings/roles', '/settings/group', '/settings/support'],
   },
-  'master-data': { href: '/settings/master-data', section: 'system', label: 'master-data', Icon: ListTree, also: ['/settings/templates'] },
+  'master-data': {
+    href: '/settings/master-data',
+    section: 'system',
+    label: 'master-data',
+    Icon: ListTree,
+    also: ['/settings/templates', '/settings/languages'],
+  },
   rules: { href: '/settings/notifications', section: 'system', label: 'rules', Icon: Scale, also: ['/settings/retention'] },
   audit: { href: '/settings/audit', section: 'system', label: 'audit-support', Icon: History, also: ['/settings/view-as'] },
 };
@@ -116,7 +123,16 @@ function useOpenHere(pathname: string): [boolean, (next: boolean | ((was: boolea
   return [at === pathname, set];
 }
 
-export function AppShell({ overview, children }: { overview: SessionOverview; children: ReactNode }) {
+export function AppShell({
+  overview,
+  languages,
+  children,
+}: {
+  overview: SessionOverview;
+  /** LG-1 (slice 2g): the languages on offer (switched on, with a text file). */
+  languages: OfferedLanguage[];
+  children: ReactNode;
+}) {
   const t = useTranslations('shell');
   const tNav = useTranslations('nav');
   const tAuth = useTranslations('auth');
@@ -252,7 +268,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
   }
 
   /** The person's own language (X-9): saved with the account, so it also applies on the next device. */
-  async function switchLanguage(next: AppLocale) {
+  async function switchLanguage(next: string) {
     setLanguageProblem(false);
     try {
       await api('/account/preferences', { method: 'PATCH', body: { locale: next } });
@@ -540,6 +556,19 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                     className="absolute end-0 z-10 mt-2 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md border border-border bg-raised p-2 shadow-lg"
                   >
                     <p className="px-3 py-2 text-sm font-medium">{overview.user.displayName}</p>
+                    {view || restricted ? null : (
+                      <Link
+                        href="/account"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-muted"
+                      >
+                        <UserRound aria-hidden className="size-4" />
+                        <span className="flex flex-col">
+                          {tAccount('my-profile')}
+                          <span className="text-xs text-fg-muted">{t('my-profile-note')}</span>
+                        </span>
+                      </Link>
+                    )}
                     {view ? null : (
                       <Link
                         href="/account/security"
@@ -585,7 +614,7 @@ export function AppShell({ overview, children }: { overview: SessionOverview; ch
                         account. Not for a session that must still add a passkey: it may change nothing yet. */}
                     {view || restricted ? null : (
                       <MenuChoice label={tAccount('language')} Icon={Languages}>
-                        {LOCALES.map((code) => (
+                        {languages.map(({ code }) => (
                           <button
                             key={code}
                             type="button"

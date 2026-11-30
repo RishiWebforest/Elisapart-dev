@@ -1,10 +1,11 @@
 // A person's own security page (COM-04; foundation plan A-17, A-19…A-22 and the account routes of B4).
 // Everything here acts on the signed-in person's own account, so no permission is involved: the
 // session is the authority, and critical changes also need a recent check (step-up).
-import { inOrder, type Tx } from '../../db/scope';
+import { inOrder, withScope, type Tx } from '../../db/scope';
 import { lockPerson } from '../../platform/locks';
 import { AppError } from '../../platform/errors';
 import { enqueue, QUEUES } from '../../platform/jobs';
+import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { verifyPassword } from './crypto';
 import { writeSecurityEvent, type ClientInfo } from './events';
@@ -223,14 +224,25 @@ export interface PreferencesInput {
   startAllHotels?: boolean;
   /** N-3. "Department head" is offered from step 3, with the departments a person heads. */
   displayFilter?: 'PERSONAL' | 'ADMIN';
+  /** PLAT-54 (slice 2g): the larger type scale. */
+  largeText?: boolean;
 }
 
 export async function updatePreferences(
   session: SessionState,
   ctx: AuthContext,
   input: PreferencesInput,
-): Promise<{ locale: string; theme: string; defaultUnitId: string | null; startAllHotels: boolean; displayFilter: string }> {
+): Promise<{
+  locale: string;
+  theme: string;
+  largeText: boolean;
+  defaultUnitId: string | null;
+  startAllHotels: boolean;
+  displayFilter: string;
+}> {
   return authTx(async (tx) => {
+    // X-13: the person stands for their preferences and is locked first; two changes at once keep both.
+    await lockPerson(tx, session.userId);
     if (input.locale !== undefined) {
       const locale = await tx.locale.findFirst({ where: { code: input.locale, enabled: true } });
       if (!locale)
@@ -248,6 +260,7 @@ export async function updatePreferences(
       ...(input.defaultUnitId !== undefined ? { defaultUnitId: input.defaultUnitId } : {}),
       ...(input.startAllHotels !== undefined ? { startAllHotels: input.startAllHotels } : {}),
       ...(input.displayFilter !== undefined ? { displayFilter: input.displayFilter } : {}),
+      ...(input.largeText !== undefined ? { largeText: input.largeText } : {}),
     };
     const preference = await tx.userPreference.upsert({
       where: { userId: session.userId },
@@ -258,6 +271,7 @@ export async function updatePreferences(
     return {
       locale: user.locale,
       theme: preference.theme,
+      largeText: preference.largeText,
       defaultUnitId: preference.defaultUnitId,
       startAllHotels: preference.startAllHotels,
       displayFilter: preference.displayFilter,
@@ -275,5 +289,91 @@ export async function cleanupAuth(now: Date = new Date()): Promise<{ challenges:
     const expired = await tx.session.findMany({ where: { endedAt: null, absoluteExpiresAt: { lte: now } }, select: { id: true } });
     for (const s of expired) await endSession(tx, s.id, 'EXPIRED', { now });
     return { challenges: challenges.count, tokens: tokens.count, sessionsEnded: expired.length };
+  });
+}
+
+export interface AccountProfile {
+  displayName: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  organisationName: string | null;
+  kind: string;
+  /** Since when the account exists (COM-21 "stored since"). */
+  createdAt: string;
+  /** PR-1: the roles the person holds today, with where. */
+  roles: {
+    role: { key: string; name: { de: string; en?: string } };
+    scope: 'UNIT' | 'UNIT_GROUP' | 'ALL_HOTELS' | 'GROUP_WIDE';
+    unit: string | null;
+    unitGroup: string | null;
+  }[];
+  preferences: {
+    locale: string;
+    theme: string;
+    largeText: boolean;
+    defaultUnitId: string | null;
+    startAllHotels: boolean;
+    displayFilter: string;
+  };
+}
+
+/** COM-20 (slice 2g, PR-1): the person's own account, read only, with their settings. */
+export async function accountProfile(session: SessionState, ctx: AuthContext): Promise<AccountProfile> {
+  // Hotel names are read with the person's own reach (the auth transaction sees no hotel).
+  const units = new Map(
+    (await withScope(scopeOf(ctx), (tx) => tx.unit.findMany({ select: { id: true, shortName: true } }))).map((unit) => [
+      unit.id,
+      unit.shortName,
+    ]),
+  );
+  return authTx(async (tx) => {
+    const user = await tx.user.findUniqueOrThrow({
+      where: { id: session.userId },
+      select: {
+        displayName: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        organisationName: true,
+        kind: true,
+        createdAt: true,
+        locale: true,
+      },
+    });
+    const assignments = await tx.roleAssignment.findMany({
+      where: { userId: session.userId, endedAt: null, validFrom: { lte: ctx.now }, OR: [{ validTo: null }, { validTo: { gt: ctx.now } }] },
+      select: {
+        scopeType: true,
+        role: { select: { key: true, name: true } },
+        scopeUnitId: true,
+        scopeUnitGroup: { select: { name: true } },
+      },
+      orderBy: [{ scopeType: 'desc' }, { validFrom: 'asc' }],
+    });
+    const preference = await tx.userPreference.findUnique({ where: { userId: session.userId } });
+    return {
+      displayName: user.displayName,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      email: user.email,
+      organisationName: user.organisationName,
+      kind: user.kind,
+      createdAt: user.createdAt.toISOString(),
+      roles: assignments.map((row) => ({
+        role: { key: row.role.key, name: row.role.name as { de: string; en?: string } },
+        scope: row.scopeType,
+        unit: row.scopeUnitId ? (units.get(row.scopeUnitId) ?? null) : null,
+        unitGroup: row.scopeUnitGroup?.name ?? null,
+      })),
+      preferences: {
+        locale: user.locale,
+        theme: preference?.theme ?? 'SYSTEM',
+        largeText: preference?.largeText ?? false,
+        defaultUnitId: preference?.defaultUnitId ?? null,
+        startAllHotels: preference?.startAllHotels ?? false,
+        displayFilter: preference?.displayFilter ?? 'ADMIN',
+      },
+    };
   });
 }

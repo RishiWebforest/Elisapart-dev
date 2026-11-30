@@ -61,6 +61,8 @@ export interface StartedSession {
   /** The device cookie value: the one presented, or a new one for a browser not seen before. */
   deviceKey: string;
   expiresAt: Date;
+  /** The person's appearance and text size, for the cookies of the first paint (slice 2g, PR-2). */
+  display: { theme: string; largeText: boolean };
 }
 
 export interface StartSessionInput {
@@ -106,6 +108,12 @@ export async function startSession(tx: Tx, input: StartSessionInput): Promise<St
     });
   }
 
+  // MGMT-21 (slice 2g, PR-3): the session starts in the person's start hotel. "All hotels" is the start
+  // without one; a hotel the person no longer has is ignored when the overview is read.
+  const preference = await tx.userPreference.findUnique({
+    where: { userId: input.user.id },
+    select: { defaultUnitId: true, startAllHotels: true, theme: true, largeText: true },
+  });
   const token = newSecret();
   const sessionId = newId();
   const expiresAt = new Date(now.getTime() + lifetimeDays * 86_400_000);
@@ -122,6 +130,7 @@ export async function startSession(tx: Tx, input: StartSessionInput): Promise<St
       stepUpAt: now,
       absoluteExpiresAt: expiresAt,
       ip: input.client.ip,
+      activeUnitId: preference && !preference.startAllHotels ? preference.defaultUnitId : null,
     },
   });
   await tx.user.update({ where: { id: input.user.id }, data: { lastLoginAt: now, lockedUntil: null } });
@@ -134,7 +143,13 @@ export async function startSession(tx: Tx, input: StartSessionInput): Promise<St
     client: input.client,
     at: now,
   });
-  return { sessionId, sessionToken: token.secret, deviceKey: deviceKey as string, expiresAt };
+  return {
+    sessionId,
+    sessionToken: token.secret,
+    deviceKey: deviceKey as string,
+    expiresAt,
+    display: { theme: preference?.theme ?? 'SYSTEM', largeText: preference?.largeText ?? false },
+  };
 }
 
 export async function endSession(

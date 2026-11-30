@@ -560,8 +560,8 @@ describe('review 03, routes: language, appearance and the body limit', () => {
     expect(stored).toEqual({ theme: 'DARK', locale: 'en', defaultUnitId: null });
   });
 
-  // KNOWN-ISSUE: sign-in sets the language cookie but not the appearance cookie: on a device that has none, a saved dark or light choice is painted in the system's appearance first, on every full page load
-  it.fails('sign-in sets the appearance cookie from the saved choice, as it does for the language', async () => {
+  // Was a known issue (review 03); fixed in slice 2g (PR-2): sign-in sets the appearance and text-size cookies too.
+  it('sign-in sets the appearance cookie from the saved choice, as it does for the language', async () => {
     const user = await createUserWithPassword(PASSWORD);
     await assignRole(user.id, 'EMP', unitA);
     await system(async (tx) => {

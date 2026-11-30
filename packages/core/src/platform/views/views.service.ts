@@ -13,6 +13,7 @@ import { authorize, can } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { activeAssignment } from '../rights/visibility';
+import { textIn } from '../languages/text';
 
 /** The lists with views (SV-1, D-6): the right that opens them, their filters and their columns. */
 export const VIEW_LISTS = {
@@ -155,7 +156,7 @@ function viewOf(ctx: AuthContext, row: Loaded, publisher: boolean): SavedViewVie
     kind: row.kind,
     target:
       row.kind === 'ROLE_DEFAULT'
-        ? (roleName?.[ctx.principal.locale === 'en' ? 'en' : 'de'] ?? roleName?.de ?? null)
+        ? ((roleName?.de !== undefined ? textIn({ ...roleName, de: roleName.de }, ctx.principal.locale) : null) ?? null)
         : (row.unit?.shortName ?? null),
     basedOn: row.basedOn?.name ?? null,
     settings: row.settings as unknown as ViewSettings,
@@ -199,7 +200,7 @@ export async function listViews(ctx: AuthContext, listKey: string, activeUnitId:
           roles: (await tx.role.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { key: 'asc' } })).map(
             (role) => {
               const name = role.name as { de?: string; en?: string };
-              return { id: role.id, name: name[ctx.principal.locale === 'en' ? 'en' : 'de'] ?? name.de ?? '' };
+              return { id: role.id, name: textIn({ ...name, de: name.de ?? '' }, ctx.principal.locale) };
             },
           ),
           units: await tx.unit.findMany({

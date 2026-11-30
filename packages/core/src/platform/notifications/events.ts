@@ -7,6 +7,7 @@
 // e-mail), from the values stored with the message. A value the recipient may not see is never stored
 // (X-12): the module puts in only what the text needs.
 import type { RecordType } from '../registry/record-types';
+import { languageIn } from '../languages/text';
 
 /** The groups a person switches push on or off for (COM-08). A mandatory group cannot be switched off. */
 export const NOTIFICATION_GROUPS = {
@@ -491,7 +492,7 @@ export interface RenderedNotification {
 export function renderNotification(key: string, params: Record<string, unknown>, locale: string): RenderedNotification {
   const event = eventType(key);
   if (!event) return { title: key, line: '', push: key };
-  const lang: Locale = locale === 'en' ? 'en' : 'de';
+  const lang: Locale = languageIn(event.title, locale);
   const title = fill(event.title[lang], params);
   return {
     title,

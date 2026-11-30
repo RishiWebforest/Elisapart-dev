@@ -166,6 +166,8 @@ describe('the own security page', () => {
     expect(await updatePreferences(user.state, ctx, { locale: 'en', theme: 'DARK', defaultUnitId: unitA })).toEqual({
       locale: 'en',
       theme: 'DARK',
+      // Slice 2g: the larger text, off until chosen.
+      largeText: false,
       defaultUnitId: unitA,
       startAllHotels: false,
       // D-3: the display filter starts at "Admin", which hides nothing, also on a row made by another setting.

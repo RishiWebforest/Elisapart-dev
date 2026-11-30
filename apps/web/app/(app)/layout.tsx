@@ -3,9 +3,14 @@
 // the security page refuses one in its own requirePageSession call.
 import type { ReactNode } from 'react';
 import { AppShell } from '@/components/app-shell';
+import { offeredLanguages } from '@/i18n/languages';
 import { requirePageSession } from '@/server/session';
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const { overview } = await requirePageSession({ restricted: 'allowed' });
-  return <AppShell overview={overview}>{children}</AppShell>;
+  return (
+    <AppShell overview={overview} languages={await offeredLanguages()}>
+      {children}
+    </AppShell>
+  );
 }

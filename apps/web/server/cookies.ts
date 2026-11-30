@@ -37,13 +37,23 @@ function serialise(cookieName: string, value: string, maxAgeSeconds: number): st
   ].join('; ');
 }
 
-/** The cookies of a new session; the person's saved language comes along so the UI switches at once. */
-export function sessionCookies(session: { sessionToken: string; deviceKey: string; expiresAt: Date; user?: { locale: string } }): string[] {
+/**
+ * The cookies of a new session. The person's saved language, appearance and text size come along, so
+ * the first paint on a new device is already in them (slice 2g, PR-2).
+ */
+export function sessionCookies(session: {
+  sessionToken: string;
+  deviceKey: string;
+  expiresAt: Date;
+  user?: { locale: string };
+  display?: { theme: string; largeText: boolean };
+}): string[] {
   const maxAge = Math.max(0, Math.floor((session.expiresAt.getTime() - Date.now()) / 1000));
   return [
     serialise(SESSION_COOKIE(), session.sessionToken, maxAge),
     serialise(DEVICE_COOKIE(), session.deviceKey, DEVICE_MAX_AGE_SECONDS),
     ...(session.user ? [localeCookie(session.user.locale)] : []),
+    ...(session.display ? [themeCookie(session.display.theme), textCookie(session.display.largeText)] : []),
   ];
 }
 
@@ -59,6 +69,12 @@ export function localeCookie(locale: string): string {
 export const THEME_COOKIE = 'ep_theme';
 export function themeCookie(theme: string): string {
   return serialise(THEME_COOKIE, theme.toLowerCase(), DEVICE_MAX_AGE_SECONDS);
+}
+
+/** PLAT-54 (slice 2g): the larger type scale, read by app/layout.tsx as `data-text`. */
+export const TEXT_COOKIE = 'ep_text';
+export function textCookie(largeText: boolean): string {
+  return serialise(TEXT_COOKIE, largeText ? 'large' : 'normal', DEVICE_MAX_AGE_SECONDS);
 }
 
 export function clearSessionCookie(): string[] {

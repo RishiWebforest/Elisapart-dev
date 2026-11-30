@@ -79,6 +79,16 @@ export const PAGES: readonly PageDef[] = [
     hidden: true,
     entry: 'master-data',
   },
+  // SA-23 (slice 2g, LG-1 to LG-6): the languages, a tab of "Master data".
+  {
+    key: 'languages',
+    href: '/settings/languages',
+    section: 'system',
+    module: 'admin',
+    groupRight: 'admin.settings_central',
+    hidden: true,
+    entry: 'master-data',
+  },
   {
     key: 'hotel-templates',
     href: '/admin/templates',

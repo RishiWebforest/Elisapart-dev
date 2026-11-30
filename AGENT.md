@@ -200,6 +200,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
 | `platform/masterdata` | Master data: the catalogue of lists (`lists.ts`), central and local values with mapping, synonym check, deactivating and review (SA-08, ADM-79), picking a value (COM-30) | `master-lists*`, `master-values*`, `pick/values` | `src/platform/masterdata/CLAUDE.md` |
 | `platform/lists.ts` | What every list shares: `pageRequest`, `pageWithin`, `sortOf`, `likeText`, `isUuid`, `encodeCursor`, `decodeCursor` (rules LS-1 to LS-3) | – | this file §3 |
 | `platform/navigation` | The one list of pages and "New" types with their right and module; `navigationFor`, `pageAccess`, `pageForPath` (rule N-1) | – (read by the session overview and `accessToPath`) | this file §3 |
+| `platform/languages` | The languages of the portal (SA-23): rows of `locales`, which files exist (the web app says), `textIn` / `languageIn` for core's own texts. A new language is its file in `apps/web/messages/` and its row, nothing else (LG-1) | `languages*` | `src/platform/languages/CLAUDE.md` |
 
 ## 12. Packages
 

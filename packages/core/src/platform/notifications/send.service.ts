@@ -17,6 +17,7 @@ import { newId } from '../ids';
 import { renderNotification } from './events';
 import { notificationHref } from './infoboard.service';
 import { pushTransport, type PushMessage, type PushTarget } from './push-transport';
+import { languageIn } from '../languages/text';
 
 /** Attempts per delivery before it is FAILED, and the wait before each retry (minutes). */
 const RETRY_MINUTES = [1, 5];
@@ -82,7 +83,7 @@ async function stopReason(tx: Tx, first: Claimed, now: Date): Promise<{ reason: 
 
 function messageOf(rows: Claimed[], locale: string): Omit<PushMessage, 'deliveryIds'> {
   const notifications = [...new Map(rows.map((row) => [row.notification.id, row.notification])).values()];
-  const lang = locale === 'en' ? 'en' : 'de';
+  const lang = languageIn(summaryText, locale);
   const [only] = notifications;
   if (notifications.length === 1 && only) {
     const text = renderNotification(only.eventTypeKey, (only.params ?? {}) as Record<string, unknown>, lang);
@@ -295,7 +296,7 @@ export async function sendDueEmails(
           result.skipped += 1;
           continue;
         }
-        const lang = row.user.locale === 'en' ? 'en' : 'de';
+        const lang = languageIn(mailText, row.user.locale);
         const text = renderNotification(row.notification.eventTypeKey, (row.notification.params ?? {}) as Record<string, unknown>, lang);
         const mail = mailText[lang]({
           name: row.user.displayName,

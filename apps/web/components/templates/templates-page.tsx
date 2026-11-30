@@ -16,6 +16,7 @@ import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
+import { CentralDataTabs } from '@/components/admin/central-data-tabs';
 import { SectionTabs } from '@/components/admin/section-tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -34,6 +35,7 @@ export function TemplatesPage({
   query,
   hotel,
   units,
+  languagesTab = false,
 }: {
   mode: Mode;
   list: TemplateList;
@@ -42,6 +44,8 @@ export function TemplatesPage({
   hotel: Hotel | null;
   /** Central mode: hotels for the filter. */
   units: Hotel[];
+  /** Central mode, slice 2g: "Languages" beside this page. */
+  languagesTab?: boolean;
 }) {
   const t = useTranslations('templates');
   const tNav = useTranslations('nav');
@@ -82,21 +86,18 @@ export function TemplatesPage({
           ) : null
         }
       />
-      <SectionTabs
-        label={mode === 'central' ? tNav('master-data') : tNav('hotel-settings')}
-        tabs={
-          mode === 'central'
-            ? [
-                { href: '/settings/master-data', label: tNav('master-data-tab') },
-                { href: '/settings/templates', label: t('title') },
-              ]
-            : [
-                { href: '/admin/master-data', label: tNav('local-master-data-tab') },
-                { href: '/admin/templates', label: t('title') },
-              ]
-        }
-        current={base}
-      />
+      {mode === 'central' ? (
+        <CentralDataTabs current="/settings/templates" masterData templates languages={languagesTab} />
+      ) : (
+        <SectionTabs
+          label={tNav('hotel-settings')}
+          tabs={[
+            { href: '/admin/master-data', label: tNav('local-master-data-tab') },
+            { href: '/admin/templates', label: t('title') },
+          ]}
+          current={base}
+        />
+      )}
       <ListToolbar>
         <form
           role="search"

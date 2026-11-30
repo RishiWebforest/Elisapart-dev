@@ -30,6 +30,7 @@ import { actorOf, buildAuthContext, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { EXPORT_SETTINGS } from '../settings/catalogue';
 import { getSetting } from '../settings/settings.service';
+import { languageIn } from '../languages/text';
 
 export const EXPORT_KINDS = ['audit', 'audit-access'] as const;
 export type ExportKind = (typeof EXPORT_KINDS)[number];
@@ -320,7 +321,7 @@ export async function runExport({ jobId }: { jobId: string }): Promise<{ rows: n
   const name = `${kind === 'audit' ? 'audit' : 'zugriffe'}-${parameters.period.from}-${parameters.period.to}.${job.format === 'XLSX' ? 'xlsx' : 'csv'}`;
   try {
     const ctx = await buildAuthContext(job.requestedById);
-    const locale = ctx.principal.locale === 'en' ? 'en' : 'de';
+    const locale = languageIn(HEADERS, ctx.principal.locale);
     const { where } = conditionsOf(ctx, kind, { ...parameters.filters, from: parameters.period.from, to: parameters.period.to });
     const lines: string[][] = [];
     let rows = 0;

@@ -1,3 +1,4 @@
+import { languageIn } from '../languages/text';
 // Account mail (foundation plan A-24): security messages about a person's own account. They are not
 // notifications, so notification settings do not apply. Plain text, German and English; a locale
 // without a text falls back to German.
@@ -46,15 +47,20 @@ const templates: Record<AccountMailKind, Record<'de' | 'en', Template>> = {
 };
 
 export function renderAccountMail(kind: AccountMailKind, locale: string, params: TemplateParams) {
-  return (templates[kind][locale as 'de' | 'en'] ?? templates[kind].de)(params);
+  return templates[kind][languageIn(templates[kind], locale)](params);
 }
+
+const VALIDITY_WORDS = {
+  de: { day: 'Tag', days: 'Tage', minutes: 'Minuten' },
+  en: { day: 'day', days: 'days', minutes: 'minutes' },
+};
 
 /** "60 Minuten" / "7 days": how long a link is valid, in the reader's language. */
 export function validity(minutes: number, locale: string): string {
-  const english = locale === 'en';
+  const words = VALIDITY_WORDS[languageIn(VALIDITY_WORDS, locale)];
   if (minutes % 1440 === 0) {
     const days = minutes / 1440;
-    return english ? `${days} ${days === 1 ? 'day' : 'days'}` : `${days} ${days === 1 ? 'Tag' : 'Tage'}`;
+    return `${days} ${days === 1 ? words.day : words.days}`;
   }
-  return english ? `${minutes} minutes` : `${minutes} Minuten`;
+  return `${minutes} ${words.minutes}`;
 }

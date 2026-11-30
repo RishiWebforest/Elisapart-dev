@@ -27,6 +27,7 @@ import { api, ApiError } from '@/lib/api';
 import { formatDate, formatDay, todayInBerlin } from '@/lib/format';
 import { newId } from '@/lib/ids';
 import { setPaging } from '@/lib/paging';
+import { textIn } from '@/lib/text-in';
 
 type OpenSheet =
   | { kind: 'period'; category: RetentionCategoryView }
@@ -66,7 +67,7 @@ export function RetentionPage({
   });
   const label = (key: string) => {
     const category = overview.categories.find((entry) => entry.key === key);
-    return category ? (locale === 'en' ? category.label.en : category.label.de) : key;
+    return category ? textIn(category.label, locale) : key;
   };
   const year = Number(todayInBerlin().slice(0, 4));
 
@@ -202,7 +203,7 @@ export function RetentionPage({
             <tbody>
               {overview.categories.map((category) => (
                 <tr key={category.key} data-category={category.key} className="border-t border-border">
-                  <td className="px-3 py-3 font-medium">{locale === 'en' ? category.label.en : category.label.de}</td>
+                  <td className="px-3 py-3 font-medium">{textIn(category.label, locale)}</td>
                   <td className="px-3 py-3">
                     {t('years', { count: category.years })}
                     {category.next ? (
@@ -222,7 +223,7 @@ export function RetentionPage({
                     {viewing ? null : (
                       <Button variant="ghost" size="small" onClick={() => open({ kind: 'period', category })}>
                         {t('edit')}
-                        <span className="sr-only">: {locale === 'en' ? category.label.en : category.label.de}</span>
+                        <span className="sr-only">: {textIn(category.label, locale)}</span>
                       </Button>
                     )}
                   </td>
@@ -336,7 +337,7 @@ export function RetentionPage({
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
         {sheet?.kind === 'period' ? (
           <>
-            <p className="text-sm font-medium">{locale === 'en' ? sheet.category.label.en : sheet.category.label.de}</p>
+            <p className="text-sm font-medium">{textIn(sheet.category.label, locale)}</p>
             <Field
               label={`${t('period')} *`}
               htmlFor="retention-years"
@@ -377,7 +378,7 @@ export function RetentionPage({
                       })
                     }
                   />
-                  {locale === 'en' ? category.label.en : category.label.de}
+                  {textIn(category.label, locale)}
                 </label>
               ))}
             </Choices>

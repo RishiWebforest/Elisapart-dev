@@ -19,6 +19,8 @@ import { checkClass, Choices, noErrors, selectClass, SheetFooter, textareaClass 
 import { ListEmpty } from '@/components/admin/list-empty';
 import { ListToolbar, stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
+import { textIn } from '@/lib/text-in';
+import { CentralDataTabs } from '@/components/admin/central-data-tabs';
 import { SectionTabs } from '@/components/admin/section-tabs';
 import { Pagination } from '@/components/admin/pagination';
 import { Panel } from '@/components/admin/panel';
@@ -89,6 +91,7 @@ export function MasterData({
   query,
   hotel,
   templatesTab = false,
+  languagesTab = false,
 }: {
   mode: Mode;
   lists: MasterListsView;
@@ -97,6 +100,8 @@ export function MasterData({
   hotel: Hotel | null;
   /** Slice 2e: "Templates" beside this page, for who keeps them. */
   templatesTab?: boolean;
+  /** Slice 2g: "Languages" beside this page, for who sets central settings. */
+  languagesTab?: boolean;
 }) {
   const t = useTranslations('masterdata');
   const tNav = useTranslations('nav');
@@ -110,7 +115,7 @@ export function MasterData({
   const base = mode === 'central' ? '/settings/master-data' : '/admin/master-data';
   const generic = lists.lists.filter((list) => list.storage === 'GENERIC');
   const elsewhere = lists.lists.filter((list) => list.storage === 'OWN_TABLE' && list.screen);
-  const listName = (list: { label: { de: string; en: string } }) => (locale === 'en' ? list.label.en : list.label.de);
+  const listName = (list: { label: { de: string; en: string } }) => textIn(list.label, locale);
   const current = generic.find((list) => list.key === query.list) ?? null;
   const mayAdd = mode === 'central' ? lists.may.central : Boolean(values?.may.local && current?.allowsLocal);
 
@@ -180,21 +185,16 @@ export function MasterData({
           ) : null
         }
       />
-      {templatesTab ? (
+      {mode === 'central' ? (
+        <CentralDataTabs current="/settings/master-data" masterData templates={templatesTab} languages={languagesTab} />
+      ) : templatesTab ? (
         <SectionTabs
-          label={mode === 'central' ? tNav('master-data') : tNav('hotel-settings')}
-          tabs={
-            mode === 'central'
-              ? [
-                  { href: '/settings/master-data', label: tNav('master-data-tab') },
-                  { href: '/settings/templates', label: tNav('templates') },
-                ]
-              : [
-                  { href: '/admin/master-data', label: tNav('local-master-data-tab') },
-                  { href: '/admin/templates', label: tNav('templates') },
-                ]
-          }
-          current={mode === 'central' ? '/settings/master-data' : '/admin/master-data'}
+          label={tNav('hotel-settings')}
+          tabs={[
+            { href: '/admin/master-data', label: tNav('local-master-data-tab') },
+            { href: '/admin/templates', label: tNav('templates') },
+          ]}
+          current="/admin/master-data"
         />
       ) : null}
       {mode === 'local' ? <p className="max-w-3xl text-sm text-fg-muted">{t('add-a-local-value-only')}</p> : null}

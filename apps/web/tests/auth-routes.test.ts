@@ -50,13 +50,16 @@ async function signedIn(role = 'LA', unit = unitA) {
 }
 
 describe('POST /api/v1/auth/password', () => {
-  it('signs in and sets the session, device and language cookies, all httpOnly', async () => {
+  it('signs in and sets the session, device, language, appearance and text-size cookies, all httpOnly', async () => {
     const { user, response } = await signedIn();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ data: { user: expect.objectContaining({ id: user.id }), restricted: false, next: '/' } });
     const cookies = response.headers.getSetCookie();
-    expect(cookies.map((c) => c.split('=')[0])).toEqual(['ep_session', 'ep_device', 'ep_locale']);
+    expect(cookies.map((c) => c.split('=')[0])).toEqual(['ep_session', 'ep_device', 'ep_locale', 'ep_theme', 'ep_text']);
     expect(cookies[2]).toMatch(/^ep_locale=de;/);
+    // Slice 2g (PR-2): the saved appearance and text size, so the first paint on a new device is right.
+    expect(cookies[3]).toMatch(/^ep_theme=system;/);
+    expect(cookies[4]).toMatch(/^ep_text=normal;/);
     for (const cookie of cookies) expect(cookie).toMatch(/Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+/);
   });
 

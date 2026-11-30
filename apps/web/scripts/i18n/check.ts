@@ -1,12 +1,21 @@
-// pnpm i18n:check (foundation plan B6 step 5, rule X-10): the locale files must have the same keys,
-// every message must parse as ICU, both languages must use the same placeholders, nothing may be
-// empty, and keys follow group.slug. CI fails otherwise.
-import { readFileSync } from 'node:fs';
+// pnpm i18n:check (foundation plan B6 step 5, rule X-10; LG-1 of slice 2g): every file in messages/ is
+// a language. Each must have the keys of German (de.json, the reference) and no other, every message
+// must parse as ICU, each must use German's placeholders, nothing may be empty, and keys follow
+// group.slug. CI fails otherwise. No language is named here but the reference.
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse, TYPE, type MessageFormatElement } from '@formatjs/icu-messageformat-parser';
 
 const dir = resolve(import.meta.dirname, '../../messages');
-const LOCALES = ['de', 'en'] as const;
+const REFERENCE = 'de';
+const LOCALES = [
+  REFERENCE,
+  ...readdirSync(dir)
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => name.slice(0, -5))
+    .filter((code) => code !== REFERENCE)
+    .sort(),
+];
 const KEY = /^[a-z0-9]+\.[a-z0-9-]+$/;
 
 function flatten(value: unknown, prefix = '', out = new Map<string, string>()): Map<string, string> {
@@ -35,15 +44,15 @@ function placeholders(elements: MessageFormatElement[], out = new Set<string>())
 
 const files = Object.fromEntries(
   LOCALES.map((locale) => [locale, flatten(JSON.parse(readFileSync(resolve(dir, `${locale}.json`), 'utf8')))]),
-) as Record<(typeof LOCALES)[number], Map<string, string>>;
+) as Record<string, Map<string, string>>;
 const problems: string[] = [];
-const keys = new Set([...files.de.keys(), ...files.en.keys()]);
+const keys = new Set(Object.values(files).flatMap((file) => [...file.keys()]));
 
 for (const key of [...keys].sort()) {
   if (!KEY.test(key)) problems.push(`${key}: key must look like group.slug`);
   const found: Partial<Record<string, Set<string>>> = {};
   for (const locale of LOCALES) {
-    const message = files[locale].get(key);
+    const message = files[locale]?.get(key);
     if (message === undefined) {
       problems.push(`${key}: missing in ${locale}.json`);
       continue;
@@ -55,9 +64,14 @@ for (const key of [...keys].sort()) {
       problems.push(`${key} (${locale}): not a valid ICU message: ${(error as Error).message}`);
     }
   }
-  const [de, en] = [found.de, found.en];
-  if (de && en && [...de].sort().join() !== [...en].sort().join())
-    problems.push(`${key}: placeholders differ (de: ${[...de].join(', ') || '–'}; en: ${[...en].join(', ') || '–'})`);
+  const reference = found[REFERENCE];
+  for (const locale of LOCALES.slice(1)) {
+    const other = found[locale];
+    if (reference && other && [...reference].sort().join() !== [...other].sort().join())
+      problems.push(
+        `${key}: placeholders differ (${REFERENCE}: ${[...reference].join(', ') || '–'}; ${locale}: ${[...other].join(', ') || '–'})`,
+      );
+  }
 }
 
 if (problems.length) {

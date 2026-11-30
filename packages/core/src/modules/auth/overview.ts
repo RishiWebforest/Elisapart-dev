@@ -24,6 +24,8 @@ export interface SessionOverview {
     kind?: string;
     locale?: string;
     theme?: 'SYSTEM' | 'LIGHT' | 'DARK';
+    /** PLAT-54 (slice 2g): the larger type scale. */
+    largeText?: boolean;
     /**
      * N-3: what the menu and Home show, never what the person may do. `ADMIN` hides nothing. In a view
      * (SA-14) it is always `ADMIN`: the view shows everything the other person can open.
@@ -92,7 +94,9 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
   }
   const context = ctx ?? (await contextForSession(session));
   const view = context.viewAs ? await activeView(session) : null;
-  const activeUnitId = view ? view.activeUnitId : session.activeUnitId;
+  // A hotel the person no longer has (a role ended, a start hotel taken away) counts as "All hotels".
+  const chosen = view ? view.activeUnitId : session.activeUnitId;
+  const activeUnitId = chosen && context.grants.unitIds.includes(chosen) ? chosen : null;
   const { units, stages, navigation, taskCount, approvalCount, unreadCount, openActions, logo, search } = await withScope(
     scopeOf(context),
     async (tx) => {
@@ -116,7 +120,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
   );
   // The person's own appearance (light, dark or the system's); user-level, so read without a hotel scope.
   const preference = await authTx((tx) =>
-    tx.userPreference.findUnique({ where: { userId: session.userId }, select: { theme: true, displayFilter: true } }),
+    tx.userPreference.findUnique({ where: { userId: session.userId }, select: { theme: true, displayFilter: true, largeText: true } }),
   );
 
   const permissions: Record<string, string[]> = { group: effectiveKeys(context.grants.group) };
@@ -131,6 +135,7 @@ export async function sessionOverview(session: SessionState, ctx?: AuthContext):
       kind: session.user.kind,
       locale: session.user.locale,
       theme: preference?.theme ?? 'SYSTEM',
+      largeText: preference?.largeText ?? false,
       displayFilter: !view && preference?.displayFilter === 'PERSONAL' ? 'PERSONAL' : 'ADMIN',
     },
     session: {

@@ -38,6 +38,8 @@ export {
   endOtherSessions,
   removeOwnDevice,
   updatePreferences,
+  accountProfile,
+  type AccountProfile,
   cleanupAuth,
 } from './account.service';
 export type { AccountSecurity, PreferencesInput } from './account.service';
