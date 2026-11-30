@@ -246,9 +246,14 @@ export async function saveProcessor(ctx: AuthContext, id: string, input: Process
       ],
     });
     return one(tx, ctx, id);
-  }).catch((error: unknown) => {
-    if (isUniqueViolation(error)) throw nameTaken();
-    throw error;
+  }).catch(async (error: unknown) => {
+    if (!isUniqueViolation(error)) throw error;
+    // Sent twice at the same moment: the second answer is the service the first one made. Otherwise the name is taken.
+    const made = await withScope(scopeOf(ctx), async (tx) =>
+      (await tx.processor.findUnique({ where: { id }, select: { id: true } })) ? one(tx, ctx, id) : null,
+    );
+    if (made) return made;
+    throw nameTaken();
   });
 }
 

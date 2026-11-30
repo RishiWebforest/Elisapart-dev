@@ -4,6 +4,7 @@
 // database and document backup, and warns: a failed run at once, and every hour a backup that is overdue,
 // a restore test that is coming up or due, and a processor whose review day has come. A restore test is
 // recorded by hand; the next one is due `system.restoreTest.intervalDays` later. Rows are never changed.
+import { isUniqueViolation } from '../../db/conflicts';
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
 import { berlinDate, berlinTime, isCalendarDay, nextDay } from '../dates';
@@ -262,6 +263,10 @@ export async function recordBackupRun(input: BackupRunInput, id: string = newId(
       });
     }
     return runView(row);
+  }).catch(async (error: unknown) => {
+    // The same run reported twice at the same moment: the second finds the first.
+    if (!isUniqueViolation(error)) throw error;
+    return withScope(systemScope('backups: record a run'), async (tx) => runView(await tx.backupRun.findUniqueOrThrow({ where: { id } })));
   });
 }
 
@@ -323,6 +328,10 @@ export async function recordRestoreTest(ctx: AuthContext, id: string, input: Res
       ],
     });
     return testView(await tx.restoreTest.findUniqueOrThrow({ where: { id }, include: testInclude }));
+  }).catch(async (error: unknown) => {
+    // Sent twice at the same moment (a double tap): the second answer is the test the first one recorded.
+    if (!isUniqueViolation(error)) throw error;
+    return withScope(scopeOf(ctx), async (tx) => testView(await tx.restoreTest.findUniqueOrThrow({ where: { id }, include: testInclude })));
   });
 }
 

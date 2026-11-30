@@ -253,6 +253,19 @@ describe('backups (BK-1 to BK-3, BK-6)', () => {
       });
       expect(words).toMatchObject({ backup: 'Dokumente vom 30.10., von Hand', result: 'FAILED' });
 
+      // Same moment: a double tap is one test, a run reported twice at once is one run, and neither fails.
+      const twice = newId();
+      const both = await Promise.all([
+        recordRestoreTest(await as(admin), twice, { ...input, performedOn: addDays(today, -40) }),
+        recordRestoreTest(await as(admin), twice, { ...input, performedOn: addDays(today, -40) }),
+      ]);
+      expect(both.map((row) => row.id)).toEqual([twice, twice]);
+      const runTwice = newId();
+      const report = { kind: 'FILES', state: 'FAILED', startedAt: ago(40 * DAY), finishedAt: ago(40 * DAY - 60_000), error: 'timeout' };
+      const runs = await Promise.all([recordBackupRun(report, runTwice), recordBackupRun(report, runTwice)]);
+      expect(runs.map((row) => row.id)).toEqual([runTwice, runTwice]);
+      expect(await jobsFor(runTwice, 'backups.failed')).toHaveLength(1);
+
       const { restoreTest } = (await systemStatus(await as(admin))).backups;
       expect(restoreTest).toMatchObject({ state: 'OK', dueOn: addDays(today, 90), last: { id } });
       expect(restoreTest.recent.map((row) => row.id)[0]).toBe(id);

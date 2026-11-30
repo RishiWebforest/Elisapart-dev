@@ -99,6 +99,13 @@ describe('the processor register (PR-1 to PR-6)', () => {
     expect(await answer(saveProcessor(await as(admin), newId(), service(name.toUpperCase())))).toBe('DUPLICATE');
     expect(await answer(saveProcessor(await as(admin), newId(), { ...service('y'), kind: 'spaceship' }))).toBe('VALIDATION_ERROR');
     expect(await answer(saveProcessor(await as(director), newId(), service('z')))).toBe('PERMISSION_DENIED');
+    // Same moment: "Add" sent twice is one service, and neither answer is an error.
+    const twice = newId();
+    const pair = await Promise.all([
+      saveProcessor(await as(admin), twice, service(`Doppelt ${twice.slice(-6)}`)),
+      saveProcessor(await as(admin), twice, service(`Doppelt ${twice.slice(-6)}`)),
+    ]);
+    expect(pair.map((row) => row.id)).toEqual([twice, twice]);
 
     await addDocument(id, 'agreement');
     expect((await processorDetail(await as(admin), id)).missing).toEqual(['agreementDate', 'privacy']);
@@ -227,5 +234,39 @@ describe('interfaces (IF-1 to IF-8)', () => {
     const used = await processorDetail(await as(admin), processorId);
     expect(used.usedBy).toEqual([key]);
     expect(await answer(changeProcessor(await as(admin), processorId, { version: used.version, retired: true }))).toBe('PROCESSOR_IN_USE');
+
+    // Same moment: a check and a switch at once both finish and leave one consistent row.
+    const working = { [key]: async () => ({ ok: true, runsAs: 'memory' }) };
+    view = await interfaceDetail(await as(admin), id);
+    const [checked, switched] = await Promise.all([
+      checkInterfaceNow(await as(admin), id, working),
+      changeInterface(await as(admin), id, { version: view.version, mode: 'AUTOMATIC' }),
+    ]);
+    expect(checked.id).toBe(id);
+    expect(switched.mode).toBe('AUTOMATIC');
+    view = await interfaceDetail(await as(admin), id);
+    expect(view).toMatchObject({ mode: 'AUTOMATIC', active: true, version: switched.version });
+    expect(['ACTIVE', 'UNKNOWN']).toContain(view.state);
+    // Two switches at once with the same version: one is kept, the other is told to reload.
+    const answers = await Promise.all([
+      answer(changeInterface(await as(admin), id, { version: view.version, mode: 'MANUAL' })),
+      answer(changeInterface(await as(admin), id, { version: view.version, active: false })),
+    ]);
+    expect(answers.sort()).toEqual(['VERSION_CONFLICT', 'ok']);
+    // Two failing checks at once at the edge of an outage tell once.
+    await ownerQuery(
+      pool,
+      `UPDATE interface_connections SET active = true, mode = 'AUTOMATIC', health = 'ERROR', consecutive_failures = 1, outage_notified_at = NULL WHERE id = $1`,
+      [id],
+    );
+    const down = { [key]: async () => ({ ok: false, runsAs: 'memory', message: 'timeout' }) };
+    await Promise.all([checkInterfaceNow(await as(admin), id, down), checkInterfaceNow(await as(admin), id, down)]);
+    const told = await ownerQuery<{ n: string }>(
+      pool,
+      `SELECT count(*) AS n FROM pgboss.job WHERE name = 'notifications.fanout' AND data->>'recordId' = $1 AND data->>'event' = 'interfaces.outage'`,
+      [id],
+    );
+    expect(Number(told[0]?.n)).toBe(1);
+    expect((await interfaceDetail(await as(admin), id)).failuresInARow).toBe(3);
   });
 });
