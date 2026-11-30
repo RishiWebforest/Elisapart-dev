@@ -138,25 +138,31 @@ const tooLarge = (limit: number) =>
     { field: 'body', code: String(limit), message: 'Largest size in bytes' },
   ]);
 
-/** The body as bytes, refused as soon as it passes the limit: by its announced length, else while reading. */
-export async function readBytes(request: Request, limit: number): Promise<Buffer> {
+/**
+ * The body as bytes, refused as soon as it passes the limit: by its announced length, else while reading.
+ * `expected`: the size is known beforehand (an upload that was announced): the bytes are read into one
+ * buffer of that size, so a large file is held in memory once, not twice.
+ */
+export async function readBytes(request: Request, limit: number, options: { expected?: boolean } = {}): Promise<Buffer> {
   const announced = Number(request.headers.get('content-length') ?? '');
   if (Number.isFinite(announced) && announced > limit) throw tooLarge(limit);
   if (!request.body) return Buffer.alloc(0);
   const reader = request.body.getReader();
+  const whole = options.expected ? Buffer.alloc(limit) : null;
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
+    if (size + value.byteLength > limit) {
       await reader.cancel().catch(() => undefined);
       throw tooLarge(limit);
     }
-    chunks.push(value);
+    if (whole) whole.set(value, size);
+    else chunks.push(value);
+    size += value.byteLength;
   }
-  return Buffer.concat(chunks);
+  return whole ? whole.subarray(0, size) : Buffer.concat(chunks);
 }
 
 /** The body as text, refused as soon as it passes the limit: by its announced length, else while reading. */

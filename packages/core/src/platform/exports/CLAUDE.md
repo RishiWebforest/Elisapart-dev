@@ -20,6 +20,8 @@ The worker's job `exports.run` (`runExport`) rebuilds the person's rights (`buil
 | EX-2: the person's rights when it runs; at most `exports.maxRows` | `runExport`, `requestExport` | `EXPORT_TOO_LARGE` 422 |
 | EX-3: logged in the audit log and the access log | `requestExport` | – |
 | EX-4: progress, cancel, ready or failed told; downloaded only by the person while kept | `cancelExport`, `exportContent`, `expireExports` | `NOT_FOUND` 404, `EXPORT_NOT_READY` 409, `INVALID_STATE` 409 |
+| EX-5 (review 04, F-15): an export file is handed out only outside a view as another person, while the asker still holds the right the export needed (a person export: `admin.data_export_person`; other kinds: the conditions are worked out again), and before its last moment (`expiresAt`, to the minute, not only once the hourly job marked it) | `exportContent` | `VIEW_AS_READ_ONLY` 403, `PERMISSION_DENIED` 403, `NOT_FOUND` 404 |
+| EX-6 (review 04, F-16): every CSV the portal writes goes through `../csv.ts`: a cell that starts with `=`, `+`, `-`, `@`, a tab or a line break gets a leading apostrophe, unless it is a plain number or phone number | `csvCell`, `csvFile` (used by the audit export, the person export and the import's template) | – |
 
 ## Tests
 

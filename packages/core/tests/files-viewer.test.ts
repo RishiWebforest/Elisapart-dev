@@ -25,7 +25,7 @@ import { systemScope, withScope } from '../src/db/scope';
 import { SYSTEM_ACTOR } from '../src/platform/actor';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { setSetting } from '../src/platform/settings/settings.service';
-import { deliverNotifications, ownerPool, ownerQuery, processUploads, samplePdf, scanUploads } from '../src/testing';
+import { deliverNotifications, ownerPool, ownerQuery, processUploads, sampleOffice, samplePdf, scanUploads } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday } from './helpers';
 
 let unit: string;
@@ -122,7 +122,7 @@ describe('pictures and text (PV-1, PV-2)', () => {
   it('a photo is drawn small and large; a Word file has no preview; a broken PDF has none but stays downloadable', async () => {
     const made = await createTask(await as(lena), newId(), task());
     const photo = await put(anna, { recordType: 'Task', recordId: made.id }, await png(1), 'Foto.png');
-    const word = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(`word/document.xml ${newId()}`)]);
+    const word = sampleOffice('docx', newId());
     const doc = await put(anna, { recordType: 'Task', recordId: made.id }, word, 'Brief.docx');
     const broken = await put(anna, { recordType: 'Task', recordId: made.id }, Buffer.from(`%PDF-1.7 kaputt ${newId()}`), 'kaputt.pdf');
     await settle();

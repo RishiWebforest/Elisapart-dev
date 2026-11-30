@@ -50,6 +50,8 @@ export interface InterfaceView {
   failuresInARow: number;
   /** Since when the outage is known (system administration was told); null while it works. */
   outageSince: string | null;
+  /** The virus check only (SC-2): files that still wait for their check, and since when the oldest waits. */
+  waitingFiles: { count: number; since: string } | null;
   /** The service in the processor register; only for who may see the register. */
   processor: { id: string; name: string; state: 'DOCUMENTED' | 'DOCUMENTATION_MISSING' | 'RETIRED' } | null;
   may: { check: boolean; change: boolean };
@@ -89,6 +91,16 @@ async function viewOf(tx: Tx, ctx: AuthContext, row: Row): Promise<InterfaceView
     row.processorId && holdsGroupRight(ctx, 'admin.processors_manage')
       ? await tx.processor.findUnique({ where: { id: row.processorId }, select: { id: true, name: true, state: true } })
       : null;
+  let waitingFiles: InterfaceView['waitingFiles'] = null;
+  if (row.interfaceKey === 'virus-scan') {
+    const waiting = await tx.fileBlob.aggregate({
+      where: { scanStatus: 'PENDING', purgedAt: null },
+      _count: { _all: true },
+      _min: { createdAt: true },
+    });
+    if (waiting._count._all > 0 && waiting._min.createdAt)
+      waitingFiles = { count: waiting._count._all, since: waiting._min.createdAt.toISOString() };
+  }
   return {
     id: row.id,
     key: row.interfaceKey,
@@ -107,6 +119,7 @@ async function viewOf(tx: Tx, ctx: AuthContext, row: Row): Promise<InterfaceView
     lastError: row.lastError,
     failuresInARow: row.consecutiveFailures,
     outageSince: row.outageNotifiedAt?.toISOString() ?? null,
+    waitingFiles,
     processor,
     may: { check: manage, change: manage && !row.core },
     version: row.version,

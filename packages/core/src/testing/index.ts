@@ -189,3 +189,4 @@ export async function runExports(): Promise<number> {
 }
 
 export { samplePdf } from './sample-pdf';
+export { sampleOffice, sampleZip } from './sample-office';

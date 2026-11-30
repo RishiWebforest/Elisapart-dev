@@ -181,6 +181,8 @@ export interface EnqueueOptions {
   /** Seconds before a failed job is tried again; doubled each time with `retryBackoff`. */
   retryDelay?: number;
   retryBackoff?: boolean;
+  /** With `retryBackoff`: the longest wait between two tries, in seconds (without it the wait doubles without end). */
+  retryDelayMax?: number;
 }
 
 /**

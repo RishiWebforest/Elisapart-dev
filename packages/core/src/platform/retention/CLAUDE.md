@@ -18,7 +18,8 @@ PLAT-70, PLAT-72 · SA-15 Retention. Plan: `../../../../../../docs/plans/shared-
 | RT-1: a period in years per category, from a day (today or later); a record keeps the longer of the period on its anchor day and today's, so a shorter period applies only to records whose period starts afterwards | `setRetentionPeriod`, `yearsFor` | `VALIDATION_ERROR` 400 |
 | RT-2: never below the category's minimum (OQ-25's default until the tax adviser names others) | `setRetentionPeriod` | `RETENTION_BELOW_MINIMUM` 422 (detail code: the minimum) |
 | RT-3: a hold needs categories, a period and a reason; lifting needs a reason; several holds at once; the due list follows a hold at once | `setHold`, `liftHold`, `markHeld` | `VALIDATION_ERROR` 400, `VERSION_CONFLICT` 409, `INVALID_STATE` 409 |
-| RT-4: the weekly scan lists closed tasks past their period (anchor: the day they were closed) and the files on them; marks what a hold keeps; takes off what is no longer due; tells the Super Admin (`retention.due`, group "System") | `runRetentionScan` | – |
+| RT-4: the weekly scan lists closed tasks past their period (anchor: the day they were closed) and their files (RT-7); marks what a hold keeps; takes off what is no longer due; tells the Super Admin (`retention.due`, group "System") | `runRetentionScan` | – |
+| RT-7 (review 04, F-10): a file is listed once, under its own category (`files.retention_category_key`), not under its task's. The files of a closed task are those on the task, on its comments and on its checklist items. The period starts where the file's category says: the closing of the record (the latest, when the file is on several), the end of the business year the file came in (accounting, payroll), the day it was made (media, general); categories that start with an employee's exit are not scanned yet. A file that is also on a record that is still open is not due. A hold covers a file by the file's category. One scan at a time (advisory lock `retention.scan`); the clean-up goes by type, id and category, so a file whose category changed leaves its old row | `runRetentionScan`, `fileAnchor` | – |
 | RT-5: nothing is deleted or anonymised; a due record can be kept longer, until a later day, with a reason | `keepLonger` | `VALIDATION_ERROR` 400, `VERSION_CONFLICT` 409 |
 | RT-6: periods, holds and "keep longer" are in the audit log | the services | – |
 | All of it: `admin.retention_manage` (Super Admin, group level) | every function | `PERMISSION_DENIED` 403 |
@@ -29,4 +30,4 @@ The run: confirm, then delete or anonymise the due records with their children (
 
 ## Tests
 
-`packages/core/tests/retention.test.ts` (3), `apps/web/tests/retention-routes.test.ts` (1), `apps/web/e2e/retention.spec.ts` (1).
+`packages/core/tests/retention.test.ts` (3), `packages/core/tests/review-04-fixes-files.test.ts` (RT-7: 4), probe P10 in `review-04-system.test.ts`, `apps/web/tests/retention-routes.test.ts` (1), `apps/web/e2e/retention.spec.ts` (1).

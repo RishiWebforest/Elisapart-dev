@@ -438,6 +438,9 @@ async function assertNamesFree(
       OR: [{ unitId: null }, ...(value.unitId ? [{ unitId: value.unitId }] : [{ unitId: { not: null }, active: true }])],
     },
     select: { id: true, unitId: true, label: true, labels: true, synonyms: true },
+    // Central values first: when a name is both a central value's and an old one of the hotel's own, the
+    // answer is always "use the central value" (it did depend on the order the rows came in).
+    orderBy: [{ unitId: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
   });
   const mine = [
     { field: 'label', text: names.label },

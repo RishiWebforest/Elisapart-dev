@@ -21,6 +21,9 @@ import { fileStorage, pageName, previewKey, THUMBNAIL } from './storage';
 /** Width of the large picture and of a PDF page, and of the small picture on a tile (pixels). */
 const LARGE = 1600;
 const SMALL = 320;
+/** The longest side of a page's picture (WebP takes 16,383), and the most points a picture has. */
+const MAX_SIDE = 16_000;
+const MAX_POINTS = 40_000_000;
 /** The longest a PDF may take to be read and drawn. */
 const TIME_LIMIT_MS = 60_000;
 /** Text kept for the search of slice 2f. */
@@ -77,7 +80,16 @@ async function pdfPictures(unitId: string, versionId: string, bytes: Buffer, max
           const page = await doc.getPage(number);
           if (number <= pages) {
             const base = page.getViewport({ scale: 1 });
-            const viewport = page.getViewport({ scale: Math.min(LARGE / base.width, 3) });
+            // A page of extreme height or width (a roll, a plan) gets a smaller picture: no side beyond what a
+            // WebP picture can have, and no more points than the worker can hold (review 04, F-20).
+            const scale = Math.min(
+              LARGE / base.width,
+              3,
+              MAX_SIDE / base.height,
+              MAX_SIDE / base.width,
+              Math.sqrt(MAX_POINTS / (base.width * base.height)),
+            );
+            const viewport = page.getViewport({ scale });
             const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
             await page.render({ canvas: canvas as unknown as Parameters<typeof page.render>[0]['canvas'], viewport }).promise;
             const png = canvas.toBuffer('image/png');

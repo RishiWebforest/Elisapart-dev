@@ -256,6 +256,24 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     ),
     generic: both('Hinweis zu deinem Upload', 'A notice about your upload'),
   },
+  {
+    // Review 04 (SC-2): files that wait for the virus check; to system administration, once per outage.
+    key: 'files.scan.waiting',
+    group: 'system',
+    module: 'admin',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'InterfaceConnection',
+    title: both(
+      '{count, plural, one {# Datei wartet} other {# Dateien warten}} auf die Virenprüfung',
+      '{count, plural, one {# file is} other {# files are}} waiting for the virus check',
+    ),
+    line: both(
+      'Seit {since} Uhr, länger als {hours} Stunden. Bis zur Prüfung lassen sie sich nicht öffnen. Einzelheiten unter Schnittstellen › Virenprüfung.',
+      'Since {since}, longer than {hours} hours. Until the check they cannot be opened. Details under Interfaces › Virus check.',
+    ),
+  },
   // ── Files (slice 2c, VD-2): validity dates ─────────────────────────────────
   {
     key: 'files.validity.expiring',

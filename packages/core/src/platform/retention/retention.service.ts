@@ -23,7 +23,6 @@ import { getSetting, setSetting } from '../settings/settings.service';
 
 const RIGHT = 'admin.retention_manage';
 /** Categories the scan reads records of in this slice; the others come with their modules (step 3 on). */
-const SCANNED = ['tasks'] as const;
 
 const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
 const invalid = (field: string, code: string, message: string) =>
@@ -298,98 +297,171 @@ async function yearsFor(tx: Tx, key: string, anchor: string, now: Date): Promise
   return Math.max(atAnchor, await getSetting(tx, setting, { at: now }));
 }
 
+/** RT-7: where the period of a file starts, by its own category; null when this scan cannot know (the personnel file). */
+function fileAnchor(anchor: (typeof RETENTION_CATEGORIES)[number]['anchor'], createdAt: Date, closedOn: string): string | null {
+  if (anchor === 'RECORD_CLOSED') return closedOn;
+  if (anchor === 'CREATED') return berlinDate(createdAt);
+  // The end of the business year in which the document came in.
+  if (anchor === 'FISCAL_YEAR_END') return `${berlinDate(createdAt).slice(0, 4)}-12-31`;
+  return null;
+}
+
 /**
- * RT-4, the job `retention.scan` (weekly): the records whose period has ended. Closed tasks (anchor: the
- * day they were closed) and their files; a due record found again keeps its state; one no longer due
- * (reopened, a longer period) leaves the list; one kept longer comes back when its date has passed.
+ * RT-4, RT-7, the job `retention.scan` (weekly): the records whose period has ended.
+ *
+ * - Closed tasks, by the category "tasks", from the day they were closed.
+ * - Their files, each once and by its own category (review 04, F-10): the files on a task, on its comments
+ *   and on its checklist items. A file's period starts where its category says (the record's closing, the
+ *   end of the business year, the day it was made) and its own years apply; a hold on its category covers
+ *   it. A file that is also on a record that is still open (another task, a logo, a processor) is not due.
+ *
+ * A due record found again keeps its state; one no longer due (reopened, a longer period, another
+ * category) leaves the list; one kept longer comes back when its date has passed.
  */
 export async function runRetentionScan(now: Date = new Date()): Promise<{ due: number; onHold: number; found: number }> {
   return withScope(systemScope('retention: scan'), async (tx) => {
+    // One scan at a time: a second one waits and then finds the list as the first left it.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('retention.scan'))`;
     const today = berlinDate(now);
     const holds = await activeHolds(tx, now);
     const seen = new Set<string>();
     let found = 0;
     let firstNew: string | null = null;
-    for (const key of SCANNED) {
-      // The longest a period can be shorter than today's is the minimum: only records older than that are read.
-      const category = RETENTION_CATEGORIES.find((entry) => entry.key === key);
-      if (!category) continue;
-      const before = new Date(`${addYears(today, -category.minimumYears)}T23:59:59Z`);
-      const tasks = await tx.task.findMany({
-        where: { archivedAt: { not: null, lte: before } },
-        select: { id: true, unitId: true, number: true, title: true, archivedAt: true },
+
+    /** Puts a record on the list, or brings its row up to date. */
+    const list = async (
+      record: { type: 'Task' | 'File'; id: string; unitId: string; label: string },
+      key: string,
+      anchor: string,
+      due: string,
+    ) => {
+      seen.add(`${record.type}:${record.id}:${key}`);
+      const hold = covering(holds, key, record.unitId, anchor);
+      const existing = await tx.retentionCandidate.findUnique({
+        where: { entityType_entityId_categoryKey: { entityType: record.type, entityId: record.id, categoryKey: key } },
       });
-      for (const task of tasks) {
-        const anchor = berlinDate(task.archivedAt as Date);
-        const due = addYears(anchor, await yearsFor(tx, key, anchor, now));
-        if (due > today) continue;
-        const files = await tx.fileLink.findMany({
-          where: { entityType: 'Task', entityId: task.id, unlinkedAt: null },
-          select: { fileId: true, file: { select: { title: true, unitId: true } } },
+      if (existing?.state === 'KEPT' && existing.keptUntil && (day(existing.keptUntil) as string) >= today) return;
+      if (existing?.state === 'DONE') return;
+      const state = hold ? ('ON_HOLD' as const) : ('DUE' as const);
+      if (existing) {
+        await tx.retentionCandidate.update({
+          where: { id: existing.id },
+          data: {
+            state,
+            holdId: hold?.id ?? null,
+            keptUntil: null,
+            keptReason: null,
+            keptById: null,
+            anchorOn: dateOf(anchor),
+            dueOn: dateOf(due),
+            label: record.label,
+            version: { increment: 1 },
+          },
         });
-        const records = [
-          { type: 'Task' as const, id: task.id, unitId: task.unitId, label: `${task.number} · ${task.title}` },
-          ...files.map((link) => ({
-            type: 'File' as const,
-            id: link.fileId,
-            unitId: link.file.unitId,
-            label: `${link.file.title} (${task.number})`,
-          })),
-        ];
-        for (const record of records) {
-          seen.add(`${record.type}:${record.id}`);
-          const hold = covering(holds, key, record.unitId, anchor);
-          const existing = await tx.retentionCandidate.findUnique({
-            where: { entityType_entityId_categoryKey: { entityType: record.type, entityId: record.id, categoryKey: key } },
-          });
-          if (existing?.state === 'KEPT' && existing.keptUntil && (day(existing.keptUntil) as string) >= today) continue;
-          if (existing?.state === 'DONE') continue;
-          const state = hold ? ('ON_HOLD' as const) : ('DUE' as const);
-          if (existing) {
-            await tx.retentionCandidate.update({
-              where: { id: existing.id },
-              data: {
-                state,
-                holdId: hold?.id ?? null,
-                keptUntil: null,
-                keptReason: null,
-                keptById: null,
-                anchorOn: dateOf(anchor),
-                dueOn: dateOf(due),
-                label: record.label,
-                version: { increment: 1 },
-              },
-            });
-          } else {
-            const id = newId();
-            await tx.retentionCandidate.create({
-              data: {
-                id,
-                categoryKey: key,
-                entityType: record.type,
-                entityId: record.id,
-                unitId: record.unitId,
-                label: record.label,
-                anchorOn: dateOf(anchor),
-                dueOn: dateOf(due),
-                state,
-                holdId: hold?.id ?? null,
-                foundAt: now,
-              },
-            });
-            found += 1;
-            if (state === 'DUE') firstNew ??= id;
-          }
-        }
+        return;
       }
+      const id = newId();
+      await tx.retentionCandidate.create({
+        data: {
+          id,
+          categoryKey: key,
+          entityType: record.type,
+          entityId: record.id,
+          unitId: record.unitId,
+          label: record.label,
+          anchorOn: dateOf(anchor),
+          dueOn: dateOf(due),
+          state,
+          holdId: hold?.id ?? null,
+          foundAt: now,
+        },
+      });
+      found += 1;
+      if (state === 'DUE') firstNew ??= id;
+    };
+
+    // The shortest a period can be is the smallest minimum of all categories: only tasks closed before that are read.
+    const shortest = Math.min(...RETENTION_CATEGORIES.map((entry) => entry.minimumYears));
+    const closed = await tx.task.findMany({
+      where: { archivedAt: { not: null, lte: new Date(`${addYears(today, -shortest)}T23:59:59Z`) } },
+      select: { id: true, unitId: true, number: true, title: true, archivedAt: true },
+    });
+    const closedOn = new Map<string, { day: string; number: string }>(
+      closed.map((task) => [task.id, { day: berlinDate(task.archivedAt as Date), number: task.number }]),
+    );
+
+    // ── The tasks themselves ──
+    for (const task of closed) {
+      const anchor = berlinDate(task.archivedAt as Date);
+      const due = addYears(anchor, await yearsFor(tx, 'tasks', anchor, now));
+      if (due > today) continue;
+      await list({ type: 'Task', id: task.id, unitId: task.unitId, label: `${task.number} · ${task.title}` }, 'tasks', anchor, due);
     }
-    // No longer due: reopened, removed, or a longer period.
+
+    // ── Their files: on the task, on its comments, on its checklist items ──
+    const taskIds = [...closedOn.keys()];
+    const comments = taskIds.length
+      ? await tx.comment.findMany({ where: { entityType: 'Task', entityId: { in: taskIds } }, select: { id: true, entityId: true } })
+      : [];
+    const items = taskIds.length
+      ? await tx.checklistItem.findMany({
+          where: { run: { taskId: { in: taskIds } } },
+          select: { id: true, run: { select: { taskId: true } } },
+        })
+      : [];
+    /** The task a record with files belongs to. */
+    const taskOf = new Map<string, string>([
+      ...taskIds.map((id) => [`Task:${id}`, id] as const),
+      ...comments.map((comment) => [`Comment:${comment.id}`, comment.entityId] as const),
+      ...items.map((item) => [`ChecklistItem:${item.id}`, item.run.taskId] as const),
+    ]);
+    const onClosed = taskIds.length
+      ? await tx.fileLink.findMany({
+          where: {
+            unlinkedAt: null,
+            OR: [
+              { entityType: 'Task', entityId: { in: taskIds } },
+              { entityType: 'Comment', entityId: { in: comments.map((comment) => comment.id) } },
+              { entityType: 'ChecklistItem', entityId: { in: items.map((item) => item.id) } },
+            ],
+          },
+          select: { fileId: true },
+        })
+      : [];
+    for (const fileId of new Set(onClosed.map((link) => link.fileId))) {
+      const file = await tx.file.findUnique({
+        where: { id: fileId },
+        select: { id: true, unitId: true, title: true, createdAt: true, retentionCategoryKey: true },
+      });
+      const category = RETENTION_CATEGORIES.find((entry) => entry.key === file?.retentionCategoryKey);
+      if (!file || !category) continue;
+      // Every record the file is on today. One that is not a closed task of this scan is still open, or was
+      // closed too recently: the file is not due.
+      const links = await tx.fileLink.findMany({ where: { fileId, unlinkedAt: null }, select: { entityType: true, entityId: true } });
+      const tasks = links.map((link) => closedOn.get(taskOf.get(`${link.entityType}:${link.entityId}`) ?? ''));
+      if (tasks.length === 0 || tasks.some((task) => task === undefined)) continue;
+      const lastClosed = (tasks as Array<{ day: string; number: string }>).reduce((latest, task) =>
+        task.day > latest.day ? task : latest,
+      );
+      const anchor = fileAnchor(category.anchor, file.createdAt, lastClosed.day);
+      if (!anchor) continue;
+      const due = addYears(anchor, await yearsFor(tx, category.key, anchor, now));
+      if (due > today) continue;
+      await list(
+        { type: 'File', id: file.id, unitId: file.unitId, label: `${file.title} (${lastClosed.number})` },
+        category.key,
+        anchor,
+        due,
+      );
+    }
+
+    // No longer due: reopened, removed, a longer period, or a file whose category changed.
     const open = await tx.retentionCandidate.findMany({
-      where: { state: { in: ['DUE', 'ON_HOLD'] }, categoryKey: { in: [...SCANNED] } },
-      select: { id: true, entityType: true, entityId: true },
+      where: { state: { in: ['DUE', 'ON_HOLD'] }, entityType: { in: ['Task', 'File'] } },
+      select: { id: true, entityType: true, entityId: true, categoryKey: true },
     });
     for (const row of open)
-      if (!seen.has(`${row.entityType}:${row.entityId}`)) await tx.retentionCandidate.delete({ where: { id: row.id } });
+      if (!seen.has(`${row.entityType}:${row.entityId}:${row.categoryKey}`)) await tx.retentionCandidate.delete({ where: { id: row.id } });
     const due = await tx.retentionCandidate.count({ where: { state: 'DUE' } });
     const onHold = await tx.retentionCandidate.count({ where: { state: 'ON_HOLD' } });
     if (firstNew) {

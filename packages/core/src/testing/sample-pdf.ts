@@ -1,6 +1,6 @@
 // A small real PDF for tests (slice 2c): `pages` pages, each with one line of text. Written by hand so
-// no PDF package is needed to make one; the cross-reference table is computed.
-export function samplePdf(pages: number, text = 'Elisapart'): Buffer {
+// no PDF package is needed to make one; the cross-reference table is computed. `box` is the page size in points.
+export function samplePdf(pages: number, text = 'Elisapart', box: readonly [number, number] = [612, 792]): Buffer {
   const objects: string[] = [];
   const pageIds = Array.from({ length: pages }, (_, i) => 4 + i * 2);
   objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
@@ -8,7 +8,8 @@ export function samplePdf(pages: number, text = 'Elisapart'): Buffer {
   objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
   pageIds.forEach((id, i) => {
     const stream = `BT /F1 24 Tf 72 720 Td (${text} ${i + 1}) Tj ET`;
-    objects[id] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${id + 1} 0 R >>`;
+    objects[id] =
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${box[0]} ${box[1]}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${id + 1} 0 R >>`;
     objects[id + 1] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
   });
   let out = '%PDF-1.4\n';

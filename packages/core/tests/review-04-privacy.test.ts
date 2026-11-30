@@ -87,8 +87,7 @@ describe('privacy probes', () => {
     expect(result, `P6 ${obs}`).not.toBe('ok');
   });
 
-  // KNOWN-ISSUE: review 04, F-15 (probe P7); fixed in the fix round for review 04.
-  it.fails('P7 a finished person export downloaded after the Super Admin role is gone', async () => {
+  it('P7 a finished person export downloaded after the Super Admin role is gone', async () => {
     const s2 = await createUser();
     await assignRole(s2, 'SA');
     await assignRole(s2, 'LA', unit);
@@ -107,8 +106,7 @@ describe('privacy probes', () => {
     expect(after, `P7 ${obs}`).not.toBe('ok');
   });
 
-  // KNOWN-ISSUE: review 04, F-15 (probe P13); fixed in the fix round for review 04.
-  it.fails('P13 view as another person and export files', async () => {
+  it('P13 view as another person and export files', async () => {
     const d2 = await createUser();
     await assignRole(d2, 'LA', unit);
     clearGrantCache();
@@ -182,8 +180,7 @@ describe('privacy probes', () => {
     expect(result, `P20 result=${result}`).toBe('NOT_FOUND');
   });
 
-  // KNOWN-ISSUE: review 04, F-16 (probe P22); fixed in the fix round for review 04.
-  it.fails('P22 the audit export as CSV with a value starting with =', async () => {
+  it('P22 the audit export as CSV with a value starting with =', async () => {
     const made = await createTask(await as(director), newId(), {
       unitId: unit,
       title: '=1+1',

@@ -1,6 +1,7 @@
 // IM-2 (slice 2g, decision D-9): reading a CSV file without a package. UTF-8 (with or without a byte-order
 // mark), else Windows-1252, which German Excel writes; comma or semicolon, found from the header line;
 // quoted cells with doubled quotes and line breaks inside; CRLF or LF; empty lines at the end ignored.
+import { csvFile } from '../csv';
 
 export interface CsvTable {
   header: string[];
@@ -80,6 +81,5 @@ export function readCsv(bytes: Uint8Array): CsvTable {
 
 /** A CSV file for Excel in German: semicolons, every value quoted, a UTF-8 byte-order mark. */
 export function writeCsv(lines: string[][]): Uint8Array {
-  const text = lines.map((line) => line.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(';')).join('\r\n');
-  return new TextEncoder().encode(`\uFEFF${text}\r\n`);
+  return new Uint8Array(csvFile(lines));
 }

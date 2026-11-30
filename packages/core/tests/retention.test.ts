@@ -170,5 +170,11 @@ describe('the scan, holds and keep longer (RT-3 to RT-6)', () => {
     expect(
       (await retentionDue(await as(admin), { category: 'tasks', limit: 100 })).items.find((row) => row.recordId === old.id),
     ).toBeUndefined();
+    // Back to the default, so the test files after this one find the period they expect; the record is due again.
+    await setRetentionPeriod(await as(admin), 'tasks', { years: 2, effectiveFrom: dayFromToday(0) });
+    await runRetentionScan();
+    expect(
+      (await retentionDue(await as(admin), { category: 'tasks', limit: 100 })).items.find((row) => row.recordId === old.id),
+    ).toMatchObject({ state: 'DUE' });
   });
 });

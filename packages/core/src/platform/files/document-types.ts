@@ -60,6 +60,16 @@ export async function usableType(tx: Tx, unitId: string, valueId: string, field:
   return { label, validity: row?.validityDateMode ?? 'NONE', retentionCategory: row?.retentionCategoryKey ?? null };
 }
 
+/**
+ * FL-12 (review 04, F-20): the rules of the type a file has already. A file keeps its document type
+ * after the type was deactivated, so a new version and a new title are still accepted; only choosing a
+ * type goes through `usableType`.
+ */
+export async function rulesOfKeptType(tx: Tx, valueId: string): Promise<TypeRules> {
+  const row = await tx.documentType.findUnique({ where: { valueId }, select: { validityDateMode: true, retentionCategoryKey: true } });
+  return { validity: row?.validityDateMode ?? 'NONE', retentionCategory: row?.retentionCategoryKey ?? null };
+}
+
 /** DT-1: a validity date as the type wants it: refused when the type uses none, missing when required. */
 export function checkValidity(
   rules: { validity: ValidityMode },

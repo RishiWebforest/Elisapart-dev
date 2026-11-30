@@ -1,16 +1,34 @@
 // What a file really is, read from its first bytes, never from its name (UP-1). Only the kinds of
 // `FILE_KINDS` are recognised; everything else (programs, scripts, old Office files, archives) is not.
+import { unzipSync } from 'fflate';
 import { FILE_KINDS, type FileKind } from './catalogue';
 
 const startsWith = (bytes: Buffer, prefix: number[], offset = 0) => prefix.every((byte, i) => bytes[offset + i] === byte);
 const ascii = (bytes: Buffer, start: number, end: number) => bytes.subarray(start, end).toString('latin1');
 
-/** Office files are zip archives: the names of their parts tell Word from Excel, and macros from none. */
+/**
+ * Office files are zip archives: the names of their parts tell Word from Excel, and macros from none.
+ * The names are read from the archive's own list (FL-12; review 04, F-20), never searched for in the
+ * bytes: a zip that only contains the text "word/document.xml" somewhere is not a Word file. Nothing is
+ * unpacked. An archive that cannot be read is no Office file.
+ */
 function officeKind(bytes: Buffer): FileKind | 'macros' | undefined {
-  const text = bytes.toString('latin1');
-  if (text.includes('vbaProject.bin') || text.includes('vbaData.xml')) return 'macros';
-  if (text.includes('word/document.xml')) return FILE_KINDS.docx;
-  if (text.includes('xl/workbook.xml')) return FILE_KINDS.xlsx;
+  const names: string[] = [];
+  try {
+    unzipSync(bytes, {
+      filter: (entry) => {
+        names.push(entry.name);
+        return false;
+      },
+    });
+  } catch {
+    return undefined;
+  }
+  const has = (name: string) => names.includes(name);
+  if (names.some((name) => /(^|\/)(vbaProject\.bin|vbaData\.xml)$/i.test(name))) return 'macros';
+  if (!has('[Content_Types].xml')) return undefined;
+  if (has('word/document.xml')) return FILE_KINDS.docx;
+  if (has('xl/workbook.xml')) return FILE_KINDS.xlsx;
   return undefined;
 }
 

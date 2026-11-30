@@ -12,12 +12,13 @@ import type { Readable } from 'node:stream';
 import type { Prisma } from '../../generated/prisma/client';
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { recordSensitiveAccess, writeAudit } from '../audit/audit.service';
-import { berlinDate } from '../dates';
+import { berlinDate, berlinTime } from '../dates';
 import { AppError } from '../errors';
 import { sameIdAgain } from '../same-id';
 import { newId } from '../ids';
 import { enqueue, QUEUES } from '../jobs';
 import { isUuid } from '../lists';
+import { notifyOnce } from '../notifications/notify';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { FILE_SETTINGS } from '../settings/catalogue';
@@ -25,9 +26,10 @@ import { getSetting } from '../settings/settings.service';
 import { FILE_KINDS, kindOfMime, type FileKindKey } from './catalogue';
 import { detectKind, endingFits } from './detect';
 import { attachFile, detachLink, fileChanged, kindsOf } from './attach';
-import { fileActorOf, placeOf, SYSTEM_FILE_ACTOR, type FilePlace, type PlaceRecord } from './places';
+import { FILE_PLACES, fileActorOf, placeOf, SYSTEM_FILE_ACTOR, type FilePlace, type PlaceRecord } from './places';
 import { scanner } from './scanner';
-import { checkValidity, documentTypesFor, usableType, type DocumentTypeOption } from './document-types';
+import { captureError } from '../error-log/capture';
+import { checkValidity, documentTypesFor, rulesOfKeptType, usableType, type DocumentTypeOption } from './document-types';
 import { askAgainForVersion } from '../acknowledgments/acknowledgments.service';
 import { planFileReminders } from './file-reminders';
 import { blobKey, fileStorage, pageName, previewKey, THUMBNAIL } from './storage';
@@ -279,10 +281,18 @@ async function resolveTarget(tx: Tx, ctx: AuthContext, target: AnnounceInput['ta
   };
 }
 
+/** Why this person may not add a file to the record (UP-2, FL-3), or null. One rule for the upload and for what the viewer offers. */
+function mayAdd(ctx: AuthContext, record: PlaceRecord | undefined, place?: FilePlace): AppError | null {
+  if (!record) return notFound();
+  if (!holdsAll(ctx, UPLOAD, record.unitId)) return denied('Uploading files needs the right to upload.');
+  if (place?.addRequiresManage && !record.manage) return denied('Only who manages this record may add files here.');
+  if (!record.open) return new AppError('INVALID_STATE', 409, 'This record takes no more files.');
+  return null;
+}
+
 function assertMayAdd(ctx: AuthContext, record: PlaceRecord, place?: FilePlace): void {
-  if (!holdsAll(ctx, UPLOAD, record.unitId)) throw denied('Uploading files needs the right to upload.');
-  if (place?.addRequiresManage && !record.manage) throw denied('Only who manages this record may add files here.');
-  if (!record.open) throw new AppError('INVALID_STATE', 409, 'This record takes no more files.');
+  const refusal = mayAdd(ctx, record, place);
+  if (refusal) throw refusal;
 }
 
 async function tileByLink(tx: Tx, ctx: AuthContext, linkId: string): Promise<FileTile> {
@@ -416,6 +426,29 @@ export async function announceUpload(ctx: AuthContext, uploadId: string, input: 
   );
 }
 
+/**
+ * UP-6 (review 04, F-11): what an upload is expected to send, asked before its content is read. The upload
+ * was announced by this person, is still open, and the person may upload in that hotel; then at most the
+ * announced size is read. `done`: the content arrived before (the same request again): nothing is read.
+ */
+export async function uploadExpectation(ctx: AuthContext, uploadId: string): Promise<{ sizeBytes: number; done: boolean }> {
+  if (ctx.viewAs) throw readOnly();
+  if (!isUuid(uploadId)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const session = await tx.uploadSession.findUnique({
+      where: { id: uploadId },
+      select: { userId: true, status: true, expiresAt: true, declaredSize: true, targetUnitId: true },
+    });
+    if (!session || session.userId !== ctx.principal.userId) throw notFound();
+    const sizeBytes = Number(session.declaredSize);
+    if (session.status === 'COMPLETED') return { sizeBytes, done: true };
+    if (session.status !== 'CREATED' || session.expiresAt <= ctx.now)
+      throw new AppError('INVALID_STATE', 409, 'This upload has expired. Start it again.');
+    if (!holdsAll(ctx, UPLOAD, session.targetUnitId)) throw denied('Uploading files needs the right to upload.');
+    return { sizeBytes, done: false };
+  });
+}
+
 interface SessionMeta {
   title: string | null;
   tags: string[];
@@ -439,7 +472,8 @@ async function typeOfUpload(
     const file = await tx.file.findUniqueOrThrow({ where: { id: target.fileId }, select: { documentTypeId: true } });
     if (!file.documentTypeId)
       return { documentTypeId: null, validUntil: checkValidity({ validity: 'NONE' }, input.validUntil), retentionCategory: null };
-    const rules = await usableType(tx, target.unitId, file.documentTypeId, 'documentTypeId');
+    // FL-12: the file keeps its type, also one that was deactivated since.
+    const rules = await rulesOfKeptType(tx, file.documentTypeId);
     return {
       documentTypeId: file.documentTypeId,
       validUntil: checkValidity(rules, input.validUntil),
@@ -617,12 +651,7 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
       data: { status: 'COMPLETED', resultFileId: fileId, resultVersionId: versionId, completedAt: ctx.now },
     });
     if (blob.scanStatus === 'PENDING') {
-      await enqueue(
-        tx,
-        QUEUES.filesScan,
-        { blobId: blob.id },
-        { singletonKey: `scan:${blob.id}`, retryLimit: 30, retryDelay: 30, retryBackoff: true },
-      );
+      await enqueue(tx, QUEUES.filesScan, { blobId: blob.id }, SCAN_JOB(blob.id));
     } else {
       // Checked already (the same content uploaded before), or no scanner: the pictures can be made now.
       await enqueue(tx, QUEUES.filesProcess, { versionId }, { retryLimit: 2 });
@@ -696,7 +725,9 @@ export async function openVersion(ctx: AuthContext, fileId: string, versionNo?: 
     return version;
   });
   if (found.blob.mimeType === 'image/svg+xml') {
-    const picture = await fileStorage().get(previewKey(found.unitId, found.id, pageName(1)));
+    const pictureKey = previewKey(found.unitId, found.id, pageName(1));
+    await assertStored(ctx, pictureKey, found.unitId);
+    const picture = await fileStorage().get(pictureKey);
     const { Readable } = await import('node:stream');
     return {
       stream: Readable.from([picture]),
@@ -705,6 +736,7 @@ export async function openVersion(ctx: AuthContext, fileId: string, versionNo?: 
       fileName: found.originalFileName.replace(/\.svg$/i, '') + '.webp',
     };
   }
+  await assertStored(ctx, found.blob.storageKey, found.unitId);
   return {
     stream: await fileStorage().stream(found.blob.storageKey),
     sizeBytes: Number(found.blob.sizeBytes),
@@ -713,7 +745,37 @@ export async function openVersion(ctx: AuthContext, fileId: string, versionNo?: 
   };
 }
 
+/**
+ * FL-12 (review 04, F-20): content the database knows and the store does not have. Looked at before an
+ * answer starts, so the person gets "not available" and not a download that breaks half way; kept as an
+ * error for system administration (the store lost something).
+ */
+async function assertStored(ctx: AuthContext, key: string, unitId: string): Promise<void> {
+  if (await fileStorage().exists(key)) return;
+  await captureError({
+    source: 'API',
+    route: '/api/v1/files/[id]',
+    error: new Error(`stored content is missing: ${key}`),
+    userId: ctx.viewAs?.adminUserId ?? ctx.principal.userId,
+    unitId,
+  });
+  throw new AppError('FILE_CONTENT_MISSING', 404, 'The content of this file is not available.');
+}
+
 // ── Jobs ─────────────────────────────────────────────────────────────────
+
+/**
+ * SC-2 (review 04, F-13): how the virus check of one content is tried. The wait between two tries doubles
+ * from 30 seconds and is at most 15 minutes, so a file is checked soon after the scanner is back; after
+ * 30 tries the hourly look (`sweepWaitingScans`) takes over.
+ */
+const SCAN_JOB = (blobId: string) => ({
+  singletonKey: `scan:${blobId}`,
+  retryLimit: 30,
+  retryDelay: 30,
+  retryBackoff: true,
+  retryDelayMax: 900,
+});
 
 /** The job `files.scan` (SC-1, UP-5). Throws while the scanner cannot be reached, so pg-boss tries again. */
 export async function scanBlob(job: { blobId: string }): Promise<{ verdict: string }> {
@@ -724,11 +786,15 @@ export async function scanBlob(job: { blobId: string }): Promise<{ verdict: stri
   const answer = await scanner().scan(await fileStorage().get(blob.storageKey));
   if (answer.verdict === 'UNAVAILABLE') throw new Error(`virus scanner not reachable: ${answer.error}`);
   const now = new Date();
-  if (answer.verdict === 'CLEAN') {
+  if (answer.verdict === 'CLEAN' || answer.verdict === 'TOO_LARGE') {
+    // SC-2: content the scanner does not take ends "not checked", as without a scanner: trying again changes nothing.
+    const tooLarge = answer.verdict === 'TOO_LARGE';
     await withScope(systemScope('files: scan'), async (tx) => {
       const done = await tx.fileBlob.updateMany({
         where: { id: blob.id, scanStatus: 'PENDING' },
-        data: { scanStatus: 'CLEAN', scannedAt: now, scanResult: null },
+        data: tooLarge
+          ? { scanStatus: 'NOT_SCANNED', scannedAt: now, scanResult: 'too large for the scanner' }
+          : { scanStatus: 'CLEAN', scannedAt: now, scanResult: null },
       });
       if (done.count === 0) return;
       // The pictures of every version of this content can be made now.
@@ -738,19 +804,63 @@ export async function scanBlob(job: { blobId: string }): Promise<{ verdict: stri
       const files = await tx.file.findMany({ where: { currentVersion: { blobId: blob.id } }, select: { id: true } });
       for (const file of files) await fileChanged(tx, SYSTEM_FILE_ACTOR, file.id);
     });
-    return { verdict: 'CLEAN' };
+    return { verdict: answer.verdict };
   }
   const { removeInfected } = await import('./infected');
   await removeInfected(blob, answer.signature, now);
   return { verdict: 'INFECTED' };
 }
 
-/** The job `files.cleanup` (UP-2): uploads that were never finished expire. */
-export async function cleanupUploads(now: Date = new Date()): Promise<{ expired: number }> {
+/** The job `files.cleanup` (UP-2, SC-2), every hour: uploads that were never finished expire; files still waiting for the virus check are sent to it again. */
+export async function cleanupUploads(now: Date = new Date()): Promise<{ expired: number; rescanned: number; waitingLong: number }> {
   const done = await withScope(systemScope('files: cleanup'), (tx) =>
     tx.uploadSession.updateMany({ where: { status: 'CREATED', expiresAt: { lt: now } }, data: { status: 'EXPIRED' } }),
   );
-  return { expired: done.count };
+  return { expired: done.count, ...(await sweepWaitingScans(now)) };
+}
+
+/** A file waits for its check at least this long before the hourly look asks again (its own tries come first). */
+const SWEEP_AFTER_MS = 15 * 60_000;
+
+/**
+ * SC-2 (review 04, F-13): content that still waits for the virus check is sent to it again, whatever became
+ * of its own tries; a second job for the same content finds nothing to do. When content has waited longer
+ * than `files.scan.waitingAlertHours`, system administration is told once, on the "virus check" interface.
+ */
+export async function sweepWaitingScans(now: Date = new Date()): Promise<{ rescanned: number; waitingLong: number }> {
+  return withScope(systemScope('files: scans that wait'), async (tx) => {
+    const waiting = await tx.fileBlob.findMany({
+      where: { scanStatus: 'PENDING', purgedAt: null, createdAt: { lt: new Date(now.getTime() - SWEEP_AFTER_MS) } },
+      select: { id: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+      take: 500,
+    });
+    for (const blob of waiting) await enqueue(tx, QUEUES.filesScan, { blobId: blob.id }, SCAN_JOB(blob.id));
+    const alertHours = await getSetting(tx, FILE_SETTINGS.scanWaitingAlertHours);
+    const long = waiting.filter((blob) => now.getTime() - blob.createdAt.getTime() > alertHours * 3_600_000);
+    const oldest = long[0];
+    const connection = oldest
+      ? await tx.interfaceConnection.findFirst({ where: { interfaceKey: 'virus-scan', unitId: null }, select: { id: true } })
+      : null;
+    if (oldest && connection) {
+      await notifyOnce(tx, {
+        event: 'files.scan.waiting',
+        recordType: 'InterfaceConnection',
+        recordId: connection.id,
+        unitId: null,
+        recipients: { groupHolders: { right: 'admin.system_status_view' } },
+        actorUserId: null,
+        params: {
+          count: long.length,
+          since: `${berlinDate(oldest.createdAt).split('-').reverse().join('.')} ${berlinTime(oldest.createdAt)}`,
+          hours: alertHours,
+        },
+        // Once per outage: the file that has waited longest stands for it.
+        dedupeKey: `files.scan.waiting:${oldest.id}`,
+      });
+    }
+    return { rescanned: waiting.length, waitingLong: long.length };
+  });
 }
 
 // ── The viewer (COM-17) ─────────────────────────────────────────────────────
@@ -898,7 +1008,8 @@ export async function fileDetail(
       shown,
       may: {
         download,
-        newVersion: writable && download && seen.some((entry) => entry.record.open) && holdsAll(ctx, UPLOAD, file.unitId),
+        // FL-12: the rule `announceUpload` uses for a new version: the first record the person sees the file on.
+        newVersion: writable && download && mayAdd(ctx, seen[0]?.record, seen[0]?.place) === null,
         edit: writable && (mine || manages),
         remove:
           writable &&
@@ -924,7 +1035,9 @@ export async function openPicture(ctx: AuthContext, fileId: string, versionNo: n
     if (picture !== 'thumbnail' && (picture < 1 || picture > version.previewPages)) throw notFound();
     return version;
   });
-  return fileStorage().get(previewKey(found.unitId, found.id, picture === 'thumbnail' ? THUMBNAIL : pageName(picture)));
+  const key = previewKey(found.unitId, found.id, picture === 'thumbnail' ? THUMBNAIL : pageName(picture));
+  await assertStored(ctx, key, found.unitId);
+  return fileStorage().get(key);
 }
 
 export interface FileChange {
@@ -934,6 +1047,17 @@ export interface FileChange {
   /** DT-1: another type usable in the hotel; its rules decide about the validity date. */
   documentTypeId?: string | null;
   validUntil?: string | null;
+}
+
+/** The retention category of the place a file was first put on (also when it was removed from there since). */
+async function firstPlaceCategory(tx: Tx, fileId: string): Promise<string | null> {
+  const first = await tx.fileLink.findFirst({
+    where: { fileId },
+    orderBy: [{ linkedAt: 'asc' }, { id: 'asc' }],
+    select: { entityType: true, purpose: true },
+  });
+  if (!first) return null;
+  return FILE_PLACES.find((place) => place.recordType === first.entityType && place.purpose === first.purpose)?.retentionCategory ?? null;
 }
 
 /** FL-7: title and tags, by who uploaded the file or who manages a record it is on; with the version counter. */
@@ -950,7 +1074,16 @@ export async function updateFile(ctx: AuthContext, fileId: string, change: FileC
     if (seen.length === 0) throw notFound();
     const file = await tx.file.findUniqueOrThrow({
       where: { id: fileId },
-      select: { title: true, tags: true, version: true, uploadedById: true, unitId: true, documentTypeId: true, validUntil: true },
+      select: {
+        title: true,
+        tags: true,
+        version: true,
+        uploadedById: true,
+        unitId: true,
+        documentTypeId: true,
+        validUntil: true,
+        retentionCategoryKey: true,
+      },
     });
     if (file.uploadedById !== ctx.principal.userId && !seen.some((entry) => entry.record.manage)) {
       throw denied('Only who uploaded the file or manages the record may change it.');
@@ -959,15 +1092,26 @@ export async function updateFile(ctx: AuthContext, fileId: string, change: FileC
     const typeId = change.documentTypeId === undefined ? file.documentTypeId : change.documentTypeId;
     const oldDay = file.validUntil ? file.validUntil.toISOString().slice(0, 10) : null;
     let day = oldDay;
-    if (change.documentTypeId !== undefined || change.validUntil !== undefined) {
-      const rules = typeId ? await usableType(tx, file.unitId, typeId, 'documentTypeId') : { validity: 'NONE' as const };
+    let category = file.retentionCategoryKey;
+    if (typeId !== file.documentTypeId) {
+      // Another type: one usable in the hotel. RT-7: the file's retention category follows its type; a type
+      // that names none leaves the category of the place the file was first put on.
+      const rules = typeId
+        ? await usableType(tx, file.unitId, typeId, 'documentTypeId')
+        : { validity: 'NONE' as const, retentionCategory: null };
       day = checkValidity(rules, change.validUntil === undefined ? oldDay : change.validUntil);
+      category = rules.retentionCategory ?? (await firstPlaceCategory(tx, fileId)) ?? category;
+    } else if (change.validUntil !== undefined) {
+      // FL-12: the type the file has already keeps deciding about the date, also after it was deactivated.
+      const rules = typeId ? await rulesOfKeptType(tx, typeId) : { validity: 'NONE' as const };
+      day = checkValidity(rules, change.validUntil);
     }
     const changes = [
       ...(title !== undefined && title !== file.title ? [{ field: 'title', old: file.title, new: title }] : []),
       ...(tags !== undefined && JSON.stringify(tags) !== JSON.stringify(file.tags) ? [{ field: 'tags', old: file.tags, new: tags }] : []),
       ...(typeId !== file.documentTypeId ? [{ field: 'documentType', old: file.documentTypeId, new: typeId }] : []),
       ...(day !== oldDay ? [{ field: 'validUntil', old: oldDay, new: day }] : []),
+      ...(category !== file.retentionCategoryKey ? [{ field: 'retentionCategory', old: file.retentionCategoryKey, new: category }] : []),
     ];
     if (changes.length === 0) return;
     await tx.file.update({
@@ -976,6 +1120,7 @@ export async function updateFile(ctx: AuthContext, fileId: string, change: FileC
         ...(title !== undefined ? { title } : {}),
         ...(tags !== undefined ? { tags } : {}),
         documentTypeId: typeId,
+        retentionCategoryKey: category,
         validUntil: day ? new Date(`${day}T00:00:00Z`) : null,
         version: { increment: 1 },
         updatedById: ctx.principal.userId,

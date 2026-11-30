@@ -20,6 +20,7 @@ import {
   type AccessRow,
 } from '../audit/search';
 import { berlinDate, berlinTime } from '../dates';
+import { csvFile } from '../csv';
 import { AppError } from '../errors';
 import { sameIdAgain } from '../same-id';
 import { fileStorage } from '../files/storage';
@@ -27,6 +28,7 @@ import { isUuid } from '../lists';
 import { enqueue, QUEUES } from '../jobs';
 import { logger } from '../logger';
 import { notify } from '../notifications/notify';
+import { authorize } from '../rights/engine/authorize';
 import { actorOf, buildAuthContext, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { EXPORT_SETTINGS } from '../settings/catalogue';
@@ -211,11 +213,29 @@ export async function cancelExport(ctx: AuthContext, id: string): Promise<Export
   });
 }
 
-/** EX-4: the file, for its person only, while it is kept. */
+/**
+ * EX-4, EX-5: the file, for its person only, while it is kept. Review 04, F-15: not in a view as another
+ * person (the file was made with that person's rights, for them); only while the asker still holds the
+ * right the export needed; and not past its last day, to the minute (the nightly job only tidies up).
+ */
 export async function exportContent(ctx: AuthContext, id: string): Promise<{ fileName: string; bytes: Buffer; contentType: string }> {
+  if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'An export file is not handed out while viewing as another person.');
   const job = await exportJob(ctx, id);
   if (job.state !== 'READY' || !job.fileName) throw new AppError('EXPORT_NOT_READY', 409, 'This export is not ready to download.');
-  const row = await withScope(scopeOf(ctx), (tx) => tx.exportJob.findUniqueOrThrow({ where: { id }, select: { storageKey: true } }));
+  const row = await withScope(scopeOf(ctx), async (tx) => {
+    const found = await tx.exportJob.findUniqueOrThrow({
+      where: { id },
+      select: { storageKey: true, kind: true, parameters: true, expiresAt: true },
+    });
+    if (found.kind === 'person') await authorize(tx, ctx, 'admin.data_export_person', { unitId: null, access: 'read' });
+    return found;
+  });
+  if (row.expiresAt && row.expiresAt.getTime() <= ctx.now.getTime()) throw notFound();
+  if (row.kind !== 'person') {
+    // The audit log and the access log: the same check as when the export was asked for.
+    const stored = row.parameters as unknown as { filters?: AuditFilters & AccessFilters; period?: { from: string; to: string } };
+    conditionsOf(ctx, row.kind as ExportKind, { ...(stored.filters ?? {}), from: stored.period?.from, to: stored.period?.to });
+  }
   const bytes = await fileStorage().get(row.storageKey as string);
   return {
     fileName: job.fileName,
@@ -299,14 +319,8 @@ function accessLines(rows: AccessRow[], units: Map<string, string>): string[][] 
   });
 }
 
-/** The UTF-8 byte-order mark: Excel then reads umlauts right. */
-const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
-
-/** CSV for Excel in German and English: semicolons, every value quoted, a byte-order mark for UTF-8. */
-function csvOf(lines: string[][]): Buffer {
-  const text = lines.map((line) => line.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(';')).join('\r\n');
-  return Buffer.concat([UTF8_BOM, Buffer.from(`${text}\r\n`, 'utf8')]);
-}
+/** CSV for Excel (`platform/csv.ts`; EX-6: a cell that could be a formula is written as text). */
+const csvOf = (lines: string[][]): Buffer => csvFile(lines);
 
 async function finish(jobId: string, data: Prisma.ExportJobUpdateInput): Promise<void> {
   await withScope(systemScope('exports: run'), (tx) => tx.exportJob.update({ where: { id: jobId }, data }));

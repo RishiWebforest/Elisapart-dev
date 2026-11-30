@@ -49,6 +49,10 @@ Places in 2c: `Task` / `attachment`; `Unit` / `logo` and `Unit` / `logo-dark` (o
 | DT-1: a type usable in the hotel; its validity rule (required, not used) | `typeOfUpload`, `updateFile`, `checkValidity` | `VALIDATION_ERROR` 400 (field `validUntil`: `required`, `not_used`; `documentTypeId`) |
 | DT-1: a type's rules changed with the right that keeps the value | `setDocumentTypeRules` | `PERMISSION_DENIED` 403, `VERSION_CONFLICT` 409 |
 | VD-1: "expired" from the day after the date (Berlin); a new version asks for its own date | `fileDetail`, `typeOfUpload` | – |
+| UP-6 (review 04): before the content of an upload is read, the upload was announced by this person, is still open, and the person may upload in that hotel; then at most the announced size is read | `uploadExpectation`, the route `uploads/:id/content` with `readBytes(…, { expected })` | `NOT_FOUND` 404, `INVALID_STATE` 409, `PERMISSION_DENIED` 403, `PAYLOAD_TOO_LARGE` 413 |
+| SC-2 (review 04): the wait between two tries of the virus check is at most 15 minutes (`SCAN_JOB`); every hour, content still waiting longer than 15 minutes is sent to the check again; content the scanner refuses as too large ends "not checked"; after `files.scan.waitingAlertHours` system administration is told once per outage (`files.scan.waiting`, on the "virus check" interface, which shows how many files wait) | `scanBlob`, `sweepWaitingScans` (in `cleanupUploads`), `scanner.ts` (`TOO_LARGE`) | – |
+| FL-12 (review 04): a file keeps a document type that was deactivated since (a new version, a new title and a new date are accepted by the kept type's rule; only choosing a type needs a usable one); the viewer offers "new version" by the rule the upload uses (`mayAdd` on the first record the person sees the file on); Word and Excel are told by the names in the archive's own list (`detect.ts`, nothing unpacked); content the store does not have answers "not available" before anything is sent and is kept as an error; a page's picture is bounded (`MAX_SIDE`, `MAX_POINTS` in `process.ts`) | `rulesOfKeptType`, `typeOfUpload`, `updateFile`, `fileDetail`, `officeKind`, `assertStored` | `FILE_CONTENT_MISSING` 404 |
+| RT-7 (review 04): a file's retention category follows its document type; a type that names none leaves the category of the place the file was first put on | `updateFile`, `firstPlaceCategory` | – |
 | LG-1: a logo only by who manages hotels; SVG only there, shown and downloaded as a picture | places `Unit/logo*`, `openVersion`, `unitLogo` | `PERMISSION_DENIED` 403, `FILE_TYPE_NOT_ALLOWED` 422 |
 
 ## Lock order
@@ -57,7 +61,7 @@ The upload session, then the file (a new version, a change of title or tags); a 
 
 ## Tests
 
-`packages/core/tests/files.test.ts`, `packages/core/tests/files-viewer.test.ts` (with `samplePdf` from `testing`), `packages/core/tests/files-rules.test.ts`; `apps/web/e2e/files.spec.ts` (includes a 15 MB upload through the framework, and the viewer).
+`packages/core/tests/files.test.ts`, `packages/core/tests/files-viewer.test.ts` (with `samplePdf` from `testing`), `packages/core/tests/files-rules.test.ts`, `packages/core/tests/rule-file-paths.test.ts` (X-20), `packages/core/tests/review-04-fixes-files.test.ts` (RT-7, FL-12, SC-2; the scanner against a stand-in for the daemon's socket, the file store against a folder; `sampleOffice` and `sampleZip` from `testing`), `apps/web/tests/files-routes.test.ts` (UP-6, the download's headers); `apps/web/e2e/files.spec.ts` (includes a 15 MB upload through the framework, and the viewer).
 
 ## One way in and one way out (review 04, rule X-20; `attach.ts`)
 

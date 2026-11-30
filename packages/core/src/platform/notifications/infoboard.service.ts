@@ -57,6 +57,8 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
       return `/tasks/${row.entityId}`;
     case 'files':
       if (row.entityType === 'Task') return `/tasks/${row.entityId}`;
+      // Files that wait for the virus check (review 04): the "virus check" interface.
+      if (row.entityType === 'InterfaceConnection') return `/settings/interfaces?open=${row.entityId}`;
       // A validity reminder names the page of the file's first record, as it was when it fired.
       return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : null;
     case 'acknowledgments':

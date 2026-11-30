@@ -75,6 +75,23 @@ describe('route wrapper', () => {
     expect(JSON.stringify(body)).not.toContain('secret internals');
   });
 
+  it('still answers 500 with the request id when the failure cannot be kept (slice 2h, ER-5)', async () => {
+    // The database takes no text with a zero byte: keeping this error fails, for real.
+    const crash = route({ auth: 'public' }, async () => {
+      throw Object.assign(new Error('secret internals'), { name: 'Broken\u0000Kind' });
+    });
+    const response = await crash(new Request(`${ORIGIN}/api/v1/x`));
+    expect(response.status).toBe(500);
+    const body = await response.json();
+    const requestId = response.headers.get('x-request-id') ?? '';
+    expect(requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(body.error.code).toBe('INTERNAL_ERROR');
+    // No short reference exists: the long request id stands in for it.
+    expect(body.error.message).toBe(`Something went wrong. Reference: ${requestId}`);
+    expect(body.error.details).toEqual([{ field: 'reference', code: requestId, message: requestId }]);
+    expect(JSON.stringify(body)).not.toContain('secret internals');
+  });
+
   it('parses query and params', async () => {
     const show = route(
       { auth: 'public', params: z.object({ id: z.uuid() }), query: z.object({ page: z.coerce.number().int().min(1) }) },

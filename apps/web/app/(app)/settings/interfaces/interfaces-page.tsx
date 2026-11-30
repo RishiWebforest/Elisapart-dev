@@ -343,6 +343,17 @@ export function InterfacesPage({
                   <dd>{new Intl.NumberFormat(locale).format(detail.failuresInARow)}</dd>
                 </>
               ) : null}
+              {detail.waitingFiles ? (
+                <>
+                  <dt className="text-fg-muted">{t('waiting-files')}</dt>
+                  <dd data-testid="waiting-files">
+                    {t('waiting-files-text', {
+                      count: detail.waitingFiles.count,
+                      since: formatDateTime(new Date(detail.waitingFiles.since)),
+                    })}
+                  </dd>
+                </>
+              ) : null}
               <dt className="text-fg-muted">{t('personal-data')}</dt>
               <dd>{detail.sendsPersonalData ? t('personal-yes') : t('personal-no')}</dd>
               {detail.processor ? (

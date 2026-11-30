@@ -259,6 +259,7 @@ export {
   recordFiles,
   scanBlob,
   uploadContent,
+  uploadExpectation,
   type AnnounceInput,
   type AnnounceResult,
   type DuplicateOffer,

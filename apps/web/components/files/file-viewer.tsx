@@ -151,7 +151,12 @@ export function FileViewer({
     }
   };
 
-  const editValidity = detail?.documentTypes.find((type) => type.id === editType)?.validity ?? 'NONE';
+  // FL-12: a file keeps a document type that was deactivated since; it stays in the choice, and its rule
+  // for the validity date stays in force.
+  const keptType =
+    detail?.documentType && !detail.documentTypes.some((type) => type.id === detail.documentType?.id) ? detail.documentType : null;
+  const editValidity =
+    detail?.documentTypes.find((type) => type.id === editType)?.validity ?? (keptType?.id === editType ? keptType.validity : 'NONE');
   const downloadHref = shown ? `/api/v1/files/${fileId}/versions/${shown.versionNo}/content` : undefined;
   const canDownload = Boolean(detail?.may.download && shown && shown.state !== 'checking');
 
@@ -280,6 +285,11 @@ export function FileViewer({
                       onChange={(event) => setEditType(event.target.value || null)}
                     >
                       <option value="">—</option>
+                      {keptType ? (
+                        <option value={keptType.id}>
+                          {t('type-no-longer-offered', { label: locale === 'en' && keptType.labelEn ? keptType.labelEn : keptType.label })}
+                        </option>
+                      ) : null}
                       {detail.documentTypes.map((type) => (
                         <option key={type.id} value={type.id}>
                           {locale === 'en' && type.labelEn ? type.labelEn : type.label}

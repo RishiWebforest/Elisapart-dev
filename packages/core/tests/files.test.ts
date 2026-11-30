@@ -25,7 +25,7 @@ import {
 import { stopSenderBoss } from '../src/platform/jobs';
 import { EICAR, scannerControl } from '../src/platform/files/scanner';
 import { storedObjects } from '../src/platform/files/storage';
-import { deliverNotifications, ownerPool, ownerQuery, scanUploads } from '../src/testing';
+import { deliverNotifications, ownerPool, ownerQuery, sampleOffice, sampleZip, scanUploads } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday } from './helpers';
 
 let unitA: string;
@@ -176,9 +176,16 @@ describe('uploading to a task (FL-3, UP-1, UP-2)', () => {
     const program = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(64, 1)]);
     expect(await answer(upload(anna, made.id, program, 'Rechnung.pdf'))).toBe('FILE_TYPE_NOT_ALLOWED');
     expect(await answer(upload(anna, made.id, pdf(), 'Foto.jpg'))).toBe('FILE_TYPE_NOT_ALLOWED');
-    const macros = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('word/document.xml word/vbaProject.bin')]);
-    expect(await answer(upload(anna, made.id, macros, 'Brief.docx'))).toBe('FILE_TYPE_NOT_ALLOWED');
-    const word = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(`[Content_Types].xml word/document.xml ${newId()}`)]);
+    expect(await answer(upload(anna, made.id, sampleOffice('macros', newId()), 'Brief.docx'))).toBe('FILE_TYPE_NOT_ALLOWED');
+    // FL-12 (review 04, F-20): a zip that only contains the text of a Word file's part is no Word file,
+    // and neither is one without the list of its parts.
+    const pretends = sampleZip({ 'notiz.txt': `[Content_Types].xml word/document.xml ${newId()}` });
+    expect(await answer(upload(anna, made.id, pretends, 'Brief.docx'))).toBe('FILE_TYPE_NOT_ALLOWED');
+    expect(await answer(upload(anna, made.id, sampleZip({ 'word/document.xml': newId() }), 'Brief.docx'))).toBe('FILE_TYPE_NOT_ALLOWED');
+    const broken = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(`[Content_Types].xml word/document.xml ${newId()}`)]);
+    expect(await answer(upload(anna, made.id, broken, 'Brief.docx'))).toBe('FILE_TYPE_NOT_ALLOWED');
+    expect(await stored(anna, made.id, sampleOffice('xlsx', newId()), 'Liste.xlsx')).toMatchObject({ kind: 'xlsx' });
+    const word = sampleOffice('docx', newId());
     expect(await stored(anna, made.id, word, 'Lebenslauf.docx')).toMatchObject({ kind: 'docx', icon: 'document' });
     const csv = Buffer.from(`Zimmer;Status\n201;ok\n${newId()}\n`);
     expect(await stored(anna, made.id, csv, 'liste.csv')).toMatchObject({ kind: 'csv', icon: 'sheet' });

@@ -59,7 +59,8 @@ const memoryStorage: FileStorage = {
   },
 };
 
-function localStorage(root: string): FileStorage {
+/** A folder on the machine. Exported for its test against a temporary folder. */
+export function localStorage(root: string): FileStorage {
   const path = (key: string) => join(root, checkKey(key));
   return {
     name: 'local',

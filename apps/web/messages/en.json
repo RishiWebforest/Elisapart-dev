@@ -1890,6 +1890,7 @@
     "tags-hint": "Separated by commas",
     "text": "—",
     "title": "Title",
+    "type-no-longer-offered": "{label} (no longer offered)",
     "upload": "Upload",
     "upload-a-new-version": "Upload a new version",
     "valid-until": "Valid until",
@@ -2094,7 +2095,7 @@
     "field-replaced-by": "Replaced by",
     "field-replaced-by-id": "Replaced by",
     "field-result": "Result",
-    "field-retention-category": "Retention",
+    "field-retention-category": "Retention category",
     "field-review-due-on": "Next review",
     "field-review-status": "Review",
     "field-reviewer": "Reviewer",
@@ -2454,7 +2455,9 @@
     "there-is-no-official-source": "There is no official source for this portal. An admin enters the overall score on the key date; it is marked \"manual\".",
     "to-register": "To the register",
     "transcription-the-data-processing-agreement": "Transcription: the data processing agreement is missing. The service can only be turned on once it is on file.",
-    "unavailable-text": "{name} delivers no data right now. What would come by itself is entered by hand."
+    "unavailable-text": "{name} delivers no data right now. What would come by itself is entered by hand.",
+    "waiting-files": "Files being checked",
+    "waiting-files-text": "{count, plural, one {# file is} other {# files are}} waiting for the virus check, the oldest since {since}"
   },
   "kiosk": {
     "13-minutes-after-planned-start": "13 minutes after planned start",

@@ -245,6 +245,14 @@ export const FILE_SETTINGS = {
     overridePolicy: 'CENTRAL_ONLY',
     source: 'slice 2c plan (UP-2)',
   }),
+  /** SC-2 (review 04, F-13): files that wait for the virus check longer than this are reported to system administration. */
+  scanWaitingAlertHours: defineSetting({
+    key: 'files.scan.waitingAlertHours',
+    schema: z.number().int().min(1).max(168),
+    default: 2,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'fix plan for review 04 (SC-2)',
+  }),
 } as const;
 
 export const COMMENT_SETTINGS = {

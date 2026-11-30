@@ -1890,6 +1890,7 @@
     "tags-hint": "Durch Komma getrennt",
     "text": "—",
     "title": "Titel",
+    "type-no-longer-offered": "{label} (nicht mehr wählbar)",
     "upload": "Hochladen",
     "upload-a-new-version": "Neue Version hochladen",
     "valid-until": "Gültig bis",
@@ -2094,7 +2095,7 @@
     "field-replaced-by": "Ersetzt durch",
     "field-replaced-by-id": "Ersetzt durch",
     "field-result": "Ergebnis",
-    "field-retention-category": "Aufbewahrung",
+    "field-retention-category": "Aufbewahrungskategorie",
     "field-review-due-on": "Nächste Prüfung",
     "field-review-status": "Prüfung",
     "field-reviewer": "Prüfung durch",
@@ -2454,7 +2455,9 @@
     "there-is-no-official-source": "Für dieses Portal gibt es keine offizielle Quelle. Ein Admin trägt den Gesamtwert am Stichtag ein; er ist als „manuell“ gekennzeichnet.",
     "to-register": "Zum Verzeichnis",
     "transcription-the-data-processing-agreement": "Transkription: Der Auftragsverarbeitungsvertrag fehlt. Der Dienst lässt sich erst einschalten, wenn er hinterlegt ist.",
-    "unavailable-text": "{name} liefert gerade keine Daten. Was sonst automatisch käme, wird von Hand eingetragen."
+    "unavailable-text": "{name} liefert gerade keine Daten. Was sonst automatisch käme, wird von Hand eingetragen.",
+    "waiting-files": "Dateien in Prüfung",
+    "waiting-files-text": "{count, plural, one {# Datei wartet} other {# Dateien warten}} auf die Virenprüfung, die älteste seit {since}"
   },
   "kiosk": {
     "13-minutes-after-planned-start": "13 Minuten nach Planbeginn",

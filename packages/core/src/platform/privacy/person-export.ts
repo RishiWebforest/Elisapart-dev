@@ -12,6 +12,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { inOrder, systemScope, withScope, type Tx } from '../../db/scope';
 import { recordSensitiveAccess, writeAudit } from '../audit/audit.service';
 import { berlinDate, berlinTime } from '../dates';
+import { csvFile } from '../csv';
 import { AppError } from '../errors';
 import { fileStorage } from '../files/storage';
 import { enqueue, QUEUES } from '../jobs';
@@ -250,6 +251,8 @@ const T = {
     central: 'Zentrale',
     yes: 'ja',
     no: 'nein',
+    fileChecking: 'nicht enthalten: die Virenprüfung läuft noch',
+    fileNotAvailable: 'nicht enthalten: nicht verfügbar',
     parts: {
       account: 'Konto und Stammdaten',
       security: 'Anmeldungen und Geräte',
@@ -277,6 +280,8 @@ const T = {
     central: 'Central',
     yes: 'yes',
     no: 'no',
+    fileChecking: 'not included: the virus check is still running',
+    fileNotAvailable: 'not included: not available',
     parts: {
       account: 'Account and master data',
       security: 'Sign-ins and devices',
@@ -591,7 +596,7 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
       const versions = await tx.fileVersion.findMany({
         where: { uploadedById: subject },
         orderBy: { uploadedAt: 'asc' },
-        include: { file: { select: { title: true, unitId: true } }, blob: { select: { storageKey: true } } },
+        include: { file: { select: { title: true, unitId: true } }, blob: { select: { storageKey: true, scanStatus: true } } },
       });
       const files: PartResult['files'] = [];
       const rows: string[][] = [];
@@ -600,12 +605,17 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
         let path = `dateien/${safe(version.file.title)}-v${version.versionNo}-${safe(version.originalFileName)}`;
         while (used.has(path)) path = `${path}-${used.size}`;
         used.add(path);
-        let included = '';
-        try {
-          files.push({ path, bytes: new Uint8Array(await fileStorage().get(version.blob.storageKey)) });
-          included = path;
-        } catch (error) {
-          logger.warn({ fileVersionId: version.id, err: error }, 'person export: a file could not be read');
+        // FL-5, FL-12 (review 04, F-20): only content the virus check let through goes into the ZIP, as a
+        // download would hand it out; the row stays and says why the file is not in it.
+        const scan = version.blob.scanStatus;
+        let included: string = scan === 'PENDING' ? t.fileChecking : t.fileNotAvailable;
+        if (scan === 'CLEAN' || scan === 'NOT_SCANNED') {
+          try {
+            files.push({ path, bytes: new Uint8Array(await fileStorage().get(version.blob.storageKey)) });
+            included = path;
+          } catch (error) {
+            logger.warn({ fileVersionId: version.id, err: error }, 'person export: a file could not be read');
+          }
         }
         rows.push([
           hotel(version.unitId),
@@ -734,15 +744,8 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
   }
 }
 
-const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
-const csvOf = (header: string[], rows: string[][]) =>
-  Buffer.concat([
-    UTF8_BOM,
-    Buffer.from(
-      `${[header, ...rows].map((line) => line.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(';')).join('\r\n')}\r\n`,
-      'utf8',
-    ),
-  ]);
+/** `platform/csv.ts`; EX-6: a cell that could be a formula is written as text. */
+const csvOf = (header: string[], rows: string[][]) => csvFile([header, ...rows]);
 
 async function finish(jobId: string, data: Prisma.ExportJobUpdateInput): Promise<void> {
   await withScope(systemScope('person export: run'), (tx) => tx.exportJob.update({ where: { id: jobId }, data }));
