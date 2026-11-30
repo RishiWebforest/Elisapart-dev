@@ -9,6 +9,7 @@
 import type { Prisma } from '../../generated/prisma/client';
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { newId } from '../ids';
+import { captureError } from '../error-log/capture';
 import { logger } from '../logger';
 import type { RecordType } from '../registry/record-types';
 import { deliveryRules } from './delivery.service';
@@ -101,47 +102,93 @@ async function sourceFor(entityType: string): Promise<ReminderSource | null> {
 
 const BATCH = 200;
 
-/** Fires the reminders whose time has come (the minute tick). Safe to run twice at once. */
-export async function fireDueReminders(options: { now?: Date } = {}): Promise<{ sent: number; skipped: number }> {
+/**
+ * Fires one reminder in a transaction of its own. Null when another run took it meanwhile.
+ */
+async function fireOne(id: string, now: Date): Promise<'sent' | 'skipped' | null> {
+  return withScope(systemScope('reminders: fire'), async (tx) => {
+    // Locked, and looked at again: another run may have taken it meanwhile.
+    const [reminder] = await tx.$queryRaw<DueReminder[]>`
+      SELECT id, unit_id AS "unitId", entity_type AS "entityType", entity_id AS "entityId", purpose,
+             anchor_at AS "anchorAt", recipient_user_id AS "recipientUserId"
+        FROM reminders
+       WHERE id = ${id}::uuid AND state = 'SCHEDULED' AND fire_at <= ${now}
+         FOR UPDATE SKIP LOCKED`;
+    if (!reminder) return null;
+    const source = await sourceFor(reminder.entityType);
+    const answer: ReminderAnswer = source ? await source.check(tx, reminder, now) : { skip: 'no module answers for this record' };
+    if ('skip' in answer) {
+      await tx.reminder.update({ where: { id: reminder.id }, data: { state: 'SKIPPED', cancelReason: answer.skip } });
+      return 'skipped';
+    }
+    await notify(tx, {
+      event: answer.event,
+      recordType: reminder.entityType as RecordType,
+      recordId: reminder.entityId,
+      unitId: reminder.unitId,
+      recipients: { users: [reminder.recipientUserId] },
+      actorUserId: null,
+      params: answer.params,
+      dedupeKey: `reminder:${reminder.id}`,
+      reminderId: reminder.id,
+    });
+    await tx.reminder.update({ where: { id: reminder.id }, data: { state: 'SENT', sentAt: now } });
+    return 'sent';
+  });
+}
+
+/**
+ * Fires the reminders whose time has come (the minute tick). Safe to run twice at once.
+ *
+ * NT-11 (review 04, F-06): each reminder in a transaction of its own, so one that fails (its record cannot
+ * be read, its message cannot be written) does not take the others of its minute with it. It is tried a
+ * second time at once (a failure of the moment passes); if that fails too it is marked "skipped" with the
+ * reason and kept as an error on System status. It is not first in line again a minute later. When the
+ * database itself is away, the mark cannot be written either: the reminder stays and the next minute
+ * meets it again.
+ */
+export async function fireDueReminders(options: { now?: Date } = {}): Promise<{ sent: number; skipped: number; failed: number }> {
   const now = options.now ?? new Date();
   let sent = 0;
   let skipped = 0;
+  let failed = 0;
+  const tried = new Set<string>();
   for (;;) {
-    const claimed = await withScope(systemScope('reminders: fire'), async (tx) => {
-      const rows = await tx.$queryRaw<DueReminder[]>`
-        SELECT id, unit_id AS "unitId", entity_type AS "entityType", entity_id AS "entityId", purpose,
-               anchor_at AS "anchorAt", recipient_user_id AS "recipientUserId"
-          FROM reminders
-         WHERE state = 'SCHEDULED' AND fire_at <= ${now}
-         ORDER BY fire_at, id
-         LIMIT ${BATCH}
-           FOR UPDATE SKIP LOCKED`;
-      for (const reminder of rows) {
-        const source = await sourceFor(reminder.entityType);
-        const answer: ReminderAnswer = source ? await source.check(tx, reminder, now) : { skip: 'no module answers for this record' };
-        if ('skip' in answer) {
-          await tx.reminder.update({ where: { id: reminder.id }, data: { state: 'SKIPPED', cancelReason: answer.skip } });
-          skipped += 1;
-          continue;
+    const due = await withScope(
+      systemScope('reminders: fire'),
+      (tx) =>
+        tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM reminders WHERE state = 'SCHEDULED' AND fire_at <= ${now} ORDER BY fire_at, id LIMIT ${BATCH}`,
+    );
+    const fresh = due.filter((row) => !tried.has(row.id));
+    for (const { id } of fresh) {
+      tried.add(id);
+      let outcome: 'sent' | 'skipped' | null = null;
+      let failure: unknown = null;
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          outcome = await fireOne(id, now);
+          failure = null;
+          break;
+        } catch (error) {
+          failure = error;
         }
-        await notify(tx, {
-          event: answer.event,
-          recordType: reminder.entityType as RecordType,
-          recordId: reminder.entityId,
-          unitId: reminder.unitId,
-          recipients: { users: [reminder.recipientUserId] },
-          actorUserId: null,
-          params: answer.params,
-          dedupeKey: `reminder:${reminder.id}`,
-          reminderId: reminder.id,
-        });
-        await tx.reminder.update({ where: { id: reminder.id }, data: { state: 'SENT', sentAt: now } });
-        sent += 1;
       }
-      return rows.length;
-    });
-    if (claimed < BATCH) break;
+      if (failure === null) {
+        if (outcome === 'sent') sent += 1;
+        else if (outcome === 'skipped') skipped += 1;
+        continue;
+      }
+      failed += 1;
+      logger.error({ reminderId: id, err: failure }, 'reminder: could not be fired');
+      await captureError({ source: 'JOB', route: 'notifications.tick:reminders', error: failure });
+      const message = (failure instanceof Error ? failure.message : String(failure)).replace(/\s+/g, ' ').trim().slice(-300);
+      await withScope(systemScope('reminders: fire'), (tx) =>
+        tx.reminder.updateMany({ where: { id, state: 'SCHEDULED' }, data: { state: 'SKIPPED', cancelReason: `failed: ${message}` } }),
+      ).catch((error: unknown) => logger.error({ reminderId: id, err: error }, 'reminder: its failure could not be marked'));
+    }
+    if (due.length < BATCH || fresh.length === 0) break;
   }
-  if (sent + skipped > 0) logger.debug({ sent, skipped }, 'reminders fired');
-  return { sent, skipped };
+  if (sent + skipped + failed > 0) logger.debug({ sent, skipped, failed }, 'reminders fired');
+  return { sent, skipped, failed };
 }

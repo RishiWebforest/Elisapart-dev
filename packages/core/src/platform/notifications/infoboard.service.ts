@@ -177,14 +177,21 @@ export async function markNotificationRead(ctx: AuthContext, id: string): Promis
 }
 
 /**
- * "Mark all as read" (D-10): the messages the person saw, up to the newest one the screen showed. A
- * message that arrived after it stays unread.
+ * "Mark all as read" (D-10, NT-12): the messages the person saw, up to the newest one the screen had.
+ *
+ * `upTo` is the id of that message. Ids are made in the order messages are written, so "up to this id"
+ * is "what existed when the screen was loaded"; a message written afterwards stays unread, also one
+ * about an earlier change (its time on the board is the time of the change; review 04, F-22). The id
+ * must be one of the person's own messages.
  */
-export async function markAllNotificationsRead(ctx: AuthContext, before: Date): Promise<{ marked: number }> {
+export async function markAllNotificationsRead(ctx: AuthContext, upTo: string): Promise<{ marked: number }> {
   if (ctx.viewAs) throw readOnly();
+  if (!isUuid(upTo)) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
   return withScope(scopeOf(ctx), async (tx) => {
+    const newest = await tx.notification.findFirst({ where: { ...mine(ctx), id: upTo }, select: { id: true } });
+    if (!newest) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
     const done = await tx.notification.updateMany({
-      where: { ...mine(ctx), readAt: null, createdAt: { lte: before } },
+      where: { ...mine(ctx), readAt: null, id: { lte: upTo } },
       data: { readAt: ctx.now },
     });
     return { marked: done.count };

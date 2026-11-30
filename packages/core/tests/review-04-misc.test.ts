@@ -114,8 +114,7 @@ describe('misc probes', () => {
     expect(one, `P12b ${obs}`).toBe('NOT_FOUND');
   });
 
-  // KNOWN-ISSUE: review 04, F-04 (probe P15); fixed in the fix round for review 04.
-  it.fails('P15 push addresses on the local network', async () => {
+  it('P15 push addresses on the local network', async () => {
     const anna = await createUser();
     await assignRole(anna, 'EMP', unitA);
     clearGrantCache();
@@ -151,8 +150,7 @@ describe('misc probes', () => {
     expect(result, `P21 ${obs}`).toBe('VALIDATION_ERROR');
   });
 
-  // KNOWN-ISSUE: review 04, F-22 (probe P24); fixed in the fix round for review 04.
-  it.fails('P24 mark all as read and a late message', async () => {
+  it('P24 mark all as read and a late message', async () => {
     const anna = await createUser();
     await assignRole(anna, 'EMP', unitA);
     clearGrantCache();
@@ -185,7 +183,13 @@ describe('misc probes', () => {
       `SELECT id, created_at FROM notifications WHERE recipient_user_id = $1 ORDER BY created_at DESC, id DESC`,
       [anna],
     );
-    const marked = await markAllNotificationsRead(await as(anna), T);
+    // Changed with the fix (NT-12): "up to the newest message the screen had" is said by that message's id,
+    // not by its time (a time cannot tell a message written later about an earlier change).
+    const newestShown = all
+      .map((i) => i.id)
+      .sort()
+      .at(-1) as string;
+    const marked = await markAllNotificationsRead(await as(anna), newestShown);
     const after = await ownerQuery<{ id: string; created_at: Date; read_at: Date | null }>(
       owner,
       `SELECT id, created_at, read_at FROM notifications WHERE recipient_user_id = $1 ORDER BY created_at, id`,

@@ -12,18 +12,27 @@
 // A run that dies between the steps leaves its deliveries SENT without a push: at most once, never twice.
 import { Prisma } from '../../generated/prisma/client';
 import { systemScope, withScope, type Tx } from '../../db/scope';
+import { captureError } from '../error-log/capture';
 import { logger } from '../logger';
 import { newId } from '../ids';
+import { isAppError, NotSetUpError } from '../errors';
+import { buildAuthContext } from '../rights/engine/context';
 import { renderNotification } from './events';
+import { canSeeRecord } from './fanout.service';
+import { fireDueReminders } from './reminders.service';
 import { notificationHref } from './infoboard.service';
 import { pushTransport, type PushMessage, type PushTarget } from './push-transport';
 import { languageIn } from '../languages/text';
+import { NOTIFICATION_SETTINGS } from '../settings/catalogue';
+import { getSetting } from '../settings/settings.service';
 
 /** Attempts per delivery before it is FAILED, and the wait before each retry (minutes). */
 const RETRY_MINUTES = [1, 5];
 const MAX_ATTEMPTS = RETRY_MINUTES.length + 1;
 /** Deliveries one run takes; the next run takes the rest. */
 const BATCH = 500;
+/** Pushes on their way at the same moment (PS-3). */
+const SEND_AT_ONCE = 8;
 
 const SCOPE = 'notifications: send pushes';
 
@@ -91,6 +100,59 @@ function messageOf(rows: Claimed[], locale: string): Omit<PushMessage, 'delivery
     return { title: 'Elisapart', body: text.push, url: notificationHref(only) ?? '/inbox', tag: only.id };
   }
   return { title: 'Elisapart', body: summaryText[lang](notifications.length), url: '/inbox', tag: 'elisapart-bundle' };
+}
+
+/**
+ * NT-12 (review 04, F-22): a message that waited (the quiet hours, a bundle) is sent only if the person can
+ * still open its record. Asked as the fan-out asked it, with the person's rights of now; outside a
+ * transaction, as every look at a person's rights (AGENT.md §4). A message that goes out at once was
+ * checked a moment ago by the fan-out.
+ */
+async function skipWithoutAccess(channel: 'PUSH' | 'EMAIL', now: Date, userId: string | undefined): Promise<number> {
+  const waited = await withScope(systemScope(SCOPE), (tx) =>
+    tx.notificationDelivery.findMany({
+      where: { channel, state: { in: ['HELD_QUIET_HOURS', 'QUEUED_BUNDLE'] }, dueAt: { lte: now }, ...(userId ? { userId } : {}) },
+      select: { id: true, userId: true, notification: { select: { entityType: true, entityId: true } } },
+      orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
+      take: BATCH,
+    }),
+  );
+  const groups = new Map<string, { userId: string; recordType: string; recordId: string; ids: string[] }>();
+  for (const row of waited) {
+    const key = `${row.userId}:${row.notification.entityType}:${row.notification.entityId}`;
+    const group = groups.get(key) ?? {
+      userId: row.userId,
+      recordType: row.notification.entityType,
+      recordId: row.notification.entityId,
+      ids: [],
+    };
+    group.ids.push(row.id);
+    groups.set(key, group);
+  }
+  let skipped = 0;
+  const contexts = new Map<string, Awaited<ReturnType<typeof buildAuthContext>> | null>();
+  for (const group of groups.values()) {
+    if (!contexts.has(group.userId)) {
+      contexts.set(
+        group.userId,
+        await buildAuthContext(group.userId, { now }).catch((error: unknown) => {
+          // An account that cannot sign in any more, or whose rights cannot be built, sees nothing.
+          if (isAppError(error)) return null;
+          throw error;
+        }),
+      );
+    }
+    const ctx = contexts.get(group.userId);
+    if (ctx && (await canSeeRecord(ctx, group))) continue;
+    const done = await withScope(systemScope(SCOPE), (tx) =>
+      tx.notificationDelivery.updateMany({
+        where: { id: { in: group.ids }, state: { in: ['HELD_QUIET_HOURS', 'QUEUED_BUNDLE'] } },
+        data: { state: 'SKIPPED', lastError: 'no access to the record any more' },
+      }),
+    );
+    skipped += done.count;
+  }
+  return skipped;
 }
 
 /** Step 1. Returns the pushes to send. */
@@ -202,7 +264,24 @@ async function record(
       });
       return 'gone';
     }
-    await tx.pushSubscription.update({ where: { id: push.subscriptionId }, data: { failureCount: { increment: 1 } } });
+    const failing = await tx.pushSubscription.update({
+      where: { id: push.subscriptionId },
+      data: { failureCount: { increment: 1 } },
+      select: { failureCount: true },
+    });
+    // PS-3: an address that failed this often in a row is taken out, so it no longer costs every run a wait.
+    // The device registers again when the person next opens the portal there.
+    if (failing.failureCount >= (await getSetting(tx, NOTIFICATION_SETTINGS.pushRevokeAfterFailures, { at: now }))) {
+      await tx.pushSubscription.updateMany({
+        where: { id: push.subscriptionId, revokedAt: null },
+        data: { revokedAt: now, revokeReason: `failed ${failing.failureCount} times in a row` },
+      });
+      await tx.notificationDelivery.updateMany({
+        where: { id: { in: push.message.deliveryIds } },
+        data: { state: 'FAILED', lastError: result.error },
+      });
+      return 'failed';
+    }
     const rows = await tx.notificationDelivery.findMany({
       where: { id: { in: push.message.deliveryIds } },
       select: { id: true, attempts: true },
@@ -238,12 +317,23 @@ export async function sendDuePushes(options: { userId?: string; now?: Date } = {
   const transport = pushTransport();
   const result: SendResult = { pushes: 0, sent: 0, gone: 0, retry: 0, failed: 0 };
   for (;;) {
+    await skipWithoutAccess('PUSH', now, options.userId);
     const { claimed, pushes } = await claim(now, options.userId);
     if (claimed === 0) break;
-    for (const push of pushes) {
-      const answer = await transport.send(push.target, push.message);
-      result[await record(push, answer, now)] += 1;
-    }
+    // PS-3: several at a time, so one address that does not answer delays only its own place in the line.
+    let next = 0;
+    const lane = async () => {
+      for (let push = pushes[next++]; push; push = pushes[next++]) {
+        const answer = await transport.send(push.target, push.message).catch((error: unknown) => ({
+          ok: false as const,
+          gone: false,
+          error: error instanceof Error ? error.message : String(error),
+        }));
+        result[await record(push, answer, now)] += 1;
+      }
+    };
+    // eslint-disable-next-line no-restricted-syntax -- not inside a transaction: pushes go out side by side, each records its own answer
+    await Promise.all(Array.from({ length: Math.min(SEND_AT_ONCE, pushes.length) }, lane));
     result.pushes += pushes.length;
   }
   if (result.pushes > 0) logger.debug({ ...result, transport: transport.name }, 'pushes sent');
@@ -252,26 +342,44 @@ export async function sendDuePushes(options: { userId?: string; now?: Date } = {
 
 // ── E-mail for the office accounts (NT-4) ──────────────────────────────────
 
+/** NT-12: a subject is one line: a line break in a record's text would start a new header line of the e-mail. */
+const subjectOf = (title: string) => `ELISAPART: ${title}`.replace(/[\r\n\u2028\u2029]+/g, ' ').trim();
+
 const mailText = {
   de: (p: { name: string; title: string; line: string; link: string }) => ({
-    subject: `ELISAPART: ${p.title}`,
+    subject: subjectOf(p.title),
     text: `Hallo ${p.name},\n\n${p.title}\n${p.line}\n\nIm Portal ansehen:\n${p.link}\n\nDiese Nachricht steht auch im Info Board des Portals.\n\nELISAPART Portal`,
   }),
   en: (p: { name: string; title: string; line: string; link: string }) => ({
-    subject: `ELISAPART: ${p.title}`,
+    subject: subjectOf(p.title),
     text: `Hello ${p.name},\n\n${p.title}\n${p.line}\n\nOpen it in the portal:\n${p.link}\n\nThis message is also on the portal's Info Board.\n\nELISAPART portal`,
   }),
 };
 
 const origin = () => (process.env.APP_ORIGIN ?? 'http://localhost:3000').replace(/\/$/, '');
 
-/** Sends the due e-mails, of one person or of everyone: claimed and marked sent first, then sent; a failure retries, then FAILED. */
+/** While an e-mail is on its way to the mail service, no other run takes it (minutes). */
+const EMAIL_IN_FLIGHT_MINUTES = 10;
+
+/**
+ * Sends the due e-mails, of one person or of everyone (NT-4, NT-11).
+ *
+ * An e-mail is marked sent after the mail service took it (review 04, F-06), never before: a run that
+ * dies in between, or a mail service that is not there, leaves the e-mail due. Claiming only moves its
+ * time a few minutes on, so two runs at once do not both send it; a failure sets the next try, and after
+ * the last one the delivery is FAILED. So an e-mail can in a rare case go out twice (the run died right
+ * after sending), and is never lost silently.
+ */
 export async function sendDueEmails(
   options: { userId?: string; now?: Date } = {},
 ): Promise<{ sent: number; failed: number; retry: number; skipped: number }> {
   const now = options.now ?? new Date();
   const result = { sent: 0, failed: 0, retry: 0, skipped: 0 };
+  // Asked first: without a mail service nothing is claimed.
+  const { mailTransport } = await import('../mail/transport');
+  const transport = mailTransport();
   for (;;) {
+    result.skipped += await skipWithoutAccess('EMAIL', now, options.userId);
     const claimed = await withScope(systemScope('notifications: send e-mails'), async (tx) => {
       const locked = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM notification_deliveries
@@ -304,36 +412,84 @@ export async function sendDueEmails(
           line: text.line,
           link: `${origin()}${notificationHref(row.notification) ?? '/inbox'}`,
         });
-        await tx.notificationDelivery.update({ where: { id: row.id }, data: { state: 'SENT', sentAt: now, attempts: { increment: 1 } } });
+        await tx.notificationDelivery.update({
+          where: { id: row.id },
+          data: { dueAt: new Date(now.getTime() + EMAIL_IN_FLIGHT_MINUTES * 60_000), attempts: { increment: 1 } },
+        });
         mails.push({ id: row.id, to: row.toAddress, ...mail });
       }
       return { count: locked.length, mails };
     });
     if (claimed.count === 0) break;
-    const { mailTransport } = await import('../mail/transport');
-    const transport = mailTransport();
     for (const mail of claimed.mails) {
+      let problem: string | null = null;
       try {
         await transport.send({ to: mail.to, subject: mail.subject, text: mail.text });
-        result.sent += 1;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        await withScope(systemScope('notifications: send e-mails'), async (tx) => {
-          const row = await tx.notificationDelivery.findUniqueOrThrow({ where: { id: mail.id }, select: { attempts: true } });
-          if (row.attempts >= MAX_ATTEMPTS) {
-            await tx.notificationDelivery.update({ where: { id: mail.id }, data: { state: 'FAILED', lastError: message } });
-            result.failed += 1;
-          } else {
-            const wait = RETRY_MINUTES[row.attempts - 1] ?? RETRY_MINUTES[RETRY_MINUTES.length - 1] ?? 5;
-            await tx.notificationDelivery.update({
-              where: { id: mail.id },
-              data: { state: 'PENDING', sentAt: null, dueAt: new Date(now.getTime() + wait * 60_000), lastError: message },
-            });
-            result.retry += 1;
-          }
-        });
+        problem = error instanceof Error ? error.message : String(error);
       }
+      await withScope(systemScope('notifications: send e-mails'), async (tx) => {
+        if (problem === null) {
+          await tx.notificationDelivery.update({ where: { id: mail.id }, data: { state: 'SENT', sentAt: now, lastError: null } });
+          result.sent += 1;
+          return;
+        }
+        const row = await tx.notificationDelivery.findUniqueOrThrow({ where: { id: mail.id }, select: { attempts: true } });
+        if (row.attempts >= MAX_ATTEMPTS) {
+          await tx.notificationDelivery.update({ where: { id: mail.id }, data: { state: 'FAILED', lastError: problem } });
+          result.failed += 1;
+        } else {
+          const wait = RETRY_MINUTES[row.attempts - 1] ?? RETRY_MINUTES[RETRY_MINUTES.length - 1] ?? 5;
+          await tx.notificationDelivery.update({
+            where: { id: mail.id },
+            data: { dueAt: new Date(now.getTime() + wait * 60_000), lastError: problem },
+          });
+          result.retry += 1;
+        }
+      });
     }
   }
   return result;
+}
+
+export interface TickResult {
+  reminders: Awaited<ReturnType<typeof fireDueReminders>> | StepOutcome;
+  push: SendResult | StepOutcome;
+  email: Awaited<ReturnType<typeof sendDueEmails>> | StepOutcome;
+}
+/** A step that did not run to its end: its service is not set up (skipped), or it failed. */
+export type StepOutcome = { skipped: string } | { failed: string };
+
+/**
+ * NT-11 (review 04, F-06), the job `notifications.tick`, every minute: reminders, pushes, e-mails. Each
+ * step runs whatever the others do. A step whose service is not set up is skipped and named in the run's
+ * result; a step that fails is kept as an error on System status and named too. The job itself does not
+ * fail for one step, so the next minute runs all three again.
+ */
+export async function runNotificationTick(now: Date = new Date()): Promise<TickResult> {
+  return {
+    reminders: await step('notifications.tick', 'reminders', () => fireDueReminders({ now })),
+    push: await step('notifications.tick', 'push', () => sendDuePushes({ now })),
+    email: await step('notifications.tick', 'email', () => sendDueEmails({ now })),
+  };
+}
+
+/** The job `notifications.push`: one person's messages that go out at once. The same rule: each step by itself. */
+export async function sendDueFor(userId: string, now: Date = new Date()): Promise<Pick<TickResult, 'push' | 'email'>> {
+  return {
+    push: await step('notifications.push', 'push', () => sendDuePushes({ userId, now })),
+    email: await step('notifications.push', 'email', () => sendDueEmails({ userId, now })),
+  };
+}
+
+async function step<T>(job: string, name: string, run: () => Promise<T>): Promise<T | StepOutcome> {
+  try {
+    return await run();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof NotSetUpError) return { skipped: message };
+    logger.error({ job, step: name, err: error }, 'notifications: a step of the job failed');
+    await captureError({ source: 'JOB', route: `${job}:${name}`, error });
+    return { failed: message };
+  }
 }

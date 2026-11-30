@@ -178,6 +178,37 @@ export const NOTIFICATION_SETTINGS = {
     overridePolicy: 'CENTRAL_ONLY',
     source: 'data model proposal (slots 06, 09 … 21); decision D-2 of slice 2b',
   }),
+  /**
+   * PS-3 (review 04, F-04): the push services a device may register. An entry is a host name, or
+   * "*.name" for every host below it. Browsers get their address from their maker's service: Chrome and
+   * most Android browsers (FCM), Firefox (Mozilla), Edge (Windows), Safari (Apple).
+   */
+  pushAllowedHosts: defineSetting({
+    key: 'notifications.push.allowedHosts',
+    schema: z
+      .array(z.string().regex(/^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/))
+      .min(1)
+      .max(50),
+    default: ['fcm.googleapis.com', 'updates.push.services.mozilla.com', '*.notify.windows.com', '*.push.apple.com'],
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'fix plan for review 04 (PS-3)',
+  }),
+  /** PS-3: devices with push per account. */
+  pushMaxDevicesPerAccount: defineSetting({
+    key: 'notifications.push.maxDevicesPerAccount',
+    schema: z.number().int().min(1).max(100),
+    default: 10,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'fix plan for review 04 (PS-3)',
+  }),
+  /** PS-3: a push address that failed this often in a row is taken out. */
+  pushRevokeAfterFailures: defineSetting({
+    key: 'notifications.push.revokeAfterFailures',
+    schema: z.number().int().min(1).max(100),
+    default: 5,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'fix plan for review 04 (PS-3)',
+  }),
   infoBoardKeepDays: defineSetting({
     key: 'notifications.infoBoard.keepDays',
     schema: z.number().int().min(7).max(730),

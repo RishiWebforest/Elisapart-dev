@@ -54,7 +54,7 @@ function must<T>(value: T | null | undefined): T {
   return value;
 }
 const signIn = (userId: string) => authTx((tx) => startSession(tx, { user: { id: userId, kind: 'INTERNAL' }, method: 'PASSWORD', client }));
-const endpoint = () => `https://push.example.test/send/${newId()}`;
+const endpoint = () => `https://fcm.googleapis.com/fcm/send/${newId()}`;
 const keys = { p256dh: 'BPublicKeyOfTheDevice', auth: 'authSecret' };
 const settingsFrom = new Date(Date.now() - 60_000);
 
@@ -222,7 +222,7 @@ describe('push subscriptions (PS-1)', () => {
   it('refuses an address that is not a push service, a browser registered for another account, and another person’s device', async () => {
     const ctx = await as(anna);
     expect(
-      await answer(savePushSubscription(ctx, annaSession.sessionId, newId(), { endpoint: 'http://push.example.test/x', ...keys })),
+      await answer(savePushSubscription(ctx, annaSession.sessionId, newId(), { endpoint: 'http://fcm.googleapis.com/x', ...keys })),
     ).toBe('VALIDATION_ERROR');
     const [mine] = await ownerQuery<{ id: string; endpoint: string }>(
       owner,

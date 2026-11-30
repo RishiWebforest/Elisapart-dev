@@ -173,6 +173,8 @@ export async function endSessionsOf(
 interface LinkInput {
   token: string;
   deviceKey?: string | null;
+  /** S-7: the session cookie the browser still sent; that session ends with the sign-in. */
+  previousSessionToken?: string | null;
   client: ClientInfo;
   now?: Date;
 }
@@ -216,6 +218,7 @@ export async function completePasswordReset(input: LinkInput & { password: strin
       user: token.user,
       method: 'RECOVERY_LINK',
       deviceKey: input.deviceKey,
+      previousSessionToken: input.previousSessionToken,
       client: input.client,
       now,
     });
@@ -236,7 +239,14 @@ export async function completeInvitationWithPassword(input: LinkInput & { passwo
     await setPassword(tx, token.userId, input.password, now);
     const user = await tx.user.update({ where: { id: token.userId }, data: { status: 'ACTIVE' } });
     if (await supportWaits(user, now)) return null;
-    const session = await startSession(tx, { user, method: 'RECOVERY_LINK', deviceKey: input.deviceKey, client: input.client, now });
+    const session = await startSession(tx, {
+      user,
+      method: 'RECOVERY_LINK',
+      deviceKey: input.deviceKey,
+      previousSessionToken: input.previousSessionToken,
+      client: input.client,
+      now,
+    });
     return signedIn(session, user, 'RECOVERY_LINK');
   });
   if (!result) throw savedButInactive();
@@ -264,7 +274,14 @@ export async function completeInvitationWithPasskey(
     await useToken(tx, token.id, now);
     const user = await tx.user.update({ where: { id: token.userId }, data: { status: 'ACTIVE' } });
     if (await supportWaits(user, now)) return { error: savedButInactive() };
-    const session = await startSession(tx, { user, method: 'PASSKEY', deviceKey: input.deviceKey, client: input.client, now });
+    const session = await startSession(tx, {
+      user,
+      method: 'PASSKEY',
+      deviceKey: input.deviceKey,
+      previousSessionToken: input.previousSessionToken,
+      client: input.client,
+      now,
+    });
     return { signedIn: signedIn(session, user, 'PASSKEY') };
   });
   if ('error' in outcome) throw outcome.error;

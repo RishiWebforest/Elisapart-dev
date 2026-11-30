@@ -51,7 +51,7 @@ test('Info Board: with push bundled, a new message shows the "bundle pending" ca
   await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
   // A device that allows push (a made-up push address; nothing is sent in this flow).
   const subscribed = await page.request.put(`/api/v1/account/push-subscriptions/${v7()}`, {
-    data: { endpoint: `https://push.example.test/e2e/${v7()}`, keys: { p256dh: 'BKey', auth: 'secret' } },
+    data: { endpoint: `https://fcm.googleapis.com/fcm/send/e2e-${v7()}`, keys: { p256dh: 'BKey', auth: 'secret' } },
     headers: origin(page),
   });
   expect(subscribed.status()).toBe(201);

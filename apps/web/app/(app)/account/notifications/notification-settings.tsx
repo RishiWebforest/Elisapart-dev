@@ -61,8 +61,10 @@ export function NotificationSettingsPage({ initial }: { initial: NotificationSet
     try {
       const id = await enablePush(settings.vapidPublicKey);
       setSettings((current) => ({ ...current, device: { subscriptionId: id } }));
-    } catch {
-      setProblem(t('push-failed'));
+    } catch (error) {
+      // PS-3: the account has its limit of devices with push; the server names the limit.
+      const limit = error instanceof ApiError && error.code === 'PUSH_DEVICE_LIMIT' ? Number(error.details[0]?.code) : null;
+      setProblem(limit ? t('push-device-limit', { count: limit }) : t('push-failed'));
     } finally {
       setAsked((n) => n + 1);
       setBusy(false);

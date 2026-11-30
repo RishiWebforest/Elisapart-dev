@@ -327,11 +327,12 @@ describe('the Info Board (COM-07, NT-8)', () => {
     const first = await createTask(await as(ben), newId(), task({ assigneeUserId: person }));
     await deliverNotifications();
     const shown = await infoBoard(await as(person));
-    const before = new Date(shown.items[0]?.at as string);
+    // NT-12: up to the newest message the screen had, by its id.
+    const newestShown = shown.items[0]?.id as string;
     await new Promise((done) => setTimeout(done, 5));
     const second = await createTask(await as(ben), newId(), task({ assigneeUserId: person }));
     await deliverNotifications();
-    expect((await markAllNotificationsRead(await as(person), before)).marked).toBe(1);
+    expect((await markAllNotificationsRead(await as(person), newestShown)).marked).toBe(1);
     const board = await infoBoard(await as(person));
     expect(board.items.find((item) => item.title.endsWith(first.title))?.read).toBe(true);
     expect(board.items.find((item) => item.title.endsWith(second.title))?.read).toBe(false);
@@ -353,6 +354,8 @@ describe('the Info Board (COM-07, NT-8)', () => {
     const view = await buildViewAsContext(await as(admin), { id: newId(), targetUserId: person });
     expect((await infoBoard(view)).counts.unread).toBe(5);
     expect(await answer(markNotificationRead(view, first.items[0]?.id as string))).toBe('VIEW_AS_READ_ONLY');
-    expect(await answer(markAllNotificationsRead(view, new Date()))).toBe('VIEW_AS_READ_ONLY');
+    expect(await answer(markAllNotificationsRead(view, first.items[0]?.id as string))).toBe('VIEW_AS_READ_ONLY');
+    // Only up to a message of one's own.
+    expect(await answer(markAllNotificationsRead(await as(person), newId()))).toBe('NOT_FOUND');
   });
 });

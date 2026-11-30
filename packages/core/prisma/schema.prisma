@@ -442,6 +442,7 @@ model Device {
   pushSubscriptions PushSubscription[]
 
   @@unique([userId, deviceKeyHash], map: "devices_user_key_hash_key")
+  @@index([deviceKeyHash], map: "devices_key_hash_idx")
   @@map("devices")
   @@schema("public")
 }
@@ -465,6 +466,8 @@ enum SessionEndReason {
   SUPPORT_ENDED
   DEVICE_REMOVED
   UNLOCK_FAILED
+  /// Review 04 (S-7): another sign-in in the same browser.
+  REPLACED_BY_SIGN_IN
 
   @@map("session_end_reason")
   @@schema("public")

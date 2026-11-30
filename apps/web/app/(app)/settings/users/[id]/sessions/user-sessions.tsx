@@ -102,10 +102,12 @@ export function UserSessions({ view }: { view: View }) {
   const ipHidden = view.hiddenFields.some((field) => field.field === 'ip');
   const method = (value: string) =>
     t(value === 'PASSKEY' ? 'method-passkey' : value === 'PASSWORD' ? 'method-password' : 'method-recovery-link');
-  const eventLabel = (type: string) => {
+  const eventLabel = (event: SecurityEvent) => {
+    // S-7: a session that ended because someone signed in in the same browser says so.
+    if (event.type === 'SESSION_ENDED' && event.detail?.reason === 'REPLACED_BY_SIGN_IN') return tEvents('session-ended-replaced');
     // Checked with has(): an event type without a text shows its code.
-    const key = type.toLowerCase().replaceAll('_', '-') as keyof Messages['securityevents'];
-    return tEvents.has(key) ? tEvents(key) : type;
+    const key = event.type.toLowerCase().replaceAll('_', '-') as keyof Messages['securityevents'];
+    return tEvents.has(key) ? tEvents(key) : event.type;
   };
 
   async function endSession(id: string) {
@@ -217,7 +219,7 @@ export function UserSessions({ view }: { view: View }) {
                 key={event.id}
                 tone={event.suspicious ? 'warning' : undefined}
                 icon={eventIcon[event.type] ?? <ShieldAlert />}
-                title={eventLabel(event.type)}
+                title={eventLabel(event)}
                 meta={[formatDateTime(new Date(event.occurredAt)), event.ip].filter(Boolean).join(' · ')}
               />
             ))}

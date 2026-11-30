@@ -8,6 +8,7 @@
 // The package's types, written here (web-push 4 ships none); referenced so every app that compiles core sees them.
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- an ambient module cannot be imported
 /// <reference path="../../types/web-push.d.ts" />
+import { NotSetUpError } from '../errors';
 import { logger } from '../logger';
 
 export interface PushTarget {
@@ -37,8 +38,10 @@ export interface PushTransport {
 /** Pushes sent through the memory transport, newest last. Tests read and clear it. */
 export const sentPushes: Array<{ target: PushTarget; message: PushMessage }> = [];
 
-/** Tests: endpoints that answer like a push service would. */
-export const pushAnswers = new Map<string, 'gone' | 'fail'>();
+/** Tests: endpoints that answer like a push service would; `slow` answers after a moment (to see pushes go out side by side). */
+export const pushAnswers = new Map<string, 'gone' | 'fail' | 'slow'>();
+/** Tests: how many sends of the memory transport ran at the same moment, at most. */
+export const pushLoad = { now: 0, peak: 0 };
 
 const memoryTransport: PushTransport = {
   name: 'memory',
@@ -46,6 +49,12 @@ const memoryTransport: PushTransport = {
     const answer = pushAnswers.get(target.endpoint);
     if (answer === 'gone') return { ok: false, gone: true, error: 'push service: 410 Gone' };
     if (answer === 'fail') return { ok: false, gone: false, error: 'push service: 500' };
+    if (answer === 'slow') {
+      pushLoad.now += 1;
+      pushLoad.peak = Math.max(pushLoad.peak, pushLoad.now);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      pushLoad.now -= 1;
+    }
     sentPushes.push({ target, message });
     return { ok: true };
   },
@@ -76,7 +85,8 @@ function webPushTransport(keys: { publicKey: string; privateKey: string; subject
           vapidDetails: { subject: keys.subject, publicKey: keys.publicKey, privateKey: keys.privateKey },
           TTL: TIME_TO_LIVE,
           urgency: 'normal',
-          timeout: 10_000,
+          // PS-3: a push service that does not answer within 5 seconds counts as failed for this try.
+          timeout: 5_000,
         });
         return { ok: true };
       } catch (error) {
@@ -105,12 +115,12 @@ export function pushTransport(): PushTransport {
   const subject = process.env.VAPID_SUBJECT?.trim();
   const keys = publicKey && privateKey && subject ? { publicKey, privateKey, subject } : null;
   if (configured === 'webpush' || (!configured && keys)) {
-    if (!keys) throw new Error('PUSH_TRANSPORT=webpush needs VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT');
+    if (!keys) throw new NotSetUpError('PUSH_TRANSPORT=webpush needs VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT');
     return webPushTransport(keys);
   }
-  if (configured) throw new Error(`unknown PUSH_TRANSPORT "${configured}"`);
+  if (configured) throw new NotSetUpError(`unknown PUSH_TRANSPORT "${configured}"`);
   if (process.env.APP_ENV === 'production' || process.env.APP_ENV === 'staging') {
-    throw new Error('VAPID keys are not set: push needs them in staging and production');
+    throw new NotSetUpError('VAPID keys are not set: push needs them in staging and production');
   }
   return logTransport;
 }

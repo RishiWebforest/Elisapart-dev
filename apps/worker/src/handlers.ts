@@ -8,13 +8,12 @@ import {
   expireSupportAccess,
   logger,
   runFanout,
-  sendDuePushes,
+  sendDueFor,
   scanBlob,
   cleanupUploads,
   runExport,
   expireExports,
-  sendDueEmails,
-  fireDueReminders,
+  runNotificationTick,
   sendAccountMail,
   timeoutViewAs,
   runRecurringTasks,
@@ -54,7 +53,7 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.notificationsFanout]: async (job) => ({ ...(await runFanout(job.data as FanoutJob)) }),
   [QUEUES.notificationsPush]: async (job) => {
     const { userId } = job.data as { userId: string };
-    return { push: await sendDuePushes({ userId }), email: await sendDueEmails({ userId }) };
+    return sendDueFor(userId);
   },
   // Every minute: reminders whose time has come, then what waited (quiet period, bundles, retries).
   [QUEUES.filesScan]: async (job) => scanBlob(job.data as { blobId: string }),
@@ -81,9 +80,6 @@ export const handlers: Record<QueueName, Handler> = {
   // Slice 2h: every minute, the interfaces whose check is due (IF-2); an outage and its end are told once.
   [QUEUES.interfacesCheck]: async () => checkInterfaces(),
   [QUEUES.backupsMonitor]: async () => monitorBackups(),
-  [QUEUES.notificationsTick]: async () => ({
-    reminders: await fireDueReminders(),
-    push: await sendDuePushes(),
-    email: await sendDueEmails(),
-  }),
+  // NT-11: reminders, pushes and e-mails; each step runs whatever the others do.
+  [QUEUES.notificationsTick]: async () => ({ ...(await runNotificationTick()) }),
 };

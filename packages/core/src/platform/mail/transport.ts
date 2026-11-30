@@ -4,6 +4,7 @@
 // and are never written to the log.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { NotSetUpError } from '../errors';
 import { logger } from '../logger';
 
 export interface MailMessage {
@@ -43,9 +44,9 @@ export function mailTransport(): MailTransport {
   const configured = process.env.MAIL_TRANSPORT;
   if (configured === 'memory') return memoryTransport;
   if (configured === 'file') return fileTransport;
-  if (configured) throw new Error(`unknown MAIL_TRANSPORT "${configured}"`);
+  if (configured) throw new NotSetUpError(`unknown MAIL_TRANSPORT "${configured}"`);
   if (process.env.APP_ENV === 'production' || process.env.APP_ENV === 'staging') {
-    throw new Error('MAIL_TRANSPORT is not set: the SES transport comes with the hosting setup');
+    throw new NotSetUpError('MAIL_TRANSPORT is not set: the SES transport comes with the hosting setup');
   }
   return fileTransport;
 }

@@ -23,7 +23,8 @@ export type SessionEndReason =
   | 'PASSWORD_RESET'
   | 'SUPPORT_ENDED'
   | 'DEVICE_REMOVED'
-  | 'UNLOCK_FAILED';
+  | 'UNLOCK_FAILED'
+  | 'REPLACED_BY_SIGN_IN';
 
 const EXTERNAL_KINDS = ['PAYROLL_OFFICE', 'TAX_OFFICE', 'OWNER_INVESTOR', 'SUPPORT'];
 
@@ -69,13 +70,43 @@ export interface StartSessionInput {
   user: { id: string; kind: string };
   method: AuthMethod;
   deviceKey?: string | null;
+  /** S-7: the session cookie the browser still sent with the sign-in; that session ends. */
+  previousSessionToken?: string | null;
   client: ClientInfo;
   now?: Date;
+}
+
+/**
+ * S-7 (review 04, F-05): a sign-in takes over the browser. The session whose cookie the browser still
+ * sent ends (the person's own earlier one, or another person's who did not sign out), and so do the open
+ * sessions of other accounts in the same browser, which the device cookie recognises. After that nothing
+ * of the earlier person reaches this browser: a push needs an open session on the device (PS-1).
+ */
+async function endReplacedSessions(tx: Tx, input: StartSessionInput, now: Date): Promise<number> {
+  const ids = new Set<string>();
+  if (input.previousSessionToken) {
+    const earlier = await tx.session.findFirst({
+      where: { tokenHash: hashSecret(input.previousSessionToken), endedAt: null },
+      select: { id: true },
+    });
+    if (earlier) ids.add(earlier.id);
+  }
+  if (input.deviceKey) {
+    const others = await tx.session.findMany({
+      where: { endedAt: null, userId: { not: input.user.id }, device: { deviceKeyHash: hashSecret(input.deviceKey) } },
+      select: { id: true },
+    });
+    for (const other of others) ids.add(other.id);
+  }
+  let ended = 0;
+  for (const id of [...ids].sort()) if (await endSession(tx, id, 'REPLACED_BY_SIGN_IN', { client: input.client, now })) ended += 1;
+  return ended;
 }
 
 export async function startSession(tx: Tx, input: StartSessionInput): Promise<StartedSession> {
   const now = input.now ?? new Date();
   const lifetimeDays = await getSetting(tx, AUTH_SETTINGS.sessionAbsoluteLifetimeDays);
+  await endReplacedSessions(tx, input, now);
 
   let deviceKey = input.deviceKey ?? null;
   let device = deviceKey

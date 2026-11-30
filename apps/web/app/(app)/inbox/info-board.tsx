@@ -64,15 +64,16 @@ export function InfoBoardView({ board, viewing }: { board: Board; viewing: boole
   }
 
   async function markAll() {
+    // NT-12: the newest message this screen has, by its id (ids follow the order messages are written in).
     const newest = [...board.pinned, ...more.rows]
-      .map((item) => item.at)
+      .map((item) => item.id)
       .sort()
       .at(-1);
     if (!newest) return;
     setBusy(true);
     setProblem(false);
     try {
-      await api('/notifications/read-all', { body: { before: newest } });
+      await api('/notifications/read-all', { body: { upTo: newest } });
       router.refresh();
     } catch {
       setProblem(true);

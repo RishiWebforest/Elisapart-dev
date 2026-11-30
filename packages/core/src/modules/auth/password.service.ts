@@ -109,6 +109,8 @@ export interface PasswordSignInInput {
   email: string;
   password: string;
   deviceKey?: string | null;
+  /** S-7: the session cookie the browser still sent; that session ends with the sign-in. */
+  previousSessionToken?: string | null;
   client: ClientInfo;
   now?: Date;
 }
@@ -143,7 +145,14 @@ export async function signInWithPassword(input: PasswordSignInInput): Promise<Si
     }
 
     await tx.passwordCredential.update({ where: { userId: user.id }, data: { failedAttempts: 0 } });
-    const session = await startSession(tx, { user, method: 'PASSWORD', deviceKey: input.deviceKey, client: input.client, now });
+    const session = await startSession(tx, {
+      user,
+      method: 'PASSWORD',
+      deviceKey: input.deviceKey,
+      previousSessionToken: input.previousSessionToken,
+      client: input.client,
+      now,
+    });
     return {
       signedIn: {
         ...session,

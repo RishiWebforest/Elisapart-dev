@@ -130,6 +130,10 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
   }
 }
 
+/** NT-12: the same question for a message that waited (quiet hours, a bundle) before it is sent. */
+export const canSeeRecord = (ctx: AuthContext, record: { recordType: string; recordId: string }): Promise<boolean> =>
+  canSee(ctx, record as FanoutJob);
+
 const holdsIn = (ctx: AuthContext, right: string, unitId: string) => {
   const info = ctx.grants.units.get(unitId)?.get(right);
   return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
@@ -186,19 +190,18 @@ export async function runFanout(job: FanoutJob): Promise<FanoutResult> {
   const { ids, check } = await resolve(job.recipients, now);
   let written = 0;
   let skipped = 0;
-  for (const userId of ids) {
+  /** One recipient: their account, their rights, their row. */
+  const tell = async (userId: string): Promise<'written' | 'skipped' | 'there'> => {
     // NT-2: nobody is told about their own action (the test push is the exception).
     if (userId === job.actorUserId && !event.toSelf) {
-      skipped += 1;
-      continue;
+      return 'skipped';
     }
     const account = await withScope(systemScope('notifications: recipient'), (tx) =>
       tx.user.findUnique({ where: { id: userId }, select: { status: true, kind: true } }),
     );
     // Only an account that can sign in is told: an invited one has no board yet, a deactivated one none any more.
     if (!account || account.status !== 'ACTIVE' || account.kind === 'SYSTEM') {
-      skipped += 1;
-      continue;
+      return 'skipped';
     }
     // An account whose rights cannot be built (a support account without a running access) cannot see anything.
     const ctx = await buildAuthContext(userId, { now }).catch((error: unknown) => {
@@ -206,12 +209,10 @@ export async function runFanout(job: FanoutJob): Promise<FanoutResult> {
       throw error;
     });
     if (!ctx) {
-      skipped += 1;
-      continue;
+      return 'skipped';
     }
     if ((check && !check(ctx)) || !(await canSee(ctx, job))) {
-      skipped += 1;
-      continue;
+      return 'skipped';
     }
     const id = newId();
     const created = await withScope(systemScope('notifications: write'), async (tx) => {
@@ -238,7 +239,28 @@ export async function runFanout(job: FanoutJob): Promise<FanoutResult> {
       await planDeliveries(tx, { notificationId: id, userId, event, now });
       return true;
     });
-    if (created) written += 1;
+    // 'there': the person has this message already (the job ran before).
+    return created ? 'written' : 'there';
+  };
+  // NT-11 (review 04, F-22): a recipient whose row cannot be written does not take the others with them.
+  // The job still fails afterwards, so it is tried again and seen; the rows already written stay (one per
+  // person and key).
+  let failure: unknown = null;
+  let failed = 0;
+  for (const userId of ids) {
+    try {
+      const outcome = await tell(userId);
+      if (outcome === 'written') written += 1;
+      else if (outcome === 'skipped') skipped += 1;
+    } catch (error) {
+      failed += 1;
+      failure ??= error;
+      logger.error({ event: job.event, userId, err: error }, 'notification: a recipient failed');
+    }
+  }
+  if (failure) {
+    logger.debug({ event: job.event, recipients: ids.length, written, skipped, failed }, 'notifications fanned out, with failures');
+    throw failure;
   }
   logger.debug({ event: job.event, recipients: ids.length, written, skipped }, 'notifications fanned out');
   return { recipients: ids.length, written, skipped };

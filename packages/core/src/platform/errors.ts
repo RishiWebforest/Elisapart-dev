@@ -23,3 +23,12 @@ export class AppError extends Error {
 export function isAppError(error: unknown): error is AppError {
   return error instanceof AppError;
 }
+
+/**
+ * A service the portal needs is not set up in this environment (no push keys, no mail service). A job
+ * that meets it skips that step and says so (NT-11); it is a state of the installation, not a failure
+ * of the code.
+ */
+export class NotSetUpError extends Error {
+  override readonly name = 'NotSetUpError';
+}

@@ -6,6 +6,8 @@ import { withScope } from '../../db/scope';
 import { AppError } from '../errors';
 import { scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
+import { NOTIFICATION_SETTINGS } from '../settings/catalogue';
+import { getSetting } from '../settings/settings.service';
 import { deliveryRules, pushChoiceOf } from './delivery.service';
 import { NOTIFICATION_GROUPS, type NotificationGroup } from './events';
 import { holdsAnywhere } from './fanout.service';
@@ -116,13 +118,27 @@ export interface PushSubscriptionInput {
   auth: string;
 }
 
-const isPushAddress = (endpoint: string) => {
+/**
+ * PS-3 (review 04, F-04): is this the address of a push service a device may register? `https`, the
+ * standard port, no name and password in it, a host name (never an IP address, so nothing inside our own
+ * network), and a host of the list in `notifications.push.allowedHosts`.
+ */
+export function isPushAddress(endpoint: string, allowedHosts: readonly string[]): boolean {
+  let url: URL;
   try {
-    return new URL(endpoint).protocol === 'https:';
+    url = new URL(endpoint);
   } catch {
     return false;
   }
-};
+  if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '') return false;
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  // An IP address in any spelling: IPv6 in brackets, or only digits and dots (the URL parser has already
+  // turned "0x7f.1" and "2130706433" into dotted numbers).
+  if (host.startsWith('[') || /^[\d.]+$/.test(host)) return false;
+  return allowedHosts.some((entry) =>
+    entry.startsWith('*.') ? host.endsWith(entry.slice(1)) && host.length > entry.length - 1 : host === entry,
+  );
+}
 
 /**
  * This device allows push (PS-1): the subscription belongs to the device of the current session and to
@@ -137,17 +153,28 @@ export async function savePushSubscription(
   input: PushSubscriptionInput,
 ): Promise<{ id: string; created: boolean }> {
   if (ctx.viewAs) throw readOnly();
-  if (!isPushAddress(input.endpoint)) {
-    throw new AppError('VALIDATION_ERROR', 400, 'This is not a push service address.', [
-      { field: 'endpoint', code: 'invalid_url', message: 'https:// address of a push service' },
-    ]);
-  }
   const userId = ctx.principal.userId;
   const register = () =>
     withScope(scopeOf(ctx), async (tx) => {
+      if (!isPushAddress(input.endpoint, await getSetting(tx, NOTIFICATION_SETTINGS.pushAllowedHosts, { at: ctx.now }))) {
+        throw new AppError('VALIDATION_ERROR', 400, 'This is not the address of a push service.', [
+          { field: 'endpoint', code: 'invalid_url', message: 'https:// address of a known push service' },
+        ]);
+      }
       const session = await tx.session.findUnique({ where: { id: sessionId }, select: { deviceId: true, userId: true } });
       if (!session || session.userId !== userId) throw notFound();
       const deviceId = session.deviceId;
+      // PS-3: at most so many devices with push per account. Counted under a lock per account, so two
+      // devices registering at the same moment cannot both take the last place. A device that already
+      // has push (the same address again, or a new address for it) takes no new place.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`push-devices:${userId}`}))`;
+      const elsewhere = await tx.pushSubscription.count({ where: { userId, revokedAt: null, deviceId: { not: deviceId } } });
+      const limit = await getSetting(tx, NOTIFICATION_SETTINGS.pushMaxDevicesPerAccount, { at: ctx.now });
+      if (elsewhere >= limit) {
+        throw new AppError('PUSH_DEVICE_LIMIT', 409, `At most ${limit} devices with push per account. Switch push off on one first.`, [
+          { field: 'endpoint', code: String(limit), message: `At most ${limit}` },
+        ]);
+      }
       const fields = { deviceId, p256dh: input.p256dh, authSecret: input.auth, revokedAt: null, revokeReason: null, failureCount: 0 };
       const existing = await tx.pushSubscription.findFirst({ where: { userId, endpoint: input.endpoint }, select: { id: true } });
       let result: { id: string; created: boolean };

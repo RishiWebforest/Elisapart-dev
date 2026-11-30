@@ -161,6 +161,8 @@ export interface PasskeySignInInput {
   challengeId: string;
   response: AuthenticationResponseJSON;
   deviceKey?: string | null;
+  /** S-7: the session cookie the browser still sent; that session ends with the sign-in. */
+  previousSessionToken?: string | null;
   client: ClientInfo;
   now?: Date;
 }
@@ -189,7 +191,14 @@ export async function signInWithPasskey(input: PasskeySignInInput): Promise<Sign
       if (error instanceof AppError) return { error };
       throw error;
     }
-    const session = await startSession(tx, { user, method: 'PASSKEY', deviceKey: input.deviceKey, client: input.client, now });
+    const session = await startSession(tx, {
+      user,
+      method: 'PASSKEY',
+      deviceKey: input.deviceKey,
+      previousSessionToken: input.previousSessionToken,
+      client: input.client,
+      now,
+    });
     return {
       signedIn: {
         ...session,
