@@ -20,6 +20,8 @@ const STEP_DIRS = [
   'admin/department-heads',
   'admin/departments',
   'admin/employees',
+  // Review 05 fixes, part 5: the text instead of a hidden field.
+  'admin/field-rules',
   'admin/fixed-substitutes',
   'admin/location-notes',
   'admin/locations',

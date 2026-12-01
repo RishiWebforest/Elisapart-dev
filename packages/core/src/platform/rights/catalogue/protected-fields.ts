@@ -52,6 +52,7 @@ export const PROTECTED_FIELDS: readonly ProtectedFieldDef[] = [
     maskStyle: 'REPLACEMENT_TEXT',
     logAccess: true,
     meaning: 'HR · IBAN, BIC, account holder',
+    shownWhenHidden: 'LAST_FOUR',
   },
   // Job ticket and job bike are not protected (step 3 decision 6, 1 Dec 2026): two yes/no values payroll reads,
   // not secret; the data model calls them not sensitive.

@@ -42,6 +42,7 @@ export function HotelSettings({ initial, logos }: { initial: UnitDetail; logos: 
   const router = useRouter();
   const [unit, setUnit] = useState(initial);
   const [notice, setNotice] = useState<string | null>(null);
+  const [absenceProblem, setAbsenceProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Dialogs
@@ -163,14 +164,15 @@ export function HotelSettings({ initial, logos }: { initial: UnitDetail; logos: 
     if (ok) setEnding(null);
   }
 
+  // Review 05 fixes, part 5 (the open point of 25 Nov): a refusal shows next to the choice, not at the top.
   async function setAbsenceDisplay(value: 'SICK' | 'ABSENT') {
     setBusy(true);
-    setNotice(null);
+    setAbsenceProblem(null);
     try {
       await api(`/admin/settings/absence.colleagueDisplay`, { method: 'PUT', body: { unitId: unit.id, value } });
       setUnit({ ...unit, settings: { ...unit.settings, absenceColleagueDisplay: value } });
     } catch (error) {
-      setNotice(adminErrors(error, say).form ?? t('error'));
+      setAbsenceProblem(adminErrors(error, say).form ?? t('error'));
     } finally {
       setBusy(false);
     }
@@ -361,6 +363,7 @@ export function HotelSettings({ initial, logos }: { initial: UnitDetail; logos: 
             </label>
           ))}
         </fieldset>
+        {absenceProblem ? <Alert tone="danger" title={absenceProblem} /> : null}
         <p className="text-xs text-fg-muted">{tSystem('vacation-bars-always-show-the')}</p>
       </Panel>
 

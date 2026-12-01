@@ -122,8 +122,16 @@ Support access (`admin.support_access_manage`, group level):
 - Don't end or change the rights of a support grant one by one: end the grant (the services refuse it since review 01). The engine ignores rights whose grant is not running.
 - No database rule stops a hand-written role row for a support account: the services refuse it and the engine ignores it. The review's tests write such a row directly to prove the second barrier.
 - Date-and-time fields on SA-25 hold hotel time (`toFieldValue`, `fromFieldValue` in `apps/web/lib/format.ts`), not the browser's.
-- Not built here: hotel exceptions on roles, unit groups, department scopes and partial masks (step 3), editing the replacement text (it is seeded; a settings screen comes later), notifications to the person (step 2).
+- Not built here: hotel exceptions on roles, unit groups, notifications to the person (step 2).
 
 ## Review 05 fixes (1 Dec 2026; F-39)
 
 "Create role" takes one transaction lock for making roles, and "create account" one on the address, before "is this id there?": the second of two identical requests at the same moment returns the record of the first, never "name taken" or "e-mail taken" for its own record.
+
+## Review 05 fixes, part 5 (1 Dec 2026): the rights page
+
+- A right "taken away" (a running deny for all the person's records) does not count on the profile's line in the scopes it reaches, as in the engine: the columns are worked out without it, and the line's detail lists it struck through with "taken away" (`RightLine.takenAway`, `summariseRights(held, groupScope, takenAway)`).
+- A department scope names its departments: `UserRightsView.headedDepartments` (the engine's `loadHeadedDepartments`, with names); the page writes "Potsdam · Housekeeping" on a line whose rights reach "the department".
+- Bank details: the field row says "only the last 4 digits" (`FieldRight.lastFourShown`, from `shownWhenHidden: 'LAST_FOUR'` in the catalogue; rule E-15).
+- The text instead of a hidden field (G-14): `setReplacementText` (`field-rules.service.ts`, route `PUT /admin/field-rules/:key`) with `admin.field_rules_manage` (group level): the central text (German required) or a hotel's own; an empty German text for a hotel takes its own away, so the central one shows. The row is locked; an old `version` or two first texts for one hotel at once answer `VERSION_CONFLICT`. Written to the history as a change of a setting (`Setting`, `CONFIG_CHANGE`). Edited in the sheet "Edit field right" on SA-05 (`may.fieldRules`, `FieldRight.texts`). Errors: `NOT_FOUND` (a field without a replacement text, an unknown hotel), `VALIDATION_ERROR` (`de.required`, `too_long`), `PERMISSION_DENIED`, `VERSION_CONFLICT`.
+- Tests: `review-05-fixes-rights-page.test.ts`; browser flow in `users.spec.ts`.

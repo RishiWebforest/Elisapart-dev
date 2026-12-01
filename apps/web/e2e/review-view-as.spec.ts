@@ -108,7 +108,12 @@ test('during a view the banner is on every page the person can open, and a chang
   const absent = page.getByRole('radio', { name: '„Abwesend“' });
   const before = await sick.isChecked();
   await (before ? absent : sick).click();
-  await expect(page.getByText('In der Ansicht als andere Person lässt sich nichts ändern. Beenden Sie die Ansicht zuerst.')).toBeVisible();
+  // Review 05 fixes, part 5: the refusal shows next to the choice, in its own panel.
+  await expect(
+    page
+      .locator('section', { has: sick })
+      .getByText('In der Ansicht als andere Person lässt sich nichts ändern. Beenden Sie die Ansicht zuerst.'),
+  ).toBeVisible();
   await expect(banner(page)).toBeVisible();
   await page.reload();
   await expect(sick).toBeChecked({ checked: before });

@@ -30,6 +30,11 @@ export interface RightLine {
   recordScopes: RecordScope[];
   /** Keys of the roles the right comes from. */
   roles: string[];
+  /**
+   * Review 05 fixes, part 5 (the open point of 25 Nov): the profile gives it, but a right "taken away" for the
+   * person reaches this scope, so it does not count; the columns are worked out without it.
+   */
+  takenAway: boolean;
 }
 
 export interface RightsSummaryRow {
@@ -63,8 +68,9 @@ function cell(level: readonly PermissionDef[], held: HeldRights): LevelCell {
  * One row per module row in which at least one right is held. `groupScope` = the rights apply
  * group-wide: only then do group-level permissions (flag G) count.
  */
-export function summariseRights(held: HeldRights, groupScope: boolean): RightsSummaryRow[] {
+export function summariseRights(held: HeldRights, groupScope: boolean, takenAway: ReadonlySet<string> = new Set()): RightsSummaryRow[] {
   const rows: RightsSummaryRow[] = [];
+  const counting: HeldRights = new Map([...held].filter(([key]) => !takenAway.has(key)));
   for (const row of RIGHTS_ROWS) {
     const permissions = CATALOGUE.filter((p) => row.modules.includes(p.module) && (groupScope || p.scopeKind === 'UNIT'));
     const rights: RightLine[] = permissions
@@ -76,14 +82,15 @@ export function summariseRights(held: HeldRights, groupScope: boolean): RightsSu
         centralOnly: p.centralOnly,
         recordScopes: [...(held.get(p.key)?.scopes ?? [])],
         roles: [...(held.get(p.key)?.roles ?? [])],
+        takenAway: takenAway.has(p.key),
       }));
     if (rights.length === 0) continue;
     const ofLevel = (level: PermissionLevel) => permissions.filter((p) => levelOf(p.key) === level);
     rows.push({
       rowKey: row.key,
-      read: cell(ofLevel('READ'), held),
-      edit: cell(ofLevel('EDIT'), held),
-      approve: cell(ofLevel('APPROVE'), held),
+      read: cell(ofLevel('READ'), counting),
+      edit: cell(ofLevel('EDIT'), counting),
+      approve: cell(ofLevel('APPROVE'), counting),
       rights,
     });
   }

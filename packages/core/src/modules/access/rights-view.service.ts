@@ -11,6 +11,7 @@ import { assertUserVisible, managedUnits, withinUnits } from '../../platform/rig
 import { RIGHTS_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { getAccount, type AccountRow } from './accounts.service';
+import { loadHeadedDepartments } from '../../platform/rights/engine/load';
 import { CROSS_PROPERTY, RIGHTS_MANAGE, targetGrants } from './granting.service';
 import { fieldsOnEditor } from './roles.service';
 import { rightsRowOf, summariseRights, type RightsSummaryRow } from './summary';
@@ -66,6 +67,10 @@ export interface FieldRight {
   /** A reveal right is sensitive: visibility needs an end date and a reason (decision D-8). */
   sensitive: boolean;
   replacementText: string | null;
+  /** Bank details: who does not see them still sees the last four characters (E-15). */
+  lastFourShown: boolean;
+  /** The texts shown instead: Central (`unitId` null) and each hotel with its own, as the reader may read them. */
+  texts: { unitId: string | null; de: string; en: string | null; version: number }[];
   /** Per hotel of the person: do they see the field there, and through what. */
   units: { unitId: string; visible: boolean; via: 'PROFILE' | 'INDIVIDUAL' | null; validTo: string | null }[];
 }
@@ -93,7 +98,9 @@ export interface UserRightsView {
   /** Roles this kind of account may hold. */
   roles: { id: string; key: string; name: Record<string, string>; kind: string; allowsGroupScopes: boolean }[];
   expiredVisibleDays: number;
-  may: { grant: boolean; crossProperty: boolean; manageAccount: boolean; sessions: boolean };
+  /** Per hotel: the departments the person heads there today, which a right for "the department" reaches. */
+  headedDepartments: { unitId: string; names: string[] }[];
+  may: { grant: boolean; crossProperty: boolean; manageAccount: boolean; sessions: boolean; fieldRules: boolean };
 }
 
 const iso = (value: Date | null | undefined) => value?.toISOString() ?? null;
@@ -166,7 +173,12 @@ export async function userRights(ctx: AuthContext, userId: string): Promise<User
           select: { id: true, key: true, name: true, kind: true, allowsGroupScopes: true },
           orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }],
         }),
-      () => tx.fieldMaskRule.findMany({ where: { unitId: null, active: true }, select: { fieldKey: true, replacementText: true } }),
+      () =>
+        tx.fieldMaskRule.findMany({
+          where: { active: true },
+          select: { fieldKey: true, unitId: true, replacementText: true, version: true },
+          orderBy: { createdAt: 'asc' },
+        }),
     ]);
 
     const scopeView = (row: { scopeType: string; scopeUnit: ScopeView['unit'] }): ScopeView => ({
@@ -196,6 +208,48 @@ export async function userRights(ctx: AuthContext, userId: string): Promise<User
       const key = `${a.scopeType}:${a.scopeUnitId ?? ''}`;
       byScope.set(key, [...(byScope.get(key) ?? []), a]);
     }
+    // Review 05 fixes, part 5 (the open point of 25 Nov): a right taken away for the person (a running "deny"
+    // for all their records) does not count in the scopes it reaches, as in the engine (compute.ts, 3.4).
+    const denies = overrideRows.filter(
+      (o) =>
+        o.effect === 'DENY' &&
+        !o.subjectEmployeeId &&
+        o.validFrom <= now &&
+        (o.revokedAt === null || o.revokedAt > now) &&
+        (o.validTo === null || o.validTo > now),
+    );
+    const groupIds = [...new Set(denies.map((o) => o.scopeUnitGroupId).filter((id): id is string => id !== null))];
+    const members =
+      groupIds.length === 0
+        ? []
+        : await tx.unitGroupMember.findMany({
+            where: { unitGroupId: { in: groupIds }, validFrom: { lte: now }, OR: [{ validTo: null }, { validTo: { gt: now } }] },
+            select: { unitGroupId: true, memberUnitId: true },
+          });
+    const reaches = (deny: (typeof denies)[number], block: { scopeType: string; scopeUnit: ScopeView['unit'] }): boolean => {
+      switch (deny.scopeType) {
+        case 'GROUP_WIDE':
+          return true;
+        case 'ALL_HOTELS':
+          return block.scopeType === 'ALL_HOTELS' || (block.scopeType === 'UNIT' && block.scopeUnit?.type === 'HOTEL');
+        case 'UNIT':
+          return block.scopeType === 'UNIT' && block.scopeUnit?.id === deny.scopeUnitId;
+        case 'UNIT_GROUP':
+          return (
+            block.scopeType === 'UNIT' &&
+            members.some((m) => m.unitGroupId === deny.scopeUnitGroupId && m.memberUnitId === block.scopeUnit?.id)
+          );
+      }
+    };
+    const takenAwayIn = (block: { scopeType: string; scopeUnit: ScopeView['unit'] }): Set<string> =>
+      new Set(
+        denies
+          .filter((deny) => reaches(deny, block))
+          .flatMap((deny) =>
+            deny.permissionKey ? [deny.permissionKey] : CATALOGUE.filter((p) => p.module === deny.module).map((p) => p.key),
+          ),
+      );
+
     const scopes: ScopeRights[] = [...byScope.values()].map((rows) => {
       const held = new Map<string, { scopes: Set<RecordScope>; roles: Set<string> }>();
       for (const a of rows) {
@@ -212,7 +266,7 @@ export async function userRights(ctx: AuthContext, userId: string): Promise<User
         scopeType: first?.scopeType ?? 'UNIT',
         unit: first?.scopeUnit ?? null,
         endsAt: ends.every((d) => d !== null) ? iso(ends.sort((a, b) => (b?.getTime() ?? 0) - (a?.getTime() ?? 0))[0]) : null,
-        rows: summariseRights(held, first?.scopeType === 'GROUP_WIDE'),
+        rows: summariseRights(held, first?.scopeType === 'GROUP_WIDE', first ? takenAwayIn(first) : new Set()),
       };
     });
 
@@ -251,12 +305,22 @@ export async function userRights(ctx: AuthContext, userId: string): Promise<User
     );
     const fields: FieldRight[] = fieldsOnEditor().map((field) => {
       const revealKeys = field.reveal.kind === 'PERMISSIONS' ? [...field.reveal.allOf] : [];
-      const texts = (maskRules.find((rule) => rule.fieldKey === field.key)?.replacementText ?? {}) as Record<string, string>;
+      const texts = (maskRules.find((rule) => rule.fieldKey === field.key && rule.unitId === null)?.replacementText ?? {}) as Record<
+        string,
+        string
+      >;
       return {
         key: field.key,
         revealKeys,
         sensitive: revealKeys.some((key) => permissionByKey(key)?.sensitive),
         replacementText: texts[ctx.principal.locale] ?? texts.de ?? null,
+        lastFourShown: field.shownWhenHidden === 'LAST_FOUR',
+        texts: maskRules
+          .filter((rule) => rule.fieldKey === field.key)
+          .map((rule) => {
+            const text = rule.replacementText as Record<string, string>;
+            return { unitId: rule.unitId, de: text.de ?? '', en: text.en ?? null, version: rule.version };
+          }),
         units: grants.unitIds
           .filter((unitId) => units.some((u) => u.id === unitId))
           .map((unitId) => {
@@ -276,6 +340,20 @@ export async function userRights(ctx: AuthContext, userId: string): Promise<User
       };
     });
 
+    // Department scopes name their departments (review 05 fixes, part 5): the ones the engine counts.
+    const headed = await loadHeadedDepartments(tx, userId, now);
+    const departmentRows =
+      headed.size === 0
+        ? []
+        : await tx.unitDepartment.findMany({
+            where: { id: { in: [...headed.values()].flat() } },
+            select: { id: true, department: { select: { name: true } } },
+          });
+    const headedDepartments = [...headed].map(([unitId, ids]) => ({
+      unitId,
+      names: ids.map((id) => departmentRows.find((row) => row.id === id)?.department.name).filter((name): name is string => !!name),
+    }));
+
     const managed = managedUnits(ctx, RIGHTS_MANAGE);
     const self = userId === ctx.principal.userId;
     return {
@@ -287,11 +365,13 @@ export async function userRights(ctx: AuthContext, userId: string): Promise<User
       grantUnits: units.filter((u) => managed.unitIds.includes(u.id)),
       roles: roles.map((r) => ({ ...r, name: r.name as Record<string, string> })),
       expiredVisibleDays,
+      headedDepartments,
       may: {
         grant: !self && managed.unitIds.length > 0,
         crossProperty: !self && (await can(tx, ctx, CROSS_PROPERTY, { unitId: null, access: 'write' })),
         manageAccount: await can(tx, ctx, 'admin.users_manage', { unitId: 'ANY', access: 'write' }),
         sessions: await can(tx, ctx, 'admin.sessions_manage', { unitId: 'ANY', access: 'read' }),
+        fieldRules: await can(tx, ctx, 'admin.field_rules_manage', { unitId: null, access: 'write' }),
       },
     };
   });

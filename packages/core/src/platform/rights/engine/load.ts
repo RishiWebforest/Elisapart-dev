@@ -137,7 +137,7 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
  * with the scope "department" reaches the records of these departments. Read with the grants, so a change
  * of head bumps the person's rights version.
  */
-async function loadHeadedDepartments(tx: Tx, userId: string, now: Date): Promise<Map<string, string[]>> {
+export async function loadHeadedDepartments(tx: Tx, userId: string, now: Date): Promise<Map<string, string[]>> {
   const account = await tx.user.findUnique({ where: { id: userId }, select: { employeeId: true } });
   const headed = new Map<string, string[]>();
   if (!account?.employeeId) return headed;

@@ -111,4 +111,9 @@ export interface ProtectedFieldDef {
   logAccess: boolean;
   /** One line from the "Module · entity.field(s)" column, for the rights editor. */
   meaning: string;
+  /**
+   * What everyone who sees the record gets of the hidden value (review 05 fixes, part 5): bank details show
+   * their last four characters to everyone who sees the record (rule E-15). The rights editor says so.
+   */
+  shownWhenHidden?: 'LAST_FOUR';
 }

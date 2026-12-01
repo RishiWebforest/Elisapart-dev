@@ -4,6 +4,7 @@
 // when it is done; a sensitive grant first asks for the identity check.
 import type { CataloguePermission, UserRightsView } from '@elisapart/core';
 import { useTranslations } from 'next-intl';
+import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { useFieldName, usePermissionName, useRoleName, useRowName, useScopeLabel } from '@/components/admin/access';
 import { checkClass, Choices, selectClass, SheetFooter, useSave } from '@/components/admin/form';
@@ -352,9 +353,16 @@ export function FieldRightSheet({ view, open, onClose, onDone }: SheetProps) {
           ))}
         </Choices>
         {throughProfile ? <p className="text-sm text-fg-muted">{t('field-through-profile')}</p> : null}
-        {!visible ? (
+        {!visible && field && view.may.fieldRules && !field.lastFourShown ? (
+          <ReplacementTextEditor key={`${field.key}:${unitId}`} field={field} hotel={units.find((u) => u.id === unitId) ?? null} />
+        ) : !visible ? (
           <Field label={t('field-replacement')} htmlFor="field-replacement">
-            <Input id="field-replacement" value={field?.replacementText ?? ''} disabled readOnly />
+            <Input
+              id="field-replacement"
+              value={field?.lastFourShown ? t('field-last-four') : (field?.replacementText ?? '')}
+              disabled
+              readOnly
+            />
           </Field>
         ) : null}
         {granting && field?.sensitive ? (
@@ -377,6 +385,99 @@ export function FieldRightSheet({ view, open, onClose, onDone }: SheetProps) {
       </Sheet>
       {stepUpDialog}
     </>
+  );
+}
+
+/**
+ * The text shown instead of the hidden field (review 05 fixes, part 5; foundation plan G-14): for Central or the
+ * hotel chosen above. It is a setting for everyone who may not see the field, so it is saved on its own.
+ */
+function ReplacementTextEditor({
+  field,
+  hotel,
+}: {
+  field: UserRightsView['fields'][number];
+  hotel: UserRightsView['grantUnits'][number] | null;
+}) {
+  const t = useTranslations('users');
+  const router = useRouter();
+  const [saved, setSaved] = useState(false);
+  const { errors, busy, save } = useSave(() => {
+    setSaved(true);
+    router.refresh();
+  });
+  const [target, setTarget] = useState<string | null>(null);
+  const current = field.texts.find((text) => text.unitId === target);
+  const central = field.texts.find((text) => text.unitId === null);
+  const [de, setDe] = useState(current?.de ?? '');
+  const [en, setEn] = useState(current?.en ?? '');
+
+  function choose(next: string | null) {
+    const text = field.texts.find((row) => row.unitId === next);
+    setTarget(next);
+    setDe(text?.de ?? '');
+    setEn(text?.en ?? '');
+    setSaved(false);
+  }
+
+  return (
+    <div className="flex flex-col gap-3 rounded-md border border-border p-3">
+      {hotel ? (
+        <Field label={t('field-text-for')} htmlFor="field-text-for">
+          <select id="field-text-for" className={selectClass} value={target ?? ''} onChange={(e) => choose(e.target.value || null)}>
+            <option value="">{t('field-text-central')}</option>
+            <option value={hotel.id}>{hotel.name}</option>
+          </select>
+        </Field>
+      ) : null}
+      <Field label={`${t('field-text-de')}${target === null ? ' *' : ''}`} htmlFor="field-text-de" error={errors.fields.de}>
+        <Input
+          id="field-text-de"
+          value={de}
+          maxLength={200}
+          invalid={Boolean(errors.fields.de)}
+          onChange={(e) => {
+            setDe(e.target.value);
+            setSaved(false);
+          }}
+        />
+      </Field>
+      {target !== null && central ? <p className="text-xs text-fg-muted">{t('field-text-hotel-empty', { text: central.de })}</p> : null}
+      <Field label={t('field-text-en')} htmlFor="field-text-en" error={errors.fields.en}>
+        <Input
+          id="field-text-en"
+          value={en}
+          maxLength={200}
+          invalid={Boolean(errors.fields.en)}
+          onChange={(e) => {
+            setEn(e.target.value);
+            setSaved(false);
+          }}
+        />
+      </Field>
+      {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
+      {saved ? (
+        <p className="text-sm text-fg-muted" role="status">
+          {t('field-text-saved')}
+        </p>
+      ) : null}
+      <div>
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() =>
+            void save(() =>
+              api(`/admin/field-rules/${field.key}`, {
+                method: 'PUT',
+                body: { unitId: target, de, en: en.trim() ? en : null, ...(current ? { version: current.version } : {}) },
+              }),
+            )
+          }
+        >
+          {t('field-text-save')}
+        </Button>
+      </div>
+    </div>
   );
 }
 

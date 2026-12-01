@@ -99,7 +99,17 @@ export function RightsEditor({
     return right.effect === 'DENY' ? t('cell-denied') : t('cell-all');
   };
   const nameOf = (line: Line) => (line.kind === 'profile' ? rowName(line.row.rowKey) : rightName(line.right));
-  const whereOf = (line: Line) => scopeLabel(line.kind === 'profile' ? line.scope : line.right);
+  // A right for "the department" names the departments the person heads there (review 05 fixes, part 5).
+  const departmentsOf = (line: Line): string[] => {
+    const scope = line.kind === 'profile' ? line.scope : line.right;
+    const forDepartment =
+      line.kind === 'profile'
+        ? [line.row.read, line.row.edit, line.row.approve].includes('DEPARTMENT')
+        : line.right.recordScope === 'DEPARTMENT';
+    if (!forDepartment || scope.scopeType !== 'UNIT') return [];
+    return view.headedDepartments.find((h) => h.unitId === scope.unit?.id)?.names ?? [];
+  };
+  const whereOf = (line: Line) => [scopeLabel(line.kind === 'profile' ? line.scope : line.right), ...departmentsOf(line)].join(' · ');
 
   function done() {
     setSheet(null);
@@ -128,7 +138,10 @@ export function RightsEditor({
   const subtitle = [account.displayName, ...new Set(profiles.map((a) => `${roleName(a.role, false)} ${scopeLabel(a)}`))].join(' · ');
   const fieldState = (field: UserRightsView['fields'][number]) => {
     const seen = field.units.filter((u) => u.visible);
-    if (seen.length === 0) return field.replacementText ? t('field-hidden-text', { text: field.replacementText }) : t('field-hidden');
+    if (seen.length === 0) {
+      if (field.lastFourShown) return t('field-last-four');
+      return field.replacementText ? t('field-hidden-text', { text: field.replacementText }) : t('field-hidden');
+    }
     return seen
       .map((u) => {
         const unit = view.grantUnits.find((g) => g.id === u.unitId)?.shortName ?? '';
@@ -328,7 +341,8 @@ export function RightsEditor({
                       const narrow = right.recordScopes.find((scope) => scope !== 'ALL');
                       return (
                         <li key={right.key} className="flex flex-wrap items-center gap-2 text-sm">
-                          <span>{permissionName(right.key)}</span>
+                          <span className={right.takenAway ? 'text-fg-muted line-through' : undefined}>{permissionName(right.key)}</span>
+                          {right.takenAway ? <Badge tone="neutral">{t('taken-away')}</Badge> : null}
                           {!right.recordScopes.includes('ALL') && narrow ? (
                             <span className="text-fg-muted">· {cellText(narrow)}</span>
                           ) : null}

@@ -92,6 +92,32 @@ test('a time-limited right is granted and the person sees the new menu entry', a
   await expect(page.getByText('ohne zusätzliche Rechte')).toBeVisible();
 });
 
+// Review 05 fixes, part 5: the text shown instead of a hidden salary is changed on the rights page, for the
+// hotel of the person, and taken away again so the central text shows.
+test('the text instead of a hidden salary is changed for a hotel and taken back', async ({ page }) => {
+  const { admin, employee } = fixtures();
+  await signIn(page, admin.email);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  await page.goto(`/settings/users/${employee.id}/rights`);
+  await page.getByRole('button', { name: 'Feldrecht bearbeiten' }).click();
+  const sheet = page.getByRole('dialog');
+  const german = sheet.getByLabel('Ersatztext (Deutsch)', { exact: false });
+  await expect(german).not.toHaveValue('');
+  const central = await german.inputValue();
+  await sheet.getByLabel('Text für').selectOption({ index: 1 });
+  await expect(german).toHaveValue('');
+  await expect(sheet.getByText(`Leer lassen, dann gilt der zentrale Text „${central}“.`)).toBeVisible();
+  await german.fill('Nur im Lohnbüro');
+  await sheet.getByRole('button', { name: 'Text speichern' }).click();
+  await expect(sheet.getByText('Text gespeichert. Er gilt für alle, die das Feld nicht sehen dürfen.')).toBeVisible();
+  await expect(german).toHaveValue('Nur im Lohnbüro');
+  await german.fill('');
+  await sheet.getByRole('button', { name: 'Text speichern' }).click();
+  await expect(sheet.getByText('Text gespeichert. Er gilt für alle, die das Feld nicht sehen dürfen.')).toBeVisible();
+  await sheet.getByLabel('Text für').selectOption({ index: 0 });
+  await expect(german).toHaveValue(central);
+});
+
 test('profile rights are shown and a custom role is created', async ({ page }) => {
   const { admin } = fixtures();
   await signIn(page, admin.email);

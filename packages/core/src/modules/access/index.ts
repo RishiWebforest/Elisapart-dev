@@ -68,3 +68,5 @@ export {
   supportHistory,
 } from './support.service';
 export type { GrantSupportInput, SupportAccessView, SupportArea, SupportGrantState, SupportGrantView } from './support.service';
+export { REPLACEMENT_TEXT_MAX, setReplacementText } from './field-rules.service';
+export type { ReplacementText, ReplacementTextInput } from './field-rules.service';
