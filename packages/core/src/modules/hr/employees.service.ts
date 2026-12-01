@@ -144,6 +144,8 @@ export interface EmployeeDetail extends EmployeeConditions {
     editSalary: boolean;
     editBank: boolean;
     revealBank: boolean;
+    /** F-36: the Representation tab is for who keeps substitutes (`admin.substitutes_manage`). */
+    representation: boolean;
   };
   /**
    * Only on the answer to a change: the reader no longer sees this person afterwards (E-1), because the
@@ -379,7 +381,7 @@ export async function detailOf(
   const home = homeAssignment(employee.assignments, today);
   const mayAt = (key: string) => (home ? can(tx, ctx, key, { unitId: home.unitId, access: 'write' }) : Promise.resolve(false));
   const units = [...new Set(employee.assignments.map((row) => row.unitId))];
-  const [edit, exit, editSalary, editBank, revealBank, addHotel, manageUsers, openAccount] = await inOrder([
+  const [edit, exit, editSalary, editBank, revealBank, addHotel, manageUsers, openAccount, representation] = await inOrder([
     () => mayAt(EDIT),
     () => mayAt(OFFBOARD),
     () => mayAt('hr.salary_edit'),
@@ -394,6 +396,7 @@ export async function detailOf(
       employee.user
         ? tx.user.findFirst({ where: { id: employee.user.id, ...visibleUsersWhere(ctx, USERS_VIEW, ctx.now) }, select: { id: true } })
         : Promise.resolve(null),
+    () => can(tx, ctx, 'admin.substitutes_manage', { unitId: 'ANY', access: 'read' }),
   ]);
   // The buttons on an assignment follow the right in that assignment's hotel (the server asks there too).
   const editIn = new Map<string, boolean>();
@@ -427,6 +430,7 @@ export async function detailOf(
       editSalary,
       editBank,
       revealBank: revealBank || employee.user?.id === ctx.principal.userId,
+      representation: Boolean(representation),
     },
   };
 }

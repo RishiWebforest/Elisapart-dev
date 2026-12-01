@@ -92,6 +92,8 @@ export function RepresentationTab({ data }: { data: RepresentationPage }) {
     const fields: Record<string, string> = {};
     if (!person && (sheet === 'fixed' || !data.fixed)) fields.substituteUserId = tUsers('required');
     if (!from) fields.validFrom = tUsers('required');
+    // Decision 14: a representation has an end.
+    if (sheet === 'start' && !until) fields.endsAt = tUsers('required');
     if (Object.keys(fields).length > 0) return setErrors({ fields });
     if (sheet === 'fixed') {
       void send(
@@ -109,6 +111,10 @@ export function RepresentationTab({ data }: { data: RepresentationPage }) {
   }
 
   if (!data.principal) return <Alert tone="info" title={t('no-account')} />;
+  // F-22: kept in the person's home hotel; a reader who does not see it gets no actions here.
+  if (data.managedElsewhere) return <Alert tone="info" title={t('managed-elsewhere')} />;
+  // F-36: an entry that has not started, or was set today, can be withdrawn.
+  const withdrawable = data.fixed !== null && data.fixed.validFrom >= todayInBerlin();
   const running = data.representations.some((row) => row.status === 'ACTIVE' || row.status === 'SCHEDULED');
   return (
     <div className="flex flex-col gap-4" data-representation>
@@ -128,6 +134,26 @@ export function RepresentationTab({ data }: { data: RepresentationPage }) {
             <FieldRow label={t('substitute')}>{data.fixed.substitute.name}</FieldRow>
             <FieldRow label={t('since')}>{formatDay(data.fixed.validFrom)}</FieldRow>
             <FieldRow label={t('covers')}>{data.fixed.coversTasksAndApprovals ? t('covers-yes') : t('covers-no')}</FieldRow>
+            {data.may.manage && withdrawable && data.fixed ? (
+              <div className="py-3">
+                <Button
+                  variant="ghost"
+                  size="small"
+                  disabled={busy}
+                  onClick={() =>
+                    data.fixed &&
+                    void send(
+                      `/admin/fixed-substitutes/${data.fixed.id}/end`,
+                      { version: data.fixed.version, validTo: data.fixed.validFrom },
+                      'POST',
+                      false,
+                    )
+                  }
+                >
+                  {t('withdraw')}
+                </Button>
+              </div>
+            ) : null}
           </dl>
         ) : (
           <p className="text-sm text-fg-muted">{t('no-fixed')}</p>
@@ -235,7 +261,7 @@ export function RepresentationTab({ data }: { data: RepresentationPage }) {
           <DateField id="rep-from" value={from} onChange={setFrom} />
         </Field>
         {sheet === 'start' ? (
-          <Field label={t('until')} htmlFor="rep-until" error={errors.fields.endsAt} hint={t('until-hint')}>
+          <Field label={`${t('until')} *`} htmlFor="rep-until" error={errors.fields.endsAt} hint={t('until-hint')}>
             <DateField id="rep-until" value={until} onChange={setUntil} />
           </Field>
         ) : (

@@ -207,6 +207,7 @@ describe('employees: create, read, hotels', () => {
     expect((await getEmployee(self, mine.id)).may).toEqual({
       ...{ edit: false, exit: false, addHotel: false, linkAccount: false, editSalary: false, editBank: false },
       revealBank: true,
+      representation: false,
     });
     await expect(getEmployee(self, other.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(createEmployee(self, newId(), person())).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });

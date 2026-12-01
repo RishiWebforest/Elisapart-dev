@@ -1,5 +1,6 @@
 // authorize and scopeFilter (permissions §d, steps 1–4; foundation plan R-1…R-14). Both read the
 // same grant map, so a list never shows a row its detail would refuse.
+import { noteActing } from './acting';
 import { inOrder, type Tx } from '../../../db/scope';
 import { AppError } from '../../errors';
 import { permissionByKey } from '../catalogue';
@@ -145,7 +146,9 @@ export async function authorize(tx: Tx, ctx: AuthContext, key: string, target: T
   // View as user (V-3): whatever the viewed person may do, the viewing admin changes nothing.
   if (ctx.viewAs && target.access === 'write')
     throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
-  return check(tx, ctx, key, target);
+  const result = await check(tx, ctx, key, target);
+  if (target.access === 'write') noteActing(ctx, result.actingFor);
+  return result;
 }
 
 /** The order unit, module, permission, record, without the read-only rule of a view. */

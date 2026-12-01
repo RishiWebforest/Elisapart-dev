@@ -4593,11 +4593,13 @@
     "transfer-task": "Transfer task",
     "until": "Last day",
     "until-ended": "Until it is ended",
-    "until-hint": "Leave empty: until it is ended by hand.",
+    "until-hint": "At most as many days as the settings say. To extend, start a new representation right after it.",
     "until-time": "Until {time}",
     "welcome-back": "Welcome back",
     "werder-hotel-management-sees-only": "Werder hotel management sees only this task and its attachments. The transfer is logged.",
-    "you-represent": "You stand in for {name}"
+    "you-represent": "You stand in for {name}",
+    "managed-elsewhere": "Representation is kept in the person's home hotel.",
+    "withdraw": "Withdraw"
   },
   "retention": {
     "action-anonymise": "anonymise",

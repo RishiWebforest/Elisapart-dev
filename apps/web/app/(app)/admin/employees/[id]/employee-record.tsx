@@ -324,7 +324,9 @@ export function EmployeeRecord({
           { href: `/admin/employees/${employee.id}?tab=file`, label: t('tab-file') },
           { href: `/admin/employees/${employee.id}?tab=onboarding`, label: t('tab-onboarding') },
           { href: `/admin/employees/${employee.id}?tab=offboarding`, label: t('tab-offboarding') },
-          { href: `/admin/employees/${employee.id}?tab=representation`, label: t('tab-representation') },
+          ...(employee.may.representation
+            ? [{ href: `/admin/employees/${employee.id}?tab=representation`, label: t('tab-representation') }]
+            : []),
         ]}
         current={`/admin/employees/${employee.id}${
           file

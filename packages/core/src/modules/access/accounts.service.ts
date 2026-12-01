@@ -486,6 +486,10 @@ export async function deactivateAccount(
     });
     await tx.accountToken.updateMany({ where: { userId, usedAt: null }, data: { usedAt: ctx.now } });
     const ended = await endSessionsOf(tx, userId, 'ACCOUNT_DEACTIVATED', { endedById: ctx.principal.userId, client, now: ctx.now });
+    // Review 05, decision 5e (F-10, rule X-21): a representation for or by this person ends as it does on
+    // the Offboarding tab, with its summary and the substitute's rights renewed.
+    const { endRepresentationsWhereGone } = await import('../hr/representation.service');
+    await endRepresentationsWhereGone(tx, userId, ctx.now, actorOf(ctx));
     await writeSecurityEvent(tx, { type: 'ACCOUNT_DEACTIVATED', userId, client, at: ctx.now, detail: { by: ctx.principal.userId } });
     await writeAudit(tx, actorOf(ctx), {
       unitId: null,

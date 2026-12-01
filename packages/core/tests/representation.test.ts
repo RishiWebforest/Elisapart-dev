@@ -99,7 +99,20 @@ describe('the fixed substitute (RE-1)', () => {
     const page = await setFixedSubstitute(await la(), id, { ...input, substituteUserId: substitute });
     expect(page.fixed).toMatchObject({ id, substitute: { userId: substitute }, validFrom: today(), validTo: null });
     expect((await setFixedSubstitute(await la(), id, { ...input, substituteUserId: substitute })).fixed?.id).toBe(id);
-    expect(await answer(setFixedSubstitute(await la(), newId(), { ...input, substituteUserId: director }))).toBe('PERIOD_OVERLAP');
+    // Review 05 fixes: nobody names themselves (decision 5c); a second entry from the same day corrects the
+    // first, which is withdrawn (F-36); this line expected PERIOD_OVERLAP before.
+    expect(await answer(setFixedSubstitute(await la(), newId(), { ...input, substituteUserId: director }))).toBe('VALIDATION_ERROR');
+    const colleague = await createUser();
+    await assignRole(colleague, 'EMP', unit);
+    clearGrantCache();
+    const corrected = await setFixedSubstitute(await la(), newId(), { ...input, substituteUserId: colleague });
+    expect(corrected.fixed?.substitute.userId).toBe(colleague);
+    const first = await system((tx) => tx.fixedSubstitute.findUniqueOrThrow({ where: { id }, select: { withdrawnAt: true } }));
+    expect(first.withdrawnAt).not.toBeNull();
+    // Corrected back, for the tests below.
+    expect((await setFixedSubstitute(await la(), newId(), { ...input, substituteUserId: substitute })).fixed?.substitute.userId).toBe(
+      substitute,
+    );
     expect(page.excluded).toContain('rights-administration');
   });
 });

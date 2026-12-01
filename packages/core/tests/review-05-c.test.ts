@@ -308,8 +308,7 @@ describe('C2 one failing leaver stops the hourly job hr.tick for everyone', () =
 // ── S4#3 ────────────────────────────────────────────────────────────────
 describe('C3 deactivation leaves fixed-substitute entries that start today or later open', () => {
   // S4#3
-  // KNOWN-ISSUE: review 05, F-10 (probe C3); the fix takes this mark off.
-  it.fails('C3 Lea is fixed substitute from the past (control), from today and from a later day; Lea is deactivated', async () => {
+  it('C3 Lea is fixed substitute from the past (control), from today and from a later day; Lea is deactivated', async () => {
     const lea = await staff('EMP', unitA);
     const pPast = await staff('EMP', unitA);
     const pToday = await staff('EMP', unitA);
@@ -344,11 +343,15 @@ describe('C3 deactivation leaves fixed-substitute entries that start today or la
     });
     await deactivateNow(await sa(), lea.employee, { version: await employeeVersion(lea.employee), reason: 'Review 05 probe' });
     const rows = await system((tx) =>
-      tx.fixedSubstitute.findMany({ where: { id: { in: [pastId, todayId, laterId] } }, select: { id: true, validTo: true } }),
+      tx.fixedSubstitute.findMany({
+        where: { id: { in: [pastId, todayId, laterId] } },
+        select: { id: true, validTo: true, withdrawnAt: true },
+      }),
     );
+    // Review 05 fixes, decision 5e: an entry that had not started is withdrawn, not given an end; both count as closed.
     const to = (id: string) => {
       const row = rows.find((r) => r.id === id);
-      return row?.validTo ? row.validTo.toISOString().slice(0, 10) : null;
+      return row?.validTo ? row.validTo.toISOString().slice(0, 10) : row?.withdrawnAt ? 'withdrawn' : null;
     };
     const page = await representationOf(await sa(), pToday.employee);
     const start = await answer(
@@ -368,8 +371,7 @@ describe('C3 deactivation leaves fixed-substitute entries that start today or la
 // ── S4#4 ────────────────────────────────────────────────────────────────
 describe('C4 deactivation ends representations by bulk update', () => {
   // S4#4 (return summary)
-  // KNOWN-ISSUE: review 05, F-10 (probe C4); the fix takes this mark off.
-  it.fails('C4 the substitute who took over a task is deactivated: the person gets no return summary', async () => {
+  it('C4 the substitute who took over a task is deactivated: the person gets no return summary', async () => {
     const summaries = (userId: string) => system((tx) => tx.returnSummary.count({ where: { userId } }));
     // Control: ended by hand, a summary is written.
     const k = await staff('LA', unitA);
@@ -404,36 +406,32 @@ describe('C4 deactivation ends representations by bulk update', () => {
   });
 
   // S4#4 (rights version)
-  // KNOWN-ISSUE: review 05, F-10 (probe C4b); the fix takes this mark off.
-  it.fails(
-    "C4b the person is deactivated: the substitute's rights version is not raised and the cached grants keep the delegated rights",
-    async () => {
-      // Control: ending by hand raises the substitute's rights version.
-      const k = await staff('LA', unitA);
-      const m = await account('EMP', unitA);
-      const kRep = await represent(k.employee, m);
-      const mBefore = (await userRow(m)).rightsVersion;
-      const kVersion = (await representationOf(await sa(), k.employee)).representations.find((r) => r.id === kRep)?.version ?? 1;
-      await endRepresentation(await sa(), kRep, { version: kVersion });
-      const mAfter = (await userRow(m)).rightsVersion;
+  it("C4b the person is deactivated: the substitute's rights version is not raised and the cached grants keep the delegated rights", async () => {
+    // Control: ending by hand raises the substitute's rights version.
+    const k = await staff('LA', unitA);
+    const m = await account('EMP', unitA);
+    const kRep = await represent(k.employee, m);
+    const mBefore = (await userRow(m)).rightsVersion;
+    const kVersion = (await representationOf(await sa(), k.employee)).representations.find((r) => r.id === kRep)?.version ?? 1;
+    await endRepresentation(await sa(), kRep, { version: kVersion });
+    const mAfter = (await userRow(m)).rightsVersion;
 
-      const p = await staff('LA', unitA);
-      const s = await account('EMP', unitA);
-      await represent(p.employee, s);
-      const during = await actingKeys(s, unitA, p.user); // fills the cache
-      if (!during.includes('tasks.manage')) throw new Error(`setup: substitute holds ${during.join(',')}`);
-      const sBefore = (await userRow(s)).rightsVersion;
-      await deactivateNow(await sa(), p.employee, { version: await employeeVersion(p.employee), reason: 'Review 05 probe' });
-      const sAfter = (await userRow(s)).rightsVersion;
-      const cached = await actingKeys(s, unitA, p.user); // no clearGrantCache: what the next request within 60 s gets
-      clearGrantCache();
-      const fresh = await actingKeys(s, unitA, p.user);
-      const obs = `control(endRepresentation) rightsVersion ${mBefore}->${mAfter} | deactivateNow(principal): substitute rightsVersion ${sBefore}->${sAfter} cachedActingKeys=${cached.length}${cached.includes('tasks.manage') ? '(incl. tasks.manage)' : ''} afterCacheClear=${fresh.length}`;
-      out(`C4b ${obs}`);
-      expect(mAfter, `control ${obs}`).toBeGreaterThan(mBefore);
-      expect({ raised: sAfter > sBefore, cached: cached.length }, `C4b ${obs}`).toEqual({ raised: true, cached: 0 });
-    },
-  );
+    const p = await staff('LA', unitA);
+    const s = await account('EMP', unitA);
+    await represent(p.employee, s);
+    const during = await actingKeys(s, unitA, p.user); // fills the cache
+    if (!during.includes('tasks.manage')) throw new Error(`setup: substitute holds ${during.join(',')}`);
+    const sBefore = (await userRow(s)).rightsVersion;
+    await deactivateNow(await sa(), p.employee, { version: await employeeVersion(p.employee), reason: 'Review 05 probe' });
+    const sAfter = (await userRow(s)).rightsVersion;
+    const cached = await actingKeys(s, unitA, p.user); // no clearGrantCache: what the next request within 60 s gets
+    clearGrantCache();
+    const fresh = await actingKeys(s, unitA, p.user);
+    const obs = `control(endRepresentation) rightsVersion ${mBefore}->${mAfter} | deactivateNow(principal): substitute rightsVersion ${sBefore}->${sAfter} cachedActingKeys=${cached.length}${cached.includes('tasks.manage') ? '(incl. tasks.manage)' : ''} afterCacheClear=${fresh.length}`;
+    out(`C4b ${obs}`);
+    expect(mAfter, `control ${obs}`).toBeGreaterThan(mBefore);
+    expect({ raised: sAfter > sBefore, cached: cached.length }, `C4b ${obs}`).toEqual({ raised: true, cached: 0 });
+  });
 });
 
 // ── S5b#0 ───────────────────────────────────────────────────────────────
@@ -494,8 +492,7 @@ describe('C5 a support account named substitute', () => {
 // ── S5b#1 ───────────────────────────────────────────────────────────────
 describe('C6 a director starts a representation with themselves as substitute', () => {
   // S5b#1
-  // KNOWN-ISSUE: review 05, F-09 (probe C6); the fix takes this mark off.
-  it.fails("C6 the director of A stands in for a Super Admin homed in A, open-ended, and gets the SA's unit rights", async () => {
+  it("C6 the director of A stands in for a Super Admin homed in A, open-ended, and gets the SA's unit rights", async () => {
     const director = await createUser();
     await assignRole(director, 'LA', unitA);
     clearGrantCache();
@@ -586,8 +583,7 @@ describe('C8 a substitute keeps the rights in a hotel after they stop working th
 // ── S5a#1 ───────────────────────────────────────────────────────────────
 describe('C9 "covers tasks and approvals: no" only hides the Home list', () => {
   // S5a#1
-  // KNOWN-ISSUE: review 05, F-09 (probe C9); the fix takes this mark off.
-  it.fails('C9 fixed substitute with covers off; representation started with the fixed substitute', async () => {
+  it('C9 fixed substitute with covers off; representation started with the fixed substitute', async () => {
     const p = await staff('LA', unitA);
     const s = await account('EMP', unitA);
     await setFixedSubstitute(await sa(), newId(), {
@@ -615,8 +611,7 @@ describe('C9 "covers tasks and approvals: no" only hides the Home list', () => {
 // ── S5a#2 ───────────────────────────────────────────────────────────────
 describe('C10 "take over" skips the reviewer rule', () => {
   // S5a#2
-  // KNOWN-ISSUE: review 05, F-11 (probe C10); the fix takes this mark off.
-  it.fails('C10 the reviewer takes over the task and becomes the responsible person', async () => {
+  it('C10 the reviewer takes over the task and becomes the responsible person', async () => {
     const jonas = await staff('LA', unitA);
     const lea = await account('EMP', unitA);
     const task = await createTask(await la(), newId(), {
@@ -653,8 +648,7 @@ describe('C10 "take over" skips the reviewer rule', () => {
 // ── S5a#4 ───────────────────────────────────────────────────────────────
 describe('C11 a wrong fixed substitute cannot be corrected the same day, a future one never withdrawn', () => {
   // S5a#4
-  // KNOWN-ISSUE: review 05, F-36 (probe C11); the fix takes this mark off.
-  it.fails('C11 change today after setting today; withdraw an entry for a later day', async () => {
+  it('C11 change today after setting today; withdraw an entry for a later day', async () => {
     const lea = await account('EMP', unitA);
     const max = await account('EMP', unitA);
     // Control: an entry from today is replaced by one from tomorrow, and ends from a later day.

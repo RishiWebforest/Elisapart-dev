@@ -18,6 +18,7 @@ import { getSetting } from '../../platform/settings/settings.service';
 import { endSessionsOf } from '../auth/tokens.service';
 import { detailOf, forChange, loadVisible, type EmployeeDetail } from './employees.service';
 import { invalidState, lockEmployee, notFound, validation } from './shared';
+import { endRepresentationsWhereGone } from './representation.service';
 
 const CREATE = 'hr.employee_create';
 const OFFBOARD = 'hr.offboarding_manage';
@@ -359,24 +360,8 @@ async function deactivate(
     } else {
       await tx.user.update({ where: { id: user.id }, data: { rightsVersion: { increment: 1 } } });
     }
-    const today = new Date(`${berlinDate(now)}T00:00:00Z`);
-    await tx.fixedSubstitute.updateMany({
-      where: {
-        unitId: { in: left },
-        OR: [{ principalUserId: user.id }, { substituteUserId: user.id }],
-        validTo: null,
-        validFrom: { lt: today },
-      },
-      data: { validTo: today, version: { increment: 1 } },
-    });
-    await tx.representation.updateMany({
-      where: { unitId: { in: left }, OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], status: 'ACTIVE' },
-      data: { status: 'ENDED', endedAt: now, endReason: 'deactivated', version: { increment: 1 } },
-    });
-    await tx.representation.updateMany({
-      where: { unitId: { in: left }, OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], status: 'SCHEDULED' },
-      data: { status: 'CANCELLED', endedAt: now, endReason: 'deactivated', version: { increment: 1 } },
-    });
+    // Decision 5e (F-10): representations and fixed-substitute entries end through the one way they end.
+    await endRepresentationsWhereGone(tx, user.id, now, by.actor);
   }
   await tx.employee.update({
     where: { id: employeeId },

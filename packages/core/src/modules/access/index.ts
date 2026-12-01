@@ -28,6 +28,7 @@ export {
   changeProfile,
   endRoleAssignment,
   grantRight,
+  runSensitiveGrantReminders,
   restoreDefaultProfile,
   revokeRight,
   setFieldVisibility,

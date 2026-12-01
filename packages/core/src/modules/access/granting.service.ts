@@ -3,7 +3,7 @@
 // removes one permission, optionally for a time. Nothing is deleted: assignments end, rights are
 // revoked. Every change writes an audit entry; the database bumps the person's rights version.
 import { raisedByDatabase } from '../../db/conflicts';
-import { withScope, type Tx } from '../../db/scope';
+import { systemScope, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, berlinDayEnd, berlinDayStart } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
@@ -19,7 +19,9 @@ import type { AuthContext, GrantInfo } from '../../platform/rights/engine/types'
 import { assertUserVisible } from '../../platform/rights/visibility';
 import { requireStepUp } from '../auth/session.service';
 import { currentContext } from '../../platform/context';
-import { notify } from '../../platform/notifications/notify';
+import { notify, notifyOnce } from '../../platform/notifications/notify';
+import { HR_SETTINGS } from '../../platform/settings/catalogue';
+import { getSetting } from '../../platform/settings/settings.service';
 
 export const RIGHTS_MANAGE = 'admin.rights_manage';
 export const CROSS_PROPERTY = 'admin.rights_cross_property';
@@ -55,6 +57,7 @@ function holds(ctx: AuthContext, definition: PermissionDef, scope: ScopeInput): 
   return units.every((unitId) => usable(ctx.grants.units.get(unitId)?.get(definition.key)));
 }
 
+const SENSITIVE_DELEGATION = 'admin.delegation_sensitive_grant';
 const crossProperty = (tx: Tx, ctx: AuthContext) => can(tx, ctx, CROSS_PROPERTY, { unitId: null, access: 'write' });
 const centralOnly = () =>
   new AppError('CROSS_PROPERTY_CENTRAL_ONLY', 403, 'Only Central grants rights beyond one hotel and central rights.');
@@ -357,7 +360,14 @@ export async function endRoleAssignment(
     // profile, so two of them at once wait for each other instead of ending in a deadlock.
     await lockPerson(tx, userId);
     const endAt = input.endOn ? (endOf(input.endOn, ctx.now, 'endOn') ?? ctx.now) : ctx.now;
-    return assignmentResult(await endAssignmentTx(tx, ctx, userId, assignmentId, endAt, input.reason?.trim() || undefined));
+    const result = assignmentResult(await endAssignmentTx(tx, ctx, userId, assignmentId, endAt, input.reason?.trim() || undefined));
+    // Review 05, decision 5e (F-10): the person's last role in a hotel ended now ends their representations
+    // there. A later end is caught by the hourly job.
+    if (endAt <= ctx.now) {
+      const { endRepresentationsWhereGone } = await import('../hr/representation.service');
+      await endRepresentationsWhereGone(tx, userId, ctx.now, actorOf(ctx));
+    }
+    return result;
   }).catch(asLastSuperAdmin);
 }
 
@@ -508,6 +518,13 @@ async function grantRightTx(
           'You cannot grant a right you do not hold yourself.',
           lacking.map((p) => ({ field: 'permission', code: p.key, message: 'This right is missing.' })),
         );
+      }
+      // RE-5 (review 05, F-09): a sensitive right for a time is given by who holds the right to give one.
+      const delegation = permissionByKey(SENSITIVE_DELEGATION);
+      if (delegation && !holds(ctx, delegation, scope)) {
+        throw new AppError('PERMISSION_DENIED', 403, 'You may not give a sensitive right for a time.', [
+          { field: 'permission', code: SENSITIVE_DELEGATION, message: 'This right is missing.' },
+        ]);
       }
       await requireStepUp(tx, stepUp, ctx.now);
     }
@@ -723,5 +740,54 @@ export async function setFieldVisibility(
       throw new AppError('INVALID_STATE', 409, 'The person sees this field through their profile; change the profile to hide it.');
     }
     return { fieldKey, unitId: input.unitId, visible: false };
+  });
+}
+
+/**
+ * RE-5 (review 05 fixes, F-09): `rights.sensitiveGrant.remindHoursBefore` hours before a sensitive right
+ * given for a time ends, the holder and who gave it are told, once (`expiry_reminder_sent_at`). Run by the
+ * hourly job `hr.tick`.
+ */
+export async function runSensitiveGrantReminders(now: Date = new Date()): Promise<{ sensitiveReminded: number }> {
+  return withScope(systemScope('rights: sensitive grants ending'), async (tx) => {
+    const hours = await getSetting(tx, HR_SETTINGS.sensitiveGrantRemindHoursBefore);
+    const sensitiveKeys = CATALOGUE.filter((p) => p.sensitive).map((p) => p.key);
+    const ending = await tx.permissionOverride.findMany({
+      where: {
+        effect: 'GRANT',
+        permissionKey: { in: sensitiveKeys },
+        revokedAt: null,
+        expiryReminderSentAt: null,
+        validFrom: { lte: now },
+        validTo: { gt: now, lte: new Date(now.getTime() + hours * 3_600_000) },
+      },
+      select: { id: true, userId: true, grantedById: true, permissionKey: true, validTo: true },
+    });
+    let sensitiveReminded = 0;
+    for (const row of ending) {
+      const claimed = await tx.permissionOverride.updateMany({
+        where: { id: row.id, expiryReminderSentAt: null },
+        data: { expiryReminderSentAt: now },
+      });
+      if (claimed.count === 0 || !row.validTo) continue;
+      const until = berlinDate(new Date(row.validTo.getTime() - 1))
+        .split('-')
+        .reverse()
+        .join('.');
+      if (
+        await notifyOnce(tx, {
+          event: 'account.rights.sensitive-ending',
+          recordType: 'User',
+          recordId: row.userId,
+          unitId: null,
+          recipients: { users: [...new Set([row.userId, row.grantedById])] },
+          actorUserId: null,
+          params: { right: row.permissionKey ?? '', until },
+          dedupeKey: `account.rights.sensitive-ending:${row.id}`,
+        })
+      )
+        sensitiveReminded += 1;
+    }
+    return { sensitiveReminded };
   });
 }

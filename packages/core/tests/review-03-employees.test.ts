@@ -174,6 +174,8 @@ describe('review 03, employees: a person who works in two hotels', () => {
       editSalary: false,
       editBank: false,
       revealBank: false,
+      // Review 05 fixes, F-36: the Representation tab (true: offered, it says the home hotel keeps it).
+      representation: true,
     });
     expect(await answer(updateEmployee(await laB(), employee.id, { ...master(seen), lastName: 'Geändert' }))).toBe('RECORD_OUT_OF_SCOPE');
     expect(await answer(setExitDate(await laB(), employee.id, { version: seen.version, exitDate: day(30) }))).toBe('RECORD_OUT_OF_SCOPE');
@@ -438,6 +440,7 @@ describe('review 03, employees: who may change what', () => {
       editSalary: false,
       editBank: false,
       revealBank: true,
+      representation: false,
     });
     const row = own.assignments[0];
     expect(await answer(updateEmployee(await me(), created.id, { ...master(own), phone: '+49 000' }))).toBe('PERMISSION_DENIED');

@@ -5,10 +5,12 @@
 // substitute, who takes them over one by one (RE-4). When it ends, the person gets a return summary when
 // something happened (RS-1), shown before Home until confirmed (RS-2).
 import { withScope, systemScope, type Tx } from '../../db/scope';
-import { SYSTEM_ACTOR } from '../../platform/actor';
+import { SYSTEM_ACTOR, type Actor } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
+import { captureError } from '../../platform/error-log/capture';
+import { logger } from '../../platform/logger';
 import { newId } from '../../platform/ids';
 import { isUuid } from '../../platform/lists';
 import { notifyOnce } from '../../platform/notifications/notify';
@@ -67,6 +69,8 @@ export interface RepresentationPage {
   fixed: FixedSubstituteView | null;
   representations: RepresentationView[];
   excluded: readonly string[];
+  /** F-22: the reader does not see the person's home hotel; the tab shows no actions there. */
+  managedElsewhere: boolean;
   may: { manage: boolean; sensitiveGrant: boolean };
 }
 
@@ -78,14 +82,29 @@ const people = { select: { id: true, displayName: true } } as const;
 const worksIn = (tx: Tx, userId: string, unitId: string, from: Date, until: Date | null = null) =>
   worksInUnit(tx, userId, unitId, from, until);
 
-/** The person's account and home hotel, as the reader may see them (E-1). */
+/**
+ * The person's account and home hotel (E-1). F-22: representation is kept in the home hotel; a reader who
+ * sees the person only through another hotel gets `unitId: null` (the tab without actions), and a change
+ * from them answers "managed by the home hotel".
+ */
 async function principalOf(tx: Tx, ctx: AuthContext, employeeId: string) {
   const employee = await loadVisible(tx, ctx, employeeId);
-  const home = employee.assignments.find((row) => row.isHome) ?? employee.assignments[0];
-  if (!home) throw notFound();
+  const home = employee.assignments.find((row) => row.isHome) ?? null;
   const user = await tx.user.findFirst({ where: { employeeId }, ...people });
-  return { employee, unitId: home.unitId, user };
+  return { employee, unitId: home?.unitId ?? null, user };
 }
+
+const elsewhere = () => new AppError('RECORD_OUT_OF_SCOPE', 403, 'This is managed by the person’s home hotel.');
+
+/** The home hotel for a change; refused for a reader outside it. */
+async function homeFor(tx: Tx, ctx: AuthContext, employeeId: string) {
+  const found = await principalOf(tx, ctx, employeeId);
+  if (!found.unitId) throw elsewhere();
+  return { ...found, unitId: found.unitId };
+}
+
+/** A fixed-substitute entry that counts: not withdrawn. */
+const notWithdrawn = { withdrawnAt: null } as const;
 
 const representationSelect = {
   id: true,
@@ -117,7 +136,22 @@ const viewOf = (row: RepresentationRow): RepresentationView => ({
 export async function representationOf(ctx: AuthContext, employeeId: string): Promise<RepresentationPage> {
   if (!isUuid(employeeId)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
-    const { unitId, user } = await principalOf(tx, ctx, employeeId);
+    const found = await principalOf(tx, ctx, employeeId);
+    const { user } = found;
+    // F-36: the tab is read with the right the plan names, in the home hotel.
+    await authorize(tx, ctx, MANAGE, { unitId: found.unitId ?? 'ANY', access: 'read' });
+    if (!found.unitId)
+      return {
+        employeeId,
+        principal: user ? nameOf(user) : null,
+        unitId: '',
+        fixed: null,
+        representations: [],
+        excluded: EXCLUDED_AREAS,
+        managedElsewhere: true,
+        may: { manage: false, sensitiveGrant: false },
+      };
+    const unitId = found.unitId;
     const manage = !ctx.viewAs && (await can(tx, ctx, MANAGE, { unitId, access: 'write' }));
     const sensitiveGrant = !ctx.viewAs && (await can(tx, ctx, SENSITIVE_GRANT, { unitId, access: 'write' }));
     if (!user)
@@ -128,11 +162,12 @@ export async function representationOf(ctx: AuthContext, employeeId: string): Pr
         fixed: null,
         representations: [],
         excluded: EXCLUDED_AREAS,
+        managedElsewhere: false,
         may: { manage, sensitiveGrant },
       };
     const today = new Date(`${berlinDate(ctx.now)}T00:00:00Z`);
     const fixed = await tx.fixedSubstitute.findFirst({
-      where: { unitId, principalUserId: user.id, OR: [{ validTo: null }, { validTo: { gt: today } }] },
+      where: { unitId, principalUserId: user.id, ...notWithdrawn, OR: [{ validTo: null }, { validTo: { gt: today } }] },
       orderBy: { validFrom: 'asc' },
       include: { substitute: people },
     });
@@ -158,6 +193,7 @@ export async function representationOf(ctx: AuthContext, employeeId: string): Pr
         : null,
       representations: rows.map(viewOf),
       excluded: EXCLUDED_AREAS,
+      managedElsewhere: false,
       may: { manage, sensitiveGrant },
     };
   });
@@ -167,13 +203,15 @@ export async function representationOf(ctx: AuthContext, employeeId: string): Pr
 export async function substituteCandidates(ctx: AuthContext, employeeId: string, q: string | null): Promise<PersonRef[]> {
   if (!isUuid(employeeId)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
-    const { unitId, user } = await principalOf(tx, ctx, employeeId);
+    const { unitId, user } = await homeFor(tx, ctx, employeeId);
     await authorize(tx, ctx, MANAGE, { unitId, access: 'write' });
+    // F-36: the picker offers only whom the server accepts: an active internal colleague of the hotel
+    // today (F-06), not the person, not the reader (decision 5c).
     const rows = await tx.user.findMany({
       where: {
-        status: { not: 'DEACTIVATED' },
+        status: 'ACTIVE',
         kind: 'INTERNAL',
-        ...(user ? { id: { not: user.id } } : {}),
+        id: { notIn: [ctx.principal.userId, ...(user ? [user.id] : [])] },
         roleAssignments: { some: { endedAt: null, OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE'] } }] } },
         ...(q ? { displayName: { contains: q, mode: 'insensitive' as const } } : {}),
       },
@@ -181,7 +219,9 @@ export async function substituteCandidates(ctx: AuthContext, employeeId: string,
       take: 30,
       ...people,
     });
-    return rows.map(nameOf);
+    const accepted: PersonRef[] = [];
+    for (const row of rows) if (await worksIn(tx, row.id, unitId, ctx.now)) accepted.push(nameOf(row));
+    return accepted;
   });
 }
 
@@ -199,7 +239,7 @@ export async function setFixedSubstitute(ctx: AuthContext, id: string, input: Fi
   if (!isUuid(id) || !isUuid(input.employeeId) || !isUuid(input.substituteUserId)) throw notFound();
   if (input.validFrom < berlinDate(ctx.now)) throw validation('validFrom', 'past', 'Today or later.');
   await withScope(scopeOf(ctx), async (tx) => {
-    const { unitId, user } = await principalOf(tx, ctx, input.employeeId);
+    const { unitId, user } = await homeFor(tx, ctx, input.employeeId);
     await authorize(tx, ctx, MANAGE, { unitId, access: 'write' });
     if (!user) throw invalidState('The person has no account.');
     const existing = await tx.fixedSubstitute.findUnique({ where: { id }, select: { principalUserId: true } });
@@ -208,6 +248,8 @@ export async function setFixedSubstitute(ctx: AuthContext, id: string, input: Fi
       return;
     }
     if (input.substituteUserId === user.id) throw validation('substituteUserId', 'self', 'Someone else.');
+    // Decision 5c (F-09): nobody names themselves as anyone's substitute.
+    if (input.substituteUserId === ctx.principal.userId) throw validation('substituteUserId', 'self_named', 'Someone else names you.');
     if (
       !(await worksIn(
         tx,
@@ -218,11 +260,22 @@ export async function setFixedSubstitute(ctx: AuthContext, id: string, input: Fi
     ) {
       throw new AppError('SUBSTITUTE_NOT_IN_HOTEL', 422, 'The substitute does not work in this hotel.');
     }
-    // A running fixed substitute ends where the new one starts.
+    // A running fixed substitute ends where the new one starts; an entry from that day or later (one set
+    // today, or one planned) is replaced: withdrawn (F-36).
     const from = new Date(`${input.validFrom}T00:00:00Z`);
     await tx.fixedSubstitute.updateMany({
-      where: { unitId, principalUserId: user.id, validTo: null, validFrom: { lt: from } },
+      where: {
+        unitId,
+        principalUserId: user.id,
+        ...notWithdrawn,
+        validFrom: { lt: from },
+        OR: [{ validTo: null }, { validTo: { gt: from } }],
+      },
       data: { validTo: from, version: { increment: 1 } },
+    });
+    await tx.fixedSubstitute.updateMany({
+      where: { unitId, principalUserId: user.id, ...notWithdrawn, validFrom: { gte: from } },
+      data: { withdrawnAt: ctx.now, withdrawnById: ctx.principal.userId, version: { increment: 1 } },
     });
     await tx.fixedSubstitute.create({
       data: {
@@ -268,17 +321,32 @@ export async function endFixedSubstitute(ctx: AuthContext, id: string, input: { 
     if (!row) throw notFound();
     await authorize(tx, ctx, MANAGE, { unitId: row.unitId, access: 'write' });
     if (row.version !== input.version) throw versionConflict();
-    if (input.validTo < berlinDate(ctx.now)) throw validation('validTo', 'past', 'Today or later.');
+    const today = berlinDate(ctx.now);
+    if (input.validTo < today) throw validation('validTo', 'past', 'Today or later.');
+    // F-36: an entry that has ended, or was withdrawn, is never opened again.
+    if (row.withdrawnAt || (row.validTo && dayOf(row.validTo) <= today)) throw invalidState('This entry has ended.');
+    if (row.validTo && input.validTo > dayOf(row.validTo)) throw validation('validTo', 'after_end', 'Not after its end.');
     const end = new Date(`${input.validTo}T00:00:00Z`);
-    if (end <= row.validFrom) throw validation('validTo', 'before_start', 'After the first day.');
-    await tx.fixedSubstitute.update({ where: { id }, data: { validTo: end, version: { increment: 1 } } });
+    if (end < row.validFrom) throw validation('validTo', 'before_start', 'After the first day.');
+    if (end.getTime() === row.validFrom.getTime()) {
+      // Ending on its first day (set today, or planned for later): it is withdrawn.
+      await tx.fixedSubstitute.update({
+        where: { id },
+        data: { withdrawnAt: ctx.now, withdrawnById: ctx.principal.userId, version: { increment: 1 } },
+      });
+    } else {
+      await tx.fixedSubstitute.update({ where: { id }, data: { validTo: end, version: { increment: 1 } } });
+    }
     await writeAudit(tx, actorOf(ctx, row.unitId), {
       unitId: row.unitId,
       module: 'admin',
       entityType: 'FixedSubstitute',
       entityId: id,
-      action: 'UPDATE',
-      changes: [{ field: 'validTo', old: row.validTo ? dayOf(row.validTo) : null, new: input.validTo }],
+      action: end.getTime() === row.validFrom.getTime() ? 'STATUS_CHANGE' : 'UPDATE',
+      changes:
+        end.getTime() === row.validFrom.getTime()
+          ? [{ field: 'status', old: 'SET', new: 'WITHDRAWN' }]
+          : [{ field: 'validTo', old: row.validTo ? dayOf(row.validTo) : null, new: input.validTo }],
     });
   });
 }
@@ -305,7 +373,7 @@ export async function startRepresentation(ctx: AuthContext, id: string, input: R
   // Review 05 fixes, decision 14: a representation has an end, at most `representation.maxDays` after its start.
   if (!endsAt) throw validation('endsAt', 'required', 'An end date');
   await withScope(scopeOf(ctx), async (tx) => {
-    const { unitId, user } = await principalOf(tx, ctx, input.employeeId);
+    const { unitId, user } = await homeFor(tx, ctx, input.employeeId);
     await authorize(tx, ctx, MANAGE, { unitId, access: 'write' });
     if (!user) throw invalidState('The person has no account.');
     const maxDays = await getSetting(tx, HR_SETTINGS.representationMaxDays);
@@ -318,12 +386,20 @@ export async function startRepresentation(ctx: AuthContext, id: string, input: R
     }
     const today = new Date(`${berlinDate(ctx.now)}T00:00:00Z`);
     const fixed = await tx.fixedSubstitute.findFirst({
-      where: { unitId, principalUserId: user.id, validFrom: { lte: today }, OR: [{ validTo: null }, { validTo: { gt: today } }] },
+      where: {
+        unitId,
+        principalUserId: user.id,
+        ...notWithdrawn,
+        validFrom: { lte: today },
+        OR: [{ validTo: null }, { validTo: { gt: today } }],
+      },
       select: { id: true, substituteUserId: true },
     });
     const substituteUserId = input.substituteUserId ?? fixed?.substituteUserId;
     if (!substituteUserId) throw validation('substituteUserId', 'required', 'A substitute');
     if (substituteUserId === user.id) throw validation('substituteUserId', 'self', 'Someone else.');
+    // Decision 5c (F-09): nobody starts a representation with themselves as substitute.
+    if (substituteUserId === ctx.principal.userId) throw validation('substituteUserId', 'self_named', 'Someone else names you.');
     if (!(await worksIn(tx, substituteUserId, unitId, startsAt > ctx.now ? startsAt : ctx.now, endsAt))) {
       throw new AppError('SUBSTITUTE_NOT_IN_HOTEL', 422, 'The substitute does not work in this hotel.');
     }
@@ -365,10 +441,13 @@ export async function startRepresentation(ctx: AuthContext, id: string, input: R
 }
 
 /**
- * RS-1: closes a representation: ended (it ran) or cancelled (it had not started); the substitute's rights
- * follow. A return summary is written for the person when something was taken over in it.
+ * RS-1: closes a representation: ended (it ran) or cancelled (it had not started). This is the one way a
+ * representation ends (rule X-21; review 05, F-10): by hand, by the hourly job, and when either person is
+ * deactivated or leaves the hotel. The substitute's rights are renewed at once; the person gets a return
+ * summary when something was taken over or done (one per representation, F-23); the history names the real
+ * end when it came early (F-36).
  */
-async function close(tx: Tx, id: string, now: Date, reason: string) {
+async function close(tx: Tx, id: string, now: Date, reason: string, actor: Actor) {
   await tx.$queryRaw`SELECT 1 AS locked FROM representations WHERE id = ${id}::uuid FOR UPDATE`;
   const row = await tx.representation.findUnique({
     where: { id },
@@ -404,6 +483,19 @@ async function close(tx: Tx, id: string, now: Date, reason: string) {
       skipDuplicates: true,
     });
   }
+  const early = row.endsAt !== null && row.endsAt > now;
+  await writeAudit(tx, actor, {
+    unitId: row.unitId,
+    module: 'admin',
+    entityType: 'Representation',
+    entityId: id,
+    action: 'STATUS_CHANGE',
+    changes: [
+      { field: 'status', old: row.status, new: ran ? 'ENDED' : 'CANCELLED' },
+      ...(early && ran ? [{ field: 'endsAt', old: row.endsAt?.toISOString() ?? null, new: now.toISOString() }] : []),
+    ],
+    reason,
+  });
   return row;
 }
 
@@ -417,16 +509,115 @@ export async function endRepresentation(ctx: AuthContext, id: string, input: { v
     await authorize(tx, ctx, MANAGE, { unitId: row.unitId, access: 'write' });
     if (row.version !== input.version) throw versionConflict();
     if (row.status !== 'ACTIVE' && row.status !== 'SCHEDULED') throw invalidState('This representation is over.');
-    await close(tx, id, ctx.now, 'ended by hand');
-    await writeAudit(tx, actorOf(ctx, row.unitId), {
-      unitId: row.unitId,
-      module: 'admin',
-      entityType: 'Representation',
-      entityId: id,
-      action: 'STATUS_CHANGE',
-      changes: [{ field: 'status', old: row.status, new: row.status === 'ACTIVE' ? 'ENDED' : 'CANCELLED' }],
-    });
+    await close(tx, id, ctx.now, 'ended by hand', actorOf(ctx, row.unitId));
   });
+}
+
+/** Does the account still stand in, or stand for, someone in this hotel now? Internal, active, working there. */
+const stillThere = async (tx: Tx, userId: string, unitId: string, now: Date) => worksIn(tx, userId, unitId, now);
+
+/**
+ * Decision 5e (review 05, F-10): when a person or a substitute is deactivated, or loses their last role in
+ * a hotel, by any way (offboarding, the Users page, ending a role, the hourly job), every representation
+ * between them and someone there ends through `close`, and their fixed-substitute entries there end today
+ * (or are withdrawn when they had not started). Tasks a substitute who is gone took over go back to the
+ * person they took them from, when that person is still there; else they stay and the summary names them.
+ * Call it in the transaction that made the change, after the change.
+ */
+export async function endRepresentationsWhereGone(tx: Tx, userId: string, now: Date, actor: Actor): Promise<number> {
+  const running = await tx.representation.findMany({
+    where: { status: { in: ['ACTIVE', 'SCHEDULED'] }, OR: [{ principalUserId: userId }, { substituteUserId: userId }] },
+    select: { id: true, unitId: true, principalUserId: true, substituteUserId: true },
+    orderBy: { id: 'asc' },
+  });
+  let ended = 0;
+  for (const row of running) {
+    const principalThere = await stillThere(tx, row.principalUserId, row.unitId, now);
+    const substituteThere = await stillThere(tx, row.substituteUserId, row.unitId, now);
+    if (principalThere && substituteThere) continue;
+    const closed = await close(tx, row.id, now, 'left or deactivated', actor);
+    if (!closed) continue;
+    ended += 1;
+    if (!substituteThere && principalThere)
+      await giveBackTasks(tx, row.id, row.unitId, row.substituteUserId, row.principalUserId, now, actor);
+  }
+  const today = new Date(`${berlinDate(now)}T00:00:00Z`);
+  const entries = await tx.fixedSubstitute.findMany({
+    where: {
+      ...notWithdrawn,
+      OR: [{ principalUserId: userId }, { substituteUserId: userId }],
+      AND: [{ OR: [{ validTo: null }, { validTo: { gt: today } }] }],
+    },
+    select: { id: true, unitId: true, principalUserId: true, substituteUserId: true, validFrom: true, validTo: true },
+  });
+  for (const entry of entries) {
+    if (
+      (await stillThere(tx, entry.principalUserId, entry.unitId, now)) &&
+      (await stillThere(tx, entry.substituteUserId, entry.unitId, now))
+    )
+      continue;
+    const started = entry.validFrom < today;
+    await tx.fixedSubstitute.update({
+      where: { id: entry.id },
+      data: started
+        ? { validTo: today, version: { increment: 1 } }
+        : { withdrawnAt: now, withdrawnById: actor.type === 'SYSTEM' ? null : actor.userId, version: { increment: 1 } },
+    });
+    await writeAudit(tx, actor, {
+      unitId: entry.unitId,
+      module: 'admin',
+      entityType: 'FixedSubstitute',
+      entityId: entry.id,
+      action: started ? 'UPDATE' : 'STATUS_CHANGE',
+      changes: started
+        ? [{ field: 'validTo', old: entry.validTo ? dayOf(entry.validTo) : null, new: dayOf(today) }]
+        : [{ field: 'status', old: 'SET', new: 'WITHDRAWN' }],
+      reason: 'left or deactivated',
+    });
+  }
+  return ended;
+}
+
+/** F-10: open tasks a substitute who is gone took over in this representation go back to the person. */
+async function giveBackTasks(tx: Tx, representationId: string, unitId: string, from: string, to: string, now: Date, actor: Actor) {
+  const items = await tx.representationItem.findMany({
+    where: { representationId, kind: 'TAKEN_OVER', entityType: 'Task' },
+    select: { entityId: true },
+  });
+  const { planTaskReminders } = await import('../tasks/task-reminders');
+  for (const item of items) {
+    await tx.$queryRaw`SELECT 1 AS locked FROM tasks WHERE id = ${item.entityId}::uuid FOR UPDATE`;
+    const task = await tx.task.findUnique({
+      where: { id: item.entityId },
+      select: {
+        id: true,
+        unitId: true,
+        assigneeUserId: true,
+        reviewerUserId: true,
+        status: true,
+        dueAt: true,
+        allDay: true,
+        compliance: true,
+      },
+    });
+    if (!task || task.unitId !== unitId || task.assigneeUserId !== from || !['OPEN', 'IN_PROGRESS'].includes(task.status)) continue;
+    if (task.reviewerUserId === to) continue;
+    await tx.task.update({ where: { id: task.id }, data: { assigneeUserId: to, status: 'OPEN', version: { increment: 1 } } });
+    await planTaskReminders(
+      tx,
+      { id: task.id, unitId, assigneeUserId: to, dueAt: task.dueAt, allDay: task.allDay, compliance: task.compliance },
+      now,
+    );
+    await writeAudit(tx, actor, {
+      unitId,
+      module: 'tasks',
+      entityType: 'Task',
+      entityId: task.id,
+      action: 'UPDATE',
+      changes: [{ field: 'assignee', old: from, new: to }],
+      reason: 'Vertretung beendet: zurück an die vertretene Person',
+    });
+  }
 }
 
 // ── The substitute's side (RE-4) ─────────────────────────────────────────────
@@ -494,13 +685,39 @@ export async function takeOverTask(ctx: AuthContext, representationId: string, t
     if (!running) throw notFound();
     const task = await tx.task.findUnique({
       where: { id: taskId },
-      select: { assigneeUserId: true, unitId: true, status: true, title: true, number: true },
+      select: {
+        assigneeUserId: true,
+        reviewerUserId: true,
+        unitId: true,
+        status: true,
+        title: true,
+        number: true,
+        dueAt: true,
+        allDay: true,
+        compliance: true,
+      },
     });
     if (!task || task.unitId !== representation.unitId) throw notFound();
     if (task.assigneeUserId !== representation.principalUserId || (task.status !== 'OPEN' && task.status !== 'IN_PROGRESS')) {
       throw invalidState('This task is no longer the person’s open task.');
     }
+    // F-11: taking over runs the task's own rule for a new responsible person (K-4).
+    if (task.reviewerUserId === ctx.principal.userId) throw invalidState('You review this task; someone else must do it.');
     await tx.task.update({ where: { id: taskId }, data: { assigneeUserId: ctx.principal.userId, version: { increment: 1 } } });
+    // F-11: the reminders move to the new responsible person.
+    const { planTaskReminders } = await import('../tasks/task-reminders');
+    await planTaskReminders(
+      tx,
+      {
+        id: taskId,
+        unitId: task.unitId,
+        assigneeUserId: ctx.principal.userId,
+        dueAt: task.dueAt,
+        allDay: task.allDay,
+        compliance: task.compliance,
+      },
+      ctx.now,
+    );
     await tx.representationItem.create({
       data: {
         id: newId(),
@@ -512,16 +729,51 @@ export async function takeOverTask(ctx: AuthContext, representationId: string, t
         summary: `${task.number} · ${task.title}`,
       },
     });
-    await writeAudit(tx, actorOf(ctx, representation.unitId), {
-      unitId: representation.unitId,
-      module: 'tasks',
-      entityType: 'Task',
-      entityId: taskId,
-      action: 'UPDATE',
-      changes: [{ field: 'assignee', old: representation.principalUserId, new: ctx.principal.userId }],
-      reason: `In Vertretung für ${representation.principal.displayName} übernommen`,
-    });
+    await writeAudit(
+      tx,
+      { ...actorOf(ctx, representation.unitId), actingForUserId: representation.principalUserId },
+      {
+        unitId: representation.unitId,
+        module: 'tasks',
+        entityType: 'Task',
+        entityId: taskId,
+        action: 'UPDATE',
+        changes: [{ field: 'assignee', old: representation.principalUserId, new: ctx.principal.userId }],
+        reason: `In Vertretung für ${representation.principal.displayName} übernommen`,
+      },
+    );
   });
+}
+
+/**
+ * F-36: the links on the substitute's Home and in the return summary open the task. A task is readable
+ * through a representation when the reader stands in, now, for the person responsible for it (and the
+ * representation covers tasks), or when it was taken over in one of the reader's own representations.
+ * The tasks module asks this after its own rule said no; it answers only yes or no.
+ */
+export async function readsTaskThroughRepresentation(tx: Tx, userId: string, taskId: string, now: Date): Promise<boolean> {
+  const task = await tx.task.findUnique({ where: { id: taskId }, select: { unitId: true, assigneeUserId: true } });
+  if (!task) return false;
+  if (task.assigneeUserId) {
+    const running = await tx.representation.findFirst({
+      where: {
+        substituteUserId: userId,
+        principalUserId: task.assigneeUserId,
+        unitId: task.unitId,
+        status: 'ACTIVE',
+        startsAt: { lte: now },
+        OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+        AND: [{ OR: [{ fixedSubstituteId: null }, { fixedSubstitute: { coversTasksAndApprovals: true } }] }],
+      },
+      select: { id: true },
+    });
+    if (running) return true;
+  }
+  const item = await tx.representationItem.findFirst({
+    where: { entityType: 'Task', entityId: taskId, representation: { principalUserId: userId } },
+    select: { id: true },
+  });
+  return item !== null;
 }
 
 // ── The person's return (RS-2) ───────────────────────────────────────────────
@@ -561,6 +813,14 @@ export async function myReturnSummary(ctx: AuthContext): Promise<ReturnSummaryVi
   });
 }
 
+/** F-36: does a return summary wait for the reader? The page guard sends them to it before other pages. */
+export async function hasPendingReturnSummary(ctx: AuthContext): Promise<boolean> {
+  if (ctx.viewAs) return false;
+  return withScope(scopeOf(ctx), async (tx) =>
+    Boolean(await tx.returnSummary.findFirst({ where: { userId: ctx.principal.userId, status: 'PENDING' }, select: { id: true } })),
+  );
+}
+
 /** RS-2: "Confirm". */
 export async function acknowledgeReturnSummary(ctx: AuthContext, id: string): Promise<void> {
   if (ctx.viewAs) throw readOnly();
@@ -581,54 +841,77 @@ export interface RepresentationTick {
   started: number;
   ended: number;
   reminded: number;
+  /** F-21: rows that failed; kept as errors, the others go on. */
+  representationsFailed: number;
 }
 
-/** RE-2, RS-1, RS-2: representations start and end at their times; a summary not confirmed is reminded once. */
+/**
+ * RE-2, RS-1, RS-2: representations start and end at their times; a summary not confirmed is reminded once.
+ * Review 05, F-10 and F-21: a running one whose person or substitute is no longer there ends too; each row
+ * in its own transaction, read again under its lock, and one that fails does not stop the others.
+ */
 export async function runRepresentationTick(now: Date = new Date()): Promise<RepresentationTick> {
-  const result: RepresentationTick = { started: 0, ended: 0, reminded: 0 };
+  const result: RepresentationTick = { started: 0, ended: 0, reminded: 0, representationsFailed: 0 };
   const due = await withScope(systemScope('hr: tick, representations'), (tx) =>
     tx.representation.findMany({
       where: {
-        OR: [
-          { status: 'SCHEDULED', startsAt: { lte: now } },
-          { status: 'ACTIVE', endsAt: { lte: now } },
-        ],
+        OR: [{ status: 'SCHEDULED', startsAt: { lte: now } }, { status: 'ACTIVE', endsAt: { lte: now } }, { status: 'ACTIVE' }],
       },
-      select: { id: true, status: true, endsAt: true, substituteUserId: true, unitId: true },
+      select: { id: true },
+      orderBy: { id: 'asc' },
     }),
   );
-  for (const row of due) {
-    await withScope(systemScope('hr: tick, representations'), async (tx) => {
-      if (row.status === 'SCHEDULED' && (row.endsAt === null || row.endsAt > now)) {
-        const changed = await tx.representation.updateMany({
-          where: { id: row.id, status: 'SCHEDULED' },
-          data: { status: 'ACTIVE', activatedAt: now, version: { increment: 1 } },
+  for (const { id } of due) {
+    try {
+      await withScope(systemScope('hr: tick, representations'), async (tx) => {
+        await tx.$queryRaw`SELECT 1 AS locked FROM representations WHERE id = ${id}::uuid FOR UPDATE`;
+        const row = await tx.representation.findUnique({
+          where: { id },
+          select: { status: true, startsAt: true, endsAt: true, substituteUserId: true, principalUserId: true, unitId: true },
         });
-        if (changed.count === 0) return;
-        await touchRights(tx, row.substituteUserId);
-        await writeAudit(tx, SYSTEM_ACTOR, {
-          unitId: row.unitId,
-          module: 'admin',
-          entityType: 'Representation',
-          entityId: row.id,
-          action: 'STATUS_CHANGE',
-          changes: [{ field: 'status', old: 'SCHEDULED', new: 'ACTIVE' }],
-        });
-        result.started += 1;
-        return;
-      }
-      const closed = await close(tx, row.id, now, 'period over');
-      if (!closed) return;
-      await writeAudit(tx, SYSTEM_ACTOR, {
-        unitId: row.unitId,
-        module: 'admin',
-        entityType: 'Representation',
-        entityId: row.id,
-        action: 'STATUS_CHANGE',
-        changes: [{ field: 'status', old: closed.status, new: closed.status === 'ACTIVE' ? 'ENDED' : 'CANCELLED' }],
+        if (!row) return;
+        const over = row.endsAt !== null && row.endsAt <= now;
+        if (row.status === 'SCHEDULED' && row.startsAt <= now && !over) {
+          if (
+            !(await stillThere(tx, row.substituteUserId, row.unitId, now)) ||
+            !(await stillThere(tx, row.principalUserId, row.unitId, now))
+          ) {
+            if (await close(tx, id, now, 'left or deactivated', SYSTEM_ACTOR)) result.ended += 1;
+            return;
+          }
+          await tx.representation.update({ where: { id }, data: { status: 'ACTIVE', activatedAt: now, version: { increment: 1 } } });
+          await touchRights(tx, row.substituteUserId);
+          await writeAudit(tx, SYSTEM_ACTOR, {
+            unitId: row.unitId,
+            module: 'admin',
+            entityType: 'Representation',
+            entityId: id,
+            action: 'STATUS_CHANGE',
+            changes: [{ field: 'status', old: 'SCHEDULED', new: 'ACTIVE' }],
+          });
+          result.started += 1;
+          return;
+        }
+        if ((row.status === 'ACTIVE' || row.status === 'SCHEDULED') && over) {
+          if (await close(tx, id, now, 'period over', SYSTEM_ACTOR)) result.ended += 1;
+          return;
+        }
+        if (row.status === 'ACTIVE') {
+          const principalThere = await stillThere(tx, row.principalUserId, row.unitId, now);
+          const substituteThere = await stillThere(tx, row.substituteUserId, row.unitId, now);
+          if (principalThere && substituteThere) return;
+          if (await close(tx, id, now, 'left or deactivated', SYSTEM_ACTOR)) {
+            result.ended += 1;
+            if (!substituteThere && principalThere)
+              await giveBackTasks(tx, id, row.unitId, row.substituteUserId, row.principalUserId, now, SYSTEM_ACTOR);
+          }
+        }
       });
-      result.ended += 1;
-    });
+    } catch (error) {
+      result.representationsFailed += 1;
+      logger.error({ representationId: id, err: error }, 'hr.tick: a representation failed');
+      await captureError({ source: 'JOB', route: 'hr.tick', error, unitId: null });
+    }
   }
   // RS-2: one reminder after `returnSummary.remindAfterHours` from the first showing.
   await withScope(systemScope('hr: tick, return summaries'), async (tx) => {

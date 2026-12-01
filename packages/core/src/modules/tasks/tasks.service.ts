@@ -335,8 +335,14 @@ export async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise
   if (!isUuid(id)) throw notFound();
   const visible = await scopeFilter(tx, ctx, VIEW, TASK_RULE);
   const [task] = await loadTasks(tx, { AND: [{ id }, visible] });
-  if (!task) throw notFound();
-  return task;
+  if (task) return task;
+  // Review 05, F-36: a task of the person the reader stands in for, or one taken over while the reader
+  // was away, opens from Home and from the return summary.
+  const { readsTaskThroughRepresentation } = await import('../hr/representation.service');
+  if (!(await readsTaskThroughRepresentation(tx, ctx.principal.userId, id, ctx.now))) throw notFound();
+  const [represented] = await loadTasks(tx, { id });
+  if (!represented) throw notFound();
+  return represented;
 }
 
 export interface Roles {

@@ -4593,11 +4593,13 @@
     "transfer-task": "Aufgabe übertragen",
     "until": "Letzter Tag",
     "until-ended": "Bis sie beendet wird",
-    "until-hint": "Leer lassen: bis sie von Hand beendet wird.",
+    "until-hint": "Höchstens so viele Tage, wie in den Einstellungen festgelegt. Verlängern: eine neue Vertretung im Anschluss.",
     "until-time": "Bis {time}",
     "welcome-back": "Willkommen zurück",
     "werder-hotel-management-sees-only": "Die Hotelleitung Werder sieht nur diese Aufgabe und ihre Anhänge. Die Übertragung wird protokolliert.",
-    "you-represent": "Sie vertreten {name}"
+    "you-represent": "Sie vertreten {name}",
+    "managed-elsewhere": "Die Vertretung wird im Stammhotel der Person gepflegt.",
+    "withdraw": "Zurücknehmen"
   },
   "retention": {
     "action-anonymise": "anonymisieren",

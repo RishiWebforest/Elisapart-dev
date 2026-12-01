@@ -13,7 +13,13 @@ import {
   createEmployee,
   createMasterValue,
   createPersonnelDocument,
+  createTask,
+  deactivateAccount,
   deactivateNow,
+  linkAccount,
+  startRepresentation,
+  takeOverTask,
+  updateTask,
   disconnectDb,
   fileDetail,
   newId,
@@ -142,5 +148,65 @@ describe('X-21: a second way runs what the first way runs', () => {
     );
     expect(onLocal).toBe('PERMISSION_DENIED');
     expect(onCentral).not.toBe('ok');
+  });
+
+  /** A person with an account in the hotel and a representation by a colleague, started by the Super Admin. */
+  async function represented(role: 'LA' | 'EMP' = 'LA') {
+    const employee = await createEmployee(await as(director), newId(), person());
+    const principal = await createUser();
+    await assignRole(principal, role, unit);
+    await linkAccount(await as(superAdmin), employee.id, { version: employee.version, userId: principal });
+    const substitute = await createUser();
+    await assignRole(substitute, 'EMP', unit);
+    clearGrantCache();
+    const representationId = newId();
+    await startRepresentation(await as(superAdmin), representationId, {
+      employeeId: employee.id,
+      substituteUserId: substitute,
+      startsAt: new Date().toISOString(),
+      endsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    });
+    return { employee, principal, substitute, representationId };
+  }
+
+  it('the end of a representation: offboarding and the Users page end it alike, with the summary (F-10)', async () => {
+    const summaries = (userId: string) => system((tx) => tx.returnSummary.count({ where: { userId } }));
+    const ends: string[] = [];
+    for (const way of ['offboarding', 'users page'] as const) {
+      const { employee, principal, substitute, representationId } = await represented();
+      const task = await createTask(await as(director), newId(), {
+        unitId: unit,
+        title: `X21 ${way} ${tag}`,
+        assigneeUserId: principal,
+        dueOn: dayFromToday(3),
+      });
+      clearGrantCache();
+      await takeOverTask(await as(substitute), representationId, task.id);
+      if (way === 'offboarding') {
+        const current = await system((tx) => tx.employee.findUniqueOrThrow({ where: { id: employee.id }, select: { version: true } }));
+        await deactivateNow(await as(superAdmin), employee.id, { version: current.version, reason: 'X-21' });
+      } else {
+        await deactivateAccount(await as(superAdmin), principal, { reason: 'X-21' });
+      }
+      const row = await system((tx) => tx.representation.findUniqueOrThrow({ where: { id: representationId }, select: { status: true } }));
+      ends.push(`${row.status}/${await summaries(principal)}`);
+    }
+    expect(ends).toEqual(['ENDED/1', 'ENDED/1']);
+  });
+
+  it('a new responsible person: changing it and taking the task over refuse the reviewer alike (F-11)', async () => {
+    const { principal, substitute, representationId } = await represented();
+    const task = await createTask(await as(director), newId(), {
+      unitId: unit,
+      title: `X21 Prüfung ${tag}`,
+      assigneeUserId: principal,
+      dueOn: dayFromToday(3),
+      reviewRequired: true,
+      reviewerUserId: substitute,
+    });
+    const first = await answer(updateTask(await as(director), task.id, { version: task.version, assigneeUserId: substitute }));
+    const second = await answer(takeOverTask(await as(substitute), representationId, task.id));
+    expect(first).not.toBe('ok');
+    expect(second).not.toBe('ok');
   });
 });

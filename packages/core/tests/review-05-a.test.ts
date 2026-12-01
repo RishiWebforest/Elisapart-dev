@@ -312,8 +312,7 @@ describe('A1 salary and bank details through a right held in the wrong hotel', (
 // ── A2 ───────────────────────────────────────────────────────────────────
 
 describe('A2 a substitute receives the audit search', () => {
-  // KNOWN-ISSUE: review 05, F-08 (probe A2); the fix takes this mark off.
-  it.fails('A2 the substitute of a hotel director searches the audit log of the hotel', async () => {
+  it('A2 the substitute of a hotel director searches the audit log of the hotel', async () => {
     const directorR = await createUser();
     await assignRole(directorR, 'LA', unitR);
     const substitute = await createUser();

@@ -361,6 +361,7 @@ model User {
   representing               Representation[]      @relation("RepresentationSubstitute")
   returnSummaries            ReturnSummary[]
   fixedSubstitutesSet        FixedSubstitute[]     @relation("FixedSubstituteSetBy")
+  fixedSubstitutesWithdrawn  FixedSubstitute[]     @relation("FixedSubstituteWithdrawnBy")
   representationsCreated     Representation[]      @relation("RepresentationCreatedBy")
   locationsResponsible       Location[]            @relation("LocationResponsible")
   locationsCreated           Location[]            @relation("LocationCreatedBy")
@@ -3631,11 +3632,15 @@ model FixedSubstitute {
   reason                  String?
   createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   version                 Int       @default(1)
+  /// Review 05 fixes (F-36): an entry planned for later, or set today, taken back; it holds no period.
+  withdrawnAt             DateTime? @map("withdrawn_at") @db.Timestamptz(6)
+  withdrawnById           String?   @map("withdrawn_by_id") @db.Uuid
 
   unit            Unit             @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_unit_id_fkey")
   principal       User             @relation("FixedSubstitutePrincipal", fields: [principalUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_principal_user_id_fkey")
   substitute      User             @relation("FixedSubstituteSubstitute", fields: [substituteUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_substitute_user_id_fkey")
   setBy           User?            @relation("FixedSubstituteSetBy", fields: [setById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_set_by_id_fkey")
+  withdrawnBy     User?            @relation("FixedSubstituteWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_withdrawn_by_id_fkey")
   representations Representation[]
 
   @@index([substituteUserId], map: "fixed_substitutes_substitute_idx")
@@ -3712,7 +3717,7 @@ model ReturnSummary {
 
   user User @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "return_summaries_user_id_fkey")
 
-  @@unique([userId, periodTo], map: "return_summaries_once")
+  @@unique([userId, representationIds], map: "return_summaries_once")
   @@map("return_summaries")
   @@schema("public")
 }

@@ -33,6 +33,7 @@ import {
   type FanoutJob,
   runLifecycleTick,
   runRepresentationTick,
+  runSensitiveGrantReminders,
 } from '@elisapart/core';
 import { processVersion } from '@elisapart/core/files-process';
 import { QUEUES, type QueueName } from '@elisapart/core/jobs';
@@ -84,7 +85,11 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.backupsMonitor]: async () => monitorBackups(),
   // Build step 3, part 3 (ON-3, OF-2, OF-3): messages, deactivations after the exit.
   // RE-2, RS-1, RS-2: representations start and end at their times; return summaries are reminded.
-  [QUEUES.hrTick]: async () => ({ ...(await runLifecycleTick()), ...(await runRepresentationTick()) }),
+  [QUEUES.hrTick]: async () => ({
+    ...(await runLifecycleTick()),
+    ...(await runRepresentationTick()),
+    ...(await runSensitiveGrantReminders()),
+  }),
   // NT-11: reminders, pushes and e-mails; each step runs whatever the others do.
   [QUEUES.notificationsTick]: async () => ({ ...(await runNotificationTick()) }),
 };

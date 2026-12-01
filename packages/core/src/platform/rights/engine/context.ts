@@ -2,6 +2,7 @@
 // Grants are cached per process for a short time under (user, rights version, Berlin date): every
 // change to a person's grants bumps users.rights_version in the database, so the next request after
 // a change computes them again.
+import { actingOf } from './acting';
 import { db } from '../../../db/client';
 import type { Scope } from '../../../db/scope';
 import type { Actor } from '../../actor';
@@ -133,5 +134,6 @@ export function actorOf(ctx: AuthContext, unitId?: string | null): Actor {
     label: ctx.principal.displayName,
     ...(supportAccessGrantId ? { supportAccessGrantId } : {}),
     ...(byUnit?.size ? { supportAccessGrants: byUnit } : {}),
+    ...(actingOf(ctx) ? { actingForUserId: actingOf(ctx) } : {}),
   };
 }

@@ -256,6 +256,21 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     generic: both('Deine Zugriffsrechte wurden geändert', 'Your access rights have changed'),
   },
   {
+    // RE-5 (review 05 fixes): a sensitive right given for a time ends soon; to the holder and who gave it.
+    key: 'account.rights.sensitive-ending',
+    group: 'account',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'User',
+    title: both('Ein vertrauliches Recht endet bald', 'A confidential right ends soon'),
+    line: both('Das Recht „{right}“ endet am {until}.', 'The right "{right}" ends on {until}.'),
+    generic: both('Ein Zugriffsrecht endet bald', 'An access right ends soon'),
+    // The right's key; the last day it runs.
+    values: { right: 'record', until: 'record' },
+  },
+  {
     key: 'account.sessions.ended',
     group: 'account',
     module: 'platform',

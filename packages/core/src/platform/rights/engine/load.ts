@@ -151,20 +151,46 @@ async function loadHeadedDepartments(tx: Tx, userId: string, now: Date): Promise
 }
 
 /**
- * RE-3 (step 3, part 3; AUTH-10, AUTH-17): while a representation runs, the substitute holds the person's
- * delegable rights in that hotel, marked as acting for them. Never delegable: sensitive rights and the areas
- * of AUTH-17 (every `hr.*`, `payroll.*` and `admin.*` right). Read with the grants; starting and ending a
- * representation raises the substitute's rights version.
+ * RE-3 (step 3, part 3; AUTH-10, AUTH-17), as decided in the review 05 fixes (decision 5b, F-08): while a
+ * representation runs, the substitute holds the person's rights in that hotel **from this list**, marked as
+ * acting for them. Nothing else passes: not the audit search, no export, no employee, payroll or
+ * administration right, nothing sensitive. A right a later module adds passes only when it is added here.
  */
+export const DELEGABLE_RIGHTS: readonly string[] = [
+  // Tasks: view, work, create and assign (`tasks.manage` reassigns); not one task over several hotels.
+  'tasks.view',
+  'tasks.work',
+  'tasks.create_assign',
+  'tasks.manage',
+  // Approvals of their sources that are not administration.
+  'purchasing.approve',
+  'notices.mandatory_approve',
+  // Comments and files on the records above; notices to read.
+  'platform.comments_view_internal',
+  'platform.comments_write_internal',
+  'platform.files_upload',
+  'platform.files_download',
+  'notices.read',
+];
+/** Decision 5d: "covers tasks and approvals: no" passes none of these. */
+const TASKS_AND_APPROVALS = new Set([
+  'tasks.view',
+  'tasks.work',
+  'tasks.create_assign',
+  'tasks.manage',
+  'purchasing.approve',
+  'notices.mandatory_approve',
+]);
+
 export const delegable = (key: string) => {
   const definition = permissionByKey(key);
-  return Boolean(definition && !definition.sensitive && !/^(hr|payroll|admin)\./.test(key));
+  return Boolean(definition && !definition.sensitive && DELEGABLE_RIGHTS.includes(key));
 };
 
 async function representationSources(tx: Tx, userId: string, now: Date, own: EffectiveGrants): Promise<GrantSource[]> {
   const running = await tx.representation.findMany({
     where: { substituteUserId: userId, status: 'ACTIVE', startsAt: { lte: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
-    select: { unitId: true, principalUserId: true },
+    select: { unitId: true, principalUserId: true, fixedSubstitute: { select: { coversTasksAndApprovals: true } } },
   });
   if (running.length === 0) return [];
   // Review 05, F-06, F-10: only an internal, active colleague who still works in that hotel acts for
@@ -179,9 +205,14 @@ async function representationSources(tx: Tx, userId: string, now: Date, own: Eff
     const principal = computeEffectiveGrants(await loadGrantInputs(tx, row.principalUserId, now));
     const inUnit = principal.units.get(row.unitId);
     if (!inUnit) continue;
+    const covers = row.fixedSubstitute?.coversTasksAndApprovals ?? true;
     sources.push((add) => {
       for (const [key, info] of inUnit) {
         if (!delegable(key) || info.missing.length > 0) continue;
+        if (!covers && TASKS_AND_APPROVALS.has(key)) continue;
+        // F-36: a right the person is denied for some people does not pass at all; the substitute
+        // cannot carry the person's exclusions, so it stays with the person.
+        if (info.deniedSubjects.length > 0) continue;
         for (const scope of info.scopes) add(row.unitId, key, scope, row.principalUserId);
       }
     });
