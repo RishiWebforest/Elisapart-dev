@@ -35,3 +35,10 @@ PLAT-38, MGMT-22 · COM-19 Views & columns. Plan: `../../../../../../docs/plans/
 ## After review 04 (1 Dec 2026; rules X-18, X-19)
 
 A hotel's default view is given to who holds the list's right in that hotel (for Employees: beyond their own record); naming another hotel gives nothing. The same view sent twice at once is one view; a second start view made at the same moment answers `VERSION_CONFLICT`; a default that exists answers `DUPLICATE` on its role or hotel.
+
+## Review 04, small points (rule V-12; fix round of 1 Dec 2026)
+
+- A person keeps at most `views.maxPerPerson` (50) views of their own, over all lists: `saveView` counts under an advisory lock per person and answers `VIEW_LIMIT` 409 (detail code: the limit). Defaults for a role or a hotel do not count.
+- Two views made the start view at the same moment answer `VERSION_CONFLICT` for one of them (`uniqueRuleOf`, since part 1); now with a same-moment test.
+- The Employees list takes the rows per page of the saved view (`pagingOf(fromView)`), as Tasks and Users do.
+- Tests: `views.test.ts` ("review 04: small points of saved views").

@@ -43,3 +43,12 @@ PLAT-37, PLAT-25, PLAT-69 · COM-06 Search, COM-24 Archive. Plan: `../../../../.
 ## Tests
 
 `packages/core/tests/search.test.ts` (6), `apps/web/tests/search-routes.test.ts` (2), `apps/web/e2e/search-archive.spec.ts` (2).
+
+## Review 04, small points (rule SE-11; fix round of 1 Dec 2026)
+
+- A task's files follow it wherever they hang: `indexRecord` writes the files on the task, on its comments and on its checklist items again when the task changes (who may find a file depends on the task's people).
+- A person who is renamed (`updateAccount`) has their tasks written again: a task is found by the name of who it is given to.
+- An employee row carries no function and department any more. They belong to one hotel's assignment: `search()` adds them per reader from an assignment the reader sees (`employeeSubtitles`), and nobody finds a person by another hotel's function.
+- The day a record belongs to is the day in Berlin; for a task that is still open, the day it is due as the task shows it (a task without a time is due at the end of its day).
+- **After the deploy of this round: `pnpm search:reindex` once** (rows written before carry the old day and the old line under an employee's name).
+- Tests: `search.test.ts` ("review 04: small points of search").

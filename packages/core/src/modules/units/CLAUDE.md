@@ -85,3 +85,7 @@ Module row (all modules of a row move together):
 - Never read units outside `withScope`: without a scope the query returns no rows, which looks like "no hotels".
 - A new unit is not in the creator's scope until their grants reload: `createHotel` writes in system scope after the rights check, then answers with a fresh context.
 - `date` columns are calendar days: use `dateOnly` / `dayOf` / `berlinDate` from `platform/dates.ts`, never `new Date('YYYY-MM-DD')` arithmetic in local time.
+
+## Review 03 F-20 (fixed 1 Dec 2026)
+
+A parallel run that was ended before its first day is marked cancelled when its approval is taken back (`cancelApprovals` takes every run of the approval that is not cancelled yet, not only those without an end): approving again for the same day works. Test: `review-03-fixes.test.ts`, "a run that was ended before its first day…".

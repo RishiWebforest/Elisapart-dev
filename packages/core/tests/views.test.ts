@@ -164,3 +164,48 @@ describe('published defaults (SV-3, SV-4)', () => {
     expect(results.sort()).toEqual(['DUPLICATE', 'ok']);
   });
 });
+
+// Review 04, F-24 (rule V-12), each point first seen failing.
+describe('review 04: small points of saved views (V-12)', () => {
+  it('a person has at most `views.maxPerPerson` views of their own; a deleted one frees its place', async () => {
+    const collector = await createUser();
+    await assignRole(collector, 'LA', unitA);
+    clearGrantCache();
+    const ctx = await as(collector);
+    const limit = 50;
+    const made: string[] = [];
+    for (let n = 0; n < limit; n += 1) {
+      const id = newId();
+      await saveView(ctx, id, { listKey: n % 2 ? 'tasks' : 'employees', name: `Ansicht ${n}`, settings: {} });
+      made.push(id);
+    }
+    expect(await answer(saveView(ctx, newId(), { listKey: 'tasks', name: 'Eine zu viel', settings: {} }))).toBe('VIEW_LIMIT');
+    // The same request again for a view that exists is not a new view.
+    expect(await answer(saveView(ctx, made[0] as string, { listKey: 'employees', name: 'Ansicht 0', settings: {} }))).toBe('ok');
+    const first = (await listViews(ctx, 'employees')).views.find((view) => view.id === made[0]);
+    await deleteView(ctx, made[0] as string, first?.version ?? 1);
+    expect(await answer(saveView(ctx, newId(), { listKey: 'tasks', name: 'Passt wieder', settings: {} }))).toBe('ok');
+    // Someone else's views do not count.
+    expect(await answer(saveView(await as(directorB), newId(), { listKey: 'tasks', name: 'Eigene', settings: {} }))).toBe('ok');
+  }, 60_000);
+
+  it('two views made the start view at the same moment: a declared answer, and one start view (six rounds)', async () => {
+    const person = await createUser();
+    await assignRole(person, 'LA', unitA);
+    clearGrantCache();
+    const ctx = await as(person);
+    for (let round = 0; round < 6; round += 1) {
+      const [a, b] = await Promise.all(
+        [0, 1].map((n) => saveView(ctx, newId(), { listKey: 'tasks', name: `Start ${round}-${n}`, settings: {} })),
+      );
+      const both = await Promise.all(
+        [a, b].map((view) => answer(changeView(ctx, view?.id as string, { version: view?.version as number, isStart: true }))),
+      );
+      expect(
+        both.filter((entry) => entry.startsWith('non-app-error')),
+        `round ${round}: ${both.join(', ')}`,
+      ).toEqual([]);
+      expect((await listViews(ctx, 'tasks')).views.filter((view) => view.isStart)).toHaveLength(1);
+    }
+  });
+});

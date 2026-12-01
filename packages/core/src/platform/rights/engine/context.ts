@@ -10,6 +10,7 @@ import { intersectGrants } from './compute';
 import { loadEffectiveGrants } from './load';
 import type { AuthContext, EffectiveGrants, Principal } from './types';
 import { berlinDate } from '../../dates';
+import { offeredLocale } from '../../languages/offered';
 
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX_ENTRIES = 2_000;
@@ -77,7 +78,8 @@ export async function buildAuthContext(userId: string, options: ContextOptions =
     kind: user.kind,
     employeeId: user.employeeId,
     displayName: user.displayName,
-    locale: user.locale,
+    // LG-7: the language of what core writes for this person: their own while it is offered, else German.
+    locale: await offeredLocale(user.locale),
   };
   // P-5: everything a support account does carries the access it happens under.
   const supportAccessGrantId = user.kind === 'SUPPORT' ? grants.supportGrantIds?.[0] : undefined;

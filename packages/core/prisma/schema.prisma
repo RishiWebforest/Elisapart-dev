@@ -131,20 +131,20 @@ enum JobRunStatus {
 /// Insert-only for the app role. unitId null = a central or group-wide job.
 /// scheduledJobId and errorEventId are added with those tables in step 2.
 model JobRunLog {
-  id         String       @id @db.Uuid
-  unitId     String?      @map("unit_id") @db.Uuid
-  unit       Unit?        @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "job_run_logs_unit_id_fkey")
-  jobType    String       @map("job_type")
+  id           String       @id @db.Uuid
+  unitId       String?      @map("unit_id") @db.Uuid
+  unit         Unit?        @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "job_run_logs_unit_id_fkey")
+  jobType      String       @map("job_type")
   /// The pg-boss job id (not in area 02; lets SA-16 link a run to its queue entry).
-  jobId      String?      @map("job_id") @db.Uuid
-  startedAt  DateTime     @map("started_at") @db.Timestamptz(6)
-  finishedAt DateTime     @map("finished_at") @db.Timestamptz(6)
-  status     JobRunStatus
-  summary    Json         @default("{}")
-  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  jobId        String?      @map("job_id") @db.Uuid
+  startedAt    DateTime     @map("started_at") @db.Timestamptz(6)
+  finishedAt   DateTime     @map("finished_at") @db.Timestamptz(6)
+  status       JobRunStatus
+  summary      Json         @default("{}")
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   /// Slice 2h: the error of a failed run (SA-16).
-  errorEventId String?    @map("error_event_id") @db.Uuid
-  errorEvent ErrorEvent?  @relation(fields: [errorEventId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "job_run_logs_error_event_id_fkey")
+  errorEventId String?      @map("error_event_id") @db.Uuid
+  errorEvent   ErrorEvent?  @relation(fields: [errorEventId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "job_run_logs_error_event_id_fkey")
 
   @@index([jobType, startedAt(sort: Desc)], map: "job_run_logs_type_started_idx")
   @@index([unitId], map: "job_run_logs_unit_idx")
@@ -2475,8 +2475,8 @@ model ExportJob {
   finishedAt    DateTime?    @map("finished_at") @db.Timestamptz(6)
   expiresAt     DateTime?    @map("expires_at") @db.Timestamptz(6)
 
-  unit        Unit? @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "export_jobs_unit_id_fkey")
-  requestedBy User  @relation(fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "export_jobs_requested_by_id_fkey")
+  unit        Unit?               @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "export_jobs_unit_id_fkey")
+  requestedBy User                @relation(fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "export_jobs_requested_by_id_fkey")
   answers     DataAccessRequest[]
 
   @@index([requestedById, createdAt(sort: Desc)], map: "export_jobs_person_idx")
@@ -2833,6 +2833,7 @@ enum RetentionCandidateState {
 /// removal, until lifted or until a date.
 model LegalHold {
   id           String    @id @db.Uuid
+  /// The hotel whose records the hold covers; null = all hotels. A reference, not ownership: the table is read at group level only (AGENT.md keeps the name `unit_id` for ownership; renaming this column needs a migration of its own).
   unitId       String?   @map("unit_id") @db.Uuid
   categoryKeys String[]  @map("category_keys")
   periodFrom   DateTime  @map("period_from") @db.Date
@@ -2958,29 +2959,29 @@ enum ImportRowState {
 }
 
 model ImportJob {
-  id             String      @id @db.Uuid
-  unitId         String?     @map("unit_id") @db.Uuid
-  importType     String      @map("import_type")
+  id            String      @id @db.Uuid
+  unitId        String?     @map("unit_id") @db.Uuid
+  importType    String      @map("import_type")
   /// What the type needs besides the file, e.g. the list of list values.
-  options        Json        @default("{}")
-  effectiveDate  DateTime?   @map("effective_date") @db.Date
-  sourceNote     String      @map("source_note")
-  fileName       String      @map("file_name")
-  sizeBytes      Int         @map("size_bytes")
-  storageKey     String?     @map("storage_key")
-  state          ImportState @default(UPLOADED)
-  rowCount       Int         @default(0) @map("row_count")
-  validCount     Int         @default(0) @map("valid_count")
-  errorCount     Int         @default(0) @map("error_count")
-  skippedCount   Int         @default(0) @map("skipped_count")
-  importedCount  Int         @default(0) @map("imported_count")
-  error          String?
-  createdById    String      @map("created_by_id") @db.Uuid
-  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  validatedAt    DateTime?   @map("validated_at") @db.Timestamptz(6)
-  importedAt     DateTime?   @map("imported_at") @db.Timestamptz(6)
-  rowsRemovedAt  DateTime?   @map("rows_removed_at") @db.Timestamptz(6)
-  version        Int         @default(1)
+  options       Json        @default("{}")
+  effectiveDate DateTime?   @map("effective_date") @db.Date
+  sourceNote    String      @map("source_note")
+  fileName      String      @map("file_name")
+  sizeBytes     Int         @map("size_bytes")
+  storageKey    String?     @map("storage_key")
+  state         ImportState @default(UPLOADED)
+  rowCount      Int         @default(0) @map("row_count")
+  validCount    Int         @default(0) @map("valid_count")
+  errorCount    Int         @default(0) @map("error_count")
+  skippedCount  Int         @default(0) @map("skipped_count")
+  importedCount Int         @default(0) @map("imported_count")
+  error         String?
+  createdById   String      @map("created_by_id") @db.Uuid
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  validatedAt   DateTime?   @map("validated_at") @db.Timestamptz(6)
+  importedAt    DateTime?   @map("imported_at") @db.Timestamptz(6)
+  rowsRemovedAt DateTime?   @map("rows_removed_at") @db.Timestamptz(6)
+  version       Int         @default(1)
 
   unit         Unit?         @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "import_jobs_unit_id_fkey")
   createdBy    User          @relation(fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "import_jobs_created_by_id_fkey")
@@ -3027,6 +3028,7 @@ enum ProblemReportState {
 model ProblemReport {
   id                   String             @id @db.Uuid
   reference            String             @unique(map: "problem_reports_reference_key")
+  /// The hotel the reporter was working in when they sent the report, for the people who handle it. A reference, not ownership: a report belongs to its reporter and to system administration (row-level security ignores this column).
   unitId               String?            @map("unit_id") @db.Uuid
   reporterUserId       String             @map("reporter_user_id") @db.Uuid
   area                 String
@@ -3048,10 +3050,10 @@ model ProblemReport {
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   version              Int                @default(1)
 
-  unit     Unit? @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_unit_id_fkey")
-  reporter User  @relation("ProblemReportReporter", fields: [reporterUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_reporter_user_id_fkey")
-  assignee User? @relation("ProblemReportAssignee", fields: [assigneeUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_assignee_user_id_fkey")
-  errorEvent ErrorEvent? @relation(fields: [errorEventId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "problem_reports_error_event_id_fkey")
+  unit       Unit?                @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_unit_id_fkey")
+  reporter   User                 @relation("ProblemReportReporter", fields: [reporterUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_reporter_user_id_fkey")
+  assignee   User?                @relation("ProblemReportAssignee", fields: [assigneeUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_assignee_user_id_fkey")
+  errorEvent ErrorEvent?          @relation(fields: [errorEventId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "problem_reports_error_event_id_fkey")
   replies    ProblemReportReply[]
 
   @@index([state, createdAt(sort: Desc)], map: "problem_reports_state_idx")

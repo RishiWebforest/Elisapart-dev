@@ -7,12 +7,14 @@ import {
   buildAuthContext,
   changeLanguage,
   clearGrantCache,
+  clearLanguageCache,
   contextForSession,
   disconnectDb,
   languageEntityId,
   languageIn,
   languageRows,
   listLanguages,
+  offeredLocale,
   sessionOverview,
   signInWithPassword,
   textIn,
@@ -159,5 +161,53 @@ describe('my settings (PR-2, PR-3)', () => {
     ctx = await contextForSession(session);
     expect(await answer(updatePreferences(session, ctx, { defaultUnitId: unitB }))).toBe('UNIT_OUT_OF_SCOPE');
     expect(await answer(updatePreferences(session, ctx, { startAllHotels: true }))).toBe('UNIT_OUT_OF_SCOPE');
+  });
+});
+
+// Review 04, F-26 (rule LG-7), each point first seen failing.
+describe('review 04: small points of languages (LG-7)', () => {
+  it('a language that was switched off no longer drives a person’s e-mails and exports: they get German', async () => {
+    const shipped = { de: full, en: full };
+    const person = await createUser();
+    await assignRole(person, 'LA', unitA);
+    await ownerQuery(pool, `UPDATE users SET locale = 'en' WHERE id = $1`, [person]);
+    clearGrantCache();
+    // Control: English is offered, and the person's own texts are English.
+    expect((await as(person)).principal.locale).toBe('en');
+    expect(await offeredLocale('en')).toBe('en');
+    await changeLanguage(await as(admin), 'en', { enabled: false }, shipped);
+    try {
+      clearGrantCache();
+      expect(await offeredLocale('en')).toBe('de');
+      expect((await as(person)).principal.locale).toBe('de');
+      // Their choice is kept: it counts again once the language is back.
+      const [row] = await ownerQuery<{ locale: string }>(pool, `SELECT locale FROM users WHERE id = $1`, [person]);
+      expect(row?.locale).toBe('en');
+    } finally {
+      await changeLanguage(await as(admin), 'en', { enabled: true }, shipped);
+    }
+    clearGrantCache();
+    expect((await as(person)).principal.locale).toBe('en');
+    // A code nobody added, and no language at all, are German.
+    expect(await offeredLocale('zz')).toBe('de');
+    expect(await offeredLocale(null)).toBe('de');
+  });
+
+  it('a read of the languages that began before a change does not put the old rows back', async () => {
+    const code = testCode();
+    made.push(code);
+    await addLanguage(await as(admin), code, { name: 'Probe', nativeName: 'Probe', direction: 'LTR' }, { de: full });
+    for (let round = 0; round < 6; round += 1) {
+      clearLanguageCache();
+      const name = `Probe ${round}`;
+      // A read is under way …
+      const early = languageRows();
+      // … while the language is changed and the shared read is dropped.
+      await ownerQuery(pool, `UPDATE locales SET name = $2 WHERE code = $1`, [code, name]);
+      clearLanguageCache();
+      await early;
+      // The next reader gets the row as it is now, not what the early read saw.
+      expect((await languageRows()).find((row) => row.code === code)?.name, `round ${round}`).toBe(name);
+    }
   });
 });

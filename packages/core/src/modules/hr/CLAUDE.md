@@ -62,3 +62,11 @@ Salary, bank details, working conditions, time-clock PIN, personnel file, onboar
 ## Tests
 
 `tests/employees.test.ts`, `tests/review-03-employees.test.ts`; the function as a list value and the migration that made it one in `tests/masterdata.test.ts`. A test names a function with `functionValue('Rezeption')` from the factories. Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.
+
+## Review 04 and review 03 F-21, small points (fix round of 1 Dec 2026)
+
+- `listDepartments` answers `may.takeOut`: who may take a department out of the central list is who keeps it and sees the employees of every hotel, the rule `setDepartmentActive` applies. The Departments tab offers the button by it.
+- The first "switch on" of a department in a hotel writes its history entry under the hotel's own row (it carried the department's id).
+- `addAssignment` ("Add hotel") needs the transfer right in the new hotel and the edit right in the home hotel, as the screen asks. An assignment id that belongs to another person answers `NOT_FOUND`; the same request twice at the same moment is one assignment (X-19).
+- `changeAssignment` takes the list of functions (shared) after the hotel and answers `VERSION_CONFLICT` when a merge moved the row meanwhile (MD-10).
+- Tests: `review-03-employees.test.ts` ("review 04 and review 03 F-21: small points around employees").

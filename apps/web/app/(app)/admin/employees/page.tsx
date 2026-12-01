@@ -38,7 +38,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     showDeactivated: fromView('showDeactivated') === 'true',
     q: fromView('q')?.slice(0, 100),
     sort: sortParam(fromView('sort'), EMPLOYEE_SORTS),
-    ...pagingOf(one),
+    // V-12 (review 04, F-24): the rows per page of the saved view too, as the other lists do.
+    ...pagingOf(fromView),
   };
   const list = await orNotFound(() => listEmployees(ctx, { ...query, unitId: hotel?.id ?? null }));
   return (

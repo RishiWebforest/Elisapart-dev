@@ -42,11 +42,22 @@ export async function indexRecord(job: IndexJob): Promise<{ result: string }> {
   return withScope(systemScope('search: index'), async (tx) => {
     const result = await writeRow(tx, job.type, job.id);
     if (job.type === 'Task') {
+      // SE-11 (review 04, F-24): also the files on the task's comments and checklist items. Who may find a
+      // file depends on the people of its task, wherever on the task it hangs.
+      const comments = await tx.comment.findMany({ where: { entityType: 'Task', entityId: job.id }, select: { id: true } });
+      const items = await tx.checklistItem.findMany({ where: { run: { taskId: job.id } }, select: { id: true } });
       const files = await tx.fileLink.findMany({
-        where: { entityType: 'Task', entityId: job.id, unlinkedAt: null },
+        where: {
+          unlinkedAt: null,
+          OR: [
+            { entityType: 'Task', entityId: job.id },
+            { entityType: 'Comment', entityId: { in: comments.map((comment) => comment.id) } },
+            { entityType: 'ChecklistItem', entityId: { in: items.map((item) => item.id) } },
+          ],
+        },
         select: { fileId: true },
       });
-      for (const file of files) await writeRow(tx, 'File', file.fileId);
+      for (const fileId of new Set(files.map((file) => file.fileId))) await writeRow(tx, 'File', fileId);
     }
     return { result };
   });

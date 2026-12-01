@@ -12,6 +12,7 @@ import { renderAccountMail, validity, type AccountMailKind } from '../../platfor
 import { loadEffectiveGrants } from '../../platform/rights/engine/load';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
+import { languageRows, offeredAmong } from '../../platform/languages/offered';
 import { hashPassword, hashSecret, newSecret } from './crypto';
 import { writeSecurityEvent, type ClientInfo } from './events';
 import { passkeyRegistrationOptionsFor, relyingParty, storePasskey } from './passkey.service';
@@ -299,21 +300,24 @@ export interface AccountMailJob {
  * e-mail and in this process: the job row in the database never holds it.
  */
 export async function sendAccountMail(job: AccountMailJob): Promise<{ sent: boolean }> {
+  // LG-7: the mail is in the person's language while it is offered, else German. Read before the transaction.
+  const languages = await languageRows();
   const message = await authTx(async (tx) => {
     // The account is locked while its link is made, so a correction of the address either comes
     // first (the mail goes to the new address) or afterwards (and closes this link); review 02, F-09.
     await lockPerson(tx, job.userId);
     const user = await tx.user.findUnique({ where: { id: job.userId } });
     if (!user || user.kind === 'SYSTEM') return null;
-    if (job.kind === 'PASSWORD_CHANGED') return { to: user.email, ...renderAccountMail(job.kind, user.locale, { name: user.displayName }) };
+    const locale = offeredAmong(languages, user.locale);
+    if (job.kind === 'PASSWORD_CHANGED') return { to: user.email, ...renderAccountMail(job.kind, locale, { name: user.displayName }) };
     if (user.status !== (job.kind === 'INVITATION' ? 'INVITED' : 'ACTIVE')) return null;
     const token = await issueAccountToken(tx, user.id, job.kind, { requestedIp: job.requestedIp });
     return {
       to: user.email,
-      ...renderAccountMail(job.kind, user.locale, {
+      ...renderAccountMail(job.kind, locale, {
         name: user.displayName,
         link: accountLink(token.secret),
-        validFor: validity(token.minutes, user.locale),
+        validFor: validity(token.minutes, locale),
       }),
     };
   });

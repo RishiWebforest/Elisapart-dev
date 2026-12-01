@@ -15,6 +15,8 @@ import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { activeAssignment } from '../rights/visibility';
 import { textIn } from '../languages/text';
+import { VIEW_SETTINGS } from '../settings/catalogue';
+import { getSetting } from '../settings/settings.service';
 
 /** The lists with views (SV-1, D-6): the right that opens them, their filters and their columns. */
 export const VIEW_LISTS = {
@@ -289,6 +291,18 @@ export async function saveView(ctx: AuthContext, id: string, input: SaveViewInpu
       return viewOf(ctx, existing, await mayPublish(tx, ctx));
     }
     const me = ctx.principal.userId;
+    if (kind === 'PERSONAL') {
+      // V-12 (review 04, F-24): a person keeps at most so many views of their own, over all lists. Counted
+      // under a lock per person, so two saves at the same moment cannot both take the last place.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`saved-views:${me}`}))`;
+      const limit = await getSetting(tx, VIEW_SETTINGS.maxPerPerson, { at: ctx.now });
+      const mine = await tx.savedView.count({ where: { ownerUserId: me, kind: 'PERSONAL' } });
+      if (mine >= limit) {
+        throw new AppError('VIEW_LIMIT', 409, `At most ${limit} views of your own. Delete one first.`, [
+          { field: 'name', code: String(limit), message: `At most ${limit}` },
+        ]);
+      }
+    }
     if (kind !== 'PERSONAL') {
       await authorize(tx, ctx, 'platform.views_publish_default', { unitId: null, access: 'write' });
       if (

@@ -401,6 +401,13 @@ describe("review 03, employees: another hotel's ids in a request", () => {
   it('the signs % and _ in the search are plain characters', async () => {
     await createEmployee(await laA(), newId(), person());
     for (const q of ['%', '_', 'A%e']) expect((await listEmployees(await laA(), { q })).pagination.total, q).toBe(0);
+    // A name with the sign in it: found by it, and the sign does not stand for "anything" (it would then find
+    // the second name too).
+    const withSign = await createEmployee(await laA(), newId(), person({ lastName: `Rabatt 50% ${suffix}` }));
+    await createEmployee(await laA(), newId(), person({ lastName: `Rabatt 500 ${suffix}` }));
+    expect((await listEmployees(await laA(), { q: `50% ${suffix}` })).items.map((e) => e.id)).toEqual([withSign.id]);
+    expect((await listEmployees(await laA(), { q: `Rabatt 50_ ${suffix}` })).items).toEqual([]);
+    expect((await listEmployees(await laA(), { q: `Rabatt 50` })).pagination.total).toBeGreaterThanOrEqual(2);
   });
 });
 

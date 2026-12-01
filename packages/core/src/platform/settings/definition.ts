@@ -20,6 +20,11 @@ export interface SettingDefinition<T> {
   isStricter?: (unitValue: T, centralValue: T) => boolean;
   /** Where the default comes from (spec section, open question, design text). */
   source: string;
+  /**
+   * The setting has a screen of its own with its own right and rules (a retention period: `admin.retention_manage`,
+   * the minimum, a day it starts). The general settings change (`changeSetting`) does not take it.
+   */
+  ownScreen?: string;
 }
 
 export function defineSetting<T>(definition: SettingDefinition<T>): SettingDefinition<T> {

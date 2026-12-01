@@ -316,9 +316,23 @@ export const RETENTION_SETTINGS: Readonly<Record<string, SettingDefinition<numbe
       default: category.years,
       overridePolicy: 'CENTRAL_ONLY',
       source: 'OQ-25 (proposed default); slice 2f plan (D-9)',
+      // Review 04, F-24: changed with `setRetentionPeriod` only.
+      ownScreen: 'SA-15 Retention',
     }),
   ]),
 );
+
+/** Saved views (slice 2f; rule V-12 of the fix round for review 04). */
+export const VIEW_SETTINGS = {
+  /** How many views of their own a person keeps, over all lists. */
+  maxPerPerson: defineSetting({
+    key: 'views.maxPerPerson',
+    schema: z.number().int().min(1).max(500),
+    default: 50,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'fix plan for review 04 (V-12)',
+  }),
+} as const;
 
 /** Search (slice 2f, SE-1). */
 export const SEARCH_SETTINGS = {
@@ -442,6 +456,14 @@ export const PROBLEM_REPORT_SETTINGS = {
     overridePolicy: 'CENTRAL_ONLY',
     source: 'slice 2g plan (RP-3)',
   }),
+  /** RP-7 (review 04, F-26): reports a person can send within 24 hours. */
+  maxPerDay: defineSetting({
+    key: 'problemReport.maxPerDay',
+    schema: z.number().int().min(1).max(1000),
+    default: 20,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'fix plan for review 04 (RP-7)',
+  }),
 } as const;
 
 /** Slice 2h (ER-8, row 22): how long error occurrences and job run rows are kept. */
@@ -517,6 +539,7 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(EXPORT_SETTINGS),
     ...Object.values(TASK_TEMPLATE_SETTINGS),
     ...Object.values(SEARCH_SETTINGS),
+    ...Object.values(VIEW_SETTINGS),
     ...Object.values(ARCHIVE_SETTINGS),
     ...Object.values(RETENTION_SETTINGS),
     ...Object.values(PRIVACY_SETTINGS),

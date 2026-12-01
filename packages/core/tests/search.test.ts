@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  addAssignment,
   AppError,
   announceUpload,
   archiveNotifications,
@@ -10,6 +11,8 @@ import {
   cancelTask,
   clearGrantCache,
   completeTask,
+  createDepartment,
+  createEmployee,
   createTask,
   disconnectDb,
   listArchive,
@@ -18,13 +21,17 @@ import {
   reindexSearch,
   reopenTask,
   search,
+  setUnitDepartment,
+  updateAccount,
   updateTask,
   uploadContent,
+  writeComment,
   type CreateTaskInput,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
+import { indexRecord } from '../src/platform/search';
 import { indexSearch, ownerPool, ownerQuery, processUploads, samplePdf, scanUploads } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues } from './helpers';
 
 let unitA: string;
 let unitB: string;
@@ -118,7 +125,8 @@ describe('search finds only what the reader may open (SE-3, written first)', () 
     expect((await ids(ben, `dusch ${tag}`)).sort()).toEqual([annas.id, bens.id].sort());
   });
 
-  it('accounts, hotels and employees only for who may see them; the offices have no search', async () => {
+  // The employee case is in "review 04: small points of search" below (it needs a department and a function).
+  it('accounts and hotels only for who may see them; the offices have no search', async () => {
     await reindexSearch({ kind: 'hotel' });
     const unitHits = async (userId: string) => (await search(await as(userId), { q: 'SXA', kind: 'hotel' })).items.map((hit) => hit.id);
     expect(await unitHits(admin)).toContain(unitA);
@@ -215,5 +223,125 @@ describe('the archive (AR-1 to AR-4)', () => {
       [made],
     );
     expect(made.map((id) => after.find((row) => row.id === id)?.archived_at !== null)).toEqual(rows.map((row) => row.archived));
+  });
+});
+
+// Review 04, F-24 (rule SE-11), each point first seen failing.
+describe('review 04: small points of search (SE-11)', () => {
+  it('a file on a comment follows its task when the task changes hands', async () => {
+    const word = `kommentarwort${tag}`;
+    const made = await createTask(await as(director), newId(), task({ title: `Übergabe ${tag}` }));
+    const commentId = newId();
+    await writeComment(await as(anna), commentId, { record: { type: 'Task', id: made.id }, body: 'Mit Anhang' });
+    const ctx = await as(anna);
+    const uploadId = newId();
+    const bytes = samplePdf(1, word);
+    const announced = await announceUpload(ctx, uploadId, {
+      fileName: 'anhang.pdf',
+      sizeBytes: bytes.length,
+      sha256: sha(bytes),
+      target: { recordType: 'Comment', recordId: commentId },
+      onDuplicate: 'new',
+    });
+    if (announced.status !== 'ready') throw new Error(announced.status);
+    const file = await uploadContent(ctx, uploadId, bytes);
+    await scanUploads();
+    await processUploads();
+    await indexSearch();
+    expect(await ids(anna, word)).toEqual([file.id]);
+    expect(await ids(ben, word)).toEqual([]);
+    // The task goes to Ben: the file on its comment is his to find now, and no longer Anna's.
+    await updateTask(await as(director), made.id, { version: made.version, assigneeUserId: ben });
+    await indexSearch();
+    expect(await ids(ben, word)).toEqual([file.id]);
+    expect(await ids(anna, word)).toEqual([]);
+  });
+
+  it('a person who was renamed is found by the new name: their tasks carry it', async () => {
+    const person = await createUser();
+    await assignRole(person, 'EMP', unitA);
+    clearGrantCache();
+    const rename = async (lastName: string) => {
+      const [row] = await ownerQuery<{ version: number }>(pool, `SELECT version FROM users WHERE id = $1`, [person]);
+      await updateAccount(await as(admin), person, { version: row?.version ?? 1, firstName: 'Mira', lastName });
+    };
+    await rename(`Altmann${tag}`);
+    const made = await createTask(await as(director), newId(), task({ title: `Bettwäsche ${tag}`, assigneeUserId: person }));
+    await indexSearch();
+    expect(await ids(director, `Altmann${tag}`, { kind: 'task' })).toEqual([made.id]);
+    await rename(`Neuberg${tag}`);
+    await indexSearch();
+    expect(await ids(director, `Neuberg${tag}`, { kind: 'task' })).toEqual([made.id]);
+    expect(await ids(director, `Altmann${tag}`, { kind: 'task' })).toEqual([]);
+    const hit = (await search(await as(director), { q: `Neuberg${tag}`, kind: 'task' })).items[0];
+    expect(hit?.subtitle).toContain(`Mira Neuberg${tag}`);
+  });
+
+  it('the period of a search goes by the day in Berlin', async () => {
+    // A task due on a day: found for exactly that day (its moment is 23:00 or 22:00 of the day before in UTC).
+    const due = dayFromToday(5);
+    const made = await createTask(await as(director), newId(), task({ title: `Stichtag ${tag}`, dueOn: due }));
+    await indexSearch();
+    expect(await ids(director, `stichtag ${tag}`, { from: due, to: due })).toEqual([made.id]);
+    expect(await ids(director, `stichtag ${tag}`, { to: dayFromToday(4) })).toEqual([]);
+    expect(await ids(director, `stichtag ${tag}`, { from: dayFromToday(6) })).toEqual([]);
+    // A task closed half an hour after midnight in Berlin belongs to the new day, although it is still the
+    // day before in UTC.
+    const closed = await createTask(await as(director), newId(), task({ title: `Mitternacht ${tag}` }));
+    await ownerQuery(pool, `UPDATE tasks SET status = 'COMPLETED', completed_at = $2, archived_at = $2 WHERE id = $1`, [
+      closed.id,
+      '2026-11-10T23:30:00Z',
+    ]);
+    await indexRecord({ type: 'Task', id: closed.id });
+    expect(await ids(director, `mitternacht ${tag}`, { from: '2026-11-11', to: '2026-11-11' })).toEqual([closed.id]);
+    expect(await ids(director, `mitternacht ${tag}`, { from: '2026-11-10', to: '2026-11-10' })).toEqual([]);
+  });
+
+  it('employees only for who may see them; a hit shows the function of a hotel the reader sees, never another hotel’s', async () => {
+    const suffix = newId().slice(-6);
+    const functions = await functionValues([`Empfang ${suffix}`, `Springerin ${suffix}`]);
+    const department = await createDepartment(await as(admin), newId(), {
+      code: `SX${suffix}`.toUpperCase(),
+      name: `Empfang (Suche) ${suffix}`,
+    });
+    const inA = (await setUnitDepartment(await as(director), unitA, department.id, true)).inUnit?.unitDepartmentId as string;
+    const inB = (await setUnitDepartment(await as(directorB), unitB, department.id, true)).inUnit?.unitDepartmentId as string;
+    const lastName = `Suchmann${tag}`;
+    const created = await createEmployee(await as(director), newId(), {
+      employeeNumber: `SX-${suffix}`,
+      firstName: 'Ilka',
+      lastName,
+      email: `ilka-${suffix}@example.test`,
+      phone: '+49 331 555 1010',
+      entryDate: dayFromToday(-400),
+      unitId: unitA,
+      unitDepartmentId: inA,
+      functionValueId: functions[`Empfang ${suffix}`] as string,
+    });
+    await indexSearch();
+    const hits = async (userId: string) => (await search(await as(userId), { q: lastName, kind: 'employee' })).items;
+    // Hotel A's director and the Super Admin find her; hotel B's director and an employee do not.
+    expect((await hits(director)).map((hit) => hit.id)).toEqual([created.id]);
+    expect((await hits(admin)).map((hit) => hit.id)).toEqual([created.id]);
+    expect(await hits(directorB)).toEqual([]);
+    expect(await hits(anna)).toEqual([]);
+    expect((await hits(director))[0]?.subtitle).toContain(`Empfang ${suffix}`);
+
+    // She also works in hotel B from today, as something else.
+    await addAssignment(await as(admin), created.id, newId(), {
+      unitId: unitB,
+      unitDepartmentId: inB,
+      functionValueId: functions[`Springerin ${suffix}`] as string,
+      effectiveFrom: dayFromToday(0),
+    });
+    await indexSearch();
+    const forB = (await hits(directorB))[0];
+    expect(forB?.id).toBe(created.id);
+    expect(forB?.subtitle).toContain(`Springerin ${suffix}`);
+    expect(forB?.subtitle ?? '').not.toContain(`Empfang ${suffix}`);
+    expect((await hits(director))[0]?.subtitle).toContain(`Empfang ${suffix}`);
+    expect((await hits(director))[0]?.subtitle ?? '').not.toContain(`Springerin ${suffix}`);
+    // Nobody finds a person by a function they do not see.
+    expect((await search(await as(directorB), { q: `Empfang ${suffix}`, kind: 'employee' })).items).toEqual([]);
   });
 });

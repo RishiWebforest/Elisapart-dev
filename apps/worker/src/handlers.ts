@@ -72,7 +72,7 @@ export const handlers: Record<QueueName, Handler> = {
   [QUEUES.retentionScan]: async () => runRetentionScan(),
   // Slice 2g: an uploaded import file checked row by row (IM-3); its valid rows written (IM-5); old rows removed (IM-7).
   [QUEUES.importsValidate]: async (job) => validateImport(job.data as { jobId: string }),
-  [QUEUES.importsExecute]: async (job) => runImport(job.data as { jobId: string }),
+  [QUEUES.importsExecute]: async (job) => runImport(job.data as { jobId: string; userId?: string }),
   [QUEUES.importsExpire]: async () => expireImports(),
   // Slice 2h: old error occurrences and job run rows removed nightly (ER-8).
   [QUEUES.errorsPrune]: async () => pruneErrors(),

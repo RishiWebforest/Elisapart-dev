@@ -101,6 +101,10 @@ export function ProblemReportDialog({ context, onClose }: { context: ReportConte
       if (failure instanceof ApiError && failure.code === 'VALIDATION_ERROR') {
         setError(t('describe'));
         setPhase('form');
+      } else if (failure instanceof ApiError && failure.code === 'PROBLEM_REPORT_LIMIT') {
+        // RP-7: the person's reports of the day are used up; the server names the limit.
+        setError(t('limit', { count: Number(failure.details[0]?.code) || 0 }));
+        setPhase('form');
       } else setPhase('failed');
     }
   }

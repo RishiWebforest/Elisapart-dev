@@ -491,6 +491,13 @@ describe('master data: the list of values and picking', () => {
     expect(all.find((item) => item.id === mine.id)).toMatchObject({ local: true, toReview: true });
     // The signs % and _ are plain characters; another hotel is not offered this hotel's value.
     expect((await pickMasterValues(await empA(), { listKey: LIST, unitId: unitA, q: '%' })).items).toEqual([]);
+    // A name with the sign in it: found by it, and the sign is not "anything".
+    const withSign = await central(`${tag} Rabatt 50% Kasse`);
+    await central(`${tag} Rabatt 500 Kasse`);
+    expect((await pickMasterValues(await empA(), { listKey: LIST, unitId: unitA, q: '50% Kasse' })).items.map((item) => item.id)).toEqual([
+      withSign.id,
+    ]);
+    expect((await pickMasterValues(await empA(), { listKey: LIST, unitId: unitA, q: 'Rabatt 50_ Kasse' })).items).toEqual([]);
     expect((await pickMasterValues(await laB(), { listKey: LIST, unitId: unitB, q: tag })).items.map((item) => item.id)).not.toContain(
       mine.id,
     );

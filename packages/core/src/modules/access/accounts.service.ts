@@ -9,6 +9,7 @@ import { AppError } from '../../platform/errors';
 import { isUuid, likeText, pageRequest, pageWithin, sortOf, sortText } from '../../platform/lists';
 import { lockPerson } from '../../platform/locks';
 import { enqueue, QUEUES } from '../../platform/jobs';
+import { queueSearchIndex } from '../../platform/search/index.service';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
@@ -419,6 +420,12 @@ export async function updateAccount(ctx: AuthContext, userId: string, input: Upd
     });
     if (saved.count !== 1) throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this account in the meantime. Please reload.');
     await writeAudit(tx, actorOf(ctx), { unitId: null, module: 'admin', entityType: 'User', entityId: userId, action: 'UPDATE', changes });
+    // SE-11 (review 04, F-24): a task is found by the name of who it is given to. With a new name, the
+    // person's tasks are written to the search again; otherwise they stayed findable by the old name only.
+    if (after.firstName !== before.firstName || after.lastName !== before.lastName) {
+      const tasks = await tx.task.findMany({ where: { assigneeUserId: userId }, select: { id: true } });
+      for (const task of tasks) await queueSearchIndex(tx, 'Task', task.id);
+    }
     if (after.email !== before.email) {
       // T-1 (review 01, F-05): links sent to the old address stop working. An invited person gets a
       // new invitation at the corrected address, which is why the address was corrected.

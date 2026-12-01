@@ -136,6 +136,31 @@ interface Candidate {
   unit: string | null;
 }
 
+/**
+ * SE-11 (review 04, F-24): what an employee hit says under the name: the function and department of an
+ * assignment the reader sees (the home hotel's first, then the newest), in a hotel where they may view
+ * employees. Another hotel's function is never shown.
+ */
+async function employeeSubtitles(tx: Tx, ctx: AuthContext, ids: string[]): Promise<Map<string, string>> {
+  const shown = new Map<string, string>();
+  if (ids.length === 0) return shown;
+  const { visibleAssignments } = await import('../../modules/hr/employees.service');
+  const { visible } = await visibleAssignments(tx, ctx);
+  const rows = await tx.employeeUnit.findMany({
+    where: { AND: [{ employeeId: { in: ids } }, visible] },
+    orderBy: [{ isHome: 'desc' }, { effectiveFrom: 'desc' }, { id: 'asc' }],
+    select: {
+      employeeId: true,
+      functionValue: { select: { label: true } },
+      unitDepartment: { select: { department: { select: { name: true } } } },
+    },
+  });
+  for (const row of rows)
+    if (!shown.has(row.employeeId))
+      shown.set(row.employeeId, [row.functionValue.label, row.unitDepartment.department.name].filter(Boolean).join(' · '));
+  return shown;
+}
+
 /** SE-3, the second check: which of these records the reader may open, by each record's own rule. */
 async function openable(tx: Tx, ctx: AuthContext, kind: SearchKind, ids: string[]): Promise<Map<string, string | null>> {
   const open = new Map<string, string | null>();
@@ -271,6 +296,11 @@ export async function search(ctx: AuthContext, query: SearchQuery): Promise<Sear
       throw unavailable();
     }
     const page = visible.slice(skip, skip + PAGE);
+    const functions = await employeeSubtitles(
+      tx,
+      ctx,
+      page.filter((row) => row.kind === 'employee').map((row) => row.entity_id),
+    );
     const items: SearchHit[] = [];
     for (const row of page) {
       const found = row.kind === 'file' ? await snippetOf(tx, row.entity_id, words) : null;
@@ -280,7 +310,7 @@ export async function search(ctx: AuthContext, query: SearchQuery): Promise<Sear
         kind: row.kind,
         title: row.title,
         number: row.process_number,
-        subtitle: row.subtitle,
+        subtitle: row.kind === 'employee' ? (functions.get(row.entity_id) ?? null) : row.subtitle,
         unit: row.unit,
         statusKey: row.status_key,
         archivedAt: row.archived_at ? row.archived_at.toISOString() : null,

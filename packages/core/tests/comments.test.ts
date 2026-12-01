@@ -23,7 +23,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { deliverNotifications, ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, historyOf } from './helpers';
+import { assignRole, atTheSameMoment, createUnit, createUser, dayFromToday, historyOf } from './helpers';
 
 let unit: string;
 let other: string;
@@ -105,8 +105,15 @@ describe('reading and writing (CM-1, CM-2)', () => {
     const made = await createTask(await as(director), newId(), task());
     const id = newId();
     const ctx = await as(anna);
-    const [a, b] = await Promise.all([writeComment(ctx, id, say(made.id, 'Einmal')), writeComment(ctx, id, say(made.id, 'Einmal'))]);
-    expect(a.id).toBe(b.id);
+    // Both at the same moment, for real: each has looked ("no such comment yet") and waits to write, held by a
+    // lock on the author's account that writing a comment needs; then both go. The second meets the first's
+    // row and answers with it (X-19).
+    const [a, b] = await atTheSameMoment(
+      (tx) => tx.$queryRaw`SELECT 1 AS locked FROM users WHERE id = ${anna}::uuid FOR UPDATE`,
+      [() => writeComment(ctx, id, say(made.id, 'Einmal')), () => writeComment(ctx, id, say(made.id, 'Einmal'))],
+    );
+    expect(a?.id).toBe(id);
+    expect(b?.id).toBe(id);
     expect((await recordComments(ctx, 'Task', made.id)).total).toBe(1);
     expect(await answer(writeComment(ctx, newId(), say(made.id, '   ')))).toBe('VALIDATION_ERROR');
     expect(await answer(writeComment(ctx, newId(), say(made.id, 'x'.repeat(2001))))).toBe('VALIDATION_ERROR');

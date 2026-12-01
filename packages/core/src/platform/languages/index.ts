@@ -9,6 +9,7 @@ export {
   languageIn,
   languageRows,
   listLanguages,
+  offeredLocale,
   textIn,
   type AddLanguageInput,
   type ChangeLanguageInput,

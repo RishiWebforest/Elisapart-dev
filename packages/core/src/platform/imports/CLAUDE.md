@@ -26,3 +26,9 @@ PLAT-76 · ADM-80 Data import (a tab of Hotel settings). Plan: `../../../../../.
 ## Tests
 
 `packages/core/tests/imports-problems.test.ts`, `apps/web/tests/imports-problems-routes.test.ts`, `apps/web/e2e/import-report.spec.ts`.
+
+## Review 04, small points (rule IM-8; fix round of 1 Dec 2026)
+
+- The check says "valid" only for what the import will write. It follows the name rules of a central value: a name or synonym may not repeat a central name, English name or synonym (`exists`); none of a row's names may repeat a name of a hotel's own value in use (`local`); a later row is checked against the valid rows above it (`twice`); an English name alone may repeat another English name or synonym, not a name.
+- The import runs as the person who pressed "Import": `executeImport` puts them into the job (`userId`) and writes a history entry; `runImport` builds their rights (a job queued before this runs as who uploaded the file). The import's history names both people.
+- Tests: `imports-problems.test.ts` ("review 04: small points of import and problem reports").

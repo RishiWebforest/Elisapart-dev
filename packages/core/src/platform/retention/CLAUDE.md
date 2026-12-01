@@ -31,3 +31,9 @@ The run: confirm, then delete or anonymise the due records with their children (
 ## Tests
 
 `packages/core/tests/retention.test.ts` (3), `packages/core/tests/review-04-fixes-files.test.ts` (RT-7: 4), probe P10 in `review-04-system.test.ts`, `apps/web/tests/retention-routes.test.ts` (1), `apps/web/e2e/retention.spec.ts` (1).
+
+## Review 04, small points (fix round of 1 Dec 2026)
+
+- A retention period is changed only by `setRetentionPeriod` (right `admin.retention_manage`, the minimum, a day it starts). The settings carry `ownScreen`, and the general settings change (`changeSetting`, right `admin.settings_central`) answers `NOT_FOUND` for them.
+- A record that was kept longer leaves the list once it is no longer due (reopened, a longer period, a file whose category changed): the scan's clean-up includes `KEPT` rows; one still due keeps its row.
+- Tests: `retention.test.ts` ("review 04: small points of retention").

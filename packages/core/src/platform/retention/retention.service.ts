@@ -455,9 +455,10 @@ export async function runRetentionScan(now: Date = new Date()): Promise<{ due: n
       );
     }
 
-    // No longer due: reopened, removed, a longer period, or a file whose category changed.
+    // No longer due: reopened, removed, a longer period, or a file whose category changed. Also a record that
+    // was kept longer (review 04, F-24): its row stayed for ever. One still due keeps its row (it was seen).
     const open = await tx.retentionCandidate.findMany({
-      where: { state: { in: ['DUE', 'ON_HOLD'] }, entityType: { in: ['Task', 'File'] } },
+      where: { state: { in: ['DUE', 'ON_HOLD', 'KEPT'] }, entityType: { in: ['Task', 'File'] } },
       select: { id: true, entityType: true, entityId: true, categoryKey: true },
     });
     for (const row of open)

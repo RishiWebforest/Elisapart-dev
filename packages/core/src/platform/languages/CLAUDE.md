@@ -28,3 +28,9 @@ MGMT-24, PLAT-55 · SA-23 Languages. Plan: `../../../../../../docs/plans/shared-
 ## Tests
 
 `packages/core/tests/languages-account.test.ts`, `apps/web/tests/languages-routes.test.ts`, `apps/web/tests/i18n.test.ts`, `apps/web/e2e/languages-profile.spec.ts`.
+
+## Review 04, small points (rule LG-7; fix round of 1 Dec 2026)
+
+- `offered.ts` holds the shared read of the languages (moved out of the service, so the rights engine can ask without importing it) and `offeredLocale(locale)` / `offeredAmong(rows, locale)`: a person's language while it is offered, else the default. `buildAuthContext` puts it into `principal.locale`, and account mails, pushes and office e-mails use it (read before their transactions). A language that was switched off no longer drives anything; the person's choice stays on their account and counts again when the language is back.
+- The shared read keeps its rows for later readers only if no change came meanwhile (`generation`): a read that began before a change no longer puts the old rows back.
+- Tests: `languages-account.test.ts` ("review 04: small points of languages").

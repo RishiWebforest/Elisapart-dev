@@ -18,6 +18,7 @@ import {
   setRetentionPeriod,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
+import { changeSetting } from '../src/platform/settings/settings.admin';
 import { ownerPool, ownerQuery } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday } from './helpers';
 
@@ -176,5 +177,36 @@ describe('the scan, holds and keep longer (RT-3 to RT-6)', () => {
     expect(
       (await retentionDue(await as(admin), { category: 'tasks', limit: 100 })).items.find((row) => row.recordId === old.id),
     ).toMatchObject({ state: 'DUE' });
+  });
+});
+
+// Review 04, F-24, each point first seen failing.
+describe('review 04: small points of retention', () => {
+  it('a period is changed on the retention screen only: the general settings change does not take it', async () => {
+    const before = (await retentionOverview(await as(admin))).categories.find((row) => row.key === 'media');
+    // The Super Admin holds the right for central settings too; the period still has its own way in, with its own right and rules.
+    expect(await answer(changeSetting(await as(admin), 'retention.period.media', { value: 25 }))).toBe('NOT_FOUND');
+    expect(await answer(changeSetting(await as(admin), 'retention.period.tasks', { value: 1 }))).toBe('NOT_FOUND');
+    expect((await retentionOverview(await as(admin))).categories.find((row) => row.key === 'media')).toEqual(before);
+    // Another setting still goes that way.
+    expect(await answer(changeSetting(await as(admin), 'search.minQueryLength', { value: 2 }))).toBe('ok');
+  });
+
+  it('a record that was kept longer leaves the list once it is no longer due', async () => {
+    const old = await closedTask(unitA, 3, anna, director);
+    await runRetentionScan();
+    const row = (await retentionDue(await as(admin), { category: 'tasks', limit: 100 })).items.find((entry) => entry.recordId === old.id);
+    expect(row).toMatchObject({ state: 'DUE' });
+    await keepLonger(await as(admin), row?.id ?? '', { version: row?.version ?? 1, reason: 'Rechtsstreit', until: `${year + 2}-12-31` });
+    const listed = async () =>
+      (await ownerQuery<{ state: string }>(pool, `SELECT state::text FROM retention_candidates WHERE entity_id = $1`, [old.id])).map(
+        (entry) => entry.state,
+      );
+    await runRetentionScan();
+    expect(await listed()).toEqual(['KEPT']);
+    // The task is open again: nothing about it is due, so its "kept longer" row goes too.
+    await ownerQuery(pool, `UPDATE tasks SET status = 'OPEN', completed_at = NULL, archived_at = NULL WHERE id = $1`, [old.id]);
+    await runRetentionScan();
+    expect(await listed()).toEqual([]);
   });
 });

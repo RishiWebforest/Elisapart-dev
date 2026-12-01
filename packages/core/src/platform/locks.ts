@@ -1,6 +1,9 @@
-// Row locks shared by several modules. The order in which a transaction takes them is fixed
-// (AGENT.md §4): persons (the lower id first when it needs two), then sessions, then a role, hotel or
-// other record. Two transactions that follow one order wait for each other; they never deadlock.
+// Row locks shared by several modules. The order in which a transaction takes them is fixed, and
+// AGENT.md §4 is where it is written down ("One order for locks", with the table of every function that
+// checks and then writes): the employee, the hotel, the person (the lower id first when it needs two),
+// the session, the role, then a single record of its own (a task, a department, a task series, a master
+// list); an approval request comes after the record it is about. Two transactions that follow one order
+// wait for each other; they never deadlock.
 import type { Tx } from '../db/scope';
 
 /**

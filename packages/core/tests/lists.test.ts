@@ -76,6 +76,19 @@ describe('lists: the account list', () => {
     expect((await listAccounts(await sa(), { roleId: 'a'.repeat(36) })).accounts).toEqual([]);
     expect((await listAccounts(await sa(), { unitId: '-'.repeat(36) })).accounts).toEqual([]);
     expect((await listAccounts(await sa(), { q: '%' })).pagination.total).toBe(0);
+    // A name that really contains the sign: found by it, and the sign does not stand for "anything" (it would
+    // then also find the second name).
+    const tag = `Rab${Date.now().toString(36)}`;
+    const rename = async (name: string) => {
+      const id = await createUser();
+      await system((tx) => tx.user.update({ where: { id }, data: { firstName: 'Konto', lastName: name, displayName: `Konto ${name}` } }));
+      return id;
+    };
+    const withSign = await rename(`Rabatt 50% ${tag}`);
+    await rename(`Rabatt 500 ${tag}`);
+    expect((await listAccounts(await sa(), { q: `50% ${tag}` })).accounts.map((account) => account.id)).toEqual([withSign]);
+    expect((await listAccounts(await sa(), { q: `Rabatt 50_ ${tag}` })).accounts).toEqual([]);
+    expect((await listAccounts(await sa(), { q: tag })).pagination.total).toBe(2);
   });
 });
 
@@ -254,6 +267,11 @@ describe('lists to pick from (rule PK-1): searched and handed out in parts, each
       `${tag} Person 23`,
     ]);
     expect((await listAssignees(await ctx(), hotel, { q: '%' })).items).toEqual([]);
+    // A name with the sign in it: found by it; the sign is not "anything".
+    const withSign = await named(`${tag} Rabatt 50% Kasse`, 'EMP', hotel);
+    await named(`${tag} Rabatt 500 Kasse`, 'EMP', hotel);
+    expect((await listAssignees(await ctx(), hotel, { q: '50% Kasse' })).items.map((p) => p.userId)).toEqual([withSign]);
+    expect((await listAssignees(await ctx(), hotel, { q: 'Rabatt 50_ Kasse' })).items).toEqual([]);
     await expect(listAssignees(await ctx(), hotel, { cursor: 'not-a-marker' })).rejects.toMatchObject({
       code: 'VALIDATION_ERROR',
       status: 400,

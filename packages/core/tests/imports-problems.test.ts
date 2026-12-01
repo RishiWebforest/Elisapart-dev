@@ -21,6 +21,7 @@ import {
   validateImport,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
+import { createMasterValue } from '../src/platform/masterdata/masterdata.service';
 import { ownerPool, ownerQuery } from '../src/testing';
 import { assignRole, createUnit, createUser, system } from './helpers';
 
@@ -213,5 +214,148 @@ describe('report a problem (RP-1 to RP-6)', () => {
     const grants = { group: new Map([['admin.system_status_view', { missing: [], scopes: ['ALL'] }]]) };
     expect(handlesProblemReports({ principal: { kind: 'SUPPORT' }, grants } as never)).toBe(false);
     expect(handlesProblemReports({ principal: { kind: 'INTERNAL' }, grants } as never)).toBe(true);
+  });
+});
+
+// Review 04, F-26 (rules IM-8, RP-7), each point first seen failing.
+describe('review 04: small points of import and problem reports', () => {
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+
+  it('the preview refuses what the import would refuse: a hotel’s own value of that name, an English name that is a value, a name twice in the file (IM-8)', async () => {
+    const tag = newId().slice(-5);
+    const central = await createMasterValue(await as(admin), newId(), { listKey: 'employee-function', label: `Bankett ${tag}` });
+    await createMasterValue(await as(director), newId(), {
+      listKey: 'employee-function',
+      label: `Hausdame ${tag}`,
+      unitId: unit,
+      centralMappingId: central.id,
+    });
+    const id = newId();
+    const lines = [
+      'label;label_en;synonyms',
+      `Hausdame ${tag};;`, // 2: a hotel's own value has this name
+      `Service ${tag};Bankett ${tag};`, // 3: the English name is a central value's name
+      `Etage ${tag};;Flur ${tag}`, // 4: fine
+      `Zimmerdienst ${tag};;Flur ${tag}`, // 5: its synonym is row 4's synonym
+      `Flur ${tag};;`, // 6: its name is row 4's synonym
+      `Spa ${tag};Etage ${tag};`, // 7: its English name is row 4's name
+      `Küche ${tag};Kitchen ${tag};Kochen ${tag}`, // 8: fine
+    ];
+    await startImport(await as(admin), id, {
+      type: 'list-values',
+      options: { listKey: 'employee-function' },
+      sourceNote: 'Vorschau gegen Import',
+      fileName: 'funktionen.csv',
+      bytes: utf8(`${lines.join('\n')}\n`),
+    });
+    await validateImport({ jobId: id });
+    const view = await importDetail(await as(admin), id, {});
+    const problemsOf = (rowNo: number) => view.rows.find((row) => row.rowNo === rowNo)?.problems ?? [];
+    expect(problemsOf(2)).toEqual([{ field: 'label', code: 'local' }]);
+    expect(problemsOf(3)).toEqual([{ field: 'label_en', code: 'exists' }]);
+    expect(problemsOf(5)).toEqual([{ field: 'synonyms', code: 'twice' }]);
+    expect(problemsOf(6)).toEqual([{ field: 'label', code: 'twice' }]);
+    expect(problemsOf(7)).toEqual([{ field: 'label_en', code: 'twice' }]);
+    expect(view.job.counts).toMatchObject({ valid: 2, errors: 5 });
+    // What the preview called valid is what the import writes: nothing is refused at the last step.
+    await executeImport(await as(admin), id, view.job.version);
+    expect(await runImport({ jobId: id })).toEqual({ imported: 2, skipped: 5 });
+  });
+
+  it('an import runs as the person who pressed "Import", and its history names both (IM-8)', async () => {
+    const tag = newId().slice(-5);
+    const second = await createUser();
+    await assignRole(second, 'SA');
+    clearGrantCache();
+    const id = newId();
+    await startImport(await as(admin), id, {
+      type: 'list-values',
+      options: { listKey: 'employee-function' },
+      sourceNote: 'Zwei Personen',
+      fileName: 'funktionen.csv',
+      bytes: utf8(`label\nPforte ${tag}\n`),
+    });
+    await validateImport({ jobId: id });
+    const view = await importDetail(await as(second), id, {});
+    await executeImport(await as(second), id, view.job.version);
+    // The job as the queue carries it: it names who pressed "Import".
+    const queued = await pool.query<{ data: { jobId: string; userId?: string } }>(
+      `SELECT data FROM pgboss.job WHERE name = 'imports.execute' AND data->>'jobId' = $1`,
+      [id],
+    );
+    expect(queued.rows[0]?.data).toEqual({ jobId: id, userId: second });
+    await runImport(queued.rows[0]?.data ?? { jobId: id });
+    const [value] = await ownerQuery<{ created_by_id: string }>(pool, `SELECT created_by_id FROM master_values WHERE label = $1`, [
+      `Pforte ${tag}`,
+    ]);
+    expect(value?.created_by_id).toBe(second);
+    const history = await ownerQuery<{ actor_user_id: string; action: string }>(
+      pool,
+      `SELECT actor_user_id, action::text FROM audit.entries WHERE entity_type = 'ImportJob' AND entity_id = $1 ORDER BY occurred_at, id`,
+      [id],
+    );
+    expect(history[0]).toMatchObject({ actor_user_id: admin });
+    expect(history.filter((entry) => entry.actor_user_id === second).length).toBeGreaterThanOrEqual(1);
+    expect(history.at(-1)).toMatchObject({ actor_user_id: second });
+  });
+
+  it('a screenshot sent under another person’s report id does not replace theirs (RP-7)', async () => {
+    const id = newId();
+    const input = {
+      area: 'Aufgaben',
+      page: '/tasks',
+      occurredAt: new Date().toISOString(),
+      description: 'Die Liste bleibt leer, obwohl Aufgaben fällig sind.',
+      screenshot: { type: 'image/png' as const, base64: png },
+    };
+    await reportProblem(await as(anna), id, input, unit);
+    const before = (await problemReportScreenshot(await as(admin), id)).bytes;
+    // The director sends a report under Anna's id, with another picture.
+    const other = Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), Buffer.from('anders')]).toString('base64');
+    expect(await answer(reportProblem(await as(director), id, { ...input, screenshot: { type: 'image/png', base64: other } }, unit))).toBe(
+      'NOT_FOUND:',
+    );
+    expect(Buffer.from((await problemReportScreenshot(await as(admin), id)).bytes).equals(Buffer.from(before))).toBe(true);
+    // Anna's own request again does not replace it either.
+    await reportProblem(await as(anna), id, { ...input, screenshot: { type: 'image/png', base64: other } }, unit);
+    expect(Buffer.from((await problemReportScreenshot(await as(admin), id)).bytes).equals(Buffer.from(before))).toBe(true);
+  });
+
+  it('at most `problemReport.maxPerDay` reports per person in a day (RP-7)', async () => {
+    const person = await createUser();
+    await assignRole(person, 'EMP', unit);
+    clearGrantCache();
+    const send = async (id = newId()) =>
+      answer(
+        reportProblem(await as(person), id, {
+          area: 'Start',
+          page: '/',
+          occurredAt: new Date().toISOString(),
+          description: 'Die Startseite lädt heute sehr langsam.',
+        }),
+      );
+    const first = newId();
+    expect(await send(first)).toBe('ok');
+    for (let n = 1; n < 20; n += 1) expect(await send(), `report ${n + 1}`).toBe('ok');
+    expect(await send()).toBe('PROBLEM_REPORT_LIMIT:20');
+    // The same report again is not a new one; another person is not counted.
+    expect(await send(first)).toBe('ok');
+    expect(
+      await answer(
+        reportProblem(await as(anna), newId(), {
+          area: 'Start',
+          page: '/',
+          occurredAt: new Date().toISOString(),
+          description: 'Die Startseite lädt heute sehr langsam.',
+        }),
+      ),
+    ).toBe('ok');
+    // Reports of the day before do not count.
+    await ownerQuery(
+      pool,
+      `UPDATE problem_reports SET created_at = created_at - interval '25 hours' WHERE reporter_user_id = $1 AND id <> $2`,
+      [person, first],
+    );
+    expect(await send()).toBe('ok');
   });
 });

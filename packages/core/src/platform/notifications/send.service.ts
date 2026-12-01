@@ -22,6 +22,7 @@ import { canSeeRecord } from './fanout.service';
 import { fireDueReminders } from './reminders.service';
 import { notificationHref } from './infoboard.service';
 import { pushTransport, type PushMessage, type PushTarget } from './push-transport';
+import { languageRows, offeredAmong } from '../languages/offered';
 import { languageIn } from '../languages/text';
 import { NOTIFICATION_SETTINGS } from '../settings/catalogue';
 import { getSetting } from '../settings/settings.service';
@@ -157,6 +158,8 @@ async function skipWithoutAccess(channel: 'PUSH' | 'EMAIL', now: Date, userId: s
 
 /** Step 1. Returns the pushes to send. */
 async function claim(now: Date, userId: string | undefined): Promise<{ claimed: number; pushes: Prepared[] }> {
+  // LG-7: a push is in the person's language while it is offered, else German. Read before the transaction.
+  const languages = await languageRows();
   return withScope(systemScope(SCOPE), async (tx) => {
     const locked = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM notification_deliveries
@@ -235,7 +238,7 @@ async function claim(now: Date, userId: string | undefined): Promise<{ claimed: 
       prepared.push({
         subscriptionId: subscription.id,
         target: { endpoint: subscription.endpoint, p256dh: subscription.p256dh, auth: subscription.authSecret },
-        message: { ...messageOf(unread, first.user.locale), deliveryIds: unreadIds },
+        message: { ...messageOf(unread, offeredAmong(languages, first.user.locale)), deliveryIds: unreadIds },
       });
     }
     return { claimed: locked.length, pushes: prepared };
@@ -378,6 +381,8 @@ export async function sendDueEmails(
   // Asked first: without a mail service nothing is claimed.
   const { mailTransport } = await import('../mail/transport');
   const transport = mailTransport();
+  // LG-7: an e-mail is in the person's language while it is offered, else German.
+  const languages = await languageRows();
   for (;;) {
     result.skipped += await skipWithoutAccess('EMAIL', now, options.userId);
     const claimed = await withScope(systemScope('notifications: send e-mails'), async (tx) => {
@@ -404,7 +409,7 @@ export async function sendDueEmails(
           result.skipped += 1;
           continue;
         }
-        const lang = languageIn(mailText, row.user.locale);
+        const lang = languageIn(mailText, offeredAmong(languages, row.user.locale));
         const text = renderNotification(row.notification.eventTypeKey, (row.notification.params ?? {}) as Record<string, unknown>, lang);
         const mail = mailText[lang]({
           name: row.user.displayName,

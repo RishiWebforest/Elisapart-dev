@@ -102,6 +102,9 @@ export function ViewButton({
         setReplace(true);
       } else if (code === 'DUPLICATE') setProblem(t('error-name-taken'));
       else if (code === 'VERSION_CONFLICT') setProblem(t('error-conflict'));
+      // V-12: the person has their limit of views; the server names it.
+      else if (code === 'VIEW_LIMIT' && error instanceof ApiError)
+        setProblem(t('error-limit', { count: Number(error.details[0]?.code) || 0 }));
       else setProblem(t('error'));
     } finally {
       setBusy(false);

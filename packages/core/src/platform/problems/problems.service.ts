@@ -11,7 +11,7 @@ import { writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
 import { sameIdAgain } from '../same-id';
 import { fileStorage } from '../files/storage';
-import { shortReference } from '../ids';
+import { newId, shortReference } from '../ids';
 import { isUuid, pageRequest, pageWithin } from '../lists';
 import { notify } from '../notifications/notify';
 import { authorize } from '../rights/engine/authorize';
@@ -92,6 +92,8 @@ export async function reportProblem(
       )
     : null;
   const errorEventId = named && named.userId === reporter ? named.id : null;
+  /** The picture written for this request, to take it away again if the report is not written. */
+  let written: string | null = null;
   const made = withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, RIGHT, {
       unitId: activeUnitId && ctx.grants.unitIds.includes(activeUnitId) ? activeUnitId : 'ANY',
@@ -102,6 +104,18 @@ export async function reportProblem(
       if (again.reporterUserId !== reporter) throw notFound();
       return viewOf(again);
     }
+    // RP-7 (review 04, F-26): at most so many reports of a person within 24 hours. Counted under a lock per
+    // person, so a burst sent at the same moment cannot pass the limit together.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`problem-reports:${reporter}`}))`;
+    const limit = await getSetting(tx, PROBLEM_REPORT_SETTINGS.maxPerDay);
+    const recent = await tx.problemReport.count({
+      where: { reporterUserId: reporter, createdAt: { gt: new Date(ctx.now.getTime() - 86_400_000) } },
+    });
+    if (recent >= limit) {
+      throw new AppError('PROBLEM_REPORT_LIMIT', 429, `At most ${limit} reports within a day.`, [
+        { field: 'description', code: String(limit), message: `At most ${limit}` },
+      ]);
+    }
     let screenshot: { key: string; type: string; bytes: number } | null = null;
     if (input.screenshot) {
       const bytes = Buffer.from(input.screenshot.base64, 'base64');
@@ -111,8 +125,12 @@ export async function reportProblem(
       const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
       if (!png && !jpeg) throw invalid('screenshot', 'type', 'A PNG or JPEG picture');
       const type = png ? 'image/png' : 'image/jpeg';
-      const key = `problem-reports/${id}/screenshot.${png ? 'png' : 'jpg'}`;
+      // RP-7: a name of its own for every picture. Under the report's id alone, a request with an id that
+      // exists already (another person's, which is invisible here, or the same sent twice) overwrote the
+      // picture of the report that was there. A picture whose report is not written in the end is removed.
+      const key = `problem-reports/${id}/${newId()}.${png ? 'png' : 'jpg'}`;
       await fileStorage().put(key, bytes);
+      written = key;
       screenshot = { key, type, bytes: bytes.length };
     }
     let reference = referenceOf();
@@ -175,14 +193,18 @@ export async function reportProblem(
   });
   // X-19: the same report sent twice at once (the second answer is the report the first one made), or
   // another person's id, which is invisible here: for this person it does not exist.
-  return made.catch((error: unknown) =>
-    sameIdAgain(error, () =>
+  return made.catch(async (error: unknown) => {
+    if (written)
+      await fileStorage()
+        .remove(written)
+        .catch(() => undefined);
+    return sameIdAgain(error, () =>
       withScope(scopeOf(ctx), async (tx) => {
         const row = await tx.problemReport.findUnique({ where: { id } });
         return row && row.reporterUserId === reporter ? viewOf(row) : null;
       }),
-    ),
-  );
+    );
+  });
 }
 
 function viewOf(row: {

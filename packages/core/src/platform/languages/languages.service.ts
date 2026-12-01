@@ -4,17 +4,18 @@
 // default and cannot be switched off (spec §19.4). A language is switched on only when its file exists:
 // the web app tells the service which files it has (`shipped`), since only it can see them. The texts
 // themselves are never kept in the database (managed locale resources, decision of 17 Nov 2026).
-import { systemScope, withScope, type Tx } from '../../db/scope';
+import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
 import { AppError } from '../errors';
 import { authorize } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { createHash } from 'node:crypto';
+import { clearLanguageCache, DEFAULT_LANGUAGE, type LanguageRow } from './offered';
 export { languageIn, textIn } from './text';
+export { clearLanguageCache, DEFAULT_LANGUAGE, languageRows, offeredLocale, type LanguageRow } from './offered';
 
 const RIGHT = 'admin.settings_central';
-export const DEFAULT_LANGUAGE = 'de';
 const CODE = /^[a-z]{2,3}(-[A-Z]{2})?$/;
 
 const invalid = (field: string, code: string, message: string) =>
@@ -24,50 +25,6 @@ const invalid = (field: string, code: string, message: string) =>
 export function languageEntityId(code: string): string {
   const hex = createHash('sha1').update(`locale:${code}`).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${((parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80).toString(16)}${hex.slice(18, 20)}-${hex.slice(20, 32)}`;
-}
-
-export interface LanguageRow {
-  code: string;
-  name: string;
-  nativeName: string;
-  direction: 'LTR' | 'RTL';
-  enabled: boolean;
-  isDefault: boolean;
-}
-
-// ── The switched-on languages, for every page (cached) ────────────────────────────────────────────────
-
-let cache: { at: number; rows: LanguageRow[] } | null = null;
-/** The read under way, shared: many pages at once ask for the languages; one read answers them all. */
-let loading: Promise<LanguageRow[]> | null = null;
-const CACHE_MS = 30_000;
-
-/**
- * Every language row, read as the system: who may see a page in a language is not a right. Cached 30 s
- * per process, and one read at a time (the root layout, the app frame and the texts of a page ask at the
- * same moment; each read would take a connection from the pool); a change here clears it.
- */
-export async function languageRows(): Promise<LanguageRow[]> {
-  if (cache && Date.now() - cache.at < CACHE_MS) return cache.rows;
-  loading ??= withScope(systemScope('languages offered on every page'), (tx) =>
-    tx.locale.findMany({
-      select: { code: true, name: true, nativeName: true, direction: true, enabled: true, isDefault: true },
-      orderBy: [{ isDefault: 'desc' }, { enabled: 'desc' }, { code: 'asc' }],
-    }),
-  )
-    .then((rows) => {
-      cache = { at: Date.now(), rows };
-      return rows;
-    })
-    .finally(() => {
-      loading = null;
-    });
-  return loading;
-}
-
-export function clearLanguageCache(): void {
-  cache = null;
-  loading = null;
 }
 
 // ── SA-23 ──────────────────────────────────────────────────────────────────────────────────────────

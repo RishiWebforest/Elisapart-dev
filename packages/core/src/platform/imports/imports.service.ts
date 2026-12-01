@@ -77,20 +77,34 @@ const LIST_VALUES: ImportTypeDef = {
     if (!list || list.storage !== 'GENERIC') throw invalid('listKey', 'invalid', 'A list of the portal');
     return { listKey: list.key };
   },
+  // IM-8 (review 04, F-26): the check says "valid" only for what the import will write. It follows the name
+  // rules of a central value (`assertNamesFree` in master data): its name and synonyms may not repeat a
+  // central name, English name or synonym; none of its names may repeat a name of a hotel's own value in
+  // use; an English name alone may repeat another English name or synonym, not a name. The rows of the
+  // file count as written in their order, so a later row is checked against the earlier ones.
   check: async (tx, options, rows) => {
     const existing = await tx.masterValue.findMany({
-      where: { listKey: options.listKey, unitId: null },
-      select: { label: true, labels: true, synonyms: true },
+      where: { listKey: options.listKey, OR: [{ unitId: null }, { unitId: { not: null }, active: true }] },
+      select: { unitId: true, label: true, labels: true, synonyms: true },
     });
-    const taken = new Set<string>();
+    const centralLabels = new Set<string>();
+    const centralOther = new Set<string>();
+    const localNames = new Set<string>();
     for (const value of existing) {
-      taken.add(fold(value.label));
       const en = (value.labels as { en?: string } | null)?.en;
-      if (en) taken.add(fold(en));
-      for (const synonym of value.synonyms) taken.add(fold(synonym));
+      if (value.unitId) {
+        localNames.add(fold(value.label));
+        if (en) localNames.add(fold(en));
+        continue;
+      }
+      centralLabels.add(fold(value.label));
+      if (en) centralOther.add(fold(en));
+      for (const synonym of value.synonyms) centralOther.add(fold(synonym));
     }
-    const seen = new Map<string, number>();
-    return rows.map((row, index) => {
+    /** The names of the rows above that are valid: their labels, and their English names and synonyms. */
+    const fileLabels = new Set<string>();
+    const fileOther = new Set<string>();
+    return rows.map((row) => {
       const problems: RowProblem[] = [];
       const label = (row.label ?? '').trim();
       const labelEn = (row.label_en ?? '').trim();
@@ -98,14 +112,38 @@ const LIST_VALUES: ImportTypeDef = {
         .split(/[,|]/)
         .map((entry) => entry.trim())
         .filter(Boolean);
+      /** A name or synonym: free of every central name; `labelOnly` for an English name, which may repeat an English name or synonym. */
+      const clash = (text: string, labelOnly = false): RowProblem['code'] | null => {
+        const name = fold(text);
+        if (centralLabels.has(name) || (!labelOnly && centralOther.has(name))) return 'exists';
+        if (localNames.has(name)) return 'local';
+        if (fileLabels.has(name) || (!labelOnly && fileOther.has(name))) return 'twice';
+        return null;
+      };
       if (!label) problems.push({ field: 'label', code: 'required' });
       else if (label.length > 120) problems.push({ field: 'label', code: 'too_long' });
-      else if (taken.has(fold(label))) problems.push({ field: 'label', code: 'exists' });
-      else if (seen.has(fold(label))) problems.push({ field: 'label', code: 'twice' });
+      else {
+        const found = clash(label);
+        if (found) problems.push({ field: 'label', code: found });
+      }
       if (labelEn.length > 120) problems.push({ field: 'label_en', code: 'too_long' });
+      else if (labelEn && fold(labelEn) !== fold(label)) {
+        const found = clash(labelEn, true);
+        if (found) problems.push({ field: 'label_en', code: found });
+      }
       if (synonyms.some((synonym) => synonym.length > 120)) problems.push({ field: 'synonyms', code: 'too_long' });
-      if (synonyms.some((synonym) => taken.has(fold(synonym)))) problems.push({ field: 'synonyms', code: 'exists' });
-      if (label && !seen.has(fold(label))) seen.set(fold(label), index);
+      else {
+        const found = synonyms
+          .filter((synonym) => fold(synonym) !== fold(label))
+          .map((synonym) => clash(synonym))
+          .find(Boolean);
+        if (found) problems.push({ field: 'synonyms', code: found });
+      }
+      if (problems.length === 0) {
+        fileLabels.add(fold(label));
+        if (labelEn) fileOther.add(fold(labelEn));
+        for (const synonym of synonyms) fileOther.add(fold(synonym));
+      }
       return { parsed: problems.length ? null : { label, labelEn: labelEn || null, synonyms }, problems };
     });
   },
@@ -351,20 +389,31 @@ export async function executeImport(ctx: AuthContext, id: string, version: numbe
     if (row.state !== 'VALIDATED') throw new AppError('INVALID_STATE', 409, 'Only a checked import can be imported.');
     if (row.validCount === 0) throw new AppError('INVALID_STATE', 409, 'This import has no valid rows.');
     const next = await tx.importJob.update({ where: { id }, data: { state: 'IMPORTING', version: { increment: 1 } }, include });
-    await enqueue(tx, QUEUES.importsExecute, { jobId: id });
+    // IM-8 (review 04, F-26): the import runs as the person who pressed "Import" (the file may have been
+    // uploaded by someone else), and the import's history names them.
+    await writeAudit(tx, actorOf(ctx), {
+      unitId: row.unitId,
+      module: 'admin',
+      entityType: 'ImportJob',
+      entityId: id,
+      action: 'STATUS_CHANGE',
+      changes: [{ field: 'state', old: 'VALIDATED', new: 'IMPORTING' }],
+    });
+    await enqueue(tx, QUEUES.importsExecute, { jobId: id, userId: ctx.principal.userId });
     return viewOf(next);
   });
 }
 
-/** IM-5: the job `imports.execute`, with the rights of who started the import, rebuilt when it runs. */
-export async function runImport({ jobId }: { jobId: string }): Promise<{ imported: number; skipped: number }> {
+/** IM-5, IM-8: the job `imports.execute`, with the rights of who pressed "Import", rebuilt when it runs. */
+export async function runImport({ jobId, userId }: { jobId: string; userId?: string }): Promise<{ imported: number; skipped: number }> {
   const job = await withScope(systemScope('imports: execute'), (tx) => tx.importJob.findUnique({ where: { id: jobId } }));
   if (!job || job.state !== 'IMPORTING') return { imported: 0, skipped: 0 };
   const type = typeOf(job.importType);
   const options = job.options as Record<string, string>;
   let imported = 0;
   try {
-    const ctx = await buildAuthContext(job.createdById);
+    // Who pressed "Import"; a job queued before this was noted runs as who uploaded the file.
+    const ctx = await buildAuthContext(userId ?? job.createdById);
     await withScope(scopeOf(ctx), (tx) => allowed(tx, ctx, type, 'write'));
     for (;;) {
       const rows = await withScope(systemScope('imports: execute'), (tx) =>

@@ -29,3 +29,10 @@ PLAT-59 · COM-22 Report a problem (a dialog). Plan: `../../../../../../docs/pla
 ## Tests
 
 `packages/core/tests/imports-problems.test.ts`, `apps/web/tests/imports-problems-routes.test.ts`, `apps/web/e2e/import-report.spec.ts`.
+
+## Review 04, small points (rule RP-7; fix round of 1 Dec 2026)
+
+- A screenshot gets a name of its own (`problem-reports/<report>/<new id>.png`): under the report's id alone, a request with an id that existed already (another person's, or the same sent twice) replaced the picture of the report that was there. A picture whose report is not written in the end is removed.
+- A person sends at most `problemReport.maxPerDay` (20) reports within 24 hours, counted under an advisory lock per person: `PROBLEM_REPORT_LIMIT` 429 (detail code: the limit). The same report sent again is not a new one.
+- A report is linked only to an error the reporter met themselves (ER-10, see `../error-log/CLAUDE.md`).
+- Tests: `imports-problems.test.ts`, `error-log.test.ts`.

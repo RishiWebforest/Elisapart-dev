@@ -3,6 +3,8 @@
 // is not to be found (gone, or a file on no record). A protected value is never written (X-12): the
 // mappers read only names, numbers, titles, descriptions, tags and document text.
 import type { Tx } from '../../db/scope';
+import { dueOf } from '../../modules/tasks/due';
+import { berlinDate, dateOnly } from '../dates';
 import type { RecordType } from '../registry/record-types';
 
 export type SearchKind = 'task' | 'file' | 'employee' | 'account' | 'hotel';
@@ -25,7 +27,8 @@ export interface SearchRow {
 
 /** Text of a document kept in the index; the rest is still in the file's text (decision D-4). */
 const BODY_LIMIT = 200_000;
-const day = (date: Date) => new Date(`${date.toISOString().slice(0, 10)}T00:00:00Z`);
+/** SE-11 (review 04, F-24): the day a record belongs to is the day in Berlin, as the search's period says. */
+const day = (date: Date) => dateOnly(berlinDate(date));
 const words = (...parts: (string | null | undefined)[]) => parts.filter((part): part is string => Boolean(part && part.trim())).join(' · ');
 
 type Mapper = (tx: Tx, id: string) => Promise<SearchRow | null>;
@@ -40,6 +43,7 @@ async function taskRow(tx: Tx, id: string): Promise<SearchRow | null> {
       description: true,
       status: true,
       dueAt: true,
+      allDay: true,
       createdAt: true,
       archivedAt: true,
       assigneeUserId: true,
@@ -51,6 +55,7 @@ async function taskRow(tx: Tx, id: string): Promise<SearchRow | null> {
     },
   });
   if (!task) return null;
+  const due = dueOf(task).dueOn;
   return {
     unitId: task.unitId,
     kind: 'task',
@@ -61,7 +66,9 @@ async function taskRow(tx: Tx, id: string): Promise<SearchRow | null> {
     body: words(task.description, ...(task.checklist?.items.map((item) => item.label) ?? [])),
     statusKey: task.status,
     archivedAt: task.archivedAt,
-    occurredOn: day(task.archivedAt ?? task.dueAt ?? task.createdAt),
+    // The day it was closed, else the day it is due as the task shows it (a task without a time is due at the
+    // end of its day, which is already the next day's first moment), else the day it was made.
+    occurredOn: task.archivedAt ? day(task.archivedAt) : due ? dateOnly(due) : day(task.createdAt),
     units: [task.unitId],
     ownUserIds: [
       ...new Set([task.assigneeUserId, task.createdById, task.reviewerUserId].filter((value): value is string => Boolean(value))),
@@ -142,25 +149,20 @@ async function employeeRow(tx: Tx, id: string): Promise<SearchRow | null> {
       entryDate: true,
       user: { select: { id: true } },
       assignments: {
-        select: {
-          unitId: true,
-          isHome: true,
-          effectiveTo: true,
-          functionValue: { select: { label: true } },
-          unitDepartment: { select: { department: { select: { name: true } } } },
-        },
+        select: { unitId: true },
       },
     },
   });
   if (!employee) return null;
-  const home = employee.assignments.find((row) => row.isHome) ?? employee.assignments[0];
   return {
     unitId: null,
     kind: 'employee',
     module: 'hr',
     processNumber: employee.employeeNumber,
     title: `${employee.firstName} ${employee.lastName}`,
-    subtitle: words(home?.functionValue.label, home?.unitDepartment.department.name),
+    // SE-11: no function and department here. They belong to one hotel's assignment, and a reader of another
+    // hotel must neither see them nor find the person by them; the search adds them per reader (`employeeSubtitles`).
+    subtitle: null,
     body: '',
     statusKey: employee.lifecycleStatus,
     archivedAt: employee.lifecycleStatus === 'DEACTIVATED' ? employee.updatedAt : null,

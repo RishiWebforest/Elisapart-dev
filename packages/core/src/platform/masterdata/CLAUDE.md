@@ -68,3 +68,12 @@ Checks: local means "has a hotel"; a local value has a mapping, a central one ha
 ## After review 04 (1 Dec 2026; rule X-18)
 
 Which hotels' own values a reader gets is `reachOf(ctx)`: every hotel for who keeps the central lists (`admin.master_data_central`), otherwise the hotels where they keep the hotel's lists (`admin.master_data_local`); never every hotel they hold some role in. It cuts the list without a hotel named, the counts of the catalogue, the "mapped local values" of a central value and the count of uses. One value: a reader who keeps no lists anywhere gets 403, one who keeps another hotel's gets 404.
+
+## Review 04, small points (rule MD-10; fix round of 1 Dec 2026)
+
+- A merge adds the hotel's word to the central value as a synonym only once no other hotel uses that word as an active value of its own (a local name may not repeat a central name or synonym, so that value could no longer be changed). The word is added when the last such value is merged.
+- A value that is out of use (deactivated, or merged) is not changed: `updateMasterValue` answers `INVALID_STATE`. A merged value is never brought back (`reactivateMasterValue`: `INVALID_STATE`); a hotel's value comes back only onto a central value that is in use (`VALIDATION_ERROR`, field `centralMappingId`).
+- Central has no local values: `createMasterValue` with Central as the hotel answers `NOT_AVAILABLE_FOR_UNIT_TYPE` 422.
+- The name check looks at central values first, so the answer for a word that is both a central synonym and an old value of the hotel is always "use the central value" (it used to depend on the order of the rows).
+- A change of an employee's department looks at the function again under the list's lock (`changeAssignment` in `modules/hr`): a merge moves assignments without the employee's lock, and the change could write the merged value back.
+- Tests: `masterdata.test.ts` ("review 04: small points of master data"), `review-03-employees.test.ts` (the merge against a department change, a dozen rounds).

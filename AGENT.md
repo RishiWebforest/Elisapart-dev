@@ -106,6 +106,30 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
   | `askToConfirm` (slice 2d) | The file row; people's rights are checked before the transaction | `acknowledgments-exports.test.ts` |
   | `confirmAcknowledgment`, `cancelAcknowledgment` (slice 2d) | The acknowledgment row | `acknowledgments-exports.test.ts` |
   | `requestExport` (slice 2d) | An advisory lock on the person ("one export at a time") | `acknowledgments-exports.test.ts` |
+  | Build step 2, added with the fix round for review 04 (F-27): | | |
+  | `createEmployee`; `updateEmployee`, `setExitDate`, `cancelExit`, `endAssignment`; `linkAccount` | The hotel; the employee; the employee, then the person | `employees.test.ts`, `review-03-employees.test.ts` |
+  | `changeAssignment`, `addAssignment` | The employee, then the hotel, then the list of functions, shared (`assertValueUsable`; `changeAssignment` takes it always and reads the row's function again, MD-10) | `review-03-employees.test.ts` (a merge at the same moment, a dozen rounds) |
+  | `renameDepartment`; `setUnitDepartment` | The department row; the hotel, then the department, shared, when it switches on | `employees.test.ts`, `masterdata.test.ts` |
+  | `setDocumentTypeRules` | The master list, shared, then the type's rules row | – |
+  | `startTask`, `completeTask`, `reviewTask`, `cancelTask`, `reopenTask`, `updateTask`, `answerItem` | The task row | `tasks.test.ts`, `tasks-2e.test.ts`, `review-03-tasks.test.ts` |
+  | `updateSeries`, `endSeries`; `runRecurringTasks` | The series row; the job takes each series by itself, and a task is made once per series and day (a unique rule decides) | `tasks-2e.test.ts`, `review-04-fixes-tasks.test.ts` |
+  | `updateTemplate`, `setTemplateActive` | The template row | `templates.test.ts` |
+  | `closeApproval`, `cancelApproval`, deciding an approval | The approval request, after the record it is about | `approvals.test.ts` |
+  | `attachFile` (every way a file comes onto a record) | An advisory lock per record and purpose (the place's limit, "one file here") | `rule-file-paths.test.ts` |
+  | `uploadContent`, `updateFile`; `removeFromRecord` | The upload, then the file; the link row | `files.test.ts` |
+  | `requestPersonExport`; `cancelExport` | The asker's advisory lock, the same as `requestExport`; the export row | `privacy.test.ts`, `rule-same-id.test.ts` |
+  | `requestMyData`, `enterDataRequest`; `withdrawMyRequest`, `answerDataRequest`; `setPrivacyContact` | The person asked about; the request row; an advisory lock on the setting | `privacy.test.ts`, `rule-same-id.test.ts` |
+  | `saveView` (a personal view); `changeView`, `deleteView` | An advisory lock per person (the limit of views, V-12), and the unique rules decide names and the start view; the view row | `views.test.ts` |
+  | `setHold`, `liftHold`, `keepLonger`; `runRetentionScan` | The id decides; the hold row; the row of the due list; an advisory lock: one scan at a time | `retention.test.ts`, `review-04-fixes-files.test.ts` |
+  | `executeImport`, `cancelImport` | The import row | `imports-problems.test.ts` |
+  | `reportProblem`; `changeProblemReport`, `replyToProblemReport` | An advisory lock per reporter (the limit per day, RP-7), and the id decides; the report row | `imports-problems.test.ts`, `rule-same-id.test.ts` |
+  | `addLanguage`; `changeLanguage` | An advisory lock on the code; the language row | `languages-account.test.ts` |
+  | `changeProcessor`; `changeInterface`, a check's result | The service row; the interface row | `processors-interfaces.test.ts` |
+  | `setErrorGroupState`, keeping an error | The error group row | `error-log.test.ts` |
+  | `recordBackupRun`, `recordRestoreTest` | None: the id decides, and a row is never changed | `backups.test.ts` |
+  | `savePushSubscription` | An advisory lock per account (the limit of devices, PS-3); a unique rule decides the address | `review-04-fixes-notifications.test.ts`, `rule-same-id.test.ts` |
+  | `startSession` (a sign-in ends the browser's earlier sessions, S-7) | None: each session is ended by a conditional write ("still open") | `review-04-fixes-notifications.test.ts` |
+  | `sendDuePushes`, `sendDueEmails`, `fireDueReminders` (jobs) | The rows they take, skipping what another run holds (`FOR UPDATE SKIP LOCKED`); a reminder in a transaction of its own | `push.test.ts`, `reminders.test.ts`, `review-04-fixes-notifications.test.ts` |
 
   A new function that checks and then writes gets a row here and a same-moment test.
 
