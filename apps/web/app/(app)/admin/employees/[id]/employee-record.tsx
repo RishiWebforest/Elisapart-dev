@@ -3,7 +3,7 @@
 // hotels, edit master data, change department or function from a date, add hotel, end assignment,
 // set or cancel exit, link account. Build step 3, part 1: working conditions, salary, bank details,
 // changes made by the employee and the departments the person heads (`employee-conditions.tsx`).
-import type { EmployeeAssignment, EmployeeDetail, LinkableAccount } from '@elisapart/core';
+import type { EmployeeAssignment, EmployeeDetail, LinkableAccount, PersonnelFile } from '@elisapart/core';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -11,6 +11,8 @@ import { useState, type FormEvent } from 'react';
 import { Badge } from '@/components/admin/badge';
 import { noErrors, selectClass, SheetFooter } from '@/components/admin/form';
 import { PageHeader } from '@/components/admin/page-header';
+import { SectionTabs } from '@/components/admin/section-tabs';
+import { PersonnelDocuments } from '@/components/personnel/personnel-documents';
 import { HistoryButton } from '@/components/history/history-panel';
 import { FieldRow, Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
@@ -50,7 +52,16 @@ const masterOf = (e: EmployeeDetail) => ({
   entryDate: e.entryDate,
 });
 
-export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; units: { id: string; shortName: string }[] }) {
+export function EmployeeRecord({
+  employee,
+  units,
+  file,
+}: {
+  employee: EmployeeDetail;
+  units: { id: string; shortName: string }[];
+  /** Step 3, part 2: the personnel file, when its tab is open (ADM-21). */
+  file?: PersonnelFile | null;
+}) {
   const t = useTranslations('employeerecord');
   const tEmployees = useTranslations('employees');
   const tCommon = useTranslations('common');
@@ -287,7 +298,26 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
         </Alert>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      {/* The tabs of the drawing; onboarding, offboarding and representation come with part 3. */}
+      <SectionTabs
+        label={name}
+        tabs={[
+          { href: `/admin/employees/${employee.id}`, label: t('tab-data') },
+          { href: `/admin/employees/${employee.id}?tab=file`, label: t('tab-file') },
+        ]}
+        current={file ? `/admin/employees/${employee.id}?tab=file` : `/admin/employees/${employee.id}`}
+      />
+      {file ? (
+        <PersonnelDocuments
+          mode={{ kind: 'admin', employeeId: employee.id }}
+          documents={file.documents}
+          types={file.types}
+          may={file.may}
+          hiddenInternal={file.hiddenInternal}
+          onChanged={() => router.refresh()}
+        />
+      ) : null}
+      <div className={file ? 'hidden' : 'grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'}>
         <div className="flex flex-col gap-6">
           <Panel title={t('person')} actions={<Badge tone={STATUS_TONE[employee.status]}>{statusLabel(employee.status)}</Badge>}>
             <dl className="divide-y divide-border">

@@ -196,6 +196,30 @@ const PLACES: readonly FilePlace[] = [
   processorPlace('agreement'),
   processorPlace('privacy'),
   {
+    // Build step 3, part 2 (PF-1 to PF-5): the one file of a personnel document, replaced by new versions.
+    // Seen by the document's own rule: internal and disciplinary documents need their rights, the person
+    // sees what is marked for them.
+    recordType: 'PersonnelDocument',
+    purpose: 'file',
+    many: false,
+    kinds: ['pdf', 'jpeg', 'png', 'docx'],
+    retentionCategory: 'personnel-file',
+    module: 'hr',
+    defaultType: { image: 'personalunterlage-sonstige', other: 'personalunterlage-sonstige' },
+    async load(tx, ctx, recordId) {
+      const { personnelDocumentForFiles } = await import('../../modules/hr/personnel.service');
+      return personnelDocumentForFiles(tx, ctx, recordId);
+    },
+    async onLinked(tx, by, recordId, fileId) {
+      const { onPersonnelFileLinked } = await import('../../modules/hr/personnel.service');
+      await onPersonnelFileLinked(tx, by, recordId, fileId);
+    },
+    async onUnlinked(tx, by, recordId, fileId) {
+      const { onPersonnelFileUnlinked } = await import('../../modules/hr/personnel.service');
+      await onPersonnelFileUnlinked(tx, by, recordId, fileId);
+    },
+  },
+  {
     // Slice 2d (CM-6, D-5): up to five files on a comment, added by its author while it may be edited;
     // seen by whoever may see the comment: who may open its record and read its comments.
     recordType: 'Comment',

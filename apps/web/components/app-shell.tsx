@@ -10,10 +10,11 @@ import {
   Building2,
   Cable,
   Check,
-  Eye,
   Contact,
   Ellipsis,
+  Eye,
   FileLock2,
+  FileText,
   History,
   House,
   Inbox,
@@ -25,8 +26,8 @@ import {
   Moon,
   Plus,
   Scale,
-  ShieldCheck,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Stamp,
   Sun,
@@ -83,6 +84,8 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
   tasks: { href: '/tasks', section: 'areas', label: 'tasks', Icon: Check },
   // COM-24 (slice 2f): closed records.
   archive: { href: '/archive', section: 'areas', label: 'archive', Icon: Archive },
+  // EMP-21 (step 3, part 2): my documents.
+  documents: { href: '/documents', section: 'areas', label: 'documents', Icon: FileText },
   // COM-13 (slice 2e): what waits for the person's decision.
   approvals: { href: '/approvals', section: 'areas', label: 'approvals', Icon: Stamp },
   employees: { href: '/admin/employees', section: 'administration', label: 'employees', Icon: Contact },

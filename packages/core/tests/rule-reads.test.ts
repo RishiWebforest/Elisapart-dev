@@ -38,6 +38,9 @@ import {
   listUnits,
   listViews,
   newId,
+  createPersonnelDocument,
+  personnelDocument,
+  personnelFile,
   recordComments,
   recordFiles,
   recordHistoryPage,
@@ -248,6 +251,50 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
           { name: 'getEmployee', run: (ctx) => getEmployee(ctx, id) },
           { name: 'search', run: async (ctx) => (await search(ctx, { q: marker })).items },
           history('Employee', id),
+        ],
+      };
+    },
+  },
+  // Step 3, part 2: a document of a personnel file, with a file named by the word.
+  PersonnelDocument: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const employeeId = newId();
+      await createEmployee(await as(hotel.director), employeeId, {
+        employeeNumber: `RP-${tag}-${(counter += 1)}`,
+        firstName: 'Pia',
+        lastName: 'Akte',
+        email: `pia-${marker.toLowerCase()}@example.test`,
+        phone: '+49 331 555 0103',
+        entryDate: dayFromToday(-30),
+        unitId: hotel.id,
+        unitDepartmentId: hotel.unitDepartmentId,
+        functionValueId: functionId,
+      });
+      const type = await system((tx) =>
+        tx.masterValue.findFirstOrThrow({ where: { listKey: 'document-type', code: 'arbeitsvertrag' }, select: { id: true } }),
+      );
+      const id = newId();
+      const ctx = await as(hotel.director);
+      await createPersonnelDocument(ctx, employeeId, id, { documentTypeId: type.id, visibility: 'EMPLOYEE_VISIBLE' });
+      const bytes = Buffer.from(`%PDF-1.7\n% ${marker}\n%%EOF\n`);
+      const uploadId = newId();
+      await announceUpload(ctx, uploadId, {
+        fileName: `${marker}.pdf`,
+        sizeBytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        target: { recordType: 'PersonnelDocument', recordId: id, purpose: 'file' },
+        documentTypeId: type.id,
+        onDuplicate: 'new',
+      });
+      const tile = await uploadContent(ctx, uploadId, bytes);
+      return {
+        word: marker,
+        reads: [
+          { name: 'personnelFile', run: (reading) => personnelFile(reading, employeeId) },
+          { name: 'personnelDocument', run: (reading) => personnelDocument(reading, id) },
+          { name: 'fileDetail', run: (reading) => fileDetail(reading, tile.id) },
+          history('PersonnelDocument', id),
         ],
       };
     },

@@ -115,6 +115,20 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
         return { unitId: file.unitId, historyUnits: [file.unitId], label: file.title, href: null, manage: file.may.edit };
       };
     }
+    case 'PersonnelDocument': {
+      // Step 3, part 2: by the document's own rule (PF-2, PF-3); opening it is logged when it is sensitive.
+      const { personnelDocument } = await import('../../modules/hr/personnel.service');
+      return async (ctx, id) => {
+        const doc = await personnelDocument(ctx, id);
+        return {
+          unitId: doc.unitId,
+          historyUnits: [doc.unitId],
+          label: doc.type.label,
+          href: `/admin/employees/${doc.employeeId}?tab=file`,
+          manage: doc.mayManage,
+        };
+      };
+    }
     case 'Template': {
       const { getTemplate } = await import('../templates/templates.service');
       return async (ctx, id) => {

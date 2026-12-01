@@ -11,6 +11,9 @@ export const dynamic = 'force-dynamic';
 const body = z.object({
   validity: z.enum(['NONE', 'OPTIONAL', 'REQUIRED']),
   retentionCategory: z.string().max(40).nullable().optional(),
+  personnel: z.boolean().optional(),
+  sensitivity: z.enum(['NORMAL', 'DISCIPLINARY']).optional(),
+  requiredAtOnboarding: z.boolean().optional(),
   version: z.number().int().min(0),
 });
 

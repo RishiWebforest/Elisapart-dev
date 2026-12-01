@@ -19,6 +19,12 @@ export interface FieldSubject {
   /** A registered record type (rule X-10). */
   entityType?: RecordType;
   entityId?: string;
+  /**
+   * Review 01 F-20, R5 (step 3, part 2): a field the subject sees "if marked employee-visible" or "after
+   * release". False: this row is not marked (an internal disciplinary document, a payroll document not yet
+   * released), so the subject sees it only by the rights, like anyone else. Left out: the subject sees it.
+   */
+  shownToSubject?: boolean;
 }
 
 export interface HiddenField {
@@ -54,7 +60,7 @@ export function canReveal(ctx: AuthContext, definition: ProtectedFieldDef, subje
   const isSubject =
     (subject.subjectUserId != null && subject.subjectUserId === ctx.principal.userId) ||
     (subject.subjectEmployeeId != null && subject.subjectEmployeeId === ctx.principal.employeeId);
-  if (definition.selfVisible && isSubject) {
+  if (definition.selfVisible && isSubject && subject.shownToSubject !== false) {
     if (!ctx.viewAs) return true;
     const admin = ctx.viewAs.admin;
     return admin

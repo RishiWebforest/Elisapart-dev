@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { selectClass } from '@/components/admin/form';
 import { Field } from '@/components/ui/label';
+import { Switch } from '@/components/admin/switch';
 import { api } from '@/lib/api';
 
 export function DocumentTypeRules({ valueId, editable }: { valueId: string; editable: boolean }) {
@@ -29,7 +30,7 @@ export function DocumentTypeRules({ valueId, editable }: { valueId: string; edit
     };
   }, [valueId]);
 
-  const change = async (validity: ValidityMode) => {
+  const change = async (patch: Partial<Pick<DocumentTypeRulesView, 'validity' | 'personnel' | 'sensitivity' | 'requiredAtOnboarding'>>) => {
     if (!rules) return;
     setBusy(true);
     setProblem(false);
@@ -37,7 +38,14 @@ export function DocumentTypeRules({ valueId, editable }: { valueId: string; edit
       setRules(
         await api<DocumentTypeRulesView>(`/admin/document-types/${valueId}`, {
           method: 'PUT',
-          body: { validity, retentionCategory: rules.retentionCategory, version: rules.version },
+          body: {
+            validity: patch.validity ?? rules.validity,
+            retentionCategory: rules.retentionCategory,
+            personnel: patch.personnel ?? rules.personnel,
+            sensitivity: patch.sensitivity ?? rules.sensitivity,
+            requiredAtOnboarding: patch.requiredAtOnboarding ?? rules.requiredAtOnboarding,
+            version: rules.version,
+          },
         }),
       );
     } catch {
@@ -61,13 +69,49 @@ export function DocumentTypeRules({ valueId, editable }: { valueId: string; edit
           className={selectClass}
           value={rules.validity}
           disabled={!editable || busy}
-          onChange={(event) => void change(event.target.value as ValidityMode)}
+          onChange={(event) => void change({ validity: event.target.value as ValidityMode })}
         >
           <option value="NONE">{t('validity-none')}</option>
           <option value="OPTIONAL">{t('validity-optional')}</option>
           <option value="REQUIRED">{t('validity-required')}</option>
         </select>
       </Field>
+      <div className="mt-3 flex flex-col gap-3" data-personnel-type>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm font-medium">{t('personnel-type')}</span>
+          <Switch
+            checked={rules.personnel}
+            disabled={!editable || busy}
+            label={t('personnel-type')}
+            onChange={(personnel) => void change({ personnel, ...(personnel ? {} : { requiredAtOnboarding: false }) })}
+          />
+        </div>
+        {rules.personnel ? (
+          <>
+            <Field label={t('sensitivity')} htmlFor="document-type-sensitivity" hint={t('sensitivity-hint')}>
+              <select
+                id="document-type-sensitivity"
+                className={selectClass}
+                value={rules.sensitivity}
+                disabled={!editable || busy}
+                onChange={(event) => void change({ sensitivity: event.target.value as 'NORMAL' | 'DISCIPLINARY' })}
+              >
+                <option value="NORMAL">{t('sensitivity-normal')}</option>
+                <option value="DISCIPLINARY">{t('sensitivity-disciplinary')}</option>
+              </select>
+            </Field>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium">{t('required-at-onboarding')}</span>
+              <Switch
+                checked={rules.requiredAtOnboarding}
+                disabled={!editable || busy}
+                label={t('required-at-onboarding')}
+                onChange={(requiredAtOnboarding) => void change({ requiredAtOnboarding })}
+              />
+            </div>
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

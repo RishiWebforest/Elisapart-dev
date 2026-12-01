@@ -110,6 +110,71 @@ export const STARTER_DOCUMENT_TYPES: ReadonlyArray<{ code: string; de: string; e
 ];
 
 /**
+ * The document types of the personnel file (build step 3, part 2): written by the seed, each once, by its
+ * code (the list of document types usually has values already). After that the Super Admin keeps them.
+ */
+export const STARTER_PERSONNEL_TYPES: ReadonlyArray<{
+  code: string;
+  de: string;
+  en: string;
+  sensitivity: 'NORMAL' | 'DISCIPLINARY';
+  requiredAtOnboarding: boolean;
+  validity: 'NONE' | 'OPTIONAL';
+}> = [
+  {
+    code: 'arbeitsvertrag',
+    de: 'Arbeitsvertrag',
+    en: 'Employment contract',
+    sensitivity: 'NORMAL',
+    requiredAtOnboarding: true,
+    validity: 'NONE',
+  },
+  {
+    code: 'personalstammblatt',
+    de: 'Personalstammblatt',
+    en: 'Personnel data sheet',
+    sensitivity: 'NORMAL',
+    requiredAtOnboarding: true,
+    validity: 'NONE',
+  },
+  {
+    code: 'vertragsaenderung',
+    de: 'Vertragsänderung',
+    en: 'Contract amendment',
+    sensitivity: 'NORMAL',
+    requiredAtOnboarding: false,
+    validity: 'NONE',
+  },
+  { code: 'abmahnung', de: 'Abmahnung', en: 'Formal warning', sensitivity: 'DISCIPLINARY', requiredAtOnboarding: false, validity: 'NONE' },
+  {
+    code: 'schulungsnachweis',
+    de: 'Schulungsnachweis',
+    en: 'Training certificate',
+    sensitivity: 'NORMAL',
+    requiredAtOnboarding: false,
+    validity: 'OPTIONAL',
+  },
+  {
+    code: 'lohnbuero-bescheinigung',
+    de: 'Bescheinigung vom Lohnbüro',
+    en: 'Certificate from the payroll office',
+    sensitivity: 'NORMAL',
+    requiredAtOnboarding: false,
+    validity: 'NONE',
+  },
+  {
+    code: 'personalunterlage-sonstige',
+    de: 'Sonstige Personalunterlage',
+    en: 'Other personnel document',
+    sensitivity: 'NORMAL',
+    requiredAtOnboarding: false,
+    validity: 'NONE',
+  },
+];
+/** The type the payroll office files its certificates under (PF-5). */
+export const PAYROLL_CERTIFICATE_TYPE = 'lohnbuero-bescheinigung';
+
+/**
  * The working-time models the list `working-time-model` starts with (step 3, part 1; OQ-20): written once,
  * when the list has no values yet; after that the Super Admin keeps them (and hotels add their part-time
  * models as local values). Leave days are the proposed default (OQ-121), changed on the value.

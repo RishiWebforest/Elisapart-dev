@@ -116,6 +116,7 @@ model Unit {
 
   employeeOwnChanges EmployeeOwnChange[]
   departmentHeads    DepartmentHead[]
+  personnelDocuments PersonnelDocument[]
 
   @@map("units")
   @@schema("public")
@@ -341,12 +342,15 @@ model User {
   processorsUpdated          Processor[]             @relation("ProcessorUpdatedBy")
   errorEvents                ErrorEvent[]
 
-  workingTimeModelsUpdated WorkingTimeModel[]    @relation("WorkingTimeModelUpdatedBy")
-  employeeTermsCreated     EmployeeTerms[]       @relation("EmployeeTermsCreatedBy")
-  employeeSalariesCreated  EmployeeSalary[]      @relation("EmployeeSalaryCreatedBy")
-  employeeBankCreated      EmployeeBankAccount[] @relation("EmployeeBankAccountCreatedBy")
-  employeeOwnChangesSeen   EmployeeOwnChange[]   @relation("EmployeeOwnChangeNoticedBy")
-  departmentHeadsCreated   DepartmentHead[]      @relation("DepartmentHeadCreatedBy")
+  workingTimeModelsUpdated   WorkingTimeModel[]    @relation("WorkingTimeModelUpdatedBy")
+  employeeTermsCreated       EmployeeTerms[]       @relation("EmployeeTermsCreatedBy")
+  employeeSalariesCreated    EmployeeSalary[]      @relation("EmployeeSalaryCreatedBy")
+  employeeBankCreated        EmployeeBankAccount[] @relation("EmployeeBankAccountCreatedBy")
+  employeeOwnChangesSeen     EmployeeOwnChange[]   @relation("EmployeeOwnChangeNoticedBy")
+  departmentHeadsCreated     DepartmentHead[]      @relation("DepartmentHeadCreatedBy")
+  personnelDocumentsCreated  PersonnelDocument[]   @relation("PersonnelDocumentCreatedBy")
+  personnelDocumentsOfficial PersonnelDocument[]   @relation("PersonnelDocumentOfficialBy")
+  personnelDocumentsRemoved  PersonnelDocument[]   @relation("PersonnelDocumentRemovedBy")
 
   @@map("users")
   @@schema("public")
@@ -1588,11 +1592,12 @@ model Employee {
   user        User?
   assignments EmployeeUnit[]
 
-  terms        EmployeeTerms[]
-  salaries     EmployeeSalary[]
-  bankAccounts EmployeeBankAccount[]
-  ownChanges   EmployeeOwnChange[]
-  headOf       DepartmentHead[]
+  terms              EmployeeTerms[]
+  salaries           EmployeeSalary[]
+  bankAccounts       EmployeeBankAccount[]
+  ownChanges         EmployeeOwnChange[]
+  headOf             DepartmentHead[]
+  personnelDocuments PersonnelDocument[]
 
   @@index([lastName, firstName], map: "employees_name_idx")
   @@map("employees")
@@ -1804,8 +1809,9 @@ model MasterValue {
   documentType   DocumentType?
   filesOfType    File[]         @relation("FileDocumentType")
 
-  workingTimeModel WorkingTimeModel? @relation("WorkingTimeModelValue")
-  employeeTerms    EmployeeTerms[]   @relation("EmployeeTermsModel")
+  workingTimeModel   WorkingTimeModel?   @relation("WorkingTimeModelValue")
+  employeeTerms      EmployeeTerms[]     @relation("EmployeeTermsModel")
+  personnelDocuments PersonnelDocument[] @relation("PersonnelDocumentType")
 
   @@index([unitId], map: "master_values_unit_idx")
   @@index([centralMappingId], map: "master_values_mapping_idx")
@@ -2133,12 +2139,16 @@ model RetentionCategory {
 
 /// The file rules of a value of the master list `document-type` (slice 2c, DT-1). PLAT-61, HR-10 · SA-08.
 model DocumentType {
-  valueId              String           @id @map("value_id") @db.Uuid
-  validityDateMode     ValidityDateMode @default(NONE) @map("validity_date_mode")
-  retentionCategoryKey String?          @map("retention_category_key")
-  updatedAt            DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedById          String?          @map("updated_by_id") @db.Uuid
-  version              Int              @default(1)
+  valueId              String              @id @map("value_id") @db.Uuid
+  validityDateMode     ValidityDateMode    @default(NONE) @map("validity_date_mode")
+  retentionCategoryKey String?             @map("retention_category_key")
+  /// Build step 3, part 2: offered in the personnel file; its sensitivity; asked for at onboarding.
+  personnel            Boolean             @default(false)
+  sensitivity          DocumentSensitivity @default(NORMAL)
+  requiredAtOnboarding Boolean             @default(false) @map("required_at_onboarding")
+  updatedAt            DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById          String?             @map("updated_by_id") @db.Uuid
+  version              Int                 @default(1)
 
   value             MasterValue        @relation(fields: [valueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "document_types_value_id_fkey")
   retentionCategory RetentionCategory? @relation(fields: [retentionCategoryKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "document_types_retention_category_key_fkey")
@@ -2188,19 +2198,20 @@ model File {
   updatedById          String?    @map("updated_by_id") @db.Uuid
   version              Int        @default(1)
 
-  unit              Unit              @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_unit_id_fkey")
-  documentType      MasterValue?      @relation("FileDocumentType", fields: [documentTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_document_type_id_fkey")
-  currentVersion    FileVersion?      @relation("FileCurrentVersion", fields: [currentVersionId, id], references: [id, fileId], onDelete: NoAction, onUpdate: NoAction, map: "files_current_version_fkey")
-  uploadedBy        User?             @relation("FileUploadedBy", fields: [uploadedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_uploaded_by_id_fkey")
-  createdBy         User?             @relation("FileCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_created_by_id_fkey")
-  updatedBy         User?             @relation("FileUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_updated_by_id_fkey")
-  retentionCategory RetentionCategory @relation(fields: [retentionCategoryKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "files_retention_category_key_fkey")
-  versions          FileVersion[]     @relation("FileVersions")
+  unit              Unit               @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_unit_id_fkey")
+  documentType      MasterValue?       @relation("FileDocumentType", fields: [documentTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_document_type_id_fkey")
+  currentVersion    FileVersion?       @relation("FileCurrentVersion", fields: [currentVersionId, id], references: [id, fileId], onDelete: NoAction, onUpdate: NoAction, map: "files_current_version_fkey")
+  uploadedBy        User?              @relation("FileUploadedBy", fields: [uploadedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_uploaded_by_id_fkey")
+  createdBy         User?              @relation("FileCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_created_by_id_fkey")
+  updatedBy         User?              @relation("FileUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "files_updated_by_id_fkey")
+  retentionCategory RetentionCategory  @relation(fields: [retentionCategoryKey], references: [key], onDelete: NoAction, onUpdate: NoAction, map: "files_retention_category_key_fkey")
+  versions          FileVersion[]      @relation("FileVersions")
   links             FileLink[]
-  uploadsInto       UploadSession[]   @relation("UploadTargetFile")
-  uploadResults     UploadSession[]   @relation("UploadResultFile")
-  logoOf            UnitBranding[]    @relation("UnitBrandingLogo")
-  darkLogoOf        UnitBranding[]    @relation("UnitBrandingLogoDark")
+  uploadsInto       UploadSession[]    @relation("UploadTargetFile")
+  uploadResults     UploadSession[]    @relation("UploadResultFile")
+  logoOf            UnitBranding[]     @relation("UnitBrandingLogo")
+  darkLogoOf        UnitBranding[]     @relation("UnitBrandingLogoDark")
+  personnelDocument PersonnelDocument?
 
   @@index([unitId], map: "files_unit_idx")
   @@index([tags], map: "files_tags_idx", type: Gin)
@@ -3480,5 +3491,62 @@ model DepartmentHead {
 
   @@index([employeeId], map: "department_heads_employee_idx")
   @@map("department_heads")
+  @@schema("public")
+}
+
+enum DocumentSensitivity {
+  NORMAL
+  DISCIPLINARY
+
+  @@map("document_sensitivity")
+  @@schema("public")
+}
+
+enum PersonnelVisibility {
+  EMPLOYEE_VISIBLE
+  INTERNAL
+
+  @@map("personnel_visibility")
+  @@schema("public")
+}
+
+enum PersonnelSource {
+  ADMIN
+  EMPLOYEE
+  PAYROLL_OFFICE
+
+  @@map("personnel_source")
+  @@schema("public")
+}
+
+/// Build step 3, part 2: a document of a person's personnel file, with one file (PF-1 to PF-8).
+/// RLS: the hotel that holds the file (the home hotel). Never deleted; "removed" with a reason.
+model PersonnelDocument {
+  id             String              @id @db.Uuid
+  unitId         String              @map("unit_id") @db.Uuid
+  employeeId     String              @map("employee_id") @db.Uuid
+  documentTypeId String              @map("document_type_id") @db.Uuid
+  fileId         String?             @unique(map: "personnel_documents_file_id_key") @map("file_id") @db.Uuid
+  visibility     PersonnelVisibility
+  source         PersonnelSource
+  officialAt     DateTime?           @map("official_at") @db.Timestamptz(6)
+  officialById   String?             @map("official_by_id") @db.Uuid
+  removedAt      DateTime?           @map("removed_at") @db.Timestamptz(6)
+  removedById    String?             @map("removed_by_id") @db.Uuid
+  removeReason   String?             @map("remove_reason")
+  createdById    String?             @map("created_by_id") @db.Uuid
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  version        Int                 @default(1)
+
+  unit         Unit        @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "personnel_documents_unit_id_fkey")
+  employee     Employee    @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "personnel_documents_employee_id_fkey")
+  documentType MasterValue @relation("PersonnelDocumentType", fields: [documentTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "personnel_documents_document_type_id_fkey")
+  file         File?       @relation(fields: [fileId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "personnel_documents_file_id_fkey")
+  officialBy   User?       @relation("PersonnelDocumentOfficialBy", fields: [officialById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "personnel_documents_official_by_id_fkey")
+  removedBy    User?       @relation("PersonnelDocumentRemovedBy", fields: [removedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "personnel_documents_removed_by_id_fkey")
+  createdBy    User?       @relation("PersonnelDocumentCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "personnel_documents_created_by_id_fkey")
+
+  @@index([employeeId, createdAt], map: "personnel_documents_employee_idx")
+  @@map("personnel_documents")
   @@schema("public")
 }

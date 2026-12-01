@@ -481,6 +481,13 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
             `Bankverbindung / Bank details ${onDay(row.effectiveFrom)}`,
             [row.accountHolder, row.iban, row.bic, row.bankName].filter(Boolean).join(' · '),
           ]);
+        // Part 2 (PF-2): the documents of the personnel file marked for the person; never internal ones.
+        for (const row of await tx.personnelDocument.findMany({
+          where: { employeeId, visibility: 'EMPLOYEE_VISIBLE', removedAt: null, fileId: { not: null } },
+          orderBy: { createdAt: 'asc' },
+          select: { createdAt: true, documentType: { select: { label: true } }, file: { select: { title: true } } },
+        }))
+          rows.push([`Personalakte / Personnel file ${at(row.createdAt)}`, `${row.documentType.label} · ${row.file?.title ?? ''}`]);
         for (const row of await tx.employeeOwnChange.findMany({ where: { employeeId }, orderBy: { createdAt: 'asc' } }))
           rows.push([`Eigene Änderung / Own change ${at(row.createdAt)}`, `${row.field}${row.noticedAt ? ` (${at(row.noticedAt)})` : ''}`]);
       }

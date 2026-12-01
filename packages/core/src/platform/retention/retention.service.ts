@@ -297,7 +297,7 @@ async function yearsFor(tx: Tx, key: string, anchor: string, now: Date): Promise
   return Math.max(atAnchor, await getSetting(tx, setting, { at: now }));
 }
 
-/** RT-7: where the period of a file starts, by its own category; null when this scan cannot know (the personnel file). */
+/** RT-7: where the period of a file starts, by its own category; null when it is not the file's own (the personnel file: the person's exit, PF-8). */
 function fileAnchor(anchor: (typeof RETENTION_CATEGORIES)[number]['anchor'], createdAt: Date, closedOn: string): string | null {
   if (anchor === 'RECORD_CLOSED') return closedOn;
   if (anchor === 'CREATED') return berlinDate(createdAt);
@@ -314,6 +314,9 @@ function fileAnchor(anchor: (typeof RETENTION_CATEGORIES)[number]['anchor'], cre
  *   and on its checklist items. A file's period starts where its category says (the record's closing, the
  *   end of the business year, the day it was made) and its own years apply; a hold on its category covers
  *   it. A file that is also on a record that is still open (another task, a logo, a processor) is not due.
+ *
+ * - PF-8 (step 3, part 2): the documents of the personnel files of people who left, from their exit date,
+ *   by the category "personnel-file" (3 years); a file also on another record is not due.
  *
  * A due record found again keeps its state; one no longer due (reopened, a longer period, another
  * category) leaves the list; one kept longer comes back when its date has passed.
@@ -453,6 +456,43 @@ export async function runRetentionScan(now: Date = new Date()): Promise<{ due: n
         anchor,
         due,
       );
+    }
+
+    // ── PF-8 (step 3, part 2): the personnel files of people who left, from their exit date ──
+    const personnel = RETENTION_CATEGORIES.find((entry) => entry.key === 'personnel-file');
+    if (personnel) {
+      const left = await tx.employee.findMany({
+        where: { exitDate: { not: null, lte: new Date(`${addYears(today, -personnel.minimumYears)}T00:00:00Z`) } },
+        select: { id: true, firstName: true, lastName: true, exitDate: true },
+      });
+      for (const person of left) {
+        const anchor = (person.exitDate as Date).toISOString().slice(0, 10);
+        const due = addYears(anchor, await yearsFor(tx, personnel.key, anchor, now));
+        if (due > today) continue;
+        const documents = await tx.personnelDocument.findMany({
+          where: { employeeId: person.id, removedAt: null, fileId: { not: null } },
+          select: { id: true, fileId: true, file: { select: { id: true, unitId: true, title: true } } },
+        });
+        for (const document of documents) {
+          if (!document.file) continue;
+          // A file that is also on another record (a task that is still open) is not due with the file.
+          const elsewhere = await tx.fileLink.count({
+            where: { fileId: document.file.id, unlinkedAt: null, NOT: { entityType: 'PersonnelDocument', entityId: document.id } },
+          });
+          if (elsewhere > 0) continue;
+          await list(
+            {
+              type: 'File',
+              id: document.file.id,
+              unitId: document.file.unitId,
+              label: `${document.file.title} (${person.firstName} ${person.lastName})`,
+            },
+            personnel.key,
+            anchor,
+            due,
+          );
+        }
+      }
     }
 
     // No longer due: reopened, removed, a longer period, or a file whose category changed. Also a record that

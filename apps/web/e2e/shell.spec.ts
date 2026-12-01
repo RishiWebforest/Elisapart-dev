@@ -34,7 +34,7 @@ test('an employee on the phone: Home and Tasks in the bottom bar, "New" starts a
   await welcome(page);
   // The bottom bar: two entries; "More" holds only the Archive (slice 2f).
   await expect(bar(page).getByRole('link')).toHaveText(['Home', 'Aufgaben']);
-  await expect((await openMore(page)).getByRole('link')).toHaveText(['Archiv']);
+  await expect((await openMore(page)).getByRole('link')).toHaveText(['Archiv', 'Meine Dokumente']);
   await page.keyboard.press('Escape');
   await shot(page, 'com05-employee');
   await page.getByRole('link', { name: /^Neu/ }).click();
@@ -74,6 +74,7 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
     'Home',
     'Aufgaben',
     'Archiv',
+    'Meine Dokumente',
     'Meine Freigaben',
     'Mitarbeiter',
     'Hotel-Einstellungen',
@@ -104,15 +105,15 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
       page.waitForResponse((response) => response.url().endsWith('/api/v1/account/preferences') && response.ok()),
       page.locator('#account-menu').getByRole('button', { name: 'Persönlich' }).click(),
     ]);
-    // Home, Tasks, the Archive (2f) and My approvals (2e) are the person's own areas.
-    await expect(menu.getByRole('link')).toHaveCount(4);
+    // Home, Tasks, the Archive (2f), My documents (step 3) and My approvals (2e) are the person's own areas.
+    await expect(menu.getByRole('link')).toHaveCount(5);
     await shot(page, 'com05-filter-personal');
     expect((await page.goto('/settings/users'))?.status()).toBe(200);
     await expect(page.getByRole('heading', { level: 1, name: 'Benutzer & Konten' })).toBeVisible();
-    await expect(bar(page).getByRole('link')).toHaveCount(4);
+    await expect(bar(page).getByRole('link')).toHaveCount(5);
     await page.getByRole('button', { name: 'Konto-Menü' }).click();
     await page.locator('#account-menu').getByRole('button', { name: 'Admin', exact: true }).click();
-    await expect(bar(page).getByRole('link')).toHaveCount(12);
+    await expect(bar(page).getByRole('link')).toHaveCount(13);
   } finally {
     await asOwner(`UPDATE user_preferences SET display_filter = 'ADMIN' WHERE user_id = $1`, [admin.id]);
   }
@@ -123,6 +124,7 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
   await expect(more.getByRole('link')).toHaveText([
     // With what waits for the Super Admin's decision, if anything.
     'Archiv',
+    'Meine Dokumente',
     /^Meine Freigaben/,
     'Mitarbeiter',
     'Hotel-Einstellungen',

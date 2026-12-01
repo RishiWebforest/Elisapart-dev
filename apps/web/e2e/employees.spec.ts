@@ -2,6 +2,7 @@
 // an employee, changes the department from today, sets and cancels an exit date and links an account.
 // An employee without the right gets "not found" for someone else's record.
 import { expect, test } from '@playwright/test';
+import { samplePdf } from '../../../packages/core/src/testing/sample-pdf';
 import { fixtures, pick, shot, signIn } from './helpers';
 
 const inDays = (days: number) =>
@@ -125,6 +126,28 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await page.getByRole('button', { name: 'Bankverbindung anzeigen' }).click();
   await expect(page.getByText('DE89370400440532013000')).toBeVisible();
   await shot(page, 'adm20-conditions');
+
+  // Step 3, part 2: the personnel file (ADM-21). Type and visibility first (no default), then the file.
+  await page.getByRole('link', { name: 'Personalakte' }).click();
+  await page.getByRole('button', { name: 'Dokument hochladen' }).click();
+  const docSheet = page.getByRole('dialog');
+  await docSheet.getByLabel('Art *').selectOption({ label: 'Arbeitsvertrag' });
+  await docSheet.getByRole('button', { name: 'Weiter' }).click();
+  await expect(docSheet.getByText('Bitte wählen, wer das Dokument sieht.')).toBeVisible();
+  await docSheet.getByRole('radio', { name: /^Intern/ }).check();
+  await docSheet.getByRole('button', { name: 'Weiter' }).click();
+  const upload = page.locator('[data-upload-dialog]');
+  await upload
+    .locator('[data-file-input]')
+    .setInputFiles([{ name: 'Arbeitsvertrag Haidari.pdf', mimeType: 'application/pdf', buffer: samplePdf(1, `Vertrag ${Date.now()}`) }]);
+  await page.getByRole('button', { name: 'Hochladen (1 Datei)' }).click();
+  await expect(upload.locator('[data-upload-item="done"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Schließen', exact: true }).last().click();
+  const document = page.locator('[data-personnel-document]').filter({ hasText: /Arbeitsvertrag Haidari/ });
+  await expect(document).toBeVisible();
+  await expect(document.getByText('Intern', { exact: true })).toBeVisible();
+  await shot(page, 'adm21');
+  await page.getByRole('link', { name: 'Stammdaten' }).click();
 
   await page.goto('/admin/employees?q=Haidari');
   await expect(page.locator('a:visible', { hasText: 'Fatima Haidari' })).toBeVisible();

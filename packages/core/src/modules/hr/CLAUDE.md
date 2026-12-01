@@ -1,6 +1,6 @@
 # Module: hr (employees and departments)
 
-First slice built on 23 Nov 2026 for a demo, out of roadmap order (`../../../../../../docs/plans/demo-employees-tasks.md`). Build step 3 follows the plan `../../../../../../docs/plans/employees.md` (approved 1 Dec 2026) in three parts; part 1 (the full record) is built: rules E-12 to E-18 below.
+First slice built on 23 Nov 2026 for a demo, out of roadmap order (`../../../../../../docs/plans/demo-employees-tasks.md`). Build step 3 follows the plan `../../../../../../docs/plans/employees.md` (approved 1 Dec 2026) in three parts; part 1 (the full record) and part 2 (the personnel file) are built: rules E-12 to E-18 and PF-1 to PF-8 below.
 
 ## What it owns
 
@@ -15,6 +15,7 @@ First slice built on 23 Nov 2026 for a demo, out of roadmap order (`../../../../
 | `employee_salaries` | The group, as `employees` | Monthly gross in cents by date, no overlap. Only `record.ts` (`conditionsOf`, through the field rules) and `conditions.service.ts` read it |
 | `employee_bank_accounts` | The group, as `employees` | Append-only (no update or delete for the app role); the newest row from today on counts |
 | `employee_own_changes` | A hotel (home hotel at the time; row-level security) | What the person changed themselves (phone, address, bank: only the last four characters) until someone marks it seen |
+| `personnel_documents` | A hotel: the one that holds the file, the home hotel (row-level security) | A document of a person's personnel file: type (a personnel type of the list `document-type`), visibility (no default), source, official since, removed. One file each through the place `PersonnelDocument/file`; never deleted |
 | `department_heads` | A hotel (row-level security) | Who heads a department of a hotel from a day; one head per department at a time (exclusion `department_heads_one_head`); never deleted |
 
 `users.employee_id` links an account to its employee (foreign key since this slice; the database allows it for internal accounts only). The rights engine reads it as `principal.employeeId`.
@@ -50,9 +51,23 @@ First slice built on 23 Nov 2026 for a demo, out of roadmap order (`../../../../
 | E-18: an exit date before today needs a reason; it may not lie before the start of an assignment; "Add hotel" cannot start on or after the exit date | `setExitDate`, `addAssignment` | `VALIDATION_ERROR` |
 | X-19: a change under the page's id sent twice is one change (the employee lock serialises them); an id of another person's row answers "not found"; a head id of a hotel the caller cannot see answers "not found" (`sameIdAgain`) | the services above | `NOT_FOUND` |
 
+**Build step 3, part 2 (the personnel file, `personnel.service.ts`):**
+
+| Rule | Where | Error |
+|---|---|---|
+| PF-1: a document is made with a personnel type (`document_types.personnel`) and an explicit visibility (`EMPLOYEE_VISIBLE` or `INTERNAL`); its one file follows through the ordinary upload into `PersonnelDocument/file` (`onPersonnelFileLinked` sets the file and gives it the document's type and the category `personnel-file`). An internal document needs the right to see internal documents, a disciplinary one `hr.disciplinary_manage` | `createPersonnelDocument`, `personnelType` | `VALIDATION_ERROR` (`documentTypeId.not_personnel`, `visibility.required`), `PERMISSION_DENIED` |
+| PF-2, PF-3: a document is seen by its own rule (`accessTo`): who views personnel files with scope "all" in the hotel; an internal one only with `hr.personnel_file_internal_view` (field `hr.file.internal`), a disciplinary one only with `hr.disciplinary_view` (field `hr.file.disciplinary`); the person sees only what is marked for them, a disciplinary one too when marked (R5, `shownToSubject` in the field rules); the payroll office its own certificates. The file place asks the same rule, so viewer, download, pictures and search follow it. Opening an internal or disciplinary document (`personnelDocument`) is written to the access log; a download is logged by the file service | `accessTo`, `personnelDocumentForFiles`, `personnelDocument` | `NOT_FOUND` 404 |
+| PF-4: the person files their own document (`hr.documents_upload_own`; not disciplinary), visible to them; they remove it ("remove from this record") until it is official. It becomes official when who manages the file marks it or changes its type or visibility | `createOwnDocument`, `updatePersonnelDocument`, the place's `manage`/`fixed` | `PERMISSION_DENIED`, `VERSION_CONFLICT` |
+| PF-5: the payroll office (`payroll.documents_upload` in the holding hotel, module payroll live) files a certificate (type `lohnbuero-bescheinigung`, visible to the person); who manages the file is told (`hr.personnel.certificate`) | `fileCertificate`, `onPersonnelFileLinked` | `PERMISSION_DENIED`, `MODULE_NOT_LIVE` |
+| PF-8: the retention scan lists the files of the personnel documents of people who left, from the exit date, by `personnel-file` (3 years); a file also on another record is not due | `runRetentionScan` (platform/retention) | – |
+| A file leaving its document (removed, or a virus) removes the document (`onPersonnelFileUnlinked`); removed documents leave the lists, their history stays | `onPersonnelFileUnlinked` | – |
+| X-19: the same id twice is one document (the employee lock serialises them); another person's or another hotel's id answers "not found" | `again`, `sameIdAgain` | `NOT_FOUND` |
+
+The personnel types are seeded by their codes (`STARTER_PERSONNEL_TYPES` in `platform/files/catalogue.ts`) and kept on Master data like any document type (personnel, sensitivity, required at onboarding). A document's history is its own (record type `PersonnelDocument`), not the employee's: who sees the employee does not learn of a disciplinary document.
+
 The record page shows the parts through `conditionsOf` (`record.ts`), with the employee already visible to the reader. The list shows today's working-time model.
 
-Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee_edit`, `hr.offboarding_manage` (exit date), `hr.unit_transfer` (add a hotel), `hr.salary_view`, `hr.salary_edit`, `hr.bank_view`, `hr.bank_edit`, `hr.profile_edit_own`, `admin.master_data_central` (add, rename a department; central model values), `admin.master_data_local` (switch per hotel; department heads; a hotel's own model values), `admin.users_manage` (link an account). The protected field of job ticket and job bike was removed (step 3, decision 6): they are plain fields of the working conditions.
+Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee_edit`, `hr.offboarding_manage` (exit date), `hr.unit_transfer` (add a hotel), `hr.salary_view`, `hr.salary_edit`, `hr.bank_view`, `hr.bank_edit`, `hr.profile_edit_own`, `hr.personnel_file_view`, `hr.personnel_file_manage`, `hr.personnel_file_internal_view`, `hr.disciplinary_view`, `hr.disciplinary_manage`, `hr.documents_upload_own`, `payroll.documents_upload`, `admin.master_data_central` (add, rename a department; central model values), `admin.master_data_local` (switch per hotel; department heads; a hotel's own model values), `admin.users_manage` (link an account). The protected field of job ticket and job bike was removed (step 3, decision 6): they are plain fields of the working conditions.
 
 ## The list
 
@@ -78,11 +93,11 @@ Every change to one employee starts with `lockEmployee` (row lock on `employees`
 
 ## Not built yet (step 3, parts 2 and 3)
 
-Personnel file (part 2); onboarding, offboarding with the deactivation job (an employee past their exit date stays "exit scheduled"), change of home hotel, representation (part 3). Time-clock PIN (step 6). Local departments of a hotel. A department head does not see more tasks: department tasks moved out (step 3, decision 4).
+Onboarding, offboarding with the deactivation job (an employee past their exit date stays "exit scheduled"), change of home hotel, representation (part 3). Time-clock PIN (step 6). Local departments of a hotel. A department head does not see more tasks: department tasks moved out (step 3, decision 4).
 
 ## Tests
 
-`tests/employees.test.ts`, `tests/review-03-employees.test.ts`, `tests/employees-record.test.ts` (part 1, with the person export); the function as a list value and the migration that made it one in `tests/masterdata.test.ts`. A test names a function with `functionValue('Rezeption')` from the factories. Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.
+`tests/employees.test.ts`, `tests/review-03-employees.test.ts`, `tests/employees-record.test.ts` (part 1, with the person export); `tests/personnel-file.test.ts` (part 2); the function as a list value and the migration that made it one in `tests/masterdata.test.ts`. A test names a function with `functionValue('Rezeption')` from the factories. Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.
 
 ## Review 04 and review 03 F-21, small points (fix round of 1 Dec 2026)
 

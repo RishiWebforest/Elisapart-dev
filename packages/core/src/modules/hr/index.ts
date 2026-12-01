@@ -53,3 +53,24 @@ export type { BankDetails, BankInput, OwnContactInput, TermsInput } from './cond
 export type { BankView, EmployeeConditions, HeadshipView, OwnChangeView, SalaryView, TermsView } from './record';
 export { setWorkingTimeModelValues, workingTimeModelValues, workingTimeModelsFor, WORKING_TIME_LIST } from './working-time.service';
 export type { WorkingTimeModelOption, WorkingTimeModelView, WorkingTimeValues } from './working-time.service';
+export {
+  createOwnDocument,
+  createPersonnelDocument,
+  fileCertificate,
+  myDocuments,
+  personnelDocument,
+  personnelFile,
+  updatePersonnelDocument,
+  PERSONNEL_PLACE,
+} from './personnel.service';
+export type {
+  CreatedDocument,
+  MyDocuments,
+  NewPersonnelDocument,
+  PersonnelDocumentChange,
+  PersonnelDocumentView,
+  PersonnelFile,
+  PersonnelSource,
+  PersonnelType,
+  PersonnelVisibility,
+} from './personnel.service';

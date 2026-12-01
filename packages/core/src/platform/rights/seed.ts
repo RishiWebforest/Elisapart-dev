@@ -9,7 +9,7 @@ import { newId } from '../ids';
 import { INTERFACES } from '../interfaces/registry';
 import { MASTER_LISTS } from '../masterdata/lists';
 import { CORE_PROCESSORS } from '../processors/core';
-import { RETENTION_CATEGORIES, STARTER_DOCUMENT_TYPES, STARTER_WORKING_TIME_MODELS } from '../files/catalogue';
+import { RETENTION_CATEGORIES, STARTER_DOCUMENT_TYPES, STARTER_PERSONNEL_TYPES, STARTER_WORKING_TIME_MODELS } from '../files/catalogue';
 import { EVENT_TYPES, NOTIFICATION_GROUPS } from '../notifications/events';
 import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
 import { SEEDED_CUSTOM_ROLES, STANDARD_ROLES, type RoleDef } from './catalogue/roles';
@@ -250,6 +250,25 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
           type.retentionCategory,
         ]);
       }
+    }
+
+    // ── the personnel file's document types (step 3, part 2), each once, by its code ──
+    for (const [index, type] of STARTER_PERSONNEL_TYPES.entries()) {
+      const there = await client.query(`SELECT 1 FROM master_values WHERE list_key = 'document-type' AND unit_id IS NULL AND code = $1`, [
+        type.code,
+      ]);
+      if (there.rowCount) continue;
+      const id = newId();
+      await client.query(
+        `INSERT INTO master_values (id, list_key, unit_id, code, label, labels, is_local, review_status, sort_order, created_by_id, updated_by_id)
+         VALUES ($1, 'document-type', NULL, $2, $3, $4::jsonb, false, 'NOT_REQUIRED', $5, $6, $6)`,
+        [id, type.code, type.de, JSON.stringify({ en: type.en }), 500 + (index + 1) * 10, SYSTEM_USER_ID],
+      );
+      await client.query(
+        `INSERT INTO document_types (value_id, validity_date_mode, retention_category_key, personnel, sensitivity, required_at_onboarding)
+         VALUES ($1, $2::validity_date_mode, 'personnel-file', true, $3::document_sensitivity, $4)`,
+        [id, type.validity, type.sensitivity, type.requiredAtOnboarding],
+      );
     }
 
     // ── starter working-time models (step 3, part 1), once: only while the list has no values ──

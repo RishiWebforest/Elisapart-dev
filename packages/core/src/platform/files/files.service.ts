@@ -169,6 +169,31 @@ export async function recordFiles(ctx: AuthContext, recordType: string, recordId
   });
 }
 
+/**
+ * Step 3, part 2: the tiles of the files on several records of one place, for a module that has already
+ * checked that the reader may see each record (the personnel file checks each document by its own rule).
+ */
+export async function tilesOn(
+  tx: Tx,
+  ctx: AuthContext,
+  recordType: string,
+  recordIds: readonly string[],
+  purpose: string,
+): Promise<Map<string, FileTile>> {
+  if (recordIds.length === 0) return new Map();
+  const rows = await tx.fileLink.findMany({
+    where: { entityType: recordType, entityId: { in: [...recordIds] }, purpose, unlinkedAt: null },
+    select: { ...tileSelect, entityId: true },
+    orderBy: [{ linkedAt: 'asc' }, { id: 'asc' }],
+  });
+  const tiles = new Map<string, FileTile>();
+  for (const row of rows) {
+    const tile = tileOf(row, ctx);
+    if (tile) tiles.set(row.entityId, tile);
+  }
+  return tiles;
+}
+
 // ── Upload ───────────────────────────────────────────────────────────────
 
 export interface AnnounceInput {

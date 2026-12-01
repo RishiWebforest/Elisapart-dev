@@ -23,6 +23,7 @@ const DETAIL: Record<string, string> = {
   after_assignment: 'error-after-assignment',
   first_from_entry: 'error-first-from-entry',
   no_values: 'error-no-values',
+  not_personnel: 'error-not-personnel',
 };
 
 /** Step 3: reasons whose text depends on the field. */

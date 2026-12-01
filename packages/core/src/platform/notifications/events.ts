@@ -485,6 +485,21 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     // Who changed it; which fields (phone, address, bank).
     values: { name: 'person', fields: 'record', bank: 'record' },
   },
+  {
+    // PF-5: the payroll office filed a certificate in a person's personnel file.
+    key: 'hr.personnel.certificate',
+    group: 'employees',
+    module: 'hr',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'Employee',
+    title: both('Neue Bescheinigung vom Lohnbüro', 'New certificate from the payroll office'),
+    line: both('In der Personalakte von {name}.', "In {name}'s personnel file."),
+    generic: both('Eine neue Bescheinigung liegt in einer Personalakte', 'A new certificate is in a personnel file'),
+    // The person whose file it is.
+    values: { name: 'person' },
+  },
   // ── Retention (slice 2f, RT-4) ─────────────────────────────────────────────
   {
     key: 'retention.due',

@@ -1,5 +1,6 @@
-// ADM-20 Employee record (/admin/employees/[id]): master data, hotels, linked account and history.
-import { getEmployee, isUuid } from '@elisapart/core';
+// ADM-20 Employee record (/admin/employees/[id]): master data, hotels, linked account and history; with
+// `?tab=file` the personnel file (ADM-21).
+import { getEmployee, isUuid, personnelFile } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
@@ -12,11 +13,20 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: `${t('employees')} · ELISAPART` };
 }
 
-export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
   const { id } = await params;
+  const { tab } = await searchParams;
   if (!isUuid(id)) notFound();
   const { session, overview } = await requirePageSession();
   const ctx = await pageContext(session);
   const employee = await orNotFound(() => getEmployee(ctx, id));
-  return <EmployeeRecord employee={JSON.parse(JSON.stringify(employee))} units={overview.units ?? []} />;
+  // ADM-21 (step 3, part 2): the personnel file as the record's second tab.
+  const file = tab === 'file' ? await orNotFound(() => personnelFile(ctx, id)) : null;
+  return (
+    <EmployeeRecord
+      employee={JSON.parse(JSON.stringify(employee))}
+      units={overview.units ?? []}
+      file={file ? JSON.parse(JSON.stringify(file)) : null}
+    />
+  );
 }

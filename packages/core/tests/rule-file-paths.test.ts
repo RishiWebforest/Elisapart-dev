@@ -13,6 +13,9 @@ import {
   buildAuthContext,
   changeProcessor,
   clearGrantCache,
+  createDepartment,
+  createEmployee,
+  createPersonnelDocument,
   createTask,
   createTemplate,
   disconnectDb,
@@ -22,6 +25,7 @@ import {
   recordFiles,
   removeFromRecord,
   saveProcessor,
+  setUnitDepartment,
   uploadContent,
   writeComment,
   type AnnounceInput,
@@ -30,7 +34,7 @@ import { FILE_PLACES } from '../src/platform/files/places';
 import { EICAR } from '../src/platform/files/scanner';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery, scanUploads } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
 
 const pool = ownerPool();
 const as = (userId: string) => buildAuthContext(userId);
@@ -60,6 +64,9 @@ let admin: string;
 let director: string;
 let anna: string;
 let checklistTemplate: string;
+/** Step 3, part 2: a department of the hotel and a function, for the people whose files get documents. */
+let unitDepartment: string;
+let functionId: string;
 
 async function put(userId: string, target: AnnounceInput['target'], bytes: Buffer, fileName: string, extra: Partial<AnnounceInput> = {}) {
   const ctx = await as(userId);
@@ -90,6 +97,34 @@ interface Fixture {
 }
 
 const fixtures: Record<string, Fixture> = {
+  'PersonnelDocument/file': {
+    record: async () => {
+      const employee = await createEmployee(await as(director), newId(), {
+        employeeNumber: `FP-${tag}-${next()}`,
+        firstName: 'Fritz',
+        lastName: `Akte ${next()}`,
+        email: `fritz-${newId()}@example.test`,
+        phone: '+49 331 555 0102',
+        entryDate: dayFromToday(-30),
+        unitId: unit,
+        unitDepartmentId: unitDepartment,
+        functionValueId: functionId,
+      });
+      const type = await system((tx) =>
+        tx.masterValue.findFirstOrThrow({ where: { listKey: 'document-type', code: 'arbeitsvertrag' }, select: { id: true } }),
+      );
+      const id = newId();
+      await createPersonnelDocument(await as(director), employee.id, id, { documentTypeId: type.id, visibility: 'EMPLOYEE_VISIBLE' });
+      return { id, by: director };
+    },
+    content: (virus) => pdf(virus),
+    fileName: 'vertrag.pdf',
+    // The document holds its file; the file leaving it removes the document (the history keeps it).
+    step: async (id) => {
+      const row = await system((tx) => tx.personnelDocument.findUnique({ where: { id }, select: { fileId: true, removedAt: true } }));
+      return { file: row?.fileId !== null, removed: row?.removedAt !== null };
+    },
+  },
   'Task/attachment': {
     record: async () => ({ id: await newTask(), by: anna }),
     content: (virus) => pdf(virus),
@@ -212,6 +247,9 @@ beforeAll(async () => {
   await assignRole(director, 'LA', unit);
   anna = await createUser();
   await assignRole(anna, 'EMP', unit);
+  functionId = (await functionValues(['Rezeption'])).Rezeption as string;
+  const department = await createDepartment(await as(admin), newId(), { code: `F${tag}`.toUpperCase().slice(0, 10), name: `Akte ${tag}` });
+  unitDepartment = (await setUnitDepartment(await as(director), unit, department.id, true)).inUnit?.unitDepartmentId as string;
   checklistTemplate = newId();
   await createTemplate(await as(admin), checklistTemplate, {
     kind: 'CHECKLIST',

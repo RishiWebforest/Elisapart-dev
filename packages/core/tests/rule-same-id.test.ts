@@ -12,6 +12,7 @@ import {
   AppError,
   buildAuthContext,
   changeOwnBank,
+  createOwnDocument,
   clearGrantCache,
   createAccount,
   createDepartment,
@@ -96,7 +97,25 @@ interface Row {
 
 const ownBank = (n: number) => ({ accountHolder: `Probe ${n}`, iban: 'DE89 3704 0044 0532 0130 00' });
 
+const ownDocument = async () =>
+  (
+    await system((tx) =>
+      tx.masterValue.findFirstOrThrow({ where: { listKey: 'document-type', code: 'schulungsnachweis' }, select: { id: true } }),
+    )
+  ).id;
+
 const rows: Row[] = [
+  {
+    // Step 3, part 2 (PF-4): a document of one's own personnel file.
+    route: 'documents/[id]',
+    table: 'personnel_documents',
+    make: async (id) => createOwnDocument(await as(anna), id, { documentTypeId: await ownDocument() }),
+    foreign: async () => {
+      const id = newId();
+      await createOwnDocument(await as(berta), id, { documentTypeId: await ownDocument() });
+      return { id, again: async (same) => createOwnDocument(await as(anna), same, { documentTypeId: await ownDocument() }) };
+    },
+  },
   {
     route: 'account/employee/bank/[id]',
     table: 'employee_bank_accounts',

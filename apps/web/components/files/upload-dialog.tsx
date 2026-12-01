@@ -52,6 +52,7 @@ export function UploadDialog({
   subtitle,
   limits,
   validity: versionValidity = 'NONE',
+  fixedType,
 }: {
   open: boolean;
   onClose: () => void;
@@ -62,6 +63,8 @@ export function UploadDialog({
   limits: UploadLimits;
   /** A new version: whether its document type asks for a validity date (VD-1). */
   validity?: 'NONE' | 'OPTIONAL' | 'REQUIRED';
+  /** Step 3, part 2: the type is the record's own (a personnel document): not offered, and one file. */
+  fixedType?: { id: string; validity: 'NONE' | 'OPTIONAL' | 'REQUIRED' };
 }) {
   const t = useTranslations('upload');
   const tCommon = useTranslations('common');
@@ -99,7 +102,7 @@ export function UploadDialog({
       const error = precheck(file);
       return { key: newId(), file, source, state: error ? 'error' : 'waiting', progress: 0, error };
     });
-    setItems((current) => (newVersion ? next.slice(0, 1) : [...current, ...next].slice(0, 10)));
+    setItems((current) => (newVersion || fixedType ? next.slice(0, 1) : [...current, ...next].slice(0, 10)));
   };
 
   const update = (key: string, patch: Partial<Item>) =>
@@ -186,9 +189,10 @@ export function UploadDialog({
   };
 
   const images = items.length > 0 && items.every((item) => item.file.type.startsWith('image/'));
-  const typeId = pickedType ?? (images ? limits.defaultType.image : limits.defaultType.other) ?? limits.documentTypes[0]?.id ?? null;
+  const typeId =
+    fixedType?.id ?? pickedType ?? (images ? limits.defaultType.image : limits.defaultType.other) ?? limits.documentTypes[0]?.id ?? null;
   const chosenType = limits.documentTypes.find((type) => type.id === typeId);
-  const validity = newVersion ? versionValidity : (chosenType?.validity ?? 'NONE');
+  const validity = newVersion ? versionValidity : (fixedType?.validity ?? chosenType?.validity ?? 'NONE');
   const typeLabel = (type: { label: string; labelEn: string | null }) => (locale === 'en' && type.labelEn ? type.labelEn : type.label);
 
   const waiting = items.filter((item) => item.state === 'waiting').length;
@@ -274,7 +278,7 @@ export function UploadDialog({
           <input
             ref={fileInput}
             type="file"
-            multiple={!newVersion}
+            multiple={!newVersion && !fixedType}
             accept={endings.join(',')}
             className="sr-only"
             tabIndex={-1}
@@ -366,7 +370,7 @@ export function UploadDialog({
           </ul>
         ) : null}
 
-        {newVersion || limits.documentTypes.length === 0 ? null : (
+        {newVersion || fixedType || limits.documentTypes.length === 0 ? null : (
           <Field label={t('document-type')} htmlFor="upload-type">
             <select id="upload-type" className={selectClass} value={typeId ?? ''} onChange={(event) => setPickedType(event.target.value)}>
               {limits.documentTypes.map((type) => (

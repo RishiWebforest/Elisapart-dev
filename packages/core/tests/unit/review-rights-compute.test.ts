@@ -102,6 +102,8 @@ describe('R5: fields the subject sees "if marked employee-visible" / "after rele
     { unitId: POT, subjectEmployeeId: 'emp-subject', record: { ownerEmployeeIds: [] } },
     { unitId: POT, subjectEmployeeId: 'emp-subject', record: { subjectEmployeeId: 'emp-subject', ownerEmployeeIds: ['emp-subject'] } },
     { unitId: POT, subjectEmployeeId: 'emp-subject', entityType: 'Employee', entityId: 'doc-1' },
+    // Step 3, part 2: a document not marked for the person (or not yet released).
+    { unitId: POT, subjectEmployeeId: 'emp-subject', entityType: 'PersonnelDocument', entityId: 'doc-2', shownToSubject: false },
   ];
 
   it('a field without "self" (hr.file.internal) stays hidden from the subject', () => {
@@ -109,29 +111,27 @@ describe('R5: fields the subject sees "if marked employee-visible" / "after rele
     for (const input of inputs) expect(canReveal(subjectCtx, internal, input)).toBe(false);
   });
 
-  it('what canReveal gives today: every input reveals both fields to the subject', () => {
+  it('every input that does not say "not marked" reveals both fields to the subject', () => {
     for (const key of ['hr.file.disciplinary', 'payroll.document.others']) {
       const definition = protectedField(key);
       expect(definition.selfVisible, key).toBe(true);
-      for (const input of inputs) expect(canReveal(subjectCtx, definition, input), `${key} ${JSON.stringify(input)}`).toBe(true);
+      for (const input of inputs.filter((entry) => entry.shownToSubject !== false))
+        expect(canReveal(subjectCtx, definition, input), `${key} ${JSON.stringify(input)}`).toBe(true);
     }
     // Someone else without the reveal right does not see them.
     const colleague = context('colleague', 'emp-colleague', compute({ assignments: [assignment('EMP')] }));
     expect(canReveal(colleague, protectedField('hr.file.disciplinary'), inputs[1] as FieldSubject)).toBe(false);
   });
 
-  // KNOWN-ISSUE: disciplinary documents and payroll documents are always visible to their subject; "employee-visible" / "after release" cannot be expressed
-  it.fails(
-    'a disciplinary document not marked employee-visible, and a payroll document not yet released, can be hidden from the subject',
-    () => {
-      for (const key of ['hr.file.disciplinary', 'payroll.document.others']) {
-        const definition = protectedField(key);
-        // At least one input (a not-released / not-employee-visible document) must hide it from the subject.
-        expect(
-          inputs.some((input) => !canReveal(subjectCtx, definition, input)),
-          key,
-        ).toBe(true);
-      }
-    },
-  );
+  // Fixed with step 3, part 2 (`shownToSubject`): was a known issue (review 01, F-20).
+  it('a disciplinary document not marked employee-visible, and a payroll document not yet released, can be hidden from the subject', () => {
+    for (const key of ['hr.file.disciplinary', 'payroll.document.others']) {
+      const definition = protectedField(key);
+      // At least one input (a not-released / not-employee-visible document) must hide it from the subject.
+      expect(
+        inputs.some((input) => !canReveal(subjectCtx, definition, input)),
+        key,
+      ).toBe(true);
+    }
+  });
 });

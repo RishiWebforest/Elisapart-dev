@@ -195,7 +195,7 @@ test('a hotel logo for the dark sidebar, seen by the hotel’s employee; a docum
 
   // The rule of a document type (SA-08): "Nachweis" needs a validity date.
   await page.goto('/settings/master-data?list=document-type');
-  await page.getByRole('row').filter({ hasText: 'Nachweis' }).getByRole('button', { name: 'Nachweis' }).click();
+  await page.getByRole('button', { name: 'Nachweis', exact: true }).click();
   const rule = page.locator('[data-document-type-rules] select');
   await expect(rule).toBeVisible();
   await Promise.all([
@@ -233,7 +233,7 @@ test('a hotel logo for the dark sidebar, seen by the hotel’s employee; a docum
 
   // Back to how it was for the other flows.
   await page.goto('/settings/master-data?list=document-type');
-  await page.getByRole('row').filter({ hasText: 'Nachweis' }).getByRole('button', { name: 'Nachweis' }).click();
+  await page.getByRole('button', { name: 'Nachweis', exact: true }).click();
   await Promise.all([
     page.waitForResponse((response) => response.url().includes('/api/v1/admin/document-types/') && response.request().method() === 'PUT'),
     page.locator('[data-document-type-rules] select').selectOption('NONE'),

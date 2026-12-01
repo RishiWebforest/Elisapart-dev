@@ -56,6 +56,8 @@ describe('N-1: the menu of each profile', () => {
         'home',
         'tasks',
         'archive',
+        // Step 3, part 2: "My documents" for who may view personnel files (EMP-21).
+        'documents',
         'approvals',
         'employees',
         'hotel-settings',
@@ -72,13 +74,13 @@ describe('N-1: the menu of each profile', () => {
     expect(await menuOf(director)).toEqual({
       // The hotel's own settings (local master data) are the director's; the central lists are not.
       // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026).
-      menu: ['home', 'tasks', 'archive', 'employees', 'hotel-settings', 'hotels', 'interfaces', 'audit'],
+      menu: ['home', 'tasks', 'archive', 'documents', 'employees', 'hotel-settings', 'hotels', 'interfaces', 'audit'],
       create: ['task'],
       createIn: { task: [live] },
     });
     // D-4: an employee may view only their own record, so no list of employees.
     const employee = await accountWith('EMP', live);
-    expect(await menuOf(employee)).toMatchObject({ menu: ['home', 'tasks', 'archive'], create: ['task'] });
+    expect(await menuOf(employee)).toMatchObject({ menu: ['home', 'tasks', 'archive', 'documents'], create: ['task'] });
     for (const [kind, profile] of [
       ['OWNER_INVESTOR', 'OWN'],
       ['PAYROLL_OFFICE', 'PO'],
@@ -100,7 +102,7 @@ describe('N-1: the menu of each profile', () => {
     expect((await accessToPath(await buildAuthContext(head), '/admin/employees', null)).access).toBe('no-access');
     await assignRole(head, 'EMP', live);
     clearGrantCache();
-    expect(await menuOf(head)).toMatchObject({ menu: ['home', 'tasks', 'archive'], create: ['task'] });
+    expect(await menuOf(head)).toMatchObject({ menu: ['home', 'tasks', 'archive', 'documents'], create: ['task'] });
   });
 });
 
@@ -108,7 +110,7 @@ describe('N-1: a module that is not live', () => {
   it('Tasks in Test: no entry and no "New" for an employee of that hotel; both for someone who manages modules there', async () => {
     const employee = await accountWith('EMP', testing);
     // The Archive is the platform's (slice 2f): there, with nothing in it while Tasks is in Test.
-    expect(await menuOf(employee)).toEqual({ menu: ['home', 'archive'], create: [], createIn: {} });
+    expect(await menuOf(employee)).toEqual({ menu: ['home', 'archive', 'documents'], create: [], createIn: {} });
     const ctx = await buildAuthContext(employee);
     expect(await accessToPath(ctx, '/tasks', null)).toEqual({
       page: 'tasks',
@@ -129,7 +131,7 @@ describe('N-1: a module that is not live', () => {
     await assignRole(both, 'EMP', testing);
     clearGrantCache();
     // "New task" offers the live hotel only (review 03, F-21).
-    expect(await menuOf(both)).toEqual({ menu: ['home', 'tasks', 'archive'], create: ['task'], createIn: { task: [live] } });
+    expect(await menuOf(both)).toEqual({ menu: ['home', 'tasks', 'archive', 'documents'], create: ['task'], createIn: { task: [live] } });
     const ctx = await buildAuthContext(both);
     expect((await accessToPath(ctx, '/tasks', live)).access).toBe('ok');
     expect((await accessToPath(ctx, '/tasks', testing)).access).toBe('module');

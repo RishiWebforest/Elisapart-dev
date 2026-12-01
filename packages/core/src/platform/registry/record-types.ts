@@ -72,6 +72,8 @@ export const RECORD_TYPES = {
   // Backups and restore tests (slice 2h): for their messages and the audit entry of a recorded test
   BackupRun: { module: 'admin', owner: 'group' },
   RestoreTest: { module: 'admin', owner: 'group' },
+  // Build step 3, part 2: a document of a person's personnel file (one file each), for its files and history
+  PersonnelDocument: { module: 'hr', owner: 'unit' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

@@ -97,6 +97,10 @@ export interface DocumentTypeRulesView {
   valueId: string;
   validity: ValidityMode;
   retentionCategory: string | null;
+  /** Step 3, part 2: offered in the personnel file; disciplinary; asked for at onboarding. */
+  personnel: boolean;
+  sensitivity: 'NORMAL' | 'DISCIPLINARY';
+  requiredAtOnboarding: boolean;
   version: number;
   categories: Array<{ key: string; label: { de: string; en: string } }>;
 }
@@ -112,6 +116,9 @@ export async function documentTypeRules(ctx: AuthContext, valueId: string): Prom
       valueId,
       validity: row?.validityDateMode ?? 'NONE',
       retentionCategory: row?.retentionCategoryKey ?? null,
+      personnel: row?.personnel ?? false,
+      sensitivity: row?.sensitivity ?? 'NORMAL',
+      requiredAtOnboarding: row?.requiredAtOnboarding ?? false,
       version: row?.version ?? 0,
       categories: RETENTION_CATEGORIES.map((category) => ({ key: category.key, label: category.label })),
     };
@@ -125,7 +132,15 @@ export async function documentTypeRules(ctx: AuthContext, valueId: string): Prom
 export async function setDocumentTypeRules(
   ctx: AuthContext,
   valueId: string,
-  input: { validity: ValidityMode; retentionCategory?: string | null; version: number },
+  input: {
+    validity: ValidityMode;
+    retentionCategory?: string | null;
+    /** Left out: unchanged. */
+    personnel?: boolean;
+    sensitivity?: 'NORMAL' | 'DISCIPLINARY';
+    requiredAtOnboarding?: boolean;
+    version: number;
+  },
 ): Promise<DocumentTypeRulesView> {
   if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
   if (!isUuid(valueId)) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
@@ -147,9 +162,16 @@ export async function setDocumentTypeRules(
     await tx.$queryRaw`SELECT 1 AS locked FROM document_types WHERE value_id = ${valueId}::uuid FOR UPDATE`;
     const before = await tx.documentType.findUnique({ where: { valueId } });
     if ((before?.version ?? 0) !== input.version) throw new AppError('VERSION_CONFLICT', 409, 'The document type was changed meanwhile.');
+    const personnel = input.personnel ?? before?.personnel ?? false;
+    const sensitivity = input.sensitivity ?? before?.sensitivity ?? 'NORMAL';
+    // Asked for at onboarding only as a type of the personnel file (the database checks it too).
+    const requiredAtOnboarding = personnel && (input.requiredAtOnboarding ?? before?.requiredAtOnboarding ?? false);
     const data = {
       validityDateMode: input.validity,
       retentionCategoryKey: input.retentionCategory ?? null,
+      personnel,
+      sensitivity,
+      requiredAtOnboarding,
       updatedById: ctx.principal.userId,
     };
     if (before) await tx.documentType.update({ where: { valueId }, data: { ...data, version: { increment: 1 } } });
@@ -166,6 +188,13 @@ export async function setDocumentTypeRules(
           : []),
         ...((before?.retentionCategoryKey ?? null) !== (input.retentionCategory ?? null)
           ? [{ field: 'retentionCategory', old: before?.retentionCategoryKey ?? null, new: input.retentionCategory ?? null }]
+          : []),
+        ...((before?.personnel ?? false) !== personnel ? [{ field: 'personnel', old: before?.personnel ?? false, new: personnel }] : []),
+        ...((before?.sensitivity ?? 'NORMAL') !== sensitivity
+          ? [{ field: 'sensitivity', old: before?.sensitivity ?? 'NORMAL', new: sensitivity }]
+          : []),
+        ...((before?.requiredAtOnboarding ?? false) !== requiredAtOnboarding
+          ? [{ field: 'requiredAtOnboarding', old: before?.requiredAtOnboarding ?? false, new: requiredAtOnboarding }]
           : []),
       ],
     });
