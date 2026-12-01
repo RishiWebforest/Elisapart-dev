@@ -77,6 +77,7 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
     'Meine Dokumente',
     'Meine Freigaben',
     'Mitarbeiter',
+    'Apartments & Bereiche',
     'Hotel-Einstellungen',
     'Hotels & Zentrale',
     'Benutzer & Rechte',
@@ -113,7 +114,7 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
     await expect(bar(page).getByRole('link')).toHaveCount(5);
     await page.getByRole('button', { name: 'Konto-Menü' }).click();
     await page.locator('#account-menu').getByRole('button', { name: 'Admin', exact: true }).click();
-    await expect(bar(page).getByRole('link')).toHaveCount(13);
+    await expect(bar(page).getByRole('link')).toHaveCount(14);
   } finally {
     await asOwner(`UPDATE user_preferences SET display_filter = 'ADMIN' WHERE user_id = $1`, [admin.id]);
   }
@@ -127,6 +128,7 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
     'Meine Dokumente',
     /^Meine Freigaben/,
     'Mitarbeiter',
+    'Apartments & Bereiche',
     'Hotel-Einstellungen',
     'Hotels & Zentrale',
     'Benutzer & Rechte',

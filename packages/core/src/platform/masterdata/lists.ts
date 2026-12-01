@@ -68,6 +68,16 @@ export const MASTER_LISTS: readonly MasterListDef[] = [
     reviewLocal: true,
     uses: [{ table: 'employee_terms', column: 'working_time_model_id', noun: 'employees' }],
   },
+  {
+    // Step 4 (PLAT-61, TECH-14): the kind of a general area of a hotel (lobby, garage, technical room…).
+    key: 'area-type',
+    label: { de: 'Bereichsarten', en: 'Area types' },
+    module: 'admin',
+    storage: 'GENERIC',
+    allowsLocal: true,
+    reviewLocal: true,
+    uses: [{ table: 'locations', column: 'area_type_id', noun: 'locations' }],
+  },
 ];
 
 export const masterList = (key: string): MasterListDef | undefined => MASTER_LISTS.find((list) => list.key === key);

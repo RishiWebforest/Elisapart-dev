@@ -100,18 +100,6 @@ export const technologyPermissions: readonly PermissionDef[] = [
     defaults: { SA: 'ALL' },
   },
   {
-    key: 'technology.apartments_manage',
-    module: 'technology',
-    meaning: 'Apartment/area master, internal apartment notes (TECH-14, TECH-15); hotels only',
-    sensitive: false,
-    centralOnly: false,
-    scopeKind: 'UNIT',
-    allowedRecordScopes: ['ALL'],
-    requires: [],
-    selfApprovalForbidden: false,
-    defaults: { SA: 'ALL', LA: 'ALL' },
-  },
-  {
     key: 'technology.assets_manage',
     module: 'technology',
     meaning: 'Technical items (TECH-16)',

@@ -39,6 +39,9 @@ import {
   listViews,
   newId,
   createPersonnelDocument,
+  createLocation,
+  getLocation,
+  listLocations,
   personnelDocument,
   personnelFile,
   recordComments,
@@ -397,6 +400,24 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
   FixedSubstitute: { none: "read through the employee's record (E-1)" },
   Representation: { none: "read through the employee's record (E-1); the substitute's own list is theirs" },
   ReturnSummary: { none: "a person's own (row-level security)" },
+  // Step 4: a hotel's apartments and areas, and their notes (read through the location).
+  Location: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const id = newId();
+      await createLocation(await as(hotel.director), id, { unitId: hotel.id, kind: 'APARTMENT', number: marker.slice(-12), name: marker });
+      return {
+        word: marker,
+        reads: [
+          { name: 'listLocations', run: (reading) => listLocations(reading, { unitId: hotel.id }) },
+          { name: 'getLocation', run: (reading) => getLocation(reading, id) },
+          // The picker (LC-7) is meant for everyone who works in the hotel, the reader's hotel B too: not here.
+          history('Location', id),
+        ],
+      };
+    },
+  },
+  LocationNote: { none: 'read through its location (getLocation)' },
 };
 
 async function hotel(code: string, departmentId: string): Promise<Hotel> {

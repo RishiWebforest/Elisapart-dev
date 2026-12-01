@@ -51,6 +51,8 @@ export const PAGES: readonly PageDef[] = [
     anyOf: [{ module: 'admin', groupRight: 'admin.master_data_central' }],
   },
   { key: 'employees', href: '/admin/employees', section: 'administration', module: 'hr', right: 'hr.employee_view', beyondOwn: true },
+  // ADM-59, ADM-60 (step 4): the hotel's apartments and areas.
+  { key: 'apartments', href: '/admin/apartments', section: 'administration', module: 'admin', right: 'admin.locations_manage' },
   // ADM-79: a hotel's own settings; in slice 2a its local master data.
   { key: 'hotel-settings', href: '/admin/master-data', section: 'administration', module: 'admin', right: 'admin.master_data_local' },
   {

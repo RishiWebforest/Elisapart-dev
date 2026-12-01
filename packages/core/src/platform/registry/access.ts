@@ -129,6 +129,20 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
         };
       };
     }
+    case 'Location': {
+      // Step 4 (ADM-60): who keeps the hotel's locations, or a technician there; notes are rooted here.
+      const { getLocation } = await import('../../modules/locations/locations.service');
+      return async (ctx, id) => {
+        const location = await getLocation(ctx, id);
+        return {
+          unitId: location.unitId,
+          historyUnits: [location.unitId],
+          label: location.name,
+          href: `/admin/apartments/${id}`,
+          manage: location.may.manage,
+        };
+      };
+    }
     case 'Template': {
       const { getTemplate } = await import('../templates/templates.service');
       return async (ctx, id) => {

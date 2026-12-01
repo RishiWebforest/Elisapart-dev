@@ -185,6 +185,20 @@ export const adminPermissions: readonly PermissionDef[] = [
     defaults: { SA: 'ALL', LA: 'ALL' },
   },
   {
+    // Step 4 decision 2 (1 Dec 2026): was `technology.apartments_manage`; apartments and areas are hotel
+    // master data the hotel keeps before the technology module goes live.
+    key: 'admin.locations_manage',
+    module: 'admin',
+    meaning: 'Apartment/area master, internal apartment notes (TECH-14, TECH-15); hotels only',
+    sensitive: false,
+    centralOnly: false,
+    scopeKind: 'UNIT',
+    allowedRecordScopes: ['ALL'],
+    requires: [],
+    selfApprovalForbidden: false,
+    defaults: { SA: 'ALL', LA: 'ALL' },
+  },
+  {
     key: 'admin.substitutes_manage',
     module: 'admin',
     meaning: 'Set/change fixed substitutes; start or end a representation (AUTH-16)',

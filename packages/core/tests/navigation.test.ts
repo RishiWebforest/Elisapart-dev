@@ -60,6 +60,8 @@ describe('N-1: the menu of each profile', () => {
         'documents',
         'approvals',
         'employees',
+        // Step 4: apartments and areas of the hotel.
+        'apartments',
         'hotel-settings',
         'hotels',
         'users',
@@ -74,7 +76,7 @@ describe('N-1: the menu of each profile', () => {
     expect(await menuOf(director)).toEqual({
       // The hotel's own settings (local master data) are the director's; the central lists are not.
       // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026).
-      menu: ['home', 'tasks', 'archive', 'documents', 'employees', 'hotel-settings', 'hotels', 'interfaces', 'audit'],
+      menu: ['home', 'tasks', 'archive', 'documents', 'employees', 'apartments', 'hotel-settings', 'hotels', 'interfaces', 'audit'],
       create: ['task'],
       createIn: { task: [live] },
     });

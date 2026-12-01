@@ -17,7 +17,9 @@ import {
   completeTask,
   createDepartment,
   createEmployee,
+  addLocationNote,
   createHotel,
+  createLocation,
   createMasterValue,
   createTask,
   getEmployee,
@@ -364,6 +366,39 @@ export async function seedDemo(): Promise<DemoSummary> {
   await task(tobias, jonas, 'Schlüsselkasten Rezeption prüfen', 0, {
     description: 'Alle Schlüssel gegen die Liste prüfen, fehlende sofort melden.',
   });
+  // ── Step 4: apartments and areas of Potsdam, with a pinned note ───────────
+  {
+    const floors: Array<[string, number, string[]]> = [
+      ['EG', 0, ['0.01', '0.02', '0.03']],
+      ['1. OG', 1, ['1.01', '1.02', '1.03', '1.04']],
+      ['2. OG', 2, ['2.01', '2.02', '2.03', '2.07']],
+    ];
+    for (const [floorLabel, floorOrder, numbers] of floors)
+      for (const number of numbers)
+        await createLocation(await sa(), newId(), {
+          unitId: potsdam,
+          kind: 'APARTMENT',
+          number,
+          floorLabel,
+          floorOrder,
+          apartmentCategory: number.endsWith('1') ? 'Superior' : 'Studio',
+        });
+    const areaType = async (code: string) =>
+      (await system((tx) => tx.masterValue.findFirstOrThrow({ where: { listKey: 'area-type', code }, select: { id: true } }))).id;
+    for (const [name, code, floorLabel] of [
+      ['Lobby', 'lobby', 'EG'],
+      ['Technikraum UG', 'technikraum', 'UG'],
+      ['Garage', 'garage', 'UG'],
+      ['Wäscherei', 'waescherei', 'UG'],
+    ] as const)
+      await createLocation(await sa(), newId(), { unitId: potsdam, kind: 'AREA', name, areaTypeId: await areaType(code), floorLabel });
+    const studio = await system((tx) => tx.location.findFirstOrThrow({ where: { unitId: potsdam, number: '2.07' }, select: { id: true } }));
+    await addLocationNote(await sa(), studio.id, newId(), {
+      body: 'Abfluss im Bad läuft langsam ab – bekannt, Rohrreinigung bestellt.',
+      pinned: true,
+    });
+  }
+
   await task(nina, jonas, 'Anreiseliste für das Wochenende abgleichen', 0);
   await task(ayse, fatima, 'Bestandscheck Wäsche 3. OG', 0, { description: 'Handtücher, Bademäntel und Bettwäsche zählen.', review: ayse });
   await task(ayse, elif, 'Apartment 2.07 Endreinigung nach Auszug', 0);

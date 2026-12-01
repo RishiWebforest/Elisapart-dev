@@ -79,7 +79,13 @@ describe('master data: the lists', () => {
   it('names the governed lists; a list with a table of its own points to its screen', async () => {
     const view = await listMasterLists(await sa());
     expect(view.may).toEqual({ central: true, local: true });
-    expect(view.lists.map((list) => list.key)).toEqual(['department', 'employee-function', 'document-type', 'working-time-model']);
+    expect(view.lists.map((list) => list.key)).toEqual([
+      'department',
+      'employee-function',
+      'document-type',
+      'working-time-model',
+      'area-type',
+    ]);
     expect(view.lists[0]).toMatchObject({ storage: 'OWN_TABLE', screen: '/admin/employees?tab=departments', counts: null });
     expect(view.lists[1]).toMatchObject({ storage: 'GENERIC', allowsLocal: true, reviewLocal: true, screen: null });
     // A hotel director reads them for the own hotel; an employee does not.

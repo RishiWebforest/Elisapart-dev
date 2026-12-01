@@ -1,0 +1,37 @@
+# Module: locations (apartments and areas)
+
+Build step 4, built 1 Dec 2026 (`../../../../../../docs/plans/locations.md`). Screens ADM-59 Apartments & areas (`/admin/apartments`) and ADM-60 Apartment history (`/admin/apartments/[id]`). The record types `Location`, `LocationNote`.
+
+## What it owns
+
+| Table | Belongs to | Notes |
+|---|---|---|
+| `locations` | A hotel (row-level security; a trigger refuses Central) | An apartment (`kind = APARTMENT`, number unique per hotel) or a general area (`AREA`, name unique among the active ones, a type of the list `area-type`). Floor, category, responsible person and department. The Clock PMS columns (`source`, `pms_room_id`, `pms_status`) stay empty until step 11. Never deleted: `active` |
+| `location_notes` | A hotel (row-level security; same hotel as its location by a composite key) | Internal notes; an edit keeps the earlier text in the history (rooted under the location); archived, never deleted |
+
+## Rules
+
+| Rule | Where | Error |
+|---|---|---|
+| LC-1: kept per hotel with `admin.locations_manage` (hotel director, Super Admin); Central has none | `manageIn` (hotelOnly), the trigger `locations_in_hotel` | `PERMISSION_DENIED` 403, `NOT_AVAILABLE_FOR_UNIT_TYPE` 422 |
+| LC-2: an apartment needs its number (unique in the hotel), an area a name (unique among the active ones) and a type; two at once: one wins, the other is told | `valuesOf`, unique indexes, `namesTaken` | `LOCATION_NUMBER_TAKEN` 409 (field `number` or `name`), `VALIDATION_ERROR` 400 |
+| LC-3: out of use and back, never deleted; pickers leave out what is out of use | `setLocationActive` | `INVALID_STATE` 409 |
+| LC-4: once linked to Clock PMS (`source = PMS`), number, floor and category change only through the link | `updateLocation` | `LOCATION_FROM_PMS` 409 |
+| LC-5: notes by who keeps the locations or a technician (`technology.ticket_work`); one refusal whatever the technology module's stage | `notesIn`, `addLocationNote`, `updateLocationNote` | `PERMISSION_DENIED` 403 |
+| LC-6: the responsible person works in the hotel; the department is switched on there | `valuesOf` | `VALIDATION_ERROR` (`not_in_hotel`) |
+| LC-7: the picker offers the hotel's active locations to everyone with a role there, by name, in parts (PK-1) | `pickLocations`, `GET /locations` | `NOT_FOUND` |
+| X-19: the page's id; the same request twice is one location; another hotel's id is "not found" | `createLocation`, `addLocationNote` | `NOT_FOUND` |
+
+The right was `technology.apartments_manage` until step 4 (decision 2): the migration carried its grants over to `admin.locations_manage`.
+
+## Locks
+
+`updateLocation`, `setLocationActive`: the location row. `updateLocationNote`: the note row. Creating relies on the unique indexes and the id (X-19).
+
+## Not built yet
+
+The import of apartments from a file (moved out while building: the import helper is for central lists only), the Clock PMS link (step 11), the "should be out of order" hint (steps 12, 13), tickets, maintenance and items in the history (step 13).
+
+## Tests
+
+`tests/locations.test.ts`; rows in `rule-reads.test.ts` (Location; the picker is open to everyone in the hotel and not in that test) and `rule-same-id.test.ts`; the browser flow `e2e/locations.spec.ts`.

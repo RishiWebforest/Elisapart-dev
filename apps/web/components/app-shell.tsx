@@ -11,6 +11,7 @@ import {
   Cable,
   Check,
   Contact,
+  DoorOpen,
   Ellipsis,
   Eye,
   FileLock2,
@@ -89,6 +90,8 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
   // COM-13 (slice 2e): what waits for the person's decision.
   approvals: { href: '/approvals', section: 'areas', label: 'approvals', Icon: Stamp },
   employees: { href: '/admin/employees', section: 'administration', label: 'employees', Icon: Contact },
+  // ADM-59 (step 4): apartments and areas of the hotel.
+  apartments: { href: '/admin/apartments', section: 'administration', label: 'apartments', Icon: DoorOpen },
   'hotel-settings': {
     href: '/admin/master-data',
     section: 'administration',

@@ -120,6 +120,8 @@ model Unit {
   fixedSubstitutes    FixedSubstitute[]
   representations     Representation[]
   representationItems RepresentationItem[]
+  locations           Location[]
+  locationNotes       LocationNote[]
 
   @@map("units")
   @@schema("public")
@@ -357,6 +359,11 @@ model User {
   representedBy              Representation[]      @relation("RepresentationPrincipal")
   representing               Representation[]      @relation("RepresentationSubstitute")
   returnSummaries            ReturnSummary[]
+  fixedSubstitutesSet        FixedSubstitute[]     @relation("FixedSubstituteSetBy")
+  representationsCreated     Representation[]      @relation("RepresentationCreatedBy")
+  locationsResponsible       Location[]            @relation("LocationResponsible")
+  locationsCreated           Location[]            @relation("LocationCreatedBy")
+  locationNotesCreated       LocationNote[]        @relation("LocationNoteCreatedBy")
   personnelDocumentsCreated  PersonnelDocument[]   @relation("PersonnelDocumentCreatedBy")
   personnelDocumentsOfficial PersonnelDocument[]   @relation("PersonnelDocumentOfficialBy")
   personnelDocumentsRemoved  PersonnelDocument[]   @relation("PersonnelDocumentRemovedBy")
@@ -1540,6 +1547,8 @@ model Department {
   updatedBy User?            @relation("DepartmentUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "departments_updated_by_id_fkey")
   units     UnitDepartment[]
 
+  locationsResponsible Location[]
+
   @@map("departments")
   @@schema("public")
 }
@@ -1829,6 +1838,7 @@ model MasterValue {
   workingTimeModel   WorkingTimeModel?   @relation("WorkingTimeModelValue")
   employeeTerms      EmployeeTerms[]     @relation("EmployeeTermsModel")
   personnelDocuments PersonnelDocument[] @relation("PersonnelDocumentType")
+  locationsOfType    Location[]          @relation("LocationAreaType")
 
   @@index([unitId], map: "master_values_unit_idx")
   @@index([centralMappingId], map: "master_values_mapping_idx")
@@ -3620,6 +3630,7 @@ model FixedSubstitute {
   unit            Unit             @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_unit_id_fkey")
   principal       User             @relation("FixedSubstitutePrincipal", fields: [principalUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_principal_user_id_fkey")
   substitute      User             @relation("FixedSubstituteSubstitute", fields: [substituteUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_substitute_user_id_fkey")
+  setBy           User?            @relation("FixedSubstituteSetBy", fields: [setById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_set_by_id_fkey")
   representations Representation[]
 
   @@index([substituteUserId], map: "fixed_substitutes_substitute_idx")
@@ -3650,6 +3661,7 @@ model Representation {
   unit            Unit                 @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representations_unit_id_fkey")
   principal       User                 @relation("RepresentationPrincipal", fields: [principalUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representations_principal_user_id_fkey")
   substitute      User                 @relation("RepresentationSubstitute", fields: [substituteUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representations_substitute_user_id_fkey")
+  createdBy       User?                @relation("RepresentationCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representations_created_by_id_fkey")
   fixedSubstitute FixedSubstitute?     @relation(fields: [fixedSubstituteId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representations_fixed_substitute_id_fkey")
   items           RepresentationItem[]
 
@@ -3697,5 +3709,81 @@ model ReturnSummary {
 
   @@unique([userId, periodTo], map: "return_summaries_once")
   @@map("return_summaries")
+  @@schema("public")
+}
+
+enum LocationKind {
+  APARTMENT
+  AREA
+
+  @@map("location_kind")
+  @@schema("public")
+}
+
+enum LocationSource {
+  PORTAL
+  PMS
+
+  @@map("location_source")
+  @@schema("public")
+}
+
+/// Build step 4 (TECH-14, OQ-67, OQ-125): an apartment or a general area of a hotel. RLS: the hotel.
+/// Deactivated, never deleted (PLAT-63); hotels only (trigger).
+model Location {
+  id                      String         @id @db.Uuid
+  unitId                  String         @map("unit_id") @db.Uuid
+  kind                    LocationKind
+  number                  String?
+  name                    String
+  floorLabel              String?        @map("floor_label")
+  floorOrder              Int?           @map("floor_order")
+  apartmentCategory       String?        @map("apartment_category")
+  areaTypeId              String?        @map("area_type_id") @db.Uuid
+  source                  LocationSource @default(PORTAL)
+  pmsRoomId               String?        @map("pms_room_id")
+  pmsStatus               String?        @map("pms_status")
+  pmsStatusSyncedAt       DateTime?      @map("pms_status_synced_at") @db.Timestamptz(6)
+  responsibleUserId       String?        @map("responsible_user_id") @db.Uuid
+  responsibleDepartmentId String?        @map("responsible_department_id") @db.Uuid
+  active                  Boolean        @default(true)
+  sortOrder               Int            @default(0) @map("sort_order")
+  createdById             String?        @map("created_by_id") @db.Uuid
+  createdAt               DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version                 Int            @default(1)
+
+  unit                  Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "locations_unit_id_fkey")
+  areaType              MasterValue?   @relation("LocationAreaType", fields: [areaTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "locations_area_type_id_fkey")
+  responsible           User?          @relation("LocationResponsible", fields: [responsibleUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "locations_responsible_user_id_fkey")
+  responsibleDepartment Department?    @relation(fields: [responsibleDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "locations_responsible_department_id_fkey")
+  createdBy             User?          @relation("LocationCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "locations_created_by_id_fkey")
+  notes                 LocationNote[]
+
+  @@unique([id, unitId], map: "locations_id_unit_key")
+  @@index([unitId, kind, active], map: "locations_unit_idx")
+  @@map("locations")
+  @@schema("public")
+}
+
+/// Build step 4 (TECH-15): a permanent internal note on an apartment or area. RLS: the hotel. Archived, never deleted.
+model LocationNote {
+  id          String    @id @db.Uuid
+  unitId      String    @map("unit_id") @db.Uuid
+  locationId  String    @map("location_id") @db.Uuid
+  body        String
+  pinned      Boolean   @default(false)
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(6)
+  createdById String?   @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version     Int       @default(1)
+
+  unit      Unit     @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "location_notes_unit_id_fkey")
+  location  Location @relation(fields: [locationId, unitId], references: [id, unitId], onDelete: NoAction, onUpdate: NoAction, map: "location_notes_location_fkey")
+  createdBy User?    @relation("LocationNoteCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "location_notes_created_by_id_fkey")
+
+  @@index([locationId, createdAt(sort: Desc)], map: "location_notes_location_idx")
+  @@map("location_notes")
   @@schema("public")
 }

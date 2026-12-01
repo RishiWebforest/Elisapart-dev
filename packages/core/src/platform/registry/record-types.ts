@@ -78,6 +78,9 @@ export const RECORD_TYPES = {
   FixedSubstitute: { module: 'admin', owner: 'unit' },
   Representation: { module: 'admin', owner: 'unit' },
   ReturnSummary: { module: 'platform', owner: 'either' },
+  // Build step 4: an apartment or general area of a hotel, and its internal notes
+  Location: { module: 'admin', owner: 'unit' },
+  LocationNote: { module: 'admin', owner: 'unit' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

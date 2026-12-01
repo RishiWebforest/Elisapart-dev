@@ -13,6 +13,7 @@ import {
   buildAuthContext,
   changeOwnBank,
   createOwnDocument,
+  createLocation,
   setFixedSubstitute,
   startRepresentation,
   clearGrantCache,
@@ -109,6 +110,21 @@ const ownDocument = async () =>
   ).id;
 
 const rows: Row[] = [
+  {
+    // Step 4 (LC-2): an apartment of hotel A, its number new in every round.
+    route: 'admin/locations/[id]',
+    table: 'locations',
+    make: async (id, n) =>
+      createLocation(await as(directorA), id, { unitId: unitA, kind: 'APARTMENT', number: `${tag}-${n}`.slice(0, 20) }),
+    foreign: async () => {
+      const id = newId();
+      await createLocation(await as(directorB), id, { unitId: unitB, kind: 'APARTMENT', number: `F-${tag}` });
+      return {
+        id,
+        again: async (same) => createLocation(await as(directorA), same, { unitId: unitA, kind: 'APARTMENT', number: `G-${tag}` }),
+      };
+    },
+  },
   {
     // Step 3, part 3 (RE-1): each round its own principal, one fixed substitute per person and hotel.
     route: 'admin/fixed-substitutes/[id]',

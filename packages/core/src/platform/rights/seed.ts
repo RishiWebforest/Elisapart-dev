@@ -9,7 +9,13 @@ import { newId } from '../ids';
 import { INTERFACES } from '../interfaces/registry';
 import { MASTER_LISTS } from '../masterdata/lists';
 import { CORE_PROCESSORS } from '../processors/core';
-import { RETENTION_CATEGORIES, STARTER_DOCUMENT_TYPES, STARTER_PERSONNEL_TYPES, STARTER_WORKING_TIME_MODELS } from '../files/catalogue';
+import {
+  RETENTION_CATEGORIES,
+  STARTER_AREA_TYPES,
+  STARTER_DOCUMENT_TYPES,
+  STARTER_PERSONNEL_TYPES,
+  STARTER_WORKING_TIME_MODELS,
+} from '../files/catalogue';
 import { EVENT_TYPES, NOTIFICATION_GROUPS } from '../notifications/events';
 import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
 import { SEEDED_CUSTOM_ROLES, STANDARD_ROLES, type RoleDef } from './catalogue/roles';
@@ -269,6 +275,18 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
          VALUES ($1, $2::validity_date_mode, 'personnel-file', true, $3::document_sensitivity, $4)`,
         [id, type.validity, type.sensitivity, type.requiredAtOnboarding],
       );
+    }
+
+    // ── starter area types (step 4), once: only while the list has no values ──
+    const areas = await client.query(`SELECT count(*)::int AS n FROM master_values WHERE list_key = 'area-type'`);
+    if ((areas.rows[0] as { n: number } | undefined)?.n === 0) {
+      for (const [index, type] of STARTER_AREA_TYPES.entries()) {
+        await client.query(
+          `INSERT INTO master_values (id, list_key, unit_id, code, label, labels, is_local, review_status, sort_order, created_by_id, updated_by_id)
+           VALUES ($1, 'area-type', NULL, $2, $3, $4::jsonb, false, 'NOT_REQUIRED', $5, $6, $6)`,
+          [newId(), type.code, type.de, JSON.stringify({ en: type.en }), (index + 1) * 10, SYSTEM_USER_ID],
+        );
+      }
     }
 
     // ── starter working-time models (step 3, part 1), once: only while the list has no values ──

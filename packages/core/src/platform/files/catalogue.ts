@@ -171,6 +171,20 @@ export const STARTER_PERSONNEL_TYPES: ReadonlyArray<{
     validity: 'NONE',
   },
 ];
+/** Step 4: the area types the list `area-type` starts with (written once, while the list has no values). */
+export const STARTER_AREA_TYPES: ReadonlyArray<{ code: string; de: string; en: string }> = [
+  { code: 'lobby', de: 'Lobby', en: 'Lobby' },
+  { code: 'rezeption', de: 'Rezeption', en: 'Reception' },
+  { code: 'flur', de: 'Flur', en: 'Corridor' },
+  { code: 'treppenhaus', de: 'Treppenhaus', en: 'Stairwell' },
+  { code: 'aufzug', de: 'Aufzug', en: 'Lift' },
+  { code: 'technikraum', de: 'Technikraum', en: 'Technical room' },
+  { code: 'garage', de: 'Garage', en: 'Garage' },
+  { code: 'aussenbereich', de: 'Außenbereich', en: 'Outdoor area' },
+  { code: 'waescherei', de: 'Wäscherei', en: 'Laundry' },
+  { code: 'lager', de: 'Lager', en: 'Storage' },
+];
+
 /** The type the payroll office files its certificates under (PF-5). */
 export const PAYROLL_CERTIFICATE_TYPE = 'lohnbuero-bescheinigung';
 

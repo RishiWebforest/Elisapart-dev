@@ -230,6 +230,7 @@ export { CREATE_TYPES, PAGES, pageForPath, type PageAccess, type PageDef, type P
 export * from './modules/auth';
 export * from './modules/access';
 export * from './modules/hr';
+export * from './modules/locations';
 export * from './modules/tasks';
 export { levelOf, PERMISSION_LEVELS, type PermissionLevel } from './platform/rights/catalogue';
 export {
