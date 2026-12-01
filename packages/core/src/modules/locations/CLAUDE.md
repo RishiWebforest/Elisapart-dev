@@ -35,3 +35,9 @@ The import of apartments from a file (moved out while building: the import helpe
 ## Tests
 
 `tests/locations.test.ts`; rows in `rule-reads.test.ts` (Location; the picker is open to everyone in the hotel and not in that test) and `rule-same-id.test.ts`; the browser flow `e2e/locations.spec.ts`.
+
+## Review 05 fixes, part 4a (1 Dec 2026)
+
+- F-24: "works in this hotel" for the responsible person is the one shared check `worksInUnit` (`platform/rights/works-in.ts`): an internal, active account with a role in the hotel today, also through a group of hotels; not a role that ran out or has not started, not an office account. A change that does not touch a reference does not check it again (`valuesOf(…, kept)`), so the floor of an area can be corrected after its type, department or responsible person went away. The picker keeps its search on every page.
+- F-37: a new number renames an apartment whose name was its number; the picker lists apartments first, then areas (its cursor carries the kind); the note buttons follow the rule of LC-5 (`may.notes`); the sheet's choices (people who work in the hotel, departments switched on) come from `locationChoices` (`GET /admin/locations/choices`) with the page's own right; the migration `review_05_locations` gives every running grant or denial for the whole technology module its twin for `admin.locations_manage`.
+- Tests: probes E9, E10, E11; `review-05-fixes-locations.test.ts`.

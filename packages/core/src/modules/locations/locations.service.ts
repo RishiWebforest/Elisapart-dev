@@ -10,6 +10,7 @@ import { AppError } from '../../platform/errors';
 import { decodeNameCursor, encodeNameCursor, isUuid, likeText, pickLimit, type PickPage, type PickQuery } from '../../platform/lists';
 import { assertValueUsable } from '../../platform/masterdata/masterdata.service';
 import { sameIdAgain } from '../../platform/same-id';
+import { worksInUnit } from '../../platform/rights/works-in';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
@@ -184,7 +185,14 @@ export async function getLocation(ctx: AuthContext, id: string): Promise<Locatio
         author: note.createdBy?.displayName ?? null,
         version: note.version,
       })),
-      may: { manage: manage && !ctx.viewAs, notes: !ctx.viewAs },
+      // F-37: the note buttons follow the rule the server applies (LC-5).
+      may: {
+        manage: manage && !ctx.viewAs,
+        notes:
+          !ctx.viewAs &&
+          ((await can(tx, ctx, MANAGE, { unitId: row.unitId, access: 'write' })) ||
+            (await can(tx, ctx, TECHNICIAN, { unitId: row.unitId, access: 'write' }))),
+      },
     };
   });
 }
@@ -207,14 +215,24 @@ const clean = (text: string | null | undefined, max: number, field: string) => {
   return value;
 };
 
-/** LC-2, LC-6: the values of a location, checked in its hotel. */
-async function valuesOf(tx: Tx, unitId: string, input: LocationInput) {
+/**
+ * LC-2, LC-6: the values of a location, checked in its hotel. Review 05, F-24: a reference that a change
+ * does not touch (`kept`) is not checked again, so a floor can be corrected after the area type, the
+ * department or the responsible person went away.
+ */
+async function valuesOf(
+  tx: Tx,
+  unitId: string,
+  input: LocationInput,
+  kept: { areaTypeId?: string | null; responsibleUserId?: string | null; responsibleDepartmentId?: string | null } = {},
+) {
   const number = clean(input.number, 20, 'number');
   const name = clean(input.name, 80, 'name');
   if (input.kind === 'APARTMENT' && !number) throw invalid('number', 'required', 'The apartment number');
   if (input.kind === 'AREA' && !name) throw invalid('name', 'required', 'The name of the area');
   if (input.kind === 'AREA' && !input.areaTypeId) throw invalid('areaTypeId', 'required', 'The type of the area');
-  if (input.areaTypeId) await assertValueUsable(tx, AREA_TYPES, unitId, input.areaTypeId, 'areaTypeId');
+  if (input.areaTypeId && input.areaTypeId !== kept.areaTypeId)
+    await assertValueUsable(tx, AREA_TYPES, unitId, input.areaTypeId, 'areaTypeId');
   if (
     input.floorOrder !== undefined &&
     input.floorOrder !== null &&
@@ -222,18 +240,13 @@ async function valuesOf(tx: Tx, unitId: string, input: LocationInput) {
   ) {
     throw invalid('floorOrder', 'range', 'A floor number');
   }
-  if (input.responsibleUserId) {
-    const works = await tx.roleAssignment.count({
-      where: {
-        userId: input.responsibleUserId,
-        endedAt: null,
-        OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE'] } }],
-        user: { status: { not: 'DEACTIVATED' } },
-      },
-    });
-    if (works === 0) throw invalid('responsibleUserId', 'not_in_hotel', 'Someone who works in this hotel');
+  // F-24: "works in this hotel" is the one shared check (an internal, active account with a role in the
+  // hotel today, also through a group of hotels).
+  if (input.responsibleUserId && input.responsibleUserId !== kept.responsibleUserId) {
+    if (!(await worksInUnit(tx, input.responsibleUserId, unitId, new Date())))
+      throw invalid('responsibleUserId', 'not_in_hotel', 'Someone who works in this hotel');
   }
-  if (input.responsibleDepartmentId) {
+  if (input.responsibleDepartmentId && input.responsibleDepartmentId !== kept.responsibleDepartmentId) {
     const on = await tx.unitDepartment.count({ where: { unitId, departmentId: input.responsibleDepartmentId, active: true } });
     if (on === 0) throw invalid('responsibleDepartmentId', 'not_in_hotel', 'A department of this hotel');
   }
@@ -315,10 +328,13 @@ export async function updateLocation(
     await tx.$queryRaw`SELECT 1 AS locked FROM locations WHERE id = ${id}::uuid FOR UPDATE`;
     const before = await tx.location.findUniqueOrThrow({ where: { id } });
     if (before.version !== input.version) throw conflict();
+    const number = input.number === undefined ? before.number : input.number;
+    // F-37: an apartment whose name was its number is renamed with a new number, unless a name is sent.
+    const renamed = before.kind === 'APARTMENT' && input.name === undefined && before.name === before.number && number !== before.number;
     const merged: LocationInput = {
       kind: before.kind,
-      number: input.number === undefined ? before.number : input.number,
-      name: input.name === undefined ? before.name : input.name,
+      number,
+      name: input.name === undefined ? (renamed ? number : before.name) : input.name,
       floorLabel: input.floorLabel === undefined ? before.floorLabel : input.floorLabel,
       floorOrder: input.floorOrder === undefined ? before.floorOrder : input.floorOrder,
       apartmentCategory: input.apartmentCategory === undefined ? before.apartmentCategory : input.apartmentCategory,
@@ -326,7 +342,7 @@ export async function updateLocation(
       responsibleUserId: input.responsibleUserId === undefined ? before.responsibleUserId : input.responsibleUserId,
       responsibleDepartmentId: input.responsibleDepartmentId === undefined ? before.responsibleDepartmentId : input.responsibleDepartmentId,
     };
-    const values = await valuesOf(tx, before.unitId, merged);
+    const values = await valuesOf(tx, before.unitId, merged, before);
     const changes = (Object.keys(values) as (keyof typeof values)[])
       .filter((key) => (before as Record<string, unknown>)[key] !== values[key])
       .map((key) => ({ field: key, old: (before as Record<string, unknown>)[key] ?? null, new: values[key] }));
@@ -372,6 +388,50 @@ export async function setLocationActive(ctx: AuthContext, id: string, input: { v
     });
     return rowOf((await loadRow(tx, id)) as Row);
   }).catch(namesTaken);
+}
+
+export interface LocationChoices {
+  people: Array<{ userId: string; displayName: string }>;
+  departments: Array<{ id: string; name: string }>;
+}
+
+/**
+ * F-37: what the sheet of ADM-59 offers, read with the page's own right (`admin.locations_manage`): the people
+ * who work in the hotel (LC-6, the one shared check), searched by name, and the departments switched on there.
+ */
+export async function locationChoices(ctx: AuthContext, unitId: string, q: string | null = null): Promise<LocationChoices> {
+  if (!isUuid(unitId)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    await manageIn(tx, ctx, unitId, 'read');
+    const rows = await tx.user.findMany({
+      where: {
+        kind: 'INTERNAL',
+        status: 'ACTIVE',
+        // A first cut by a role that can reach the hotel; `worksInUnit` decides.
+        roleAssignments: {
+          some: {
+            endedAt: null,
+            OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE', 'UNIT_GROUP'] } }],
+          },
+        },
+        ...(q?.trim() ? { displayName: { contains: likeText(q.trim()), mode: 'insensitive' as const } } : {}),
+      },
+      orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
+      take: 200,
+      select: { id: true, displayName: true },
+    });
+    const people: LocationChoices['people'] = [];
+    for (const row of rows) {
+      if (people.length >= 30) break;
+      if (await worksInUnit(tx, row.id, unitId, ctx.now)) people.push({ userId: row.id, displayName: row.displayName });
+    }
+    const departments = await tx.unitDepartment.findMany({
+      where: { unitId, active: true },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      select: { departmentId: true, department: { select: { name: true } } },
+    });
+    return { people, departments: departments.map((row) => ({ id: row.departmentId, name: row.department.name })) };
+  });
 }
 
 // ── Notes (LC-5) ─────────────────────────────────────────────────────────────
@@ -475,6 +535,21 @@ export interface LocationPick {
   sub: string | null;
 }
 
+/** Where the next part starts: the kind (apartments before areas), the name, the id. */
+function afterCondition(after: { name: string; id: string }): Record<string, unknown> {
+  const tab = after.name.indexOf('\t');
+  const kind = tab > 0 ? after.name.slice(0, tab) : 'APARTMENT';
+  const name = tab > 0 ? after.name.slice(tab + 1) : after.name;
+  if (kind !== 'APARTMENT' && kind !== 'AREA') throw invalid('cursor', 'invalid', 'Not valid');
+  const sameKind = {
+    OR: [
+      { kind, name: { gt: name } },
+      { kind, name, id: { gt: after.id } },
+    ],
+  };
+  return kind === 'APARTMENT' ? { OR: [{ kind: 'AREA' }, sameKind] } : sameKind;
+}
+
 /** The active locations of a hotel, for everyone who works there; by name, in parts (PK-1). */
 export async function pickLocations(ctx: AuthContext, unitId: string, query: PickQuery = {}): Promise<PickPage<LocationPick>> {
   if (!isUuid(unitId)) throw notFound();
@@ -496,9 +571,11 @@ export async function pickLocations(ctx: AuthContext, unitId: string, query: Pic
               ],
             }
           : {}),
-        ...(after ? { OR: [{ name: { gt: after.name } }, { name: after.name, id: { gt: after.id } }] } : {}),
+        // F-24: the search and the cursor together (the cursor's condition used to replace the search).
+        // F-37: apartments first, then areas, each by name.
+        ...(after ? { AND: [afterCondition(after)] } : {}),
       },
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      orderBy: [{ kind: 'asc' }, { name: 'asc' }, { id: 'asc' }],
       take: limit + 1,
       select: { id: true, kind: true, name: true, number: true, floorLabel: true, areaType: { select: { label: true } } },
     });
@@ -511,7 +588,7 @@ export async function pickLocations(ctx: AuthContext, unitId: string, query: Pic
         label: row.kind === 'APARTMENT' && row.number !== row.name ? `${row.number} · ${row.name}` : row.name,
         sub: row.kind === 'APARTMENT' ? row.floorLabel : (row.areaType?.label ?? null),
       })),
-      nextCursor: rows.length > limit && last ? encodeNameCursor(last.name, last.id) : null,
+      nextCursor: rows.length > limit && last ? encodeNameCursor(`${last.kind}\t${last.name}`, last.id) : null,
     };
   });
 }

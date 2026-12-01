@@ -3,12 +3,14 @@ export {
   createLocation,
   getLocation,
   listLocations,
+  locationChoices,
   pickLocations,
   setLocationActive,
   updateLocation,
   updateLocationNote,
 } from './locations.service';
 export type {
+  LocationChoices,
   LocationDetail,
   LocationInput,
   LocationKind,

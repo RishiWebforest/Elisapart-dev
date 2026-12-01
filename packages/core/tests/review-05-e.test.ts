@@ -576,8 +576,7 @@ describe('E9, E10, E11 locations', () => {
   const roleId = async (key: string) => (await system((tx) => tx.role.findUniqueOrThrow({ where: { key }, select: { id: true } }))).id;
 
   // S6#1
-  // KNOWN-ISSUE: review 05, F-24 (probe E9); the fix takes this mark off.
-  it.fails('E9 who counts as "works in this hotel" for the responsible person (LC-6)', async () => {
+  it('E9 who counts as "works in this hotel" for the responsible person (LC-6)', async () => {
     const apt = await createLocation(await as(director), newId(), { unitId: unitL, kind: 'APARTMENT', number: `E9-${tag}` });
     const tryWith = async (userId: string) => {
       const current = await getLocation(await as(director), apt.id);
@@ -667,8 +666,7 @@ describe('E9, E10, E11 locations', () => {
   });
 
   // S6#2 (and S6#1 part 4: a responsible person who leaves stays named)
-  // KNOWN-ISSUE: review 05, F-24 (probe E10); the fix takes this mark off.
-  it.fails('E10 a change of the floor only, after the area type, the department or the person went away', async () => {
+  it('E10 a change of the floor only, after the area type, the department or the person went away', async () => {
     const floor = async (id: string, label: string) => {
       const current = (await getLocation(await as(director), id)) as { version: number };
       return answer(updateLocation(await as(director), id, { version: current.version, floorLabel: label }));
@@ -726,8 +724,7 @@ describe('E9, E10, E11 locations', () => {
   });
 
   // S6#3
-  // KNOWN-ISSUE: review 05, F-24 (probe E11); the fix takes this mark off.
-  it.fails('E11 the picker with a search, page 2', async () => {
+  it('E11 the picker with a search, page 2', async () => {
     const director2 = await createUser();
     await assignRole(director2, 'LA', unitQ);
     clearGrantCache();

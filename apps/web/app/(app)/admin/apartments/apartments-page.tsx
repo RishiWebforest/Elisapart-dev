@@ -2,7 +2,7 @@
 // ADM-59 Apartments & areas (build step 4; rules LC-1 to LC-6). Two tabs: apartments (number, floor,
 // category, the status reference from Clock PMS once linked) and areas (name, type). Each row shows who is
 // responsible and a pinned note; "Add" and "Change" open a sheet; a place is taken out of use, never deleted.
-import type { DepartmentList, LocationList, LocationRow } from '@elisapart/core';
+import type { LocationChoices, LocationList, LocationRow } from '@elisapart/core';
 import { Building, MapPin, Plus, StickyNote } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -22,7 +22,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { PickerField } from '@/components/ui/picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
-import { api, apiPage, ApiError } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 
@@ -82,9 +82,10 @@ export function ApartmentsPage({
   useEffect(() => {
     if (!hotel) return;
     let alive = true;
-    api<DepartmentList>(`/admin/departments?unitId=${hotel.id}`)
+    // F-37: the sheet's choices come with the page's own right (who keeps the locations).
+    api<LocationChoices>(`/admin/locations/choices?unitId=${hotel.id}`)
       .then((result) => {
-        if (alive) setDepartments(result.items.filter((d) => d.inUnit?.active).map((d) => ({ id: d.id, name: d.name })));
+        if (alive) setDepartments(result.departments);
       })
       .catch(() => undefined);
     return () => {
@@ -346,15 +347,11 @@ export function ApartmentsPage({
               title={tPick('choose-person')}
               searchLabel={tPick('search-name-email')}
               clearable
-              load={async (q, cursor) => {
+              load={async (q) => {
                 const params = new URLSearchParams({ unitId: hotel.id });
                 if (q) params.set('q', q);
-                if (cursor) params.set('cursor', cursor);
-                const page = await apiPage<Array<{ userId: string; displayName: string }>>(`/task-assignees?${params.toString()}`);
-                return {
-                  items: page.data.map((row) => ({ id: row.userId, label: row.displayName })),
-                  nextCursor: page.meta.nextCursor ?? null,
-                };
+                const choices = await api<LocationChoices>(`/admin/locations/choices?${params.toString()}`);
+                return { items: choices.people.map((row) => ({ id: row.userId, label: row.displayName })), nextCursor: null };
               }}
               onChange={(item) => setForm({ ...form, responsible: item ? { id: item.id, label: item.label } : null })}
             />
