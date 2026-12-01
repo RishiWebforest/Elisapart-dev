@@ -530,7 +530,8 @@ export async function createMasterValue(ctx: AuthContext, id: string, input: Cre
   const labelEn = input.labelEn?.trim() || null;
   return withScope(scopeOf(ctx), async (tx) => {
     if (unitId) {
-      await authorize(tx, ctx, LOCAL, { unitId, access: 'write' });
+      // MD-10: a hotel's own value belongs to a hotel; Central keeps the central values.
+      await authorize(tx, ctx, LOCAL, { unitId, access: 'write', hotelOnly: true });
       if (!list.allowsLocal) throw localNotAllowed();
       if (!input.centralMappingId) throw mappingRequired();
       if ((input.synonyms ?? []).length > 0) throw validation('synonyms', 'central_only', 'Synonyms are kept on central values');
@@ -618,6 +619,9 @@ export interface UpdateMasterValueInput {
 export async function updateMasterValue(ctx: AuthContext, id: string, input: UpdateMasterValueInput): Promise<MasterValueDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     const { value, list } = await forChange(tx, ctx, id, input.version);
+    // MD-10 (review 04, F-23): a value that is out of use (deactivated, or merged into a central one) keeps
+    // what it was; it is brought back first, and a merged one stays as the record of the merge.
+    if (!value.active) throw invalidState('This value is out of use. Bring it back before changing it.');
     const label = input.label === undefined ? value.label : input.label.trim();
     const labelEn = input.labelEn === undefined ? english(value.labels) : input.labelEn?.trim() || null;
     if (input.synonyms !== undefined && value.unitId && input.synonyms.length > 0)
@@ -725,8 +729,12 @@ export async function deactivateMasterValue(
 /** "Reactivate": offered for new records again. Its name must still be free. */
 export async function reactivateMasterValue(ctx: AuthContext, id: string, input: { version: number }): Promise<MasterValueDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
-    const { value } = await forChange(tx, ctx, id, input.version);
+    const { value, list } = await forChange(tx, ctx, id, input.version);
     if (value.active) throw invalidState('This value is active already.');
+    // MD-10: a merged value stays out of use (its records carry the central value now), and a hotel's value
+    // comes back only onto a central value that is in use.
+    if (value.reviewStatus === 'MERGED') throw invalidState('This value was merged into a central value.');
+    if (value.unitId && value.centralMappingId) await centralTarget(tx, list.key, value.centralMappingId, 'centralMappingId');
     await assertNamesFree(tx, value, { label: value.label, labelEn: english(value.labels), synonyms: value.synonyms });
     await tx.masterValue.update({
       where: { id },
@@ -796,8 +804,16 @@ export async function reviewMasterValue(ctx: AuthContext, id: string, input: Rev
         },
       });
       // The hotel's word for it stays findable: it becomes a synonym of the central value.
+      // MD-10: not while another hotel still uses the word as a value of its own: a local name may not repeat
+      // a central name or synonym (MD-4), so that value could no longer be changed. The word is added when
+      // the last hotel's value is merged.
       const known = [target.label, ...target.synonyms].map(fold);
-      if (!known.includes(fold(value.label))) {
+      const elsewhere = await tx.masterValue.findMany({
+        where: { listKey: list.key, unitId: { not: null }, active: true, id: { not: id } },
+        select: { label: true },
+      });
+      const usedElsewhere = elsewhere.some((other) => fold(other.label) === fold(value.label));
+      if (!known.includes(fold(value.label)) && !usedElsewhere) {
         const synonyms = [...target.synonyms, value.label];
         await tx.masterValue.update({
           where: { id: target.id },

@@ -153,9 +153,12 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
               {/* E-11: Central takes a department out of the list (or back in); hotels then cannot switch it on. */}
               {list.may.manageCentral ? (
                 row.active ? (
-                  <Button variant="ghost" size="small" onClick={() => setTaking(row)}>
-                    {t('take-out')}
-                  </Button>
+                  // Offered by the server's own rule (`may.takeOut`): who keeps the list and sees every hotel's employees.
+                  list.may.takeOut ? (
+                    <Button variant="ghost" size="small" onClick={() => setTaking(row)}>
+                      {t('take-out')}
+                    </Button>
+                  ) : null
                 ) : (
                   <Button variant="ghost" size="small" onClick={() => void setInList(row, true)}>
                     {t('take-back')}

@@ -36,7 +36,8 @@ export interface DepartmentRow {
 export interface DepartmentList {
   unitId: string | null;
   items: DepartmentRow[];
-  may: { manageCentral: boolean; manageLocal: boolean };
+  /** `takeOut`: who may take a department out of the central list (E-11): who keeps it and sees the employees of every hotel. */
+  may: { manageCentral: boolean; manageLocal: boolean; takeOut: boolean };
 }
 
 /** Rows of employee_units that count today or later. */
@@ -81,12 +82,15 @@ export async function listDepartments(ctx: AuthContext, unitId: string | null): 
       () => can(tx, ctx, LOCAL, { unitId: unitId ?? 'ANY', access: 'read' }),
     ]);
     if (!reads.some(Boolean)) await authorize(tx, ctx, VIEW, { unitId: unitId ?? 'ANY', access: 'read' });
+    const manageCentral = await can(tx, ctx, CENTRAL, { unitId: null, access: 'write' });
     return {
       unitId,
       items: await departmentRows(tx, ctx, unitId),
       may: {
-        manageCentral: await can(tx, ctx, CENTRAL, { unitId: null, access: 'write' }),
+        manageCentral,
         manageLocal: unitId ? await can(tx, ctx, LOCAL, { unitId, access: 'write' }) : false,
+        // The rule `setDepartmentActive` applies (review 04, F-23): the screen offers what the server accepts.
+        takeOut: manageCentral && managedUnits(ctx, VIEW).all,
       },
     };
   });
@@ -262,19 +266,22 @@ async function switchInUnit(tx: Tx, ctx: AuthContext, unitId: string, department
     if (members > 0) throw inUse();
   }
   const by = ctx.principal.userId;
+  // The hotel's own row of the department: the one that exists, or the one the first "switch on" makes.
+  const rowId = row?.id ?? newId();
   if (row) {
     await tx.unitDepartment.update({ where: { id: row.id }, data: { active, version: { increment: 1 }, updatedById: by } });
   } else {
     const last = await tx.unitDepartment.aggregate({ where: { unitId }, _max: { sortOrder: true } });
     await tx.unitDepartment.create({
-      data: { id: newId(), unitId, departmentId, active, sortOrder: (last._max.sortOrder ?? 0) + 10, createdById: by, updatedById: by },
+      data: { id: rowId, unitId, departmentId, active, sortOrder: (last._max.sortOrder ?? 0) + 10, createdById: by, updatedById: by },
     });
   }
   await writeAudit(tx, actorOf(ctx, unitId), {
     unitId,
     module: 'hr',
     entityType: 'UnitDepartment',
-    entityId: row?.id ?? departmentId,
+    // Review 03, F-21: the history entry belongs to the hotel's row, also the first time (it used to carry the department's id).
+    entityId: rowId,
     root: { entityType: 'Department', entityId: departmentId },
     action: 'CONFIG_CHANGE',
     changes: [{ field: 'active', old: row?.active ?? false, new: active }],

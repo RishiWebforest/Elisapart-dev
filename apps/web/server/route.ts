@@ -125,10 +125,9 @@ const DEFAULT_BODY_BYTES = 262_144;
 
 /** The configured limit, or the default when the value is missing, empty or not a positive number (review 02, F-09). */
 export function bodyLimit(configured: string | undefined): number {
-  const value = Number(configured);
-  return configured !== undefined && configured.trim() !== '' && Number.isFinite(value) && value > 0
-    ? Math.floor(value)
-    : DEFAULT_BODY_BYTES;
+  // Whole bytes first, then the check: "0.5" is no limit at all, not a limit of nothing (review 03, F-21).
+  const value = Math.floor(Number(configured));
+  return configured !== undefined && configured.trim() !== '' && Number.isFinite(value) && value >= 1 ? value : DEFAULT_BODY_BYTES;
 }
 
 export const MAX_BODY_BYTES = bodyLimit(process.env.API_MAX_BODY_BYTES);

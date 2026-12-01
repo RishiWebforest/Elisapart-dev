@@ -8,7 +8,7 @@ import { inOrder, withScope, type Tx } from '../../db/scope';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
-import { lockPerson } from '../../platform/locks';
+import { lockMasterList, lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
 import { assertValueUsable } from '../../platform/masterdata/masterdata.service';
 import {
@@ -695,6 +695,13 @@ export async function changeAssignment(
     if (from < row.effectiveFrom) throw validation('effectiveFrom', 'before_start', 'The date is before the start of this assignment.');
     await lockUnit(tx, row.unitId);
     await activeDepartment(tx, row.unitId, input.unitDepartmentId);
+    // MD-10 (review 04, F-23): a merge of a list value moves the assignments that carry it to the central
+    // value, under the list's lock and without this person's lock. So the function is looked at again under
+    // the list's lock (taken last, as the lock order has it): if a merge moved this row meanwhile, the change
+    // is answered "changed meanwhile" and never writes the merged value back.
+    await lockMasterList(tx, FUNCTION_LIST, 'shared');
+    const current = await tx.employeeUnit.findUnique({ where: { id: row.id }, select: { functionValueId: true } });
+    if (current?.functionValueId !== row.functionValueId) throw versionConflict();
     // E-10: a new function is an active value the hotel may use. The one the row has stays, also when
     // it was deactivated since: a deactivated value stays on old records.
     const functionName =
@@ -770,6 +777,9 @@ export async function addAssignment(
     await lockEmployee(tx, employeeId);
     const employee = await loadVisible(tx, ctx, employeeId);
     await authorize(tx, ctx, TRANSFER, { unitId: input.unitId, access: 'write', record: { subjectEmployeeId: employeeId } });
+    // Review 03, F-21: what the screen asks for ("Add hotel" shows with both): the edit right in the home hotel too.
+    const home = homeAssignment(employee.assignments, berlinDate(ctx.now));
+    if (home) await authorize(tx, ctx, EDIT, { unitId: home.unitId, access: 'write', record: { subjectEmployeeId: employeeId } });
     if (employee.assignments.some((a) => a.id === assignmentId)) return detailOf(tx, ctx, employee);
     if (employee.lifecycleStatus === 'DEACTIVATED') throw invalidState('This employee is deactivated.');
     const from = dateOnly(input.effectiveFrom);
@@ -803,7 +813,16 @@ export async function addAssignment(
       { field: 'effectiveFrom', old: null, new: input.effectiveFrom },
     ]);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
-  }).catch((error: unknown) => {
+  }).catch(async (error: unknown) => {
+    // X-19 (review 03, F-21): the id exists already. This person's own (the same request twice at the same
+    // moment): the assignment the first one made. Someone else's: "not found", never "period overlap".
+    if (isSameId(error)) {
+      return withScope(scopeOf(ctx), async (tx) => {
+        const employee = await loadVisible(tx, ctx, employeeId);
+        if (!employee.assignments.some((a) => a.id === assignmentId)) throw notFound();
+        return detailOf(tx, ctx, employee);
+      });
+    }
     if (databaseOverlap(error) || isUniqueViolation(error)) throw overlap();
     throw error;
   });

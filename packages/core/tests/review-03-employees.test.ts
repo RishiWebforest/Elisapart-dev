@@ -31,7 +31,9 @@ import {
   type CreateEmployeeInput,
   type EmployeeDetail,
 } from '../src';
+import { setDepartmentActive } from '../src/modules/hr/departments.service';
 import { stopSenderBoss } from '../src/platform/jobs';
+import { createMasterValue, reviewMasterValue } from '../src/platform/masterdata/masterdata.service';
 import { ownerPool, ownerQuery } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, system, historyOf } from './helpers';
 
@@ -759,7 +761,7 @@ describe('review 03, departments', () => {
     // An employee may read the list of the own hotel (it holds no personal data), not change it.
     const employee = await createUserIn(unitA);
     const forEmployee = await listDepartments(await buildAuthContext(employee), unitA);
-    expect(forEmployee.may).toEqual({ manageCentral: false, manageLocal: false });
+    expect(forEmployee.may).toEqual({ manageCentral: false, manageLocal: false, takeOut: false });
     expect(await answer(setUnitDepartment(await buildAuthContext(employee), unitA, housekeeping, false))).toBe('PERMISSION_DENIED');
   });
 });
@@ -782,5 +784,120 @@ describe('review 03, employees: paging', () => {
     expect(beyond.pagination).toEqual({ page: 3, limit: 2, total: 5 });
     expect(beyond.items.map((e) => e.lastName)).toEqual(names.slice(4));
     expect((await listEmployees(await laA(), { limit: 5000 })).pagination.limit).toBe(100);
+  });
+});
+
+// ── Review 04 (F-23) and the small points of review 03 (F-21), each first seen failing ───────────
+
+describe('review 04 and review 03 F-21: small points around employees', () => {
+  const give = async (userId: string, permissionKey: string, unitId: string | null) => {
+    await grantRight(await sa(), { stepUpAt: new Date() }, userId, newId(), {
+      permissionKey,
+      effect: 'GRANT',
+      recordScope: 'ALL',
+      scopeType: unitId ? 'UNIT' : 'GROUP_WIDE',
+      scopeUnitId: unitId,
+      validTo: day(30),
+      reason: 'review 04',
+    } as never);
+    clearGrantCache();
+  };
+
+  it('a change of department alone never puts a person back on a function a merge has just moved them off (MD-10; same moment, a dozen rounds)', async () => {
+    const leftOnMerged: string[] = [];
+    for (let round = 0; round < 12; round += 1) {
+      const local = await createMasterValue(await laA(), newId(), {
+        listKey: 'employee-function',
+        label: `Etagendienst ${suffix} ${round}`,
+        unitId: unitA,
+        centralMappingId: fn('Zimmer'),
+      });
+      const created = await createEmployee(await laA(), newId(), person({ functionValueId: local.id }));
+      const row = created.assignments[0];
+      const [changed, merged] = await Promise.all([
+        answer(
+          changeAssignment(await laA(), created.id, row?.id as string, {
+            version: row?.version as number,
+            effectiveFrom: day(0),
+            unitDepartmentId: housekeepingA,
+            functionValueId: local.id,
+          }),
+        ),
+        answer(reviewMasterValue(await sa(), local.id, { version: local.version, outcome: 'MERGE', note: 'Wie zentral.' })),
+      ]);
+      expect(merged, `round ${round}`).toBe('ok');
+      expect(['ok', 'VERSION_CONFLICT', 'VALIDATION_ERROR'], `round ${round}: ${changed}`).toContain(changed);
+      const rows = await ownerQuery<{ function_value_id: string }>(
+        owner,
+        `SELECT function_value_id FROM employee_units WHERE employee_id = $1`,
+        [created.id],
+      );
+      // Every row of the person carries the central value now: none is left on the merged one.
+      if (rows.some((entry) => entry.function_value_id === local.id)) leftOnMerged.push(`round ${round}: ${changed}`);
+    }
+    expect(leftOnMerged).toEqual([]);
+  }, 120_000);
+
+  it('"take out of the list" is offered to who the server lets do it: who keeps the departments and sees the employees of every hotel', async () => {
+    // Keeps the central lists, sees employees in hotel A only.
+    const keeper = await createUser();
+    await assignRole(keeper, 'LA', unitA);
+    await give(keeper, 'admin.master_data_central', null);
+    const department = await createDepartment(await sa(), newId(), { code: `RT${suffix}`, name: `Technik (review 04) ${suffix}` });
+    const seen = await listDepartments(await buildAuthContext(keeper), unitA);
+    expect(seen.may).toMatchObject({ manageCentral: true, takeOut: false });
+    const row = seen.items.find((entry) => entry.id === department.id);
+    expect(
+      await answer(setDepartmentActive(await buildAuthContext(keeper), department.id, { version: row?.version as number, active: false })),
+    ).toBe('PERMISSION_DENIED');
+    expect((await listDepartments(await sa(), unitA)).may).toMatchObject({ manageCentral: true, takeOut: true });
+    expect(await answer(setDepartmentActive(await sa(), department.id, { version: row?.version as number, active: false }))).toBe('ok');
+  });
+
+  it('the first "switch on" of a department in a hotel is written to the history under the hotel’s own row (review 03, F-21)', async () => {
+    const department = await createDepartment(await sa(), newId(), { code: `RS${suffix}`, name: `Spa (review 04) ${suffix}` });
+    const switched = await setUnitDepartment(await laA(), unitA, department.id, true);
+    const entries = await ownerQuery<{ entity_id: string }>(
+      owner,
+      `SELECT entity_id FROM audit.entries WHERE entity_type = 'UnitDepartment' AND root_entity_id = $1 ORDER BY occurred_at`,
+      [department.id],
+    );
+    expect(entries.map((entry) => entry.entity_id)).toEqual([switched.inUnit?.unitDepartmentId]);
+  });
+
+  it('an assignment id that belongs to another person is "not found", not "period overlap"; the same request twice at once is one assignment (review 03, F-21)', async () => {
+    const other = await floater();
+    const created = await createEmployee(await laA(), newId(), person());
+    const add = { unitId: unitB, unitDepartmentId: frontOfficeB, functionValueId: fn('Springerin'), effectiveFrom: day(1) };
+    expect(await answer(addAssignment(await sa(), created.id, other.further, add))).toBe('NOT_FOUND');
+    expect((await getEmployee(await sa(), created.id)).assignments).toHaveLength(1);
+    // The same request sent twice at the same moment.
+    for (let round = 0; round < 6; round += 1) {
+      const person2 = await createEmployee(await laA(), newId(), person());
+      const id = newId();
+      const ctx = await sa();
+      const both = await Promise.all([answer(addAssignment(ctx, person2.id, id, add)), answer(addAssignment(ctx, person2.id, id, add))]);
+      expect(both, `round ${round}`).toEqual(['ok', 'ok']);
+      expect((await getEmployee(await sa(), person2.id)).assignments).toHaveLength(2);
+    }
+  });
+
+  it('"Add hotel" needs what the screen asks for: the transfer right in the new hotel and the edit right in the home hotel (review 03, F-21)', async () => {
+    // Sees the employees of hotel A (no edit there) and may transfer into hotel B.
+    const mover = await createUser();
+    await assignRole(mover, 'EMP', unitA);
+    await give(mover, 'hr.employee_view', unitA);
+    await give(mover, 'hr.unit_transfer', unitB);
+    const created = await createEmployee(await laA(), newId(), person());
+    const ctx = await buildAuthContext(mover);
+    expect((await getEmployee(ctx, created.id)).may.addHotel).toBe(false);
+    const add = { unitId: unitB, unitDepartmentId: frontOfficeB, functionValueId: fn('Springerin'), effectiveFrom: day(1) };
+    expect(await answer(addAssignment(ctx, created.id, newId(), add))).toBe('PERMISSION_DENIED');
+    expect((await getEmployee(await sa(), created.id)).assignments).toHaveLength(1);
+    // With the edit right at home as well, it goes through.
+    await give(mover, 'hr.employee_edit', unitA);
+    const withEdit = await buildAuthContext(mover);
+    expect((await getEmployee(withEdit, created.id)).may.addHotel).toBe(true);
+    expect(await answer(addAssignment(withEdit, created.id, newId(), add))).toBe('ok');
   });
 });

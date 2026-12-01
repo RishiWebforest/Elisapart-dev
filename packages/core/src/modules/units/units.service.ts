@@ -676,7 +676,9 @@ async function cancelApprovals(tx: Tx, ctx: AuthContext, unitId: string, row: Mo
   const [first] = records;
   if (!first) return;
   const runIds = records.flatMap((r) => (r.parallelRunId ? [r.parallelRunId] : []));
-  for (const run of await tx.moduleParallelRun.findMany({ where: { id: { in: runIds }, unitId, endedOn: null } })) {
+  // Every run of the approval that is not marked cancelled yet, also one that was ended before its first
+  // day (review 03, F-20): the approval's day is still to come, so its run never ran and keeps no days.
+  for (const run of await tx.moduleParallelRun.findMany({ where: { id: { in: runIds }, unitId, cancelledAt: null } })) {
     await tx.moduleParallelRun.update({
       where: { id: run.id },
       data: {

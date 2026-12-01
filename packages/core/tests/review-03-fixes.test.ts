@@ -251,8 +251,7 @@ describe('review 03, the session lock of review 02 F-02 (rule T-5)', () => {
 });
 
 describe('review 03, cancelled parallel runs (review 01 F-12, closed in 74eb73d)', () => {
-  // KNOWN-ISSUE: a parallel run that was ended early and whose approval is then taken back is not marked cancelled: approving again for the same day is refused
-  it.fails('a run that was ended before its first day and whose approval was then taken back does not keep its days', async () => {
+  it('a run that was ended before its first day and whose approval was then taken back does not keep its days', async () => {
     const hotel = await createUnit('RFP');
     clearGrantCache();
     const start = day(20);

@@ -574,8 +574,7 @@ describe('review 03, routes: language, appearance and the body limit', () => {
     expect(cookies).toMatch(/ep_theme=dark/);
   });
 
-  // KNOWN-ISSUE: a configured body limit between 0 and 1 becomes 0, and every request with a body is refused
-  it.fails('a configured body limit that rounds to nothing falls back to the default', () => {
+  it('a configured body limit that rounds to nothing falls back to the default', () => {
     expect(bodyLimit('abc')).toBe(262_144);
     expect(bodyLimit('')).toBe(262_144);
     expect(bodyLimit('-5')).toBe(262_144);

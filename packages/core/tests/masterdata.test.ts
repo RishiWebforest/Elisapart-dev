@@ -384,8 +384,9 @@ describe('master data: the review of a local value (MD-7)', () => {
     expect((await pickMasterValues(await empA(), { listKey: LIST, unitId: unitA, q: mine.label })).items.map((item) => item.id)).toEqual([
       other.id,
     ]);
-    // The hotel cannot bring it back: its name is the central value's now. Nor add it again.
-    expect(await answer(reactivateMasterValue(await laA(), mine.id, { version: merged.version }))).toBe('SYNONYM_OF_CENTRAL');
+    // The hotel cannot bring it back: a merged value stays out of use (MD-10). Nor add it again: its name is
+    // the central value's now.
+    expect(await answer(reactivateMasterValue(await laA(), mine.id, { version: merged.version }))).toBe('INVALID_STATE');
     expect(await answer(local(other.id, mine.label))).toBe('SYNONYM_OF_CENTRAL');
     // The central value can still be deactivated with a replacement: the merged value moves along.
     const next = await central();
@@ -775,5 +776,75 @@ describe('the migration employee_function_value (D-7)', () => {
       client.release();
       await pool.end();
     }
+  });
+});
+
+// Review 04, F-23 (rule MD-10), each point first seen failing.
+describe('review 04: small points of master data (MD-10)', () => {
+  it('a merge does not make another hotel’s value of the same name unusable: its name is added once no hotel uses it', async () => {
+    const target = await central();
+    const word = name('Hausdame');
+    const inA = await local(target.id, word);
+    const inB = await local(target.id, word, laB, unitB);
+    await reviewMasterValue(await sa(), inA.id, { version: inA.version, outcome: 'MERGE', note: 'Wie zentral.' });
+    // Hotel B still uses the word as its own value: it can still be changed, and the central value has not taken the word.
+    expect((await getMasterValue(await sa(), target.id)).synonyms).toEqual([]);
+    const stillB = await getMasterValue(await laB(), inB.id);
+    expect(await answer(updateMasterValue(await laB(), inB.id, { version: stillB.version, sortOrder: 7 }))).toBe('ok');
+    // Once hotel B's value is merged too, the word becomes the central value's synonym.
+    const again = await getMasterValue(await sa(), inB.id);
+    await reviewMasterValue(await sa(), inB.id, { version: again.version, outcome: 'MERGE', note: 'Wie zentral.' });
+    expect((await getMasterValue(await sa(), target.id)).synonyms).toEqual([word]);
+  });
+
+  it('a deactivated value is not changed; a merged value is not brought back', async () => {
+    const value = await central();
+    const off = await deactivateMasterValue(await sa(), value.id, { version: value.version });
+    expect(await answer(updateMasterValue(await sa(), value.id, { version: off.version, label: name('Umbenannt') }))).toBe('INVALID_STATE');
+    expect(await answer(updateMasterValue(await sa(), value.id, { version: off.version, sortOrder: 3 }))).toBe('INVALID_STATE');
+    // Brought back, it can be changed again.
+    const on = await reactivateMasterValue(await sa(), value.id, { version: off.version });
+    expect(await answer(updateMasterValue(await sa(), value.id, { version: on.version, sortOrder: 3 }))).toBe('ok');
+
+    const target = await central();
+    const mine = await local(target.id);
+    const merged = await reviewMasterValue(await sa(), mine.id, { version: mine.version, outcome: 'MERGE', note: 'Wie zentral.' });
+    expect(await answer(updateMasterValue(await laA(), mine.id, { version: merged.version, label: name('Anders') }))).toBe('INVALID_STATE');
+    expect(await answer(reactivateMasterValue(await laA(), mine.id, { version: merged.version }))).not.toBe('ok');
+    expect(await getMasterValue(await laA(), mine.id)).toMatchObject({ active: false, reviewStatus: 'MERGED', label: mine.label });
+  });
+
+  it('a local value is not brought back onto a central value that is out of use', async () => {
+    const target = await central();
+    const mine = await local(target.id);
+    const off = await deactivateMasterValue(await laA(), mine.id, { version: mine.version });
+    const fresh = await getMasterValue(await sa(), target.id);
+    await deactivateMasterValue(await sa(), target.id, { version: fresh.version });
+    expect(await answer(reactivateMasterValue(await laA(), mine.id, { version: off.version }))).toBe('VALIDATION_ERROR');
+    expect((await getMasterValue(await laA(), mine.id)).active).toBe(false);
+    // With the central value back in use, it works.
+    const offTarget = await getMasterValue(await sa(), target.id);
+    await reactivateMasterValue(await sa(), target.id, { version: offTarget.version });
+    expect(await answer(reactivateMasterValue(await laA(), mine.id, { version: off.version }))).toBe('ok');
+  });
+
+  it('Central has no local values', async () => {
+    const centralUnit =
+      (await system((tx) => tx.unit.findFirst({ where: { type: 'CENTRAL' }, select: { id: true } })))?.id ??
+      (await createUnit('XMZ', 'CENTRAL'));
+    clearGrantCache();
+    const target = await central();
+    expect(
+      await answer(
+        createMasterValue(await sa(), newId(), {
+          listKey: LIST,
+          label: name('Zentrale lokal'),
+          unitId: centralUnit,
+          centralMappingId: target.id,
+        }),
+      ),
+    ).toBe('NOT_AVAILABLE_FOR_UNIT_TYPE');
+    // A hotel still gets one.
+    expect(await answer(local(target.id))).toBe('ok');
   });
 });

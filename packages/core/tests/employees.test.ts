@@ -122,7 +122,7 @@ describe('departments', () => {
     });
     await expect(setUnitDepartment(await laA(), unitB, frontOffice, false)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     const list = await listDepartments(await laA(), unitA);
-    expect(list.may).toEqual({ manageCentral: false, manageLocal: true });
+    expect(list.may).toEqual({ manageCentral: false, manageLocal: true, takeOut: false });
     expect(list.items.find((d) => d.id === frontOffice)?.inUnit?.active).toBe(true);
   });
 
