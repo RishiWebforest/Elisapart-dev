@@ -14,6 +14,22 @@ export function ownerPool(): pg.Pool {
   return new pg.Pool({ connectionString: assertTestDatabase(process.env.DATABASE_OWNER_URL, 'DATABASE_OWNER_URL'), max: 2 });
 }
 
+/**
+ * Removes the jobs that wait in the queues. Every test file starts with this (`tests/each-file.ts`): the
+ * worker does not run in tests, so a file leaves behind the jobs it did not run itself, and the next file
+ * that runs "the waiting jobs" would run those too. A message to "everyone who holds a right" walks every
+ * such account of the whole test database (some 160 Super Admins by the end of a run), so a few left-over
+ * ones cost the next file many seconds, and on a busy machine its time limit.
+ */
+export async function clearWaitingJobs(): Promise<void> {
+  const pool = ownerPool();
+  try {
+    await pool.query(`DELETE FROM pgboss.job WHERE state IN ('created', 'retry')`);
+  } finally {
+    await pool.end();
+  }
+}
+
 /** Drops everything the migrations and pg-boss created, so the suite starts from an empty database. */
 export async function resetTestDatabase(pool: pg.Pool): Promise<void> {
   await pool.query(`

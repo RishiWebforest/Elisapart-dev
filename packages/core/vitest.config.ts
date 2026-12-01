@@ -10,6 +10,8 @@ export default defineConfig({
       FILES_SCANNER: 'memory',
     },
     include: ['tests/**/*.test.ts'],
+    // Each file starts with empty job queues, so no file runs what another left behind.
+    setupFiles: ['tests/each-file.ts'],
     globalSetup: ['tests/global-setup.ts'],
     // One shared test database: files run one after another.
     fileParallelism: false,
