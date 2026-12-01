@@ -130,3 +130,4 @@ Confirmed as built on 26 Nov 2026: "done" is accepted straight from "open"; a ta
 
 - F-27 (K-7): a photo an answered checklist item asked for is not taken off (`fixed`; `guardPhotoRemoval`), and the last proof of a handed-in task stays (`guardProofRemoval`). Both run when the file leaves the record (the place's `onUnlinked`) and hold the task's row, as "done" does, so a removal and "done" at the same moment follow one another. A removal by the system (a virus) goes through; approving checks again.
 - F-11: taking over a task in a representation refuses its reviewer and moves the reminders (`modules/hr`). F-36: a task the reader stands in for, or one taken over while they were away, opens through `readsTaskThroughRepresentation`.
+- F-38: proof on a cancelled task can be removed (it stays on a task handed in or done); a recurring series sent again after midnight answers the series it made (the same id is looked at before the first day).

@@ -123,3 +123,7 @@ Support access (`admin.support_access_manage`, group level):
 - No database rule stops a hand-written role row for a support account: the services refuse it and the engine ignores it. The review's tests write such a row directly to prove the second barrier.
 - Date-and-time fields on SA-25 hold hotel time (`toFieldValue`, `fromFieldValue` in `apps/web/lib/format.ts`), not the browser's.
 - Not built here: hotel exceptions on roles, unit groups, department scopes and partial masks (step 3), editing the replacement text (it is seeded; a settings screen comes later), notifications to the person (step 2).
+
+## Review 05 fixes (1 Dec 2026; F-39)
+
+"Create role" takes one transaction lock for making roles, and "create account" one on the address, before "is this id there?": the second of two identical requests at the same moment returns the record of the first, never "name taken" or "e-mail taken" for its own record.

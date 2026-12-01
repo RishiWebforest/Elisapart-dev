@@ -10,6 +10,7 @@ import { logger } from '../logger';
 import { notify } from '../notifications/notify';
 import type { RecordType } from '../registry/record-types';
 import { detachLink, fileChanged } from './attach';
+import { planFileReminders } from './file-reminders';
 import { placeOf, SYSTEM_FILE_ACTOR } from './places';
 import { fileStorage } from './storage';
 
@@ -62,12 +63,15 @@ export async function removeInfected(
           blob: { scanStatus: { in: ['CLEAN', 'NOT_SCANNED', 'PENDING'] }, purgedAt: null },
         },
         orderBy: { versionNo: 'desc' },
-        select: { id: true, versionNo: true },
+        select: { id: true, versionNo: true, validUntil: true },
       });
       const where = links[0] ? await hrefOf(tx, links[0]) : null;
       if (fallback) {
-        if (file.currentVersionId === version.id)
-          await tx.file.update({ where: { id: version.fileId }, data: { currentVersionId: fallback.id } });
+        if (file.currentVersionId === version.id) {
+          // Review 05, F-38: the file takes the date of the version it returns to; its reminders follow.
+          await tx.file.update({ where: { id: version.fileId }, data: { currentVersionId: fallback.id, validUntil: fallback.validUntil } });
+          await planFileReminders(tx, version.fileId, new Date());
+        }
         await writeAudit(tx, SYSTEM_FILE_ACTOR.actor, {
           unitId: file.unitId,
           module: 'platform',

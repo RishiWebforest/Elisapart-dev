@@ -294,6 +294,9 @@ export interface CreateAccountInput {
 export async function createAccount(ctx: AuthContext, stepUp: StepUp, id: string, input: CreateAccountInput): Promise<AccountRow> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, MANAGE, { unitId: 'ANY', access: 'write' });
+    // Review 05, F-39: a lock on the address before "is this id there?", so the second of two identical
+    // requests finds the account of the first instead of its address.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`accounts:create:${input.email.trim().toLowerCase()}`}))`;
     const existing = await tx.user.findUnique({ where: { id }, select: { id: true, invitedById: true } });
     if (existing) {
       // G-28 (review 01, F-19): the person who made an account that holds nothing yet gets it back on

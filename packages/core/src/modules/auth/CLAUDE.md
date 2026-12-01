@@ -119,3 +119,7 @@ View as user: – → running (`startViewAs`: `admin.view_as`, a reason, a fresh
 - `can` is for showing or hiding parts of a screen only. During a view it says what the viewed person may do, also for writes; never use it to decide whether a change happens. That is `authorize`, which refuses every write during a view, as the route wrapper does before it.
 - The web tests run one file after another (`fileParallelism: false`): they share one database, and `access-routes.test.ts` resets the identity check of every open session.
 - A context built before a role assignment was created does not see it (`ctx.now` is the request time). In tests, build the context after the fixtures.
+
+## Review 05 fixes (1 Dec 2026; F-38)
+
+S-7 as corrected: a sign-in ends the other accounts' open sessions in the browser only when the browser also sends a session cookie of that very device (`browserProven`); the device cookie alone could be copied and sent from elsewhere. The session whose cookie was sent ends as before. The lock order of a sign-in was read again: the report's point could not be reproduced by a test, so nothing was changed (plan rule).

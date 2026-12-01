@@ -252,7 +252,10 @@ export async function exportContent(ctx: AuthContext, id: string): Promise<{ fil
       throw new AppError('PERMISSION_DENIED', 403, 'This export covers a hotel whose audit log you no longer read.');
     conditionsOf(ctx, row.kind as ExportKind, { ...(stored.filters ?? {}), from: stored.period?.from, to: stored.period?.to });
   }
-  const bytes = await fileStorage().get(row.storageKey as string);
+  // Review 05, F-38: a file the store has lost answers "not available", not a server error.
+  if (!row.storageKey || !(await fileStorage().exists(row.storageKey)))
+    throw new AppError('FILE_CONTENT_MISSING', 404, 'The content of this export is not available.');
+  const bytes = await fileStorage().get(row.storageKey);
   return {
     fileName: job.fileName,
     bytes,

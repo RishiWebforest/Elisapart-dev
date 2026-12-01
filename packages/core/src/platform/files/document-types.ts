@@ -194,6 +194,10 @@ export async function setDocumentTypeRules(
     };
     if (before) await tx.documentType.update({ where: { valueId }, data: { ...data, version: { increment: 1 } } });
     else await tx.documentType.create({ data: { valueId, ...data } });
+    // Review 05, F-38 (RT-7): a new category reaches the files of this type that exist already. A type that
+    // names none any more leaves each file in the category it has.
+    if (data.retentionCategoryKey && data.retentionCategoryKey !== (before?.retentionCategoryKey ?? null))
+      await tx.file.updateMany({ where: { documentTypeId: valueId }, data: { retentionCategoryKey: data.retentionCategoryKey } });
     await writeAudit(tx, actorOf(ctx, value.unitId), {
       unitId: value.unitId,
       module: 'admin',

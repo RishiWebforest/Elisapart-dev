@@ -382,7 +382,8 @@ export async function taskForFiles(
     open: task.status === 'OPEN' || task.status === 'IN_PROGRESS' || task.status === 'FOR_REVIEW',
     manage,
     // K-7: proof stays on a task once it is handed in.
-    fixed: task.proofRequired && handedIn(task.status),
+    // F-38: proof stays once the task is handed in or done; a cancelled task's files can be removed.
+    fixed: task.proofRequired && handedIn(task.status) && task.status !== 'CANCELLED',
   };
 }
 
@@ -398,7 +399,7 @@ export async function guardProofRemoval(tx: Tx, byUserId: string, taskId: string
   if (byUserId === SYSTEM_USER_ID) return;
   await tx.$queryRaw`SELECT 1 AS locked FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE`;
   const task = await tx.task.findUnique({ where: { id: taskId }, select: { status: true, proofRequired: true } });
-  if (task?.proofRequired && handedIn(task.status) && (await proofCount(tx, taskId)) === 0)
+  if (task?.proofRequired && handedIn(task.status) && task.status !== 'CANCELLED' && (await proofCount(tx, taskId)) === 0)
     throw new AppError('INVALID_STATE', 409, 'The proof of a task that was handed in stays.');
 }
 

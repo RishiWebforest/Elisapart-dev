@@ -154,7 +154,16 @@ function AskDialog({
       onDone();
     } catch (error) {
       if (error instanceof ApiError && error.details[0]?.code === 'cannot_open')
-        setProblem(t('cannot-open', { names: error.details[0]?.message ?? '' }));
+        setProblem(
+          t('cannot-open', {
+            // F-38: the server hands back the ids; the names are the ones chosen here.
+            names: (error.details[0]?.message ?? '')
+              .split(',')
+              .map((id) => people.find((p) => p.id === id)?.label)
+              .filter(Boolean)
+              .join(', '),
+          }),
+        );
       else if (error instanceof ApiError && error.details[0]?.code === 'past') setProblem(t('past'));
       else setProblem(t('failed'));
     } finally {

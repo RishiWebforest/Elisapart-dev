@@ -113,6 +113,11 @@ export const RECORD_TYPE_COLUMNS = [
   { table: 'approval_requests', column: 'entity_type', constraint: 'approval_requests_entity_type_registered', nullable: false },
   { table: 'search_documents', column: 'entity_type', constraint: 'search_documents_entity_type_registered', nullable: false },
   { table: 'retention_candidates', column: 'entity_type', constraint: 'retention_candidates_entity_type_registered', nullable: false },
+  // Review 05, F-40: the four further columns that point at "any record".
+  { table: 'representation_items', column: 'entity_type', constraint: 'representation_items_entity_type_registered', nullable: false },
+  { table: 'representations', column: 'source_type', constraint: 'representations_source_type_registered', nullable: true },
+  { table: 'tasks', column: 'source_entity_type', constraint: 'tasks_source_entity_type_registered', nullable: true },
+  { table: 'import_rows', column: 'target_entity_type', constraint: 'import_rows_target_entity_type_registered', nullable: true },
 ] as const;
 
 /** The check of one column, as the migration writes it. */
@@ -121,10 +126,15 @@ export function recordTypeCheck(column: string, nullable: boolean, names: readon
   return nullable ? `${column} IS NULL OR ${column} IN (${list})` : `${column} IN (${list})`;
 }
 
-/** The statements that put the checks in place (again): the body of a migration. */
+/**
+ * The statements that put the checks in place (again): the body of a migration. Review 05, F-40: each check
+ * is added "not valid" (a short lock, no read of the table) and then validated, which reads the table without
+ * stopping writes; the large tables (the audit log) are no longer held for the time of a full check.
+ */
 export function recordTypeSql(names: readonly string[] = RECORD_TYPE_NAMES): string {
   return RECORD_TYPE_COLUMNS.flatMap(({ table, column, constraint, nullable }) => [
     `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${constraint};`,
-    `ALTER TABLE ${table} ADD CONSTRAINT ${constraint} CHECK (${recordTypeCheck(column, nullable, names)});`,
+    `ALTER TABLE ${table} ADD CONSTRAINT ${constraint} CHECK (${recordTypeCheck(column, nullable, names)}) NOT VALID;`,
+    `ALTER TABLE ${table} VALIDATE CONSTRAINT ${constraint};`,
   ]).join('\n');
 }

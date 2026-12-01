@@ -389,8 +389,14 @@ export async function runRetentionScan(now: Date = new Date()): Promise<{ due: n
       where: { archivedAt: { not: null, lte: new Date(`${addYears(today, -shortest)}T23:59:59Z`) } },
       select: { id: true, unitId: true, number: true, title: true, archivedAt: true },
     });
+    // Review 05, F-38: a file's own period can end before its task's (it counts from the day it was made, or
+    // the end of its business year): the files of every closed task are looked at, each by its own period.
+    const everClosed = await tx.task.findMany({
+      where: { archivedAt: { not: null } },
+      select: { id: true, number: true, archivedAt: true },
+    });
     const closedOn = new Map<string, { day: string; number: string }>(
-      closed.map((task) => [task.id, { day: berlinDate(task.archivedAt as Date), number: task.number }]),
+      everClosed.map((task) => [task.id, { day: berlinDate(task.archivedAt as Date), number: task.number }]),
     );
 
     // ── The tasks themselves ──

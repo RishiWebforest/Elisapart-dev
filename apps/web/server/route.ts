@@ -139,15 +139,14 @@ const tooLarge = (limit: number) =>
 
 /**
  * The body as bytes, refused as soon as it passes the limit: by its announced length, else while reading.
- * `expected`: the size is known beforehand (an upload that was announced): the bytes are read into one
- * buffer of that size, so a large file is held in memory once, not twice.
+ * Review 05, F-38: memory is taken as the bytes arrive, never the announced size up front (an upload that
+ * was announced passes its size as the limit).
  */
-export async function readBytes(request: Request, limit: number, options: { expected?: boolean } = {}): Promise<Buffer> {
+export async function readBytes(request: Request, limit: number): Promise<Buffer> {
   const announced = Number(request.headers.get('content-length') ?? '');
   if (Number.isFinite(announced) && announced > limit) throw tooLarge(limit);
   if (!request.body) return Buffer.alloc(0);
   const reader = request.body.getReader();
-  const whole = options.expected ? Buffer.alloc(limit) : null;
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -157,11 +156,10 @@ export async function readBytes(request: Request, limit: number, options: { expe
       await reader.cancel().catch(() => undefined);
       throw tooLarge(limit);
     }
-    if (whole) whole.set(value, size);
-    else chunks.push(value);
+    chunks.push(value);
     size += value.byteLength;
   }
-  return whole ? whole.subarray(0, size) : Buffer.concat(chunks);
+  return Buffer.concat(chunks, size);
 }
 
 /** The body as text, refused as soon as it passes the limit: by its announced length, else while reading. */

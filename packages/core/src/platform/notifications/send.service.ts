@@ -26,6 +26,8 @@ import { languageRows, offeredAmong } from '../languages/offered';
 import { languageIn } from '../languages/text';
 import { NOTIFICATION_SETTINGS } from '../settings/catalogue';
 import { getSetting } from '../settings/settings.service';
+import { notifyOnce } from './notify';
+import { isPushAddress } from './preferences.service';
 
 /** Attempts per delivery before it is FAILED, and the wait before each retry (minutes). */
 const RETRY_MINUTES = [1, 5];
@@ -83,6 +85,9 @@ async function stopReason(tx: Tx, first: Claimed, now: Date): Promise<{ reason: 
   if (subscription.revokedAt) return { reason: 'device no longer allows push', revoke: false };
   if (first.user.status !== 'ACTIVE') return { reason: 'account not active', revoke: true };
   if (subscription.device.revokedAt) return { reason: 'device removed', revoke: true };
+  // Review 05, F-38: the host is checked again when sending: a host taken off the list is not reached.
+  if (!isPushAddress(subscription.endpoint, await getSetting(tx, NOTIFICATION_SETTINGS.pushAllowedHosts, { at: now })))
+    return { reason: 'push service no longer allowed', revoke: true };
   const open = await tx.session.count({
     where: { userId: first.userId, deviceId: subscription.deviceId, endedAt: null, absoluteExpiresAt: { gt: now } },
   });
@@ -144,7 +149,17 @@ async function skipWithoutAccess(channel: 'PUSH' | 'EMAIL', now: Date, userId: s
       );
     }
     const ctx = contexts.get(group.userId);
-    if (ctx && (await canSeeRecord(ctx, group))) continue;
+    // Review 05, F-38: one message whose check fails in an unexpected way is kept as an error and held back;
+    // the others go on.
+    let sees: boolean;
+    try {
+      sees = Boolean(ctx && (await canSeeRecord(ctx, group)));
+    } catch (error) {
+      logger.error({ err: error, deliveries: group.ids }, 'notifications: a waiting message could not be checked');
+      await captureError({ source: 'JOB', route: 'notifications.tick', error, userId: group.userId, unitId: null });
+      continue;
+    }
+    if (sees) continue;
     const done = await withScope(systemScope(SCOPE), (tx) =>
       tx.notificationDelivery.updateMany({
         where: { id: { in: group.ids }, state: { in: ['HELD_QUIET_HOURS', 'QUEUED_BUNDLE'] } },
@@ -273,11 +288,30 @@ async function record(
       select: { failureCount: true },
     });
     // PS-3: an address that failed this often in a row is taken out, so it no longer costs every run a wait.
-    // The device registers again when the person next opens the portal there.
-    if (failing.failureCount >= (await getSetting(tx, NOTIFICATION_SETTINGS.pushRevokeAfterFailures, { at: now }))) {
+    // The device registers again when the person next opens the portal there. Review 05, F-38: only once
+    // it has not worked for a day (a short outage of a push service takes nothing out), and the person is told.
+    const since = await tx.pushSubscription.findUniqueOrThrow({
+      where: { id: push.subscriptionId },
+      select: { lastSuccessAt: true, createdAt: true, userId: true },
+    });
+    const quietSince = since.lastSuccessAt ?? since.createdAt;
+    if (
+      failing.failureCount >= (await getSetting(tx, NOTIFICATION_SETTINGS.pushRevokeAfterFailures, { at: now })) &&
+      now.getTime() - quietSince.getTime() >= 86_400_000
+    ) {
       await tx.pushSubscription.updateMany({
         where: { id: push.subscriptionId, revokedAt: null },
         data: { revokedAt: now, revokeReason: `failed ${failing.failureCount} times in a row` },
+      });
+      await notifyOnce(tx, {
+        event: 'account.push.device-removed',
+        recordType: 'User',
+        recordId: since.userId,
+        unitId: null,
+        recipients: { users: [since.userId] },
+        actorUserId: null,
+        params: {},
+        dedupeKey: `account.push.device-removed:${push.subscriptionId}`,
       });
       await tx.notificationDelivery.updateMany({
         where: { id: { in: push.message.deliveryIds } },

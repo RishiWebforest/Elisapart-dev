@@ -630,6 +630,7 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
           originalFileName: session.fileName,
           uploadedById: userId,
           changeNote: meta.note,
+          validUntil: meta.validUntil ? new Date(`${meta.validUntil}T00:00:00Z`) : null,
         },
       });
       await tx.file.update({
@@ -683,6 +684,7 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
           originalFileName: session.fileName,
           uploadedById: userId,
           changeNote: meta.note,
+          validUntil: meta.validUntil ? new Date(`${meta.validUntil}T00:00:00Z`) : null,
         },
       });
       await tx.file.update({ where: { id: fileId }, data: { currentVersionId: versionId } });
@@ -758,6 +760,10 @@ export async function openVersion(ctx: AuthContext, fileId: string, versionNo?: 
     if (version.blob.mimeType === 'image/svg+xml' && version.previewStatus !== 'READY') {
       throw new AppError('FILE_NOT_READY', 409, 'The picture of this drawing is not made yet.');
     }
+    // Review 05, F-38: content the store has lost is not a download; it is not written to the access log
+    // (the error is kept after the transaction, by `assertStored`).
+    const key = version.blob.mimeType === 'image/svg+xml' ? previewKey(version.unitId, version.id, pageName(1)) : version.blob.storageKey;
+    if (!(await fileStorage().exists(key))) return { ...version, missing: key };
     await recordSensitiveAccess(tx, {
       unitId: file.unitId,
       userId: ctx.viewAs?.adminUserId ?? ctx.principal.userId,
@@ -766,8 +772,9 @@ export async function openVersion(ctx: AuthContext, fileId: string, versionNo?: 
       entityId: first.link.entityId,
       fileVersionId: version.id,
     });
-    return version;
+    return { ...version, missing: null as string | null };
   });
+  if (found.missing) await assertStored(ctx, found.missing, found.unitId);
   if (found.blob.mimeType === 'image/svg+xml') {
     const pictureKey = previewKey(found.unitId, found.id, pageName(1));
     await assertStored(ctx, pictureKey, found.unitId);
@@ -886,7 +893,14 @@ export async function sweepWaitingScans(now: Date = new Date()): Promise<{ resca
       orderBy: { createdAt: 'asc' },
       take: 500,
     });
-    for (const blob of waiting) await enqueue(tx, QUEUES.filesScan, { blobId: blob.id }, SCAN_JOB(blob.id));
+    // Review 05, F-38: a file whose check job is still in the queue (waiting, retrying or running) gets no
+    // second one; only one that has none left is sent again.
+    for (const blob of waiting) {
+      const queued = await tx.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pgboss.job
+         WHERE name = ${QUEUES.filesScan} AND singleton_key = ${`scan:${blob.id}`} AND state IN ('created', 'retry', 'active')`;
+      if ((queued[0]?.n ?? 0) === 0) await enqueue(tx, QUEUES.filesScan, { blobId: blob.id }, SCAN_JOB(blob.id));
+    }
     const alertHours = await getSetting(tx, FILE_SETTINGS.scanWaitingAlertHours);
     const long = waiting.filter((blob) => now.getTime() - blob.createdAt.getTime() > alertHours * 3_600_000);
     const oldest = long[0];
@@ -1196,7 +1210,16 @@ export async function updateFile(ctx: AuthContext, fileId: string, change: FileC
       action: 'UPDATE',
       changes,
     });
-    if (day !== oldDay) await planFileReminders(tx, fileId, ctx.now);
+    if (day !== oldDay) {
+      // Review 05, F-38: the current version keeps the date it has now.
+      const current = await tx.file.findUniqueOrThrow({ where: { id: fileId }, select: { currentVersionId: true } });
+      if (current.currentVersionId)
+        await tx.fileVersion.update({
+          where: { id: current.currentVersionId },
+          data: { validUntil: day ? new Date(`${day}T00:00:00Z`) : null },
+        });
+      await planFileReminders(tx, fileId, ctx.now);
+    }
   });
   return fileDetail(ctx, fileId);
 }

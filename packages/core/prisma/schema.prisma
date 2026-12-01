@@ -2265,6 +2265,8 @@ model FileVersion {
   uploadedById     String?           @map("uploaded_by_id") @db.Uuid
   uploadedAt       DateTime          @default(now()) @map("uploaded_at") @db.Timestamptz(6)
   changeNote       String?           @map("change_note")
+  /// Review 05 fixes (F-38): the validity date this version had; the file takes it again when it returns to it.
+  validUntil       DateTime?         @map("valid_until") @db.Date
   pageCount        Int?              @map("page_count")
   previewStatus    FilePreviewStatus @default(PENDING) @map("preview_status")
   previewPages     Int               @default(0) @map("preview_pages")

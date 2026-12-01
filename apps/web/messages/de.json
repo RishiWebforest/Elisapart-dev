@@ -4195,7 +4195,7 @@
     "error-reference": "Fehlerreferenz",
     "failed-text": "Die Systemverwaltung ist gerade nicht erreichbar. Deine Angaben bleiben hier; bitte versuche es gleich noch einmal.",
     "failed-title": "Senden fehlgeschlagen",
-    "limit": "Du hast heute schon {count} Meldungen gesendet, mehr sind an einem Tag nicht möglich. Wenn es eilt, wende dich direkt an die Systemverwaltung.",
+    "limit": "Du hast in den letzten 24 Stunden schon {count} Meldungen gesendet, mehr sind nicht möglich. Wenn es eilt, wende dich direkt an die Systemverwaltung.",
     "none": "keine",
     "offline-text": "Du bist gerade offline. Deine Angaben bleiben hier; sende sie, sobald du wieder verbunden bist.",
     "page": "Seite",

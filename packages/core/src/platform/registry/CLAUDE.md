@@ -38,3 +38,7 @@ What later slices hang on an entry: its retention category and how it is found b
 
 - Tests may not invent type names any more (`Test`, `Review` were used before): use a registered one.
 - A type is never removed from the list while rows carry it: the check would refuse the migration.
+
+## Review 05 fixes (1 Dec 2026; F-40)
+
+`recordTypeSql` adds each check "not valid" and then validates it (no table held for a full check). Four more columns are in `RECORD_TYPE_COLUMNS`: `representation_items.entity_type`, `representations.source_type`, `tasks.source_entity_type`, `import_rows.target_entity_type` (migration `review_05_record_types`).

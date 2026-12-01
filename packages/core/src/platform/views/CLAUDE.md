@@ -42,3 +42,7 @@ A hotel's default view is given to who holds the list's right in that hotel (for
 - Two views made the start view at the same moment answer `VERSION_CONFLICT` for one of them (`uniqueRuleOf`, since part 1); now with a same-moment test.
 - The Employees list takes the rows per page of the saved view (`pagingOf(fromView)`), as Tasks and Users do.
 - Tests: `views.test.ts` ("review 04: small points of saved views").
+
+## Review 05 fixes (1 Dec 2026; F-38)
+
+The limit of a person's own views counts only views of lists the person can still open; views of other lists take no place (they stay, and their owner can delete them).

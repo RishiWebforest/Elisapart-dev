@@ -271,6 +271,22 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     values: { right: 'record', until: 'record' },
   },
   {
+    // Review 05, F-38: a push address that has not worked for a day was taken out.
+    key: 'account.push.device-removed',
+    group: 'account',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'User',
+    title: both('Ein Gerät bekommt keine Push-Mitteilungen mehr', 'A device no longer gets push messages'),
+    line: both(
+      'Die Zustellung klappte einen Tag lang nicht. Öffne das Portal auf dem Gerät, um Push wieder einzuschalten.',
+      'Delivery failed for a day. Open the portal on that device to switch push on again.',
+    ),
+    generic: both('Hinweis zu deinem Konto', 'A notice about your account'),
+  },
+  {
     key: 'account.sessions.ended',
     group: 'account',
     module: 'platform',

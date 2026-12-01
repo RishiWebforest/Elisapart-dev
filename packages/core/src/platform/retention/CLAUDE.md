@@ -41,3 +41,4 @@ The run: confirm, then delete or anonymise the due records with their children (
 ## Review 05 fixes (1 Dec 2026; F-29)
 
 A file's period that starts on the day it was made counts from its current version when that is a later one (the content kept now).
+F-38: the files of every closed task are looked at, each by its own period (a file's period can end before its task's).

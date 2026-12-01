@@ -270,11 +270,9 @@ async function checkMentions(ctx: AuthContext, target: Target, userIds: readonly
     if (!known.has(userId) || !(await mayRead(userId, target.type, target.id))) refused.push(userId);
   }
   if (refused.length > 0) {
-    // CM-9 (review 04, F-21): a refusal names only people of the record's hotel, whom the picker offers
-    // anyway; an id from anywhere else gets no name back.
-    const names = refused.map((userId) => known.get(userId)).filter((name): name is string => name !== undefined);
+    // Review 05, F-38: the refusal names nobody; it hands back the ids the writer sent.
     throw new AppError('MENTION_NOT_ALLOWED', 422, 'These people cannot open the record and cannot be mentioned.', [
-      { field: 'mentions', code: 'not_allowed', message: names.join(', ') || 'Unknown' },
+      { field: 'mentions', code: 'not_allowed', message: refused.join(',') },
     ]);
   }
   return wanted;

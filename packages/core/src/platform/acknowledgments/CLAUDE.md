@@ -38,3 +38,7 @@ The file row (asking), or the acknowledgment row (confirming, taking back). Peop
 ## After review 04 (1 Dec 2026; AK-7 enforced)
 
 A file's history is open to everyone who can open the file; the entries about confirmations are not. A reader who does not manage the file (`recordAccess(...).manage`) gets of them: someone else's request as "requested" without its fields (not from whom, no deadline), and what they did themselves. The count and the list of fields to filter by follow the same cut (`platform/audit/history.ts`, `ownConfirmations`). A refusal of `askToConfirm` names only people of the file's hotel. `cancelForFile(..., versionNo)` closes what was open for one version (taken out because a virus was found).
+
+## Review 05 fixes (1 Dec 2026)
+
+F-38: the refusal `cannot_open` names nobody: its detail hands back the ids the asker sent, and the screen shows the names it has (the same for `MENTION_NOT_ALLOWED` in comments). F-18: a personnel document no longer shown to its person closes that person's open requests and does not ask them again (`cancelForFile` with `userIds`, `askAgainForVersion`). F-19: on a personnel document only who manages personnel files there asks.

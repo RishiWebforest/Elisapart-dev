@@ -4195,7 +4195,7 @@
     "error-reference": "Error reference",
     "failed-text": "System administration cannot be reached right now. Your details are kept here; please try again shortly.",
     "failed-title": "Sending failed",
-    "limit": "You have already sent {count} reports today, which is the most for one day. If it is urgent, contact system administration directly.",
+    "limit": "You have sent {count} reports in the last 24 hours; no more are possible. If it is urgent, contact system administration directly.",
     "none": "none",
     "offline-text": "You are offline right now. Your details are kept here; send them as soon as you are connected again.",
     "page": "Page",

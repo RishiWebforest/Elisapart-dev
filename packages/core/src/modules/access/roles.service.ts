@@ -218,6 +218,9 @@ export interface CreateRoleInput {
 export async function createRole(ctx: AuthContext, id: string, input: CreateRoleInput): Promise<RoleDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, MANAGE, { unitId: null, access: 'write' });
+    // Review 05, F-39: one lock for making roles (they are made rarely), taken before "is this id there?",
+    // so the second of two identical requests finds the role of the first instead of its name.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('roles:create'))`;
     const [existing] = await loadRoles(tx, ctx, id);
     if (existing) return detail(existing);
     const name = input.name.trim();

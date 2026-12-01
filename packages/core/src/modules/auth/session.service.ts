@@ -5,7 +5,7 @@ import { AppError } from '../../platform/errors';
 import { newId } from '../../platform/ids';
 import { getSetting } from '../../platform/settings/settings.service';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
-import { hashSecret, newSecret } from './crypto';
+import { hashSecret, newSecret, sameHash } from './crypto';
 import { writeSecurityEvent, type ClientInfo } from './events';
 import { closeViewsOfSession } from './view-as.close';
 
@@ -84,14 +84,18 @@ export interface StartSessionInput {
  */
 async function endReplacedSessions(tx: Tx, input: StartSessionInput, now: Date): Promise<number> {
   const ids = new Set<string>();
+  let browserProven = false;
   if (input.previousSessionToken) {
     const earlier = await tx.session.findFirst({
       where: { tokenHash: hashSecret(input.previousSessionToken), endedAt: null },
-      select: { id: true },
+      select: { id: true, device: { select: { deviceKeyHash: true } } },
     });
     if (earlier) ids.add(earlier.id);
+    // Review 05, F-38: the device cookie alone does not end other people's sessions (it could be copied and
+    // sent from elsewhere); it does when the browser also sends a session of that very device.
+    browserProven = Boolean(earlier && input.deviceKey && sameHash(earlier.device.deviceKeyHash, hashSecret(input.deviceKey)));
   }
-  if (input.deviceKey) {
+  if (input.deviceKey && browserProven) {
     const others = await tx.session.findMany({
       where: { endedAt: null, userId: { not: input.user.id }, device: { deviceKeyHash: hashSecret(input.deviceKey) } },
       select: { id: true },

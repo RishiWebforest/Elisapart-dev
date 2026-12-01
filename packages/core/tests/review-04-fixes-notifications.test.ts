@@ -174,7 +174,7 @@ describe('S-7: a sign-in takes over the browser (F-05)', () => {
     expect((await deliveriesOf(jonas)).at(-1)).toMatchObject({ state: 'SKIPPED', last_error: 'no open session on the device' });
   });
 
-  it('the session cookie is gone but the browser is known: the other account’s open sessions there end; other browsers stay', async () => {
+  it('the browser proves itself with a session of its own: the other account’s open sessions there end; other browsers stay', async () => {
     const jonas = await person();
     const fatima = await person();
     const here = await signIn(jonas);
@@ -184,7 +184,12 @@ describe('S-7: a sign-in takes over the browser (F-05)', () => {
     expect((await sessionRow(here.sessionId))?.ended).toBe(false);
     const fatimaElsewhere = await signIn(fatima);
 
+    // Review 05 fixes, F-38: the device cookie alone could be copied and sent from elsewhere; it ends nobody's
+    // session (this test expected the opposite before).
     await signIn(fatima, { deviceKey: here.deviceKey });
+    expect((await sessionRow(here.sessionId))?.ended).toBe(false);
+    // With a session cookie of that very browser, the browser is taken over.
+    await signIn(fatima, { deviceKey: here.deviceKey, sessionToken: hereAgain.sessionToken });
     expect(await sessionRow(here.sessionId)).toEqual({ ended: true, reason: 'REPLACED_BY_SIGN_IN' });
     expect(await sessionRow(hereAgain.sessionId)).toEqual({ ended: true, reason: 'REPLACED_BY_SIGN_IN' });
     expect((await sessionRow(phone.sessionId))?.ended).toBe(false);
@@ -325,8 +330,13 @@ describe('PS-3: push addresses and devices (F-04)', () => {
       await sendDuePushes({ userId: anna });
       expect((await state())?.revoked).toBe(false);
       await tell(anna, atOnce());
-      expect((await sendDuePushes({ userId: anna, now: new Date(Date.now() + 10 * 60_000) })).failed).toBeGreaterThanOrEqual(1);
-      expect(await state()).toEqual({ failures: 2, revoked: true, reason: 'failed 2 times in a row' });
+      await sendDuePushes({ userId: anna, now: new Date(Date.now() + 10 * 60_000) });
+      // Review 05 fixes, F-38: a short outage takes nothing out; only an address that has not worked for a
+      // day is taken out (this test expected it after two failures within minutes before).
+      expect(await state()).toEqual({ failures: 2, revoked: false, reason: null });
+      await tell(anna, atOnce());
+      expect((await sendDuePushes({ userId: anna, now: new Date(Date.now() + 25 * 3_600_000) })).failed).toBeGreaterThanOrEqual(1);
+      expect(await state()).toEqual({ failures: 3, revoked: true, reason: 'failed 3 times in a row' });
       // Nothing more is planned for it.
       const before = (await deliveriesOf(anna)).length;
       await tell(anna, atOnce());

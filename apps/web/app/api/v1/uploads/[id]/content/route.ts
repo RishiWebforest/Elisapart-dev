@@ -13,6 +13,6 @@ const CEILING = 104_857_600;
 export const PUT = route({ auth: 'session', params: idParams, maxBodyBytes: CEILING }, async ({ ctx, params, request }) => {
   const expected = await uploadExpectation(ctx, params.id);
   // Sent before and finished: the file is answered without reading the content again.
-  const bytes = expected.done ? Buffer.alloc(0) : await readBytes(request, Math.min(expected.sizeBytes, CEILING), { expected: true });
+  const bytes = expected.done ? Buffer.alloc(0) : await readBytes(request, Math.min(expected.sizeBytes, CEILING));
   return { data: await uploadContent(ctx, params.id, bytes), status: 201 };
 });

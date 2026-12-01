@@ -296,7 +296,18 @@ export async function saveView(ctx: AuthContext, id: string, input: SaveViewInpu
       // under a lock per person, so two saves at the same moment cannot both take the last place.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`saved-views:${me}`}))`;
       const limit = await getSetting(tx, VIEW_SETTINGS.maxPerPerson, { at: ctx.now });
-      const mine = await tx.savedView.count({ where: { ownerUserId: me, kind: 'PERSONAL' } });
+      // Review 05, F-38: views of lists the person can no longer open do not count (they cannot be reached to
+      // delete them, and they show nowhere).
+      const open: string[] = [];
+      for (const key of VIEW_LIST_KEYS) {
+        try {
+          await mayOpen(tx, ctx, VIEW_LISTS[key]);
+          open.push(key);
+        } catch (error) {
+          if (!(error instanceof AppError)) throw error;
+        }
+      }
+      const mine = await tx.savedView.count({ where: { ownerUserId: me, kind: 'PERSONAL', listKey: { in: open } } });
       if (mine >= limit) {
         throw new AppError('VIEW_LIMIT', 409, `At most ${limit} views of your own. Delete one first.`, [
           { field: 'name', code: String(limit), message: `At most ${limit}` },

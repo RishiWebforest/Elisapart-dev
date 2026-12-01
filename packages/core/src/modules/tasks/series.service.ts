@@ -303,7 +303,8 @@ const seriesAudit = (
 export async function createSeries(ctx: AuthContext, id: string, input: SeriesInput): Promise<SeriesDetail> {
   const rule = checkSeries(input);
   // RC-6 (review 04, F-03): a series makes the tasks that are coming; its first day is today or later.
-  if (rule.startsOn < berlinDate(ctx.now)) throw validation('startsOn', 'in_past', 'The first day is today or later.');
+  // Review 05, F-38: the same request sent again after midnight is the series it made, not a refusal.
+  const past = rule.startsOn < berlinDate(ctx.now);
   const reviewerGiven = input.reviewerUserId ?? null;
   const grants = await grantsFor({ assigneeUserId: input.assigneeUserId, reviewerUserId: reviewerGiven }, ctx.now);
   return withScope(scopeOf(ctx), async (tx) => {
@@ -313,6 +314,7 @@ export async function createSeries(ctx: AuthContext, id: string, input: SeriesIn
       if (existing.unitId !== input.unitId) throw notFound();
       return detailOf(existing, true);
     }
+    if (past) throw validation('startsOn', 'in_past', 'The first day is today or later.');
     const me = ctx.principal.userId;
     const template = input.templateId ? await templateFor(tx, input.unitId, input.templateId) : null;
     const filled = fromTemplate(template, input);

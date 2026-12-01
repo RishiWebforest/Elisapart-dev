@@ -591,11 +591,11 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
           row.createdById === subject ? 'creator' : null,
           row.reviewerUserId === subject ? 'reviewer' : null,
         ].filter(Boolean);
-        // Another person's description is their text: kept only for what the person wrote or was given.
+        // Another person's description is their text (review 05, F-38): kept only for what the person wrote.
         taskRows.push([
           hotel(row.unitId),
           row.title,
-          row.description ?? '',
+          row.createdById === subject ? (row.description ?? '') : row.description ? t.textLeftOut : '',
           row.status,
           at(row.dueAt),
           at(row.createdAt),
@@ -940,7 +940,8 @@ export async function runPersonExport(jobId: string): Promise<{ rows: number; st
     }
     for (const file of files) entries[file.path] = file.bytes;
     const bytes = Buffer.from(zipSync(entries, { level: 6 }));
-    const name = `datenexport-${safe(subject.lastName.toLowerCase())}-${date}.zip`;
+    // Review 05, F-38: the file name names no person (it shows in lists and in the messages about the export).
+    const name = `datenexport-${jobId.slice(-8)}-${date}.zip`;
     const key = `exports/${job.requestedById}/${jobId}/${name}`;
     await fileStorage().put(key, bytes);
     const keepDays = await withScope(systemScope('person export: run'), (tx) => getSetting(tx, ADMIN_SETTINGS.dataExportFileValidityDays));

@@ -39,5 +39,8 @@ export async function unitLogo(ctx: AuthContext, unitId: string, variant: LogoVa
     return file?.currentVersion?.previewStatus === 'READY' ? { unitId: file.unitId, versionId: file.currentVersion.id } : null;
   });
   if (!found) throw new AppError('NOT_FOUND', 404, 'This hotel has no logo of its own.');
-  return fileStorage().get(previewKey(found.unitId, found.versionId, pageName(1)));
+  // Review 05, F-38: a picture the store has lost answers "not available", not a server error.
+  const key = previewKey(found.unitId, found.versionId, pageName(1));
+  if (!(await fileStorage().exists(key))) throw new AppError('FILE_CONTENT_MISSING', 404, 'The content of this file is not available.');
+  return fileStorage().get(key);
 }
