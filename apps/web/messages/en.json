@@ -1730,7 +1730,7 @@
     "salary-entered": "Entered",
     "salary-from": "{amount} since {date}",
     "salary-gross": "Salary (gross)",
-    "salary-hint": "For example 2450,00",
+    "salary-hint": "For example 2,450.00",
     "salary-next": "From {date}: {amount}",
     "saved": "Saved.",
     "schedule-change": "Schedule change",
@@ -1751,7 +1751,9 @@
     "until-day": "until {date}",
     "weekly-hours-leave": "Weekly hours · leave",
     "withdraw": "Withdraw",
-    "working-time": "Working time"
+    "working-time": "Working time",
+    "bank-planned": "From {date}: IBAN ending {last4}",
+    "salary-reads": "Will be saved as {amount} gross a month."
   },
   "employees": {
     "1-exit-in-the-next": "1 exit in the next 8 weeks",
@@ -1839,7 +1841,9 @@
     "take-back": "Take back into the list",
     "take-out": "Take out of the list",
     "take-out-text": "The department can then no longer be switched on in any hotel. Hotels that had it switched on without employees lose it. This is only possible while no hotel has employees in it. Nothing is deleted: you can take the department back into the list.",
-    "take-out-title": "Take \"{name}\" out of the list?"
+    "take-out-title": "Take \"{name}\" out of the list?",
+    "filter-model": "Filter by working-time model",
+    "all-models": "All working-time models"
   },
   "errors": {
     "affected": "Affected",
@@ -3291,7 +3295,8 @@
     "salary-from": "{amount} since {date}",
     "saved": "Saved. The hotel management has been told.",
     "show": "Show",
-    "street": "Street and number"
+    "street": "Street and number",
+    "bank-planned": "From {date}: IBAN ending {last4}"
   },
   "nav": {
     "absences": "Absences",

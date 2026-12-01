@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
-import { dayBefore, formatDateTime, formatDay, formatDays, formatEuro, formatHours, todayInBerlin } from '@/lib/format';
+import { dayBefore, formatDateTime, formatDay, formatDays, formatEuro, formatHours, parseAmount, todayInBerlin } from '@/lib/format';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 
@@ -36,15 +36,6 @@ const numberOf = (text: string): number | null | undefined => {
   if (!text.trim()) return null;
   const value = Number(text.replace(',', '.'));
   return Number.isFinite(value) ? value : undefined;
-};
-const centsOf = (text: string): number | undefined => {
-  const value = Number(
-    text
-      .replace(/\./g, '')
-      .replace(',', '.')
-      .replace(/[^\d.]/g, ''),
-  );
-  return text.trim() && Number.isFinite(value) ? Math.round(value * 100) : undefined;
 };
 
 export function EmployeeConditions({ employee, homeUnitId }: { employee: EmployeeDetail; homeUnitId: string }) {
@@ -94,9 +85,11 @@ export function EmployeeConditions({ employee, homeUnitId }: { employee: Employe
         from: employee.terms.length === 0 ? employee.entryDate : todayInBerlin(),
         modelId: base?.workingTimeModelId ?? '',
         modelName: base ? modelName(base) : '',
-        hours: '',
-        days: '',
-        leave: '',
+        // F-33: "change from a date" starts from the person's current values, so changing only the job
+        // ticket keeps their hours, days and leave; a leave not set for the person keeps following the model.
+        hours: base ? formatHours(base.weeklyMinutes) : '',
+        days: base ? formatDays(base.workdaysPerWeek) : '',
+        leave: base?.annualLeaveOverridden ? formatDays(base.annualLeaveDays) : '',
         jobTicket: base?.jobTicket ?? false,
         jobBike: base?.jobBike ?? false,
         reason: '',
@@ -174,7 +167,7 @@ export function EmployeeConditions({ employee, homeUnitId }: { employee: Employe
         reason: terms.reason.trim() || null,
       });
     } else if (sheet === 'salary') {
-      const cents = centsOf(salary.amount);
+      const cents = parseAmount(salary.amount, locale);
       if (!salary.from) fields.effectiveFrom = tUsers('required');
       if (cents === undefined) fields.monthlyGrossCents = salary.amount.trim() ? tUsers('not-valid') : tUsers('required');
       if (employee.salary.entered) pastNeedsReason(salary.from, salary.reason);
@@ -358,8 +351,13 @@ export function EmployeeConditions({ employee, homeUnitId }: { employee: Employe
                 </>
               ) : employee.bank ? (
                 <>
-                  {t('iban-ending', { last4: employee.bank.last4 })}
+                  {employee.bank.last4 ? t('iban-ending', { last4: employee.bank.last4 }) : t('not-entered')}
                   {employee.bank.holder ? <span className="block text-xs text-fg-muted">{employee.bank.holder}</span> : null}
+                  {employee.bank.planned ? (
+                    <span className="block text-xs text-fg-muted" data-bank-planned>
+                      {t('bank-planned', { last4: employee.bank.planned.last4, date: formatDay(employee.bank.planned.effectiveFrom) })}
+                    </span>
+                  ) : null}
                 </>
               ) : (
                 t('not-entered')
@@ -427,7 +425,15 @@ export function EmployeeConditions({ employee, homeUnitId }: { employee: Employe
                 title={tPick('choose-working-time-model')}
                 value={terms.modelId ? { id: terms.modelId, label: terms.modelName } : null}
                 invalid={Boolean(errors.fields.workingTimeModelId)}
-                onChange={(item) => setTerms({ ...terms, modelId: item?.id ?? '', modelName: item?.label ?? '' })}
+                onChange={(item) =>
+                  // Another model brings its own values: the fields empty, the server copies the model's.
+                  setTerms({
+                    ...terms,
+                    modelId: item?.id ?? '',
+                    modelName: item?.label ?? '',
+                    ...(item?.id !== terms.modelId ? { hours: '', days: '', leave: '' } : {}),
+                  })
+                }
               />
             </Field>
             {text(
@@ -474,7 +480,10 @@ export function EmployeeConditions({ employee, homeUnitId }: { employee: Employe
               salary.amount,
               (v) => setSalary({ ...salary, amount: v }),
               errors.fields.monthlyGrossCents,
-              t('salary-hint'),
+              // F-15: the amount as it will be saved, before saving.
+              parseAmount(salary.amount, locale) !== undefined
+                ? t('salary-reads', { amount: formatEuro(parseAmount(salary.amount, locale) ?? 0) })
+                : t('salary-hint'),
               true,
             )}
             {employee.salary.entered ? reasonField(salary.reason, (v) => setSalary({ ...salary, reason: v })) : null}

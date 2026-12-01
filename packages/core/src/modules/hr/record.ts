@@ -40,10 +40,12 @@ export interface SalaryView {
 export interface BankView {
   /** The last four characters of the IBAN: for everyone who sees the record (step 3 decision 7). */
   last4: string;
-  /** With the bank right, or the person themselves. */
+  /** With the bank right, or the person themselves; revealed through the field rules and logged (F-14). */
   holder: string | null;
   effectiveFrom: string;
   source: 'EMPLOYEE' | 'ADMIN' | 'IMPORT';
+  /** F-14: a change planned for a later day (the last four characters and the day). */
+  planned: { last4: string; effectiveFrom: string } | null;
 }
 
 export interface OwnChangeView {
@@ -110,12 +112,26 @@ export async function termsOf(tx: Tx, employeeId: string, today: string): Promis
   }));
 }
 
-/** The bank details that count today: the newest row from today or before. */
+/**
+ * The bank details that count on a day. Decision 10 (review 05, F-14): the newest entry wins. Of the rows
+ * that have started by that day, the one entered last counts; an entry planned for later that a newer
+ * entry (the person's own change, say) came after never counts.
+ */
 export async function currentBankRow(tx: Tx, employeeId: string, today: string) {
   return tx.employeeBankAccount.findFirst({
     where: { employeeId, effectiveFrom: { lte: new Date(`${today}T00:00:00Z`) } },
-    orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });
+}
+
+/** F-14: the next bank change that will count: planned for a later day, entered after the one that counts now. */
+async function plannedBankRow(tx: Tx, employeeId: string, today: string, after: Date | null) {
+  const rows = await tx.employeeBankAccount.findMany({
+    where: { employeeId, effectiveFrom: { gt: new Date(`${today}T00:00:00Z`) }, ...(after ? { createdAt: { gt: after } } : {}) },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 1,
+  });
+  return rows[0] ?? null;
 }
 
 /**
@@ -167,14 +183,28 @@ export async function conditionsOf(
   }
 
   const bankRow = await currentBankRow(tx, employeeId, today);
-  const bank: BankView | null = bankRow
-    ? {
-        last4: bankRow.iban.slice(-4),
-        holder: canReveal(ctx, protectedField('hr.employee.bank'), subject) ? bankRow.accountHolder : null,
-        effectiveFrom: dayOf(bankRow.effectiveFrom),
-        source: bankRow.source,
-      }
+  const planned = await plannedBankRow(tx, employeeId, today, bankRow?.createdAt ?? null);
+  // F-14: the holder is revealed like the IBAN, through the field rules, and the reveal is logged.
+  const holder = bankRow
+    ? ((
+        await protectFields(
+          tx,
+          ctx,
+          [{ accountHolder: bankRow.accountHolder }],
+          [{ fieldKey: 'hr.employee.bank', paths: ['accountHolder'], subject: () => subject }],
+        )
+      ).rows[0]?.accountHolder ?? null)
     : null;
+  const bank: BankView | null =
+    bankRow || planned
+      ? {
+          last4: bankRow?.iban.slice(-4) ?? '',
+          holder: holder ?? null,
+          effectiveFrom: bankRow ? dayOf(bankRow.effectiveFrom) : '',
+          source: bankRow?.source ?? 'ADMIN',
+          planned: planned ? { last4: planned.iban.slice(-4), effectiveFrom: dayOf(planned.effectiveFrom) } : null,
+        }
+      : null;
 
   const ownChanges = options.mayNotice
     ? (

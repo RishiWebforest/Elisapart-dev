@@ -194,7 +194,13 @@ async function usedCounts(
     const rows = await tx.$queryRaw<{ id: string; n: number }[]>(
       Prisma.sql`SELECT ${Prisma.raw(use.column)}::text AS id, count(*)::int AS n FROM ${Prisma.raw(use.table)}
                   WHERE ${Prisma.raw(use.column)} = ANY(${[...ids]}::uuid[])
-                    ${reach.all ? Prisma.empty : Prisma.sql`AND unit_id = ANY(${reach.unitIds}::uuid[])`}
+                    ${
+                      reach.all
+                        ? Prisma.empty
+                        : use.hotelThroughEmployee
+                          ? Prisma.sql`AND EXISTS (SELECT 1 FROM employee_units eu WHERE eu.employee_id = ${Prisma.raw(use.table)}.employee_id AND eu.unit_id = ANY(${reach.unitIds}::uuid[]))`
+                          : Prisma.sql`AND unit_id = ANY(${reach.unitIds}::uuid[])`
+                    }
                   GROUP BY 1`,
     );
     for (const row of rows) result.set(row.id, [...(result.get(row.id) ?? []), { noun: use.noun, count: row.n }]);

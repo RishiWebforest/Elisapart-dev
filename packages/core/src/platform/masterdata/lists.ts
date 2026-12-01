@@ -9,6 +9,11 @@ export interface MasterListUse {
   column: string;
   /** What the rows are, for the sentence "used by 3 employees": a key of the `masterdata` texts. */
   noun: string;
+  /**
+   * The table has no hotel of its own; its rows belong to a person (`employee_id`), and they count in the
+   * hotels of the person's assignments (review 05, F-13: `employee_terms`).
+   */
+  hotelThroughEmployee?: true;
 }
 
 export interface MasterListDef {
@@ -66,7 +71,7 @@ export const MASTER_LISTS: readonly MasterListDef[] = [
     storage: 'GENERIC',
     allowsLocal: true,
     reviewLocal: true,
-    uses: [{ table: 'employee_terms', column: 'working_time_model_id', noun: 'employees' }],
+    uses: [{ table: 'employee_terms', column: 'working_time_model_id', noun: 'employees', hotelThroughEmployee: true }],
   },
   {
     // Step 4 (PLAT-61, TECH-14): the kind of a general area of a hotel (lobby, garage, technical room…).

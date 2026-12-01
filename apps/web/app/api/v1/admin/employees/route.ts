@@ -9,6 +9,7 @@ export const dynamic = 'force-dynamic';
 const query = z.object({
   unitId: z.uuid().optional(),
   departmentId: z.uuid().optional(),
+  workingTimeModelId: z.uuid().optional(),
   status: employeeStatus.optional(),
   showDeactivated: z.enum(['true', 'false']).optional(),
   q: z.string().trim().max(100).optional(),

@@ -493,8 +493,8 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     recordType: 'Employee',
     title: both('{name} hat eigene Daten geändert', '{name} changed their own data'),
     line: both(
-      'Geändert: {fields}.{bank, select, yes { Die neue Bankverbindung geht in die nächste Abrechnung.} other {}}',
-      'Changed: {fields}.{bank, select, yes { The new bank details go into the next payroll.} other {}}',
+      'Geändert: {fields}.{bank, select, yes { Die neue Bankverbindung geht in die nächste Abrechnung.} replaced { Die neue Bankverbindung geht in die nächste Abrechnung und ersetzt eine von der Verwaltung geplante Änderung.} other {}}',
+      'Changed: {fields}.{bank, select, yes { The new bank details go into the next payroll.} replaced { The new bank details go into the next payroll and replace a change the office had planned.} other {}}',
     ),
     generic: both('Eine Person hat eigene Daten geändert', 'Someone changed their own data'),
     // Who changed it; which fields (phone, address, bank).

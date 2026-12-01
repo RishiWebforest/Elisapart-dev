@@ -42,6 +42,7 @@ type EmployeeColumn = (typeof EMPLOYEE_COLUMNS)[number];
 
 interface Query {
   departmentId?: string;
+  workingTimeModelId?: string;
   status?: EmployeeRow['status'];
   showDeactivated: boolean;
   q?: string;
@@ -136,6 +137,7 @@ export function EmployeesList({
     const next = { ...query, page: 1, ...change };
     const params = new URLSearchParams();
     if (next.departmentId) params.set('departmentId', next.departmentId);
+    if (next.workingTimeModelId) params.set('workingTimeModelId', next.workingTimeModelId);
     if (next.status) params.set('status', next.status);
     if (next.showDeactivated) params.set('showDeactivated', 'true');
     if (next.q) params.set('q', next.q);
@@ -149,6 +151,7 @@ export function EmployeesList({
   const viewHref = (settings: ViewSettings, viewId: string | null) =>
     urlOf({
       departmentId: settings.filters.departmentId,
+      workingTimeModelId: settings.filters.workingTimeModelId,
       status: settings.filters.status as Query['status'],
       showDeactivated: settings.filters.showDeactivated === 'true',
       q: undefined,
@@ -166,10 +169,10 @@ export function EmployeesList({
     .filter((column) => column.shown)
     .map((column) => column.key as EmployeeColumn);
   const go = (change: Partial<Query>) => router.push(urlOf(change));
-  const filtered = Boolean(query.q || query.departmentId || query.status || query.showDeactivated);
+  const filtered = Boolean(query.q || query.departmentId || query.workingTimeModelId || query.status || query.showDeactivated);
   const resetFilters = () => {
     setSearch('');
-    go({ q: undefined, departmentId: undefined, status: undefined, showDeactivated: false });
+    go({ q: undefined, departmentId: undefined, workingTimeModelId: undefined, status: undefined, showDeactivated: false });
   };
 
   // The departments the chosen hotel has, for the "new employee" form.
@@ -289,6 +292,21 @@ export function EmployeesList({
               </option>
             ))}
           </select>
+          {list.models.length > 0 ? (
+            <select
+              aria-label={t('filter-model')}
+              className={selectClass}
+              value={query.workingTimeModelId ?? ''}
+              onChange={(e) => go({ workingTimeModelId: e.target.value || undefined })}
+            >
+              <option value="">{t('all-models')}</option>
+              {list.models.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {locale === 'en' && model.labelEn ? model.labelEn : model.label}
+                </option>
+              ))}
+            </select>
+          ) : null}
           <select
             aria-label={t('filter-status')}
             className={selectClass}

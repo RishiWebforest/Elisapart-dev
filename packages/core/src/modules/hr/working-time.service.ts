@@ -9,6 +9,7 @@ import { AppError } from '../../platform/errors';
 import { isUuid } from '../../platform/lists';
 import { lockMasterList } from '../../platform/locks';
 import { assertValueUsable } from '../../platform/masterdata/masterdata.service';
+import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 
@@ -80,8 +81,11 @@ export interface WorkingTimeModelView extends WorkingTimeValues {
 export async function workingTimeModelValues(ctx: AuthContext, valueId: string): Promise<WorkingTimeModelView> {
   if (!isUuid(valueId)) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
   return withScope(scopeOf(ctx), async (tx) => {
-    const value = await tx.masterValue.findUnique({ where: { id: valueId }, select: { listKey: true } });
+    const value = await tx.masterValue.findUnique({ where: { id: valueId }, select: { listKey: true, unitId: true } });
     if (!value || value.listKey !== WORKING_TIME_LIST) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+    // F-33: the values are read with the list's right (MD-1): the central one, or the hotel's.
+    const central = await can(tx, ctx, 'admin.master_data_central', { unitId: null, access: 'read' });
+    if (!central) await authorize(tx, ctx, 'admin.master_data_local', { unitId: value.unitId ?? 'ANY', access: 'read' });
     const row = await tx.workingTimeModel.findUnique({ where: { valueId } });
     return {
       valueId,
@@ -124,7 +128,8 @@ export async function setWorkingTimeModelValues(
     if (!info || info.missing.length > 0 || info.scopes.length === 0) {
       throw new AppError('PERMISSION_DENIED', 403, 'Changing this model needs the right to keep its list.');
     }
-    await tx.$queryRaw`SELECT 1 AS locked FROM working_time_models WHERE value_id = ${valueId}::uuid FOR UPDATE`;
+    // F-33: the value's own row is locked (the model's row may not exist yet), so two first saves give one model.
+    await tx.$queryRaw`SELECT 1 AS locked FROM master_values WHERE id = ${valueId}::uuid FOR UPDATE`;
     const before = await tx.workingTimeModel.findUnique({ where: { valueId } });
     if ((before?.version ?? 0) !== input.version) throw new AppError('VERSION_CONFLICT', 409, 'The model was changed meanwhile.');
     const data = {

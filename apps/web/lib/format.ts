@@ -78,6 +78,23 @@ export function fromFieldValue(value: string, timeZone = TIME_ZONE): Date {
 }
 
 /** An amount in cents as euros, "2.450,00 €", the same in every language (as the dates, X-8). */
+/**
+ * Review 05, F-15: an amount in euros as the screen's language writes it, to cents. German `2.450,50` or
+ * `2450,50`; English `2,450.50` or `2450.50`; at most two decimal places; a euro sign may stand around it.
+ * Anything else (a dot read as a thousands separator in English, a stray letter) is refused: undefined.
+ */
+export function parseAmount(text: string, locale: string): number | undefined {
+  const plain = text.replace(/€/g, '').trim();
+  const [group, decimal] = locale.startsWith('de') ? ['.', ','] : [',', '.'];
+  const g = group === '.' ? '\\.' : ',';
+  const d = decimal === '.' ? '\\.' : ',';
+  const pattern = new RegExp(`^(\\d{1,3}(${g}\\d{3})+|\\d+)(${d}\\d{1,2})?$`);
+  if (!pattern.test(plain)) return undefined;
+  const [whole = '', fraction = ''] = plain.split(decimal);
+  const cents = Number(whole.split(group).join('')) * 100 + Number(fraction.padEnd(2, '0') || '0');
+  return Number.isSafeInteger(cents) ? cents : undefined;
+}
+
 export function formatEuro(cents: number): string {
   return new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(cents / 100);
 }

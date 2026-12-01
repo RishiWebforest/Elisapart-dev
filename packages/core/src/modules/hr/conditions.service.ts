@@ -16,7 +16,7 @@ import { sameIdAgain } from '../../platform/same-id';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { detailOf, forChange, loadVisible, type EmployeeDetail } from './employees.service';
 import { currentBankRow } from './record';
-import { lockEmployee, notFound } from './shared';
+import { invalidState, lockEmployee, notFound } from './shared';
 import { usableModel } from './working-time.service';
 
 const EDIT = 'hr.employee_edit';
@@ -85,6 +85,15 @@ export interface TermsInput {
   reason?: string | null;
 }
 
+/**
+ * F-33 (review 05): working conditions, salary and bank details are not changed for a deactivated person,
+ * and none starts after the exit date (the exit date is the last day).
+ */
+function assertChangeable(employee: { lifecycleStatus: string; exitDate: Date | null }, from: string | null): void {
+  if (employee.lifecycleStatus === 'DEACTIVATED') throw invalidState('This employee is deactivated.');
+  if (from && employee.exitDate && from > dayOf(employee.exitDate)) throw invalid('effectiveFrom', 'after_exit', 'After the exit date.');
+}
+
 /** "Change from a date" of the working conditions. The same id again returns the record. */
 export async function changeTerms(ctx: AuthContext, employeeId: string, termsId: string, input: TermsInput): Promise<EmployeeDetail> {
   if (ctx.viewAs) throw readOnly();
@@ -93,6 +102,7 @@ export async function changeTerms(ctx: AuthContext, employeeId: string, termsId:
   const reason = cleanReason(input.reason);
   return withScope(scopeOf(ctx), async (tx) => {
     const { employee, home } = await forChange(tx, ctx, employeeId, EDIT);
+    assertChangeable(employee, input.effectiveFrom);
     // X-19: the same request again (the employee is locked, so a second one at the same moment waits and
     // finds the first); an id of another person's row answers "not found".
     const taken = await tx.employeeTerms.findUnique({ where: { id: termsId }, select: { employeeId: true } });
@@ -108,6 +118,9 @@ export async function changeTerms(ctx: AuthContext, employeeId: string, termsId:
       throw invalid('weeklyMinutes', 'range', '1 to 60 hours');
     if (!(workdaysPerWeek >= 0.5 && workdaysPerWeek <= 7)) throw invalid('workdaysPerWeek', 'range', '0.5 to 7 days');
     if (!(annualLeaveDays >= 0 && annualLeaveDays <= 60)) throw invalid('annualLeaveDays', 'range', '0 to 60 days');
+    // F-33: more decimals than are kept are refused, not rounded without a word (one for days, two for leave).
+    if (!keeps(workdaysPerWeek, 1)) throw invalid('workdaysPerWeek', 'decimals', 'At most one decimal place');
+    if (!keeps(annualLeaveDays, 2)) throw invalid('annualLeaveDays', 'decimals', 'At most two decimal places');
     const rows = await tx.employeeTerms.findMany({ where: { employeeId }, orderBy: { effectiveFrom: 'asc' } });
     const today = berlinDate(ctx.now);
     const { same, covering, nextFrom } = placeDated(rows, input.effectiveFrom, employee.entryDate, today, reason);
@@ -187,6 +200,7 @@ export async function changeSalary(
   const reason = cleanReason(input.reason);
   return withScope(scopeOf(ctx), async (tx) => {
     const { employee, home } = await forChange(tx, ctx, employeeId, SALARY_EDIT);
+    assertChangeable(employee, input.effectiveFrom);
     const taken = await tx.employeeSalary.findUnique({ where: { id: salaryId }, select: { employeeId: true } });
     if (taken) {
       if (taken.employeeId !== employeeId) throw notFound();
@@ -243,9 +257,69 @@ export interface BankInput {
 }
 
 /** ISO 13616: the IBAN's own check digits (mod 97 = 1), spaces left out, upper case. */
+/** A number has no more decimal places than the column keeps. */
+const keeps = (value: number, places: number) => Math.abs(Math.round(value * 10 ** places) - value * 10 ** places) < 1e-6;
+
+/**
+ * F-33: the length of an IBAN per country (the IBAN register of SWIFT), for the countries of the SEPA area
+ * and their neighbours. A country not in the list is refused.
+ */
+const IBAN_LENGTHS: Readonly<Record<string, number>> = {
+  AD: 24,
+  AT: 20,
+  BE: 16,
+  BG: 22,
+  CH: 21,
+  CY: 28,
+  CZ: 24,
+  DE: 22,
+  DK: 18,
+  EE: 20,
+  ES: 24,
+  FI: 18,
+  FO: 18,
+  FR: 27,
+  GB: 22,
+  GI: 23,
+  GL: 18,
+  GR: 27,
+  HR: 21,
+  HU: 28,
+  IE: 22,
+  IS: 26,
+  IT: 27,
+  LI: 21,
+  LT: 20,
+  LU: 20,
+  LV: 21,
+  MC: 27,
+  MT: 31,
+  NL: 18,
+  NO: 15,
+  PL: 28,
+  PT: 25,
+  RO: 24,
+  SE: 24,
+  SI: 19,
+  SK: 24,
+  SM: 27,
+  VA: 22,
+  AL: 28,
+  BA: 20,
+  ME: 22,
+  MK: 19,
+  RS: 22,
+  TR: 26,
+  UA: 29,
+  XK: 20,
+  MD: 24,
+  BY: 28,
+};
+
 export function normalIban(value: string): string | null {
   const iban = value.replace(/\s+/g, '').toUpperCase();
   if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) return null;
+  if (IBAN_LENGTHS[iban.slice(0, 2)] !== iban.length) return null;
   const moved = `${iban.slice(4)}${iban.slice(0, 4)}`.replace(/[A-Z]/g, (letter) => String(letter.charCodeAt(0) - 55));
   let rest = 0;
   for (const digit of moved) rest = (rest * 10 + Number(digit)) % 97;
@@ -312,7 +386,8 @@ export async function changeBank(ctx: AuthContext, employeeId: string, bankId: s
   if (ctx.viewAs) throw readOnly();
   if (!isUuid(bankId)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
-    const { home } = await forChange(tx, ctx, employeeId, BANK_EDIT);
+    const { employee, home } = await forChange(tx, ctx, employeeId, BANK_EDIT);
+    assertChangeable(employee, input.effectiveFrom ?? berlinDate(ctx.now));
     const taken = await tx.employeeBankAccount.findUnique({ where: { id: bankId }, select: { employeeId: true } });
     if (taken && taken.employeeId !== employeeId) throw notFound();
     if (!taken) await writeBank(tx, ctx, employeeId, bankId, home.unitId, input, 'ADMIN');
@@ -351,13 +426,17 @@ export async function revealBank(ctx: AuthContext, employeeId: string): Promise<
 }
 
 /** OQ-35: the person's own salary, shown after a tap on My profile; logged. */
-export async function revealMySalary(ctx: AuthContext): Promise<{ current: { effectiveFrom: string; monthlyGrossCents: number } | null }> {
+export async function revealMySalary(ctx: AuthContext): Promise<{
+  current: { effectiveFrom: string; monthlyGrossCents: number } | null;
+  /** F-33: a salary that starts later, for "from DD.MM.YYYY" when none runs yet. */
+  next: { effectiveFrom: string; monthlyGrossCents: number } | null;
+}> {
   const employeeId = ctx.principal.employeeId;
   if (!employeeId) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     const employee = await loadVisible(tx, ctx, employeeId);
-    const detail = await detailOf(tx, ctx, employee);
-    return { current: detail.salary.current };
+    const detail = await detailOf(tx, ctx, employee, { view: true });
+    return { current: detail.salary.current, next: detail.salary.next };
   });
 }
 
@@ -381,7 +460,10 @@ export async function myEmployeeRecord(ctx: AuthContext): Promise<EmployeeDetail
       if (error instanceof AppError && error.code === 'NOT_FOUND') return null;
       throw error;
     });
-    return employee ? detailOf(tx, ctx, employee, { revealSalary: false }) : null;
+    if (!employee) return null;
+    const detail = await detailOf(tx, ctx, employee, { revealSalary: false });
+    // F-33: the office's notes on a change stay with the office.
+    return { ...detail, terms: detail.terms.map((row) => ({ ...row, changeNote: null })) };
   });
 }
 
@@ -408,9 +490,9 @@ async function tellOwnChange(
   unitId: string,
   changeId: string,
   fields: string[],
-  bank: boolean,
+  bank: 'yes' | 'replaced' | 'no',
 ) {
-  const params = { name: ctx.principal.displayName, fields: fields.join(', '), bank: bank ? 'yes' : 'no' };
+  const params = { name: ctx.principal.displayName, fields: fields.join(', '), bank };
   await notify(tx, {
     event: 'hr.employee.own-change',
     recordType: 'Employee',
@@ -422,7 +504,7 @@ async function tellOwnChange(
     dedupeKey: `hr.employee.own-change:${changeId}`,
   });
   // E-16: a bank change also goes to who keeps bank details for payroll (the Super Admin by default).
-  if (bank) {
+  if (bank !== 'no') {
     await notify(tx, {
       event: 'hr.employee.own-change',
       recordType: 'Employee',
@@ -495,7 +577,7 @@ export async function updateOwnContact(ctx: AuthContext, input: OwnContactInput)
       home.unitId,
       changeId,
       rows.map((row) => row.field.toLowerCase()),
-      false,
+      'no',
     );
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employee.id), { revealSalary: false });
   });
@@ -534,7 +616,11 @@ export async function changeOwnBank(ctx: AuthContext, bankId: string, input: Ban
         payrollRelevant: true,
       },
     });
-    await tellOwnChange(tx, ctx, employee.id, home.unitId, changeId, ['bank'], true);
+    // Decision 10 (F-14): the newest entry wins; an office entry planned for later is replaced, and the office is told.
+    const replaced = await tx.employeeBankAccount.count({
+      where: { employeeId: employee.id, source: { not: 'EMPLOYEE' }, effectiveFrom: { gt: new Date(`${berlinDate(ctx.now)}T00:00:00Z`) } },
+    });
+    await tellOwnChange(tx, ctx, employee.id, home.unitId, changeId, ['bank'], replaced > 0 ? 'replaced' : 'yes');
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employee.id), { revealSalary: false });
   }).catch((error: unknown) => sameIdAgain<EmployeeDetail>(error, async () => null));
 }

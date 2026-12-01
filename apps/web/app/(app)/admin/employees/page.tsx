@@ -34,6 +34,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const fromView = shown.one;
   const query = {
     departmentId: uuid(fromView('departmentId')),
+    workingTimeModelId: uuid(fromView('workingTimeModelId')),
     status: EMPLOYEE_STATUSES.find((s) => s === fromView('status')),
     showDeactivated: fromView('showDeactivated') === 'true',
     q: fromView('q')?.slice(0, 100),

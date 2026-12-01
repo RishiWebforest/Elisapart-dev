@@ -29,13 +29,16 @@ export async function lockUnit(tx: Tx, unitId: string): Promise<void> {
  * date and no row; never hand anything else out of it. If the query throws, the transaction is over
  * and nothing is left open.
  */
-export async function assignmentSpan(tx: Tx, employeeId: string): Promise<{ count: number; earliest: Date | null }> {
+export async function assignmentSpan(tx: Tx, employeeId: string): Promise<{ count: number; earliest: Date | null; latest: Date | null }> {
   const [before] = await tx.$queryRaw<{ scope: string; unit_ids: string; group_level: string }[]>`
     SELECT current_setting('app.scope') AS scope, current_setting('app.unit_ids') AS unit_ids, current_setting('app.group_level') AS group_level`;
   if (!before) throw new Error('the transaction has no scope');
   await tx.$executeRaw`SELECT set_config('app.scope', 'system', true)`;
-  const [found] = await tx.$queryRaw<{ count: number; earliest: Date | null }[]>`
-    SELECT count(*)::int AS count, min(effective_from) AS earliest FROM employee_units WHERE employee_id = ${employeeId}::uuid`;
+  // Review 05, F-16: also the latest start of an assignment that is not empty, for the exit date.
+  const [found] = await tx.$queryRaw<{ count: number; earliest: Date | null; latest: Date | null }[]>`
+    SELECT count(*)::int AS count, min(effective_from) AS earliest,
+           max(effective_from) FILTER (WHERE effective_to IS NULL OR effective_to > effective_from) AS latest
+      FROM employee_units WHERE employee_id = ${employeeId}::uuid`;
   await tx.$executeRaw`SELECT set_config('app.scope', ${before.scope}, true), set_config('app.unit_ids', ${before.unit_ids}, true), set_config('app.group_level', ${before.group_level}, true)`;
-  return { count: found?.count ?? 0, earliest: found?.earliest ?? null };
+  return { count: found?.count ?? 0, earliest: found?.earliest ?? null, latest: found?.latest ?? null };
 }

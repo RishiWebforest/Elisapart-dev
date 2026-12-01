@@ -1751,7 +1751,9 @@
     "until-day": "bis {date}",
     "weekly-hours-leave": "Wochenstunden · Urlaub",
     "withdraw": "Zurücknehmen",
-    "working-time": "Arbeitszeit"
+    "working-time": "Arbeitszeit",
+    "bank-planned": "Ab {date}: IBAN endet auf {last4}",
+    "salary-reads": "Wird gespeichert als {amount} brutto im Monat."
   },
   "employees": {
     "1-exit-in-the-next": "1 Austritt in den nächsten 8 Wochen",
@@ -1839,7 +1841,9 @@
     "take-back": "Wieder aufnehmen",
     "take-out": "Aus der Liste nehmen",
     "take-out-text": "Die Abteilung kann danach in keinem Hotel mehr eingeschaltet werden. Hotels, die sie ohne Mitarbeiter eingeschaltet hatten, verlieren sie. Das geht nur, wenn in keinem Hotel Mitarbeiter zu ihr gehören. Nichts wird gelöscht: Sie können die Abteilung wieder aufnehmen.",
-    "take-out-title": "„{name}“ aus der Liste nehmen?"
+    "take-out-title": "„{name}“ aus der Liste nehmen?",
+    "filter-model": "Nach Arbeitszeitmodell filtern",
+    "all-models": "Alle Arbeitszeitmodelle"
   },
   "errors": {
     "affected": "Betroffen",
@@ -3291,7 +3295,8 @@
     "salary-from": "{amount} seit {date}",
     "saved": "Gespeichert. Die Hotelleitung wurde informiert.",
     "show": "Anzeigen",
-    "street": "Straße und Hausnummer"
+    "street": "Straße und Hausnummer",
+    "bank-planned": "Ab {date}: IBAN endet auf {last4}"
   },
   "nav": {
     "absences": "Abwesenheiten",

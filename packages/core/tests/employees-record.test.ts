@@ -220,9 +220,16 @@ describe('salary (E-14)', () => {
     expect(
       await answer(changeSalary(await laA(), employee.id, newId(), { effectiveFrom: employee.entryDate, monthlyGrossCents: 245_000 })),
     ).toBe('PERMISSION_DENIED');
-    let record = await changeSalary(await sa(), employee.id, newId(), { effectiveFrom: employee.entryDate, monthlyGrossCents: 245_000 });
+    // Review 05 fixes, F-33: the answer to a change holds the salary back; the record's view shows (and logs) it.
+    const answered = await changeSalary(await sa(), employee.id, newId(), {
+      effectiveFrom: employee.entryDate,
+      monthlyGrossCents: 245_000,
+    });
+    expect(answered.salary.current).toBeNull();
+    let record = await getEmployee(await sa(), employee.id);
     expect(record.salary.current).toEqual({ effectiveFrom: employee.entryDate, monthlyGrossCents: 245_000 });
-    record = await changeSalary(await sa(), employee.id, newId(), { effectiveFrom: day(40), monthlyGrossCents: 260_000 });
+    await changeSalary(await sa(), employee.id, newId(), { effectiveFrom: day(40), monthlyGrossCents: 260_000 });
+    record = await getEmployee(await sa(), employee.id);
     expect(record.salary.next).toEqual({ effectiveFrom: day(40), monthlyGrossCents: 260_000 });
 
     const seenByDirector = await getEmployee(await laA(), employee.id);

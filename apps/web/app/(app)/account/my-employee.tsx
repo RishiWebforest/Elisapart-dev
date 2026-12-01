@@ -40,7 +40,8 @@ export function MyEmployee({ employee }: { employee: EmployeeDetail }) {
   const [contactErrors, setContactErrors] = useState<FormErrors>(noErrors);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [salary, setSalary] = useState<{ current: { effectiveFrom: string; monthlyGrossCents: number } | null } | null>(null);
+  type Shown = { effectiveFrom: string; monthlyGrossCents: number } | null;
+  const [salary, setSalary] = useState<{ current: Shown; next?: Shown } | null>(null);
   const [bank, setBank] = useState<BankDetails | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
@@ -208,6 +209,9 @@ export function MyEmployee({ employee }: { employee: EmployeeDetail }) {
               {salary ? (
                 salary.current ? (
                   t('salary-from', { amount: formatEuro(salary.current.monthlyGrossCents), date: formatDay(salary.current.effectiveFrom) })
+                ) : salary.next ? (
+                  // F-33: a salary that starts later reads "from DD.MM.YYYY", not "not entered".
+                  t('salary-from', { amount: formatEuro(salary.next.monthlyGrossCents), date: formatDay(salary.next.effectiveFrom) })
                 ) : (
                   t('not-entered')
                 )
@@ -231,7 +235,7 @@ export function MyEmployee({ employee }: { employee: EmployeeDetail }) {
                 </>
               ) : employee.bank ? (
                 <>
-                  {t('iban-ending', { last4: employee.bank.last4 })}{' '}
+                  {employee.bank.last4 ? t('iban-ending', { last4: employee.bank.last4 }) : t('not-entered')}{' '}
                   <Button variant="link" size="inline" onClick={() => void reveal('bank')}>
                     {t('show')}
                   </Button>

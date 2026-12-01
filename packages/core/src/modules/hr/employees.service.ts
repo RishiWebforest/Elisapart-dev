@@ -8,6 +8,7 @@ import { inOrder, withScope, type Tx } from '../../db/scope';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
 import { endHeads } from './heads';
+import { workingTimeModelsFor } from './working-time.service';
 import { AppError } from '../../platform/errors';
 import { lockMasterList, lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
@@ -118,6 +119,8 @@ export interface EmployeeList {
   sort: string;
   counts: { active: number; exitScheduled: number; deactivated: number };
   departments: { id: string; name: string }[];
+  /** F-33: the models the filter offers (central and the hotel's own). */
+  models: { id: string; label: string; labelEn: string | null }[];
   may: { create: boolean };
   /** The next free number, for the "new employee" form. */
   suggestedNumber: string | null;
@@ -287,6 +290,8 @@ export interface EmployeeQuery {
   unitId?: string | null;
   /** A department of the central list. */
   departmentId?: string | null;
+  /** F-33: the working-time model the person has today. */
+  workingTimeModelId?: string | null;
   status?: EmployeeStatus | null;
   showDeactivated?: boolean;
   q?: string | null;
@@ -315,6 +320,23 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
         ? { unitDepartment: { departmentId: query.departmentId }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: dateOnly(today) } }] }
         : { id: { in: [] } };
       conditions.push({ assignments: { some: { AND: [visible, inDepartment] } } });
+    }
+    if (query.workingTimeModelId) {
+      // F-33: the model of today's working conditions; an id that is not one finds nobody (LS-2).
+      const day = dateOnly(today);
+      conditions.push(
+        isUuid(query.workingTimeModelId)
+          ? {
+              terms: {
+                some: {
+                  workingTimeModelId: query.workingTimeModelId,
+                  effectiveFrom: { lte: day },
+                  OR: [{ effectiveTo: null }, { effectiveTo: { gt: day } }],
+                },
+              },
+            }
+          : { id: { in: [] } },
+      );
     }
     if (query.status) conditions.push({ lifecycleStatus: query.status });
     else if (!query.showDeactivated) conditions.push({ lifecycleStatus: { not: 'DEACTIVATED' } });
@@ -362,6 +384,7 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
       departments: [...distinct.values()]
         .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'de'))
         .map(({ id, name }) => ({ id, name })),
+      models: (await workingTimeModelsFor(tx, unitId ?? null)).map(({ id, label, labelEn }) => ({ id, label, labelEn })),
       may: { create: mayCreate },
       suggestedNumber,
     };
@@ -381,7 +404,7 @@ export async function detailOf(
   tx: Tx,
   ctx: AuthContext,
   employee: Loaded,
-  options: { revealSalary?: boolean } = {},
+  options: { revealSalary?: boolean; view?: boolean } = {},
 ): Promise<EmployeeDetail> {
   const today = berlinDate(ctx.now);
   const home = homeAssignment(employee.assignments, today);
@@ -407,7 +430,12 @@ export async function detailOf(
   // The buttons on an assignment follow the right in that assignment's hotel (the server asks there too).
   const editIn = new Map<string, boolean>();
   for (const unitId of units) editIn.set(unitId, await can(tx, ctx, EDIT, { unitId, access: 'write' }));
-  const conditions = await conditionsOf(tx, ctx, employee.id, home?.unitId ?? null, { mayNotice: edit, shownUnitIds: units, ...options });
+  // F-33 (review 05): the salary is revealed, and logged, only when the record is viewed; the answer to a change holds it back.
+  const conditions = await conditionsOf(tx, ctx, employee.id, home?.unitId ?? null, {
+    mayNotice: edit,
+    shownUnitIds: units,
+    revealSalary: options.revealSalary ?? (options.view ? undefined : false),
+  });
   return {
     ...conditions,
     id: employee.id,
@@ -441,11 +469,36 @@ export async function detailOf(
   };
 }
 
+/**
+ * F-16 (review 05): a corrected entry date takes the first row of the working conditions and of the
+ * salary along, when it starts on the old entry date; a row that starts later is left (the days between
+ * stay without one, as before), and a first row that would start before the new entry, or end before it, is
+ * refused: it was changed since and is corrected by hand first.
+ */
+async function moveFirstRows(tx: Tx, employeeId: string, from: Date, to: Date): Promise<void> {
+  const tables = [
+    { name: 'terms', first: await tx.employeeTerms.findFirst({ where: { employeeId }, orderBy: { effectiveFrom: 'asc' } }) },
+    { name: 'salary', first: await tx.employeeSalary.findFirst({ where: { employeeId }, orderBy: { effectiveFrom: 'asc' } }) },
+  ] as const;
+  for (const { name, first } of tables) {
+    if (!first) continue;
+    const startsOnEntry = first.effectiveFrom.getTime() === from.getTime();
+    if (!startsOnEntry) {
+      if (first.effectiveFrom < to) throw validation('entryDate', `before_${name}`, 'Dated rows start before this entry date.');
+      continue;
+    }
+    if (first.effectiveTo && first.effectiveTo <= to)
+      throw validation('entryDate', `after_${name}`, 'A dated row ends before this entry date.');
+    if (name === 'terms') await tx.employeeTerms.update({ where: { id: first.id }, data: { effectiveFrom: to } });
+    else await tx.employeeSalary.update({ where: { id: first.id }, data: { effectiveFrom: to } });
+  }
+}
+
 /** ADM-20: one employee with assignments, linked account and history. */
 export async function getEmployee(ctx: AuthContext, id: string): Promise<EmployeeDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW, { unitId: 'ANY', access: 'read' });
-    return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, id), { view: true });
   });
 }
 
@@ -629,6 +682,8 @@ export async function updateEmployee(
       if (movesAlong && only) {
         await tx.employeeUnit.update({ where: { id: only.id }, data: { effectiveFrom: data.entryDate, version: { increment: 1 } } });
       }
+      // F-16: the first working conditions and the first salary move with the entry date.
+      if (data.entryDate.getTime() !== employee.entryDate.getTime()) await moveFirstRows(tx, id, employee.entryDate, data.entryDate);
       await writeAudit(tx, actorOf(ctx, home.unitId), {
         unitId: home.unitId,
         module: 'hr',
@@ -661,9 +716,9 @@ export async function setExitDate(
     // E-18: not before today without a reason; not before the start of an assignment that runs or is planned.
     const reason = input.reason?.trim() || null;
     if (input.exitDate < berlinDate(ctx.now) && !reason) throw validation('reason', 'required', 'An exit date in the past needs a reason.');
-    if (
-      employee.assignments.some((row) => row.effectiveFrom > exitDate && (row.effectiveTo === null || row.effectiveTo > row.effectiveFrom))
-    )
+    // F-16: the assignments of every hotel count, through the one approved read across hotels (a date only).
+    const span = await assignmentSpan(tx, id);
+    if (span.latest && span.latest > exitDate)
       throw validation('exitDate', 'before_assignment', 'An assignment starts after this exit date.');
     // Review 05, F-07 (decision 7): a person whose account holds a role beyond the actor's area (another
     // hotel, a group of hotels, the group, Super Admin) is let go only by who manages that account. An exit

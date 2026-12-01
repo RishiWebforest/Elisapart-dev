@@ -167,8 +167,7 @@ afterAll(async () => {
 
 describe('B1 a hotel director and the working-time models', () => {
   // FR-A#0, S2#0
-  // KNOWN-ISSUE: review 05, F-13 (probe B1); the fix takes this mark off.
-  it.fails('B1 the director lists, opens and adds a hotel model of working-time models', async () => {
+  it('B1 the director lists, opens and adds a hotel model of working-time models', async () => {
     const la = await as(directorA);
     const holds = `LA holds master_data_local=${Boolean(la.grants.units.get(unitA)?.get('admin.master_data_local'))} master_data_central=${Boolean(la.grants.group.get('admin.master_data_central'))}`;
     // Controls: the Super Admin lists the same list; the director lists and adds to another list with a hotel table.
@@ -344,8 +343,7 @@ describe('B3 a headship that never ends', () => {
 
 describe('B4 the bank account holder and the access log', () => {
   // S1a#1
-  // KNOWN-ISSUE: review 05, F-14 (probe B4); the fix takes this mark off.
-  it.fails('B4 the holder shown on the record is written to the access log', async () => {
+  it('B4 the holder shown on the record is written to the access log', async () => {
     const made = await createEmployee(await sa(), newId(), person());
     await changeSalary(await sa(), made.id, newId(), { effectiveFrom: made.entryDate, monthlyGrossCents: 301_000 });
     const holder = `Kontoinhaber ${tag}`;
@@ -380,8 +378,7 @@ describe('B5 a planned bank row and the person own later change', () => {
   });
 
   // S1a#2 (part: the older plan overrides the newer own change)
-  // KNOWN-ISSUE: review 05, F-14 (probe B5a); the fix takes this mark off.
-  it.fails('B5a on the planned day the record shows the admin plan, not the person own newer account', async () => {
+  it('B5a on the planned day the record shows the admin plan, not the person own newer account', async () => {
     const obs = `admin planned IBAN …3000 from +10; person changed own to …2051 today | today bank.last4=${state.todayBank} | at +10 days bank.last4=${state.laterBank}`;
     out(`B5a ${obs}`);
     expect(state.todayBank, `control ${obs}`).toBe('2051');
@@ -389,13 +386,19 @@ describe('B5 a planned bank row and the person own later change', () => {
   });
 
   // S1a#2 (part: a planned bank change is shown nowhere)
-  // KNOWN-ISSUE: review 05, F-14 (probe B5b); the fix takes this mark off.
-  it.fails('B5b the planned bank change is visible on the record before its day', async () => {
-    const plannedShown = (state.todayJson ?? '').includes('3000');
-    const obs = `today's record bank part=${state.todayJson} plannedShown=${plannedShown}`;
+  it('B5b the planned bank change is visible on the record before its day', async () => {
+    // Review 05 fixes, decision 10: in the set-up above the person's own change replaces the office's plan,
+    // so that plan must not show. The planned change is looked for where nothing replaced it.
+    const plain = await employeeWithAccount({}, [['EMP', unitA]]);
+    await changeBank(await sa(), plain.id, newId(), { accountHolder: 'Heute', iban: IBAN_Y });
+    await changeBank(await sa(), plain.id, newId(), { effectiveFrom: day(10), accountHolder: 'Admin Plan', iban: IBAN_X });
+    const todayJson = JSON.stringify({ bank: (await getEmployee(await sa(), plain.id)).bank });
+    const plannedShown = todayJson.includes('3000');
+    const replacedShown = (state.todayJson ?? '').includes('3000');
+    const obs = `today's record bank part=${todayJson} plannedShown=${plannedShown} | replaced plan shown in the set-up above=${replacedShown}`;
     out(`B5b ${obs}`);
     expect(state.todayBank, `control ${obs}`).toBe('2051');
-    expect(plannedShown, `B5b ${obs}`).toBe(true);
+    expect({ plannedShown, replacedShown }, `B5b ${obs}`).toEqual({ plannedShown: true, replacedShown: false });
   });
 });
 
@@ -432,8 +435,7 @@ describe('B7 a corrected entry date and the dated rows', () => {
   });
 
   // S1a#5 (part: earlier)
-  // KNOWN-ISSUE: review 05, F-16 (probe B7a); the fix takes this mark off.
-  it.fails('B7a an earlier entry date leaves days without working conditions and salary', async () => {
+  it('B7a an earlier entry date leaves days without working conditions and salary', async () => {
     const detail = await withRows();
     const target = day(-130);
     const result = await answer(updateEmployee(await sa(), detail.id, master(detail, target)));
@@ -446,8 +448,7 @@ describe('B7 a corrected entry date and the dated rows', () => {
   });
 
   // S1a#5 (part: later)
-  // KNOWN-ISSUE: review 05, F-16 (probe B7b); the fix takes this mark off.
-  it.fails('B7b a later entry date leaves working conditions and salary before the entry', async () => {
+  it('B7b a later entry date leaves working conditions and salary before the entry', async () => {
     const detail = await withRows();
     const target = day(-90);
     const result = await answer(updateEmployee(await sa(), detail.id, master(detail, target)));
@@ -562,8 +563,7 @@ describe('B10 changes after the exit date and for a deactivated person', () => {
   const terms = (effectiveFrom: string) => ({ effectiveFrom, workingTimeModelId: model, jobTicket: true, jobBike: false });
 
   // S1a#8 (part: after the exit date)
-  // KNOWN-ISSUE: review 05, F-33 (probe B10a); the fix takes this mark off.
-  it.fails('B10a a salary and working conditions starting after the exit date', async () => {
+  it('B10a a salary and working conditions starting after the exit date', async () => {
     const made = await createEmployee(await sa(), newId(), person());
     await changeSalary(await sa(), made.id, newId(), { effectiveFrom: made.entryDate, monthlyGrossCents: 250_000 });
     await changeTerms(await sa(), made.id, newId(), terms(made.entryDate));
@@ -582,8 +582,7 @@ describe('B10 changes after the exit date and for a deactivated person', () => {
   });
 
   // S1a#8 (part: deactivated)
-  // KNOWN-ISSUE: review 05, F-33 (probe B10b); the fix takes this mark off.
-  it.fails('B10b salary, working conditions and bank details changed for a deactivated person', async () => {
+  it('B10b salary, working conditions and bank details changed for a deactivated person', async () => {
     const made = await createEmployee(await sa(), newId(), person());
     await changeSalary(await sa(), made.id, newId(), { effectiveFrom: made.entryDate, monthlyGrossCents: 250_000 });
     await changeTerms(await sa(), made.id, newId(), terms(made.entryDate));

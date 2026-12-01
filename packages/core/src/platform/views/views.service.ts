@@ -25,7 +25,7 @@ export const VIEW_LISTS = {
     right: 'hr.employee_view',
     // As the page (decision D-4 of the demo): only who sees more than their own record.
     beyondOwn: true,
-    filters: ['status', 'departmentId', 'showDeactivated'],
+    filters: ['status', 'departmentId', 'workingTimeModelId', 'showDeactivated'],
     sorts: ['name', 'number', 'status'],
     columns: ['department', 'function', 'model', 'status', 'hotels'],
   },
