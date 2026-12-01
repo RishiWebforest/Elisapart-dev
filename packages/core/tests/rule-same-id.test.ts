@@ -714,6 +714,7 @@ const NOT_CREATE: Record<string, string> = {
   'admin/employees/[id]/certificates/[sid]': 'a certificate is filed on a document that exists (personnel-file.test.ts, PF-5)',
   'admin/group-structure/group-managers/[id]': "a person's set of hotels",
   'admin/group-structure/hotel-directors/[id]': "a hotel's director",
+  'admin/field-rules/[key]': "a field's replacement text by its key",
   'admin/settings/[key]': 'a setting by its key',
   'admin/units/[id]/departments/[did]': 'a department switched on or off',
   'admin/users/[id]/field-visibility/[fieldKey]': 'a field by its key',

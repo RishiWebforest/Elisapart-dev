@@ -33,8 +33,8 @@ let superAdmin: string;
 const as = (userId: string) => buildAuthContext(userId);
 
 beforeAll(async () => {
-  unitA = await createUnit('WRA');
-  unitB = await createUnit('WRB');
+  unitA = await createUnit('XRP');
+  unitB = await createUnit('XRQ');
   superAdmin = await createUser();
   await assignRole(superAdmin, 'SA');
   clearGrantCache();
