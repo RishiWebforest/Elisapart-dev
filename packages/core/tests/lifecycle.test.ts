@@ -156,7 +156,8 @@ describe('offboarding (OF-1 to OF-5)', () => {
     await assignRole(account, 'EMP', unit);
     const linked = await linkAccount(await sa(), employee.id, { version: employee.version, userId: account });
     await createTask(await la(), newId(), { unitId: unit, title: `Übergabe ${tag}`, assigneeUserId: account, dueOn: day(3) });
-    const leaving = await setExitDate(await la(), employee.id, {
+    // Review 05 fixes, decision 7: an exit whose deactivation day has passed needs the Super Admin.
+    const leaving = await setExitDate(exitInDays < -14 ? await sa() : await la(), employee.id, {
       version: linked.version,
       exitDate: day(exitInDays),
       ...(exitInDays < 0 ? { reason: 'Nachgetragen' } : {}),

@@ -189,7 +189,7 @@ export function OffboardingTab({ data }: { data: Offboarding }) {
   const tUsers = useTranslations('users');
   const router = useRouter();
   const mapError = useErrors();
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<false | 'deactivate' | 'reactivate'>(false);
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [busy, setBusy] = useState(false);
@@ -199,7 +199,9 @@ export function OffboardingTab({ data }: { data: Offboarding }) {
     if (!reason.trim()) return setErrors({ fields: { reason: tUsers('required') } });
     setBusy(true);
     try {
-      await api(`/admin/employees/${data.employeeId}/deactivate-now`, { body: { version: data.version, reason: reason.trim() } });
+      await api(`/admin/employees/${data.employeeId}/${confirming === 'reactivate' ? 'reactivate' : 'deactivate-now'}`, {
+        body: { version: data.version, reason: reason.trim() },
+      });
       setConfirming(false);
       router.refresh();
     } catch (error) {
@@ -222,10 +224,22 @@ export function OffboardingTab({ data }: { data: Offboarding }) {
               onClick={() => {
                 setReason('');
                 setErrors(noErrors);
-                setConfirming(true);
+                setConfirming('deactivate');
               }}
             >
               {t('deactivate-now')}
+            </Button>
+          ) : data.may.reactivate ? (
+            // Review 05 fixes, decision 7: the way back.
+            <Button
+              variant="outline"
+              onClick={() => {
+                setReason('');
+                setErrors(noErrors);
+                setConfirming('reactivate');
+              }}
+            >
+              {t('reactivate')}
             </Button>
           ) : null
         }
@@ -281,13 +295,19 @@ export function OffboardingTab({ data }: { data: Offboarding }) {
         </ul>
       </Panel>
       <Sheet
-        open={confirming}
+        open={confirming !== false}
         onClose={() => setConfirming(false)}
-        title={t('deactivate-now')}
-        subtitle={t('deactivate-now-subtitle')}
+        title={confirming === 'reactivate' ? t('reactivate') : t('deactivate-now')}
+        subtitle={confirming === 'reactivate' ? t('reactivate-subtitle') : t('deactivate-now-subtitle')}
         closeLabel={tUsers('close')}
         onSubmit={submit}
-        footer={<SheetFooter onClose={() => setConfirming(false)} busy={busy} label={t('deactivate-now')} />}
+        footer={
+          <SheetFooter
+            onClose={() => setConfirming(false)}
+            busy={busy}
+            label={confirming === 'reactivate' ? t('reactivate') : t('deactivate-now')}
+          />
+        }
       >
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
         <Field label={`${t('reason')} *`} htmlFor="off-reason" error={errors.fields.reason}>

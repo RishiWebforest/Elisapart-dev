@@ -10,6 +10,7 @@ import { AppError } from '../errors';
 import { isUuid } from '../lists';
 import { lockMasterList } from '../locks';
 import { assertValueUsable } from '../masterdata/masterdata.service';
+import { authorize } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { RETENTION_CATEGORIES } from './catalogue';
@@ -164,6 +165,23 @@ export async function setDocumentTypeRules(
     if ((before?.version ?? 0) !== input.version) throw new AppError('VERSION_CONFLICT', 409, 'The document type was changed meanwhile.');
     const personnel = input.personnel ?? before?.personnel ?? false;
     const sensitivity = input.sensitivity ?? before?.sensitivity ?? 'NORMAL';
+    // Review 05, F-05 (decision 6): the marks of the personnel file are Central's. A hotel's own type cannot
+    // change them; "disciplinary" needs the warning right and stays as it is while documents use the type.
+    const marksChange =
+      personnel !== (before?.personnel ?? false) ||
+      sensitivity !== (before?.sensitivity ?? 'NORMAL') ||
+      (input.requiredAtOnboarding !== undefined && input.requiredAtOnboarding !== (before?.requiredAtOnboarding ?? false));
+    if (marksChange) {
+      const group = ctx.grants.group.get('admin.master_data_central');
+      if (!group || group.missing.length > 0 || group.scopes.length === 0) {
+        throw new AppError('PERMISSION_DENIED', 403, 'The marks of the personnel file are set by Central.');
+      }
+    }
+    if (sensitivity !== (before?.sensitivity ?? 'NORMAL')) {
+      await authorize(tx, ctx, 'hr.disciplinary_manage', { unitId: 'ANY', access: 'write' });
+      const filed = await tx.personnelDocument.count({ where: { documentTypeId: valueId } });
+      if (filed > 0) throw new AppError('INVALID_STATE', 409, 'Documents are filed under this type; its sensitivity stays.');
+    }
     // Asked for at onboarding only as a type of the personnel file (the database checks it too).
     const requiredAtOnboarding = personnel && (input.requiredAtOnboarding ?? before?.requiredAtOnboarding ?? false);
     const data = {

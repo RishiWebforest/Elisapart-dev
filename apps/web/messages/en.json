@@ -2726,7 +2726,9 @@
     "progress": "{done} of {total} done",
     "reason": "Reason",
     "reminders": "Reminders",
-    "reminders-value": "{days} days before the exit, if something is still open"
+    "reminders-value": "{days} days before the exit, if something is still open",
+    "reactivate": "Reactivate",
+    "reactivate-subtitle": "The person is active again, without an exit date. Their account is reactivated under \"Users & rights\"."
   },
   "livestatus": {
     "2-offline-clock-events-synchronised": "2 offline clock events synchronised – please review",

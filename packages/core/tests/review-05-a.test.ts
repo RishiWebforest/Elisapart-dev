@@ -253,9 +253,7 @@ describe('A1 salary and bank details through a right held in the wrong hotel', (
     };
   };
 
-  // KNOWN-ISSUE: review 05, F-01 (probe A1); the fix takes this mark off.
-
-  it.fails('A1 rights held in hotel B (the further hotel), director of B', async () => {
+  it('A1 rights held in hotel B (the further hotel), director of B', async () => {
     const reader = await createUser();
     await assignRole(reader, 'LA', unitB);
     clearGrantCache();
@@ -289,9 +287,7 @@ describe('A1 salary and bank details through a right held in the wrong hotel', (
     });
   });
 
-  // KNOWN-ISSUE: review 05, F-01 (probe A1-variant); the fix takes this mark off.
-
-  it.fails('A1-variant rights held only in unrelated hotel C, director of B', async () => {
+  it('A1-variant rights held only in unrelated hotel C, director of B', async () => {
     const reader = await createUser();
     await assignRole(reader, 'LA', unitB);
     clearGrantCache();
@@ -334,7 +330,7 @@ describe('A2 a substitute receives the audit search', () => {
       employeeId: principalEmployee.id,
       substituteUserId: substitute,
       startsAt: new Date().toISOString(),
-      endsAt: null,
+      endsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
     });
     clearGrantCache();
     const during = await as(substitute);
@@ -417,9 +413,7 @@ describe('A3 "use the existing file" moves a personnel document onto a task', ()
     state.controlVersion = `${tried.announce}/${tried.upload}`;
   });
 
-  // KNOWN-ISSUE: review 05, F-02 (probe A3a); the fix takes this mark off.
-
-  it.fails('A3a the personnel document file is offered and linked to a task', async () => {
+  it('A3a the personnel document file is offered and linked to a task', async () => {
     const ctx = await sa();
     const target = { recordType: 'Task', recordId: state.taskId as string };
     const ask = await announceUpload(ctx, newId(), {
@@ -449,9 +443,7 @@ describe('A3 "use the existing file" moves a personnel document onto a task', ()
     expect({ offered, linked: state.linked }, `A3a ${obs}`).toEqual({ offered: false, linked: false });
   });
 
-  // KNOWN-ISSUE: review 05, F-02 (probe A3b); the fix takes this mark off.
-
-  it.fails('A3b the task assignee reads the personnel document file', async () => {
+  it('A3b the task assignee reads the personnel document file', async () => {
     const t = await as(employeeUser);
     const tiles = (await recordFiles(t, 'Task', state.taskId as string)).files.map((f) => f.id);
     const onTask = tiles.includes(state.fileId as string);
@@ -464,9 +456,7 @@ describe('A3 "use the existing file" moves a personnel document onto a task', ()
     expect({ onTask, detail, download }, `A3b ${obs}`).toEqual({ onTask: false, detail: 'NOT_FOUND', download: 'NOT_FOUND' });
   });
 
-  // KNOWN-ISSUE: review 05, F-02 (probe A3c); the fix takes this mark off.
-
-  it.fails('A3c the task assignee adds a new version to the personnel document file', async () => {
+  it('A3c the task assignee adds a new version to the personnel document file', async () => {
     const tried = await announceVersion(employeeUser, state.fileId as string, pdf(`von T ${tag}`), 'von-T.pdf');
     const current = await currentUploader(state.fileId as string);
     const view = await personnelDocument(await sa(), state.docId as string);
@@ -477,9 +467,7 @@ describe('A3 "use the existing file" moves a personnel document onto a task', ()
     expect(current?.uploaded_by_id, `A3c ${obs}`).not.toBe(employeeUser);
   });
 
-  // KNOWN-ISSUE: review 05, F-02 (probe A3-logo); the fix takes this mark off.
-
-  it.fails('A3-logo the hotel logo linked onto a task, then replaced by the assignee', async () => {
+  it('A3-logo the hotel logo linked onto a task, then replaced by the assignee', async () => {
     const logoBytes = await png(41);
     const logo = await put(superAdmin, { recordType: 'Unit', recordId: unitA, purpose: 'logo' }, logoBytes, 'logo.png');
     state.logoFileId = logo.id;
@@ -527,8 +515,7 @@ describe('A3 "use the existing file" moves a personnel document onto a task', ()
 // ── A4 ───────────────────────────────────────────────────────────────────
 
 describe("A4 a person's data export contains other people's personnel documents", () => {
-  // KNOWN-ISSUE: review 05, F-03 (probe A4); the fix takes this mark off.
-  it.fails('A4 the export of an HR person holds the document they filed for an employee', async () => {
+  it('A4 the export of an HR person holds the document they filed for an employee', async () => {
     const hr = await createUser();
     await assignRole(hr, 'LA', unitA);
     clearGrantCache();
@@ -594,9 +581,7 @@ describe('A5 a director who is also an employee changes a warning in their own p
     return { warning, reads, remove, line: `control(plain employee reads=${reads} remove=${remove})` };
   };
 
-  // KNOWN-ISSUE: review 05, F-04 (probe A5a); the fix takes this mark off.
-
-  it.fails('A5a the director removes the warning (removeFromRecord)', async () => {
+  it('A5a the director removes the warning (removeFromRecord)', async () => {
     const control = await plainControl();
     const warning = await warningFor(directorEmployee);
     const reads = (await myDocuments(await as(director))).documents.some((doc) => doc.id === warning.id);
@@ -609,9 +594,7 @@ describe('A5 a director who is also an employee changes a warning in their own p
     expect(row.removedAt, `A5a ${obs}`).toBeNull();
   });
 
-  // KNOWN-ISSUE: review 05, F-04 (probe A5b); the fix takes this mark off.
-
-  it.fails('A5b the director uploads a new version of the warning file', async () => {
+  it('A5b the director uploads a new version of the warning file', async () => {
     const control = await plainControl();
     const plainVersion = await announceVersion(plainUser, control.warning.fileId, pdf('plain'), 'plain.pdf');
     const warning = await warningFor(directorEmployee);

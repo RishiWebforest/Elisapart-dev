@@ -146,7 +146,7 @@ const rows: Row[] = [
         employeeId: principals[n] ?? '',
         substituteUserId: anna,
         startsAt: new Date(Date.now() + 86_400_000).toISOString(),
-        endsAt: null,
+        endsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       }),
   },
   {

@@ -12,6 +12,7 @@ import { notify } from '../../platform/notifications/notify';
 import { authorize } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { protectFields } from '../../platform/rights/engine/fields';
+import { sameIdAgain } from '../../platform/same-id';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { detailOf, forChange, loadVisible, type EmployeeDetail } from './employees.service';
 import { currentBankRow } from './record';
@@ -301,7 +302,12 @@ async function writeBank(
   return { last4Before: before?.iban.slice(-4) ?? null, last4: values.iban.slice(-4) };
 }
 
-/** Bank details from a date, by who holds `hr.bank_edit` (the Super Admin by default). */
+/**
+ * Bank details from a date, by who holds `hr.bank_edit` (the Super Admin by default). The rows carry
+ * row-level security (review 05, F-01): an id of a row the caller cannot see fails at the insert and
+ * answers "not found" (X-19). The employee lock serialises the caller's own repeats, so a refused
+ * insert is never the caller's own row.
+ */
 export async function changeBank(ctx: AuthContext, employeeId: string, bankId: string, input: BankInput): Promise<EmployeeDetail> {
   if (ctx.viewAs) throw readOnly();
   if (!isUuid(bankId)) throw notFound();
@@ -311,7 +317,7 @@ export async function changeBank(ctx: AuthContext, employeeId: string, bankId: s
     if (taken && taken.employeeId !== employeeId) throw notFound();
     if (!taken) await writeBank(tx, ctx, employeeId, bankId, home.unitId, input, 'ADMIN');
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
-  });
+  }).catch((error: unknown) => sameIdAgain<EmployeeDetail>(error, async () => null));
 }
 
 export interface BankDetails {
@@ -530,7 +536,7 @@ export async function changeOwnBank(ctx: AuthContext, bankId: string, input: Ban
     });
     await tellOwnChange(tx, ctx, employee.id, home.unitId, changeId, ['bank'], true);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employee.id), { revealSalary: false });
-  });
+  }).catch((error: unknown) => sameIdAgain<EmployeeDetail>(error, async () => null));
 }
 
 /** "Seen": who edits the person marks the person's own change as noticed. */

@@ -277,6 +277,14 @@ async function resolveTarget(tx: Tx, ctx: AuthContext, target: AnnounceInput['ta
     const file = await tx.file.findUniqueOrThrow({ where: { id: target.fileId }, select: { unitId: true, uploadedById: true } });
     // FL-6 (OQ-39): a new version needs the right to download too.
     if (!holdsAll(ctx, DOWNLOAD, file.unitId)) throw denied('A new version needs the right to download files.');
+    // Review 05, F-02 (decision 3): a new version changes the file on every record it sits on, so the person
+    // needs the right to add there on each of them, also on records they cannot see.
+    const all = await tx.fileLink.count({ where: { fileId: target.fileId, unlinkedAt: null } });
+    if (all !== seen.length) throw denied('This file sits on a record you cannot change.');
+    for (const entry of seen) {
+      const refusal = mayAdd(ctx, entry.record, entry.place);
+      if (refusal) throw refusal;
+    }
     return { place: first.place, record: first.record, unitId: file.unitId, fileId: target.fileId, link: null };
   }
   const purpose = target.purpose ?? 'attachment';
@@ -347,6 +355,13 @@ async function findDuplicate(tx: Tx, ctx: AuthContext, unitId: string, sha: Buff
   for (const file of files) {
     const seen = await visibleLinks(tx, ctx, file.id);
     if (seen.length === 0) continue;
+    // Review 05, F-02 (decision 3): a file that sits on a one-file place (a personnel document, a logo, a
+    // processor's document) is never offered for another record, whoever sees it.
+    const places = await tx.fileLink.findMany({
+      where: { fileId: file.id, unlinkedAt: null },
+      select: { entityType: true, purpose: true },
+    });
+    if (places.some((link) => !placeOf(link.entityType, link.purpose).many)) continue;
     return {
       fileId: file.id,
       title: file.title,

@@ -318,7 +318,8 @@ describe('protected fields (R-16)', () => {
   const ipRule = {
     fieldKey: 'identity.security.ip',
     paths: ['ip', 'userAgent'] as const,
-    subject: (row: SessionRow) => ({ unitId: null, subjectUserId: row.userId }),
+    // As on the sessions page (review 05, F-01): an IP address is asked in any hotel of the reader.
+    subject: (row: SessionRow) => ({ unitId: null, subjectUserId: row.userId, anyUnit: true }),
   };
 
   it('hides other people’s IP addresses, lists them as hidden, and shows the reader their own', async () => {

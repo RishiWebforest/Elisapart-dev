@@ -254,6 +254,7 @@ const T = {
     textLeftOut: '(Text einer anderen Person, nicht enthalten)',
     fileChecking: 'nicht enthalten: die Virenprüfung läuft noch',
     fileNotAvailable: 'nicht enthalten: nicht verfügbar',
+    filedForOther: 'ein Dokument für eine andere Person abgelegt (nicht enthalten)',
     parts: {
       account: 'Konto und Stammdaten',
       security: 'Anmeldungen und Geräte',
@@ -284,6 +285,7 @@ const T = {
     textLeftOut: '(another person’s text, not included)',
     fileChecking: 'not included: the virus check is still running',
     fileNotAvailable: 'not included: not available',
+    filedForOther: 'a document filed for another person (not included)',
     parts: {
       account: 'Account and master data',
       security: 'Sign-ins and devices',
@@ -640,15 +642,42 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
       };
     }
     case 'files': {
-      const versions = await tx.fileVersion.findMany({
-        where: { uploadedById: subject },
+      // Review 05, F-03 (decision 4): the files of the person's own records. What they uploaded into
+      // somebody else's personnel file is named as such, without title or content; the documents of their
+      // own personnel file that are marked for them go in, whoever uploaded them.
+      const employeeId = (await tx.user.findUniqueOrThrow({ where: { id: subject }, select: { employeeId: true } })).employeeId;
+      const own = employeeId
+        ? await tx.personnelDocument.findMany({
+            where: { employeeId, visibility: 'EMPLOYEE_VISIBLE', removedAt: null, fileId: { not: null } },
+            select: { fileId: true },
+          })
+        : [];
+      const ownFileIds = own.map((row) => row.fileId as string);
+      const uploaded = await tx.fileVersion.findMany({
+        where: { OR: [{ uploadedById: subject }, ...(ownFileIds.length ? [{ fileId: { in: ownFileIds } }] : [])] },
         orderBy: { uploadedAt: 'asc' },
         include: { file: { select: { title: true, unitId: true } }, blob: { select: { storageKey: true, scanStatus: true } } },
       });
+      const othersFiles = new Set(
+        (
+          await tx.personnelDocument.findMany({
+            where: {
+              fileId: { in: uploaded.map((version) => version.fileId) },
+              ...(employeeId ? { employeeId: { not: employeeId } } : {}),
+            },
+            select: { fileId: true },
+          })
+        ).map((row) => row.fileId as string),
+      );
+      const versions = uploaded;
       const files: PartResult['files'] = [];
       const rows: string[][] = [];
       const used = new Set<string>();
       for (const version of versions) {
+        if (othersFiles.has(version.fileId)) {
+          rows.push([hotel(version.unitId), t.filedForOther, '', String(version.versionNo), at(version.uploadedAt), t.filedForOther]);
+          continue;
+        }
         let path = `dateien/${safe(version.file.title)}-v${version.versionNo}-${safe(version.originalFileName)}`;
         while (used.has(path)) path = `${path}-${used.size}`;
         used.add(path);

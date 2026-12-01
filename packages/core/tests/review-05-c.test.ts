@@ -139,7 +139,13 @@ async function actingKeys(userId: string, unitId: string, principal: string) {
     .map(([key]) => key)
     .sort();
 }
-async function represent(principalEmployee: string, substituteUserId: string | null, starter = superAdmin, endsAt: string | null = null) {
+// Review 05 fixes, decision 14: a representation has an end; the probes give it 30 days.
+async function represent(
+  principalEmployee: string,
+  substituteUserId: string | null,
+  starter = superAdmin,
+  endsAt: string | null = new Date(Date.now() + 30 * 86_400_000).toISOString(),
+) {
   const id = newId();
   await startRepresentation(await as(starter), id, {
     employeeId: principalEmployee,
@@ -175,10 +181,12 @@ afterAll(async () => {
 
 // ── S4#0 ────────────────────────────────────────────────────────────────
 describe('C1 an exit set by a hotel director deactivates accounts outside their area', () => {
-  async function scenario(label: string, roleKey: string, roleUnit: string | null) {
+  // Review 05 fixes, decision 7: an exit whose deactivation day has passed needs the right of "deactivate
+  // now", so the control (a plain employee) is let go by the Super Admin; the probe stays the director's.
+  async function scenario(label: string, roleKey: string, roleUnit: string | null, actor = directorA) {
     const target = await staff(roleKey, roleUnit);
     const before = describeRoles(await openAssignments(target.user));
-    const set = await setExitPast(directorA, target.employee);
+    const set = await setExitPast(actor, target.employee);
     const tick = await lifecycleTick();
     const after = await userRow(target.user);
     const rolesAfter = describeRoles(await openAssignments(target.user));
@@ -193,9 +201,8 @@ describe('C1 an exit set by a hotel director deactivates accounts outside their 
   }
 
   // S4#0 (group manager variant)
-  // KNOWN-ISSUE: review 05, F-07 (probe C1); the fix takes this mark off.
-  it.fails('C1 group manager linked to an employee of A', async () => {
-    const control = await scenario('control EMP@A', 'EMP', unitA);
+  it('C1 group manager linked to an employee of A', async () => {
+    const control = await scenario('control EMP@A', 'EMP', unitA, superAdmin);
     const probe = await scenario('probe GROUP_MANAGER@group', 'GROUP_MANAGER', null);
     const obs = `${control.line} | ${probe.line}`;
     out(`C1 ${obs}`);
@@ -204,8 +211,7 @@ describe('C1 an exit set by a hotel director deactivates accounts outside their 
   });
 
   // S4#0 (role in another hotel variant)
-  // KNOWN-ISSUE: review 05, F-07 (probe C1b); the fix takes this mark off.
-  it.fails('C1b account with an LA role in hotel B, linked to an employee of A', async () => {
+  it('C1b account with an LA role in hotel B, linked to an employee of A', async () => {
     const target = await staff('LA', unitB);
     await assignRole(target.user, 'EMP', unitA);
     clearGrantCache();
@@ -221,8 +227,7 @@ describe('C1 an exit set by a hotel director deactivates accounts outside their 
   });
 
   // S4#0 (Super Admin variant)
-  // KNOWN-ISSUE: review 05, F-07 (probe C1c); the fix takes this mark off.
-  it.fails('C1c Super Admin linked to an employee of A', async () => {
+  it('C1c Super Admin linked to an employee of A', async () => {
     const target = await staff('SA', null);
     const before = describeRoles(await openAssignments(target.user));
     const set = await setExitPast(directorA, target.employee);
@@ -259,7 +264,7 @@ describe('C2 one failing leaver stops the hourly job hr.tick for everyone', () =
       employeeId: principal.employee,
       substituteUserId: sub,
       startsAt: new Date(Date.now() + 3_600_000).toISOString(),
-      endsAt: null,
+      endsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
     });
     await system((tx) => tx.representation.update({ where: { id: repId }, data: { startsAt: new Date(Date.now() - 60_000) } }));
 
@@ -347,7 +352,11 @@ describe('C3 deactivation leaves fixed-substitute entries that start today or la
     };
     const page = await representationOf(await sa(), pToday.employee);
     const start = await answer(
-      startRepresentation(await sa(), newId(), { employeeId: pToday.employee, startsAt: new Date().toISOString(), endsAt: null }),
+      startRepresentation(await sa(), newId(), {
+        employeeId: pToday.employee,
+        startsAt: new Date().toISOString(),
+        endsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      }),
     );
     const obs = `validTo: past-entry=${to(pastId)} today-entry=${to(todayId)} later-entry=${to(laterId)} | ADM-24 of today-principal shows fixed=${page.fixed?.substitute.userId === lea.user ? 'deactivated Lea' : JSON.stringify(page.fixed)} | startRepresentation without substitute=${start}`;
     out(`C3 ${obs}`);
@@ -430,8 +439,7 @@ describe('C4 deactivation ends representations by bulk update', () => {
 // ── S5b#0 ───────────────────────────────────────────────────────────────
 describe('C5 a support account named substitute', () => {
   // S5b#0
-  // KNOWN-ISSUE: review 05, F-06 (probe C5); the fix takes this mark off.
-  it.fails('C5 a support account substitutes a director with an open end and keeps acting after its access ended', async () => {
+  it('C5 a support account substitutes a director with an open end and keeps acting after its access ended', async () => {
     const fresh = { stepUpAt: new Date() };
     // Control: a support account whose access ended, without a representation, may not act.
     const plain = await createUser({ kind: 'SUPPORT' });
@@ -500,7 +508,7 @@ describe('C6 a director starts a representation with themselves as substitute', 
         employeeId: principal.employee,
         substituteUserId: principal.user,
         startsAt: new Date().toISOString(),
-        endsAt: null,
+        endsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       }),
     );
     let start: string;
@@ -521,8 +529,7 @@ describe('C6 a director starts a representation with themselves as substitute', 
 // ── S5b#3 ───────────────────────────────────────────────────────────────
 describe('C7 a representation keeps giving rights after the person is deactivated on Users & rights', () => {
   // S5b#3 (deactivateAccount part; the "substitute leaves the hotel" variant is C8, the same defect as S5a#0)
-  // KNOWN-ISSUE: review 05, F-10 (probe C7); the fix takes this mark off.
-  it.fails('C7 deactivateAccount on the principal; the substitute keeps the delegated rights', async () => {
+  it('C7 deactivateAccount on the principal; the substitute keeps the delegated rights', async () => {
     // Control: offboarding's deactivation ends the representation and the delegated rights.
     const k = await staff('LA', unitA);
     const m = await account('EMP', unitA);
@@ -552,8 +559,7 @@ describe('C7 a representation keeps giving rights after the person is deactivate
 // ── S5a#0 (and S5b#3 variant) ───────────────────────────────────────────
 describe('C8 a substitute keeps the rights in a hotel after they stop working there', () => {
   // S5a#0, also S5b#3 variant (same defect, probed once)
-  // KNOWN-ISSUE: review 05, F-10 (probe C8); the fix takes this mark off.
-  it.fails("C8 the substitute's only role in A ends and they get a role in B", async () => {
+  it("C8 the substitute's only role in A ends and they get a role in B", async () => {
     const p = await staff('LA', unitA);
     const s = await account('EMP', unitA);
     await represent(p.employee, s);

@@ -163,7 +163,13 @@ async function accessTo(
   if (row.visibility === 'INTERNAL' && !canReveal(ctx, protectedField('hr.file.internal'), subject)) return null;
   if (row.documentType.documentType?.sensitivity === 'DISCIPLINARY' && !canReveal(ctx, protectedField('hr.file.disciplinary'), subject))
     return null;
-  const manage = viewAll && (await can(tx, ctx, MANAGE, { unitId: row.unitId, access: 'write', record }));
+  const disciplinary = row.documentType.documentType?.sensitivity === 'DISCIPLINARY';
+  // Review 05, F-04 (decision 6): a formal warning is managed only with the warning right; being its subject
+  // gives reading only, also to someone who manages personnel files.
+  const manage =
+    viewAll &&
+    (await can(tx, ctx, MANAGE, { unitId: row.unitId, access: 'write', record })) &&
+    (!disciplinary || (await can(tx, ctx, DISCIPLINARY_MANAGE, { unitId: row.unitId, access: 'write', record })));
   return { manage, self };
 }
 
@@ -427,6 +433,9 @@ export async function updatePersonnelDocument(
     if (!row || !access || row.removedAt) throw notFound();
     const record = { subjectEmployeeId: row.employeeId };
     await authorize(tx, ctx, MANAGE, { unitId: row.unitId, access: 'write', record });
+    // F-04: any change to a warning needs the warning right.
+    if (row.documentType.documentType?.sensitivity === 'DISCIPLINARY')
+      await authorize(tx, ctx, DISCIPLINARY_MANAGE, { unitId: row.unitId, access: 'write', record });
     if (row.version !== change.version) throw versionConflict();
     const data: { documentTypeId?: string; visibility?: PersonnelVisibility } = {};
     const changes: Array<{ field: string; old: unknown; new: unknown }> = [];

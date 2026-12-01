@@ -119,7 +119,7 @@ describe('a representation (RE-2 to RE-4, RS-1, RS-2)', () => {
     const page = await startRepresentation(await la(), id, {
       employeeId: principalEmployee,
       startsAt: new Date().toISOString(),
-      endsAt: null,
+      endsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
     });
     expect(page.representations[0]).toMatchObject({ id, status: 'ACTIVE', substitute: { userId: substitute } });
     clearGrantCache();

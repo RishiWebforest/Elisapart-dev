@@ -25,6 +25,8 @@ export interface FieldSubject {
    * released), so the subject sees it only by the rights, like anyone else. Left out: the subject sees it.
    */
   shownToSubject?: boolean;
+  /** No hotel named: the right held in any hotel counts (only for fields the reader reaches through another check). */
+  anyUnit?: boolean;
 }
 
 export interface HiddenField {
@@ -41,13 +43,19 @@ export function protectedField(key: string): ProtectedFieldDef {
   return definition;
 }
 
-function effectiveAt(ctx: AuthContext, key: string, unitId: string | null): GrantInfo | undefined {
+/**
+ * The grant that decides, in the subject's hotel. Review 05, F-01 (decision 2): no hotel named means the
+ * group's grant only; "the right in any hotel" is used only where a field asks for it (`anyUnit`, the IP
+ * addresses of accounts the reader may see), never for a person's salary or bank details.
+ */
+function effectiveAt(ctx: AuthContext, key: string, unitId: string | null, anyUnit = false): GrantInfo | undefined {
   const usable = (info: GrantInfo | undefined) => (info && info.missing.length === 0 && info.scopes.length > 0 ? info : undefined);
   if (unitId) return usable(ctx.grants.units.get(unitId)?.get(key));
-  for (const map of ctx.grants.units.values()) {
-    const info = usable(map.get(key));
-    if (info) return info;
-  }
+  if (anyUnit)
+    for (const map of ctx.grants.units.values()) {
+      const info = usable(map.get(key));
+      if (info) return info;
+    }
   return usable(ctx.grants.group.get(key));
 }
 
@@ -76,7 +84,7 @@ function revealedByRights(ctx: AuthContext, definition: ProtectedFieldDef, subje
   const { allOf, recordScope } = definition.reveal;
   const record: RecordFacts = { ...subject.record, subjectEmployeeId: subject.subjectEmployeeId ?? subject.record?.subjectEmployeeId };
   return allOf.every((key, index) => {
-    const info = effectiveAt(ctx, key, subject.unitId);
+    const info = effectiveAt(ctx, key, subject.unitId, subject.anyUnit);
     if (!info) return false;
     if (index === 0 && recordScope && !info.scopes.includes(recordScope)) return false;
     return recordPasses(ctx, info, { unitId: subject.unitId ?? 'ANY', record });
@@ -151,6 +159,6 @@ export async function protectFields<T extends Record<string, unknown>>(
 export function mayEditField(ctx: AuthContext, fieldKey: string, subject: FieldSubject): boolean {
   const { editPermissionKey } = protectedField(fieldKey);
   if (!editPermissionKey) return false;
-  const info = effectiveAt(ctx, editPermissionKey, subject.unitId);
+  const info = effectiveAt(ctx, editPermissionKey, subject.unitId, subject.anyUnit);
   return info !== undefined && recordPasses(ctx, info, { unitId: subject.unitId ?? 'ANY', record: subject.record });
 }

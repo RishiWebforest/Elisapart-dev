@@ -74,7 +74,15 @@ export type {
   PersonnelType,
   PersonnelVisibility,
 } from './personnel.service';
-export { deactivateNow, finishOnboarding, markOnboardingItem, offboardingOf, onboardingOf, runLifecycleTick } from './lifecycle.service';
+export {
+  deactivateNow,
+  finishOnboarding,
+  reactivateEmployee,
+  markOnboardingItem,
+  offboardingOf,
+  onboardingOf,
+  runLifecycleTick,
+} from './lifecycle.service';
 export type { LifecycleTick, Offboarding, OffboardingCheck, Onboarding, OnboardingItem, OnboardingKey } from './lifecycle.service';
 export {
   acknowledgeReturnSummary,

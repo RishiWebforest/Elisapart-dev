@@ -130,3 +130,12 @@ The planned change of home hotel (UT-1, UT-2) with the move of the personnel fil
 - `addAssignment` ("Add hotel") needs the transfer right in the new hotel and the edit right in the home hotel, as the screen asks. An assignment id that belongs to another person answers `NOT_FOUND`; the same request twice at the same moment is one assignment (X-19).
 - `changeAssignment` takes the list of functions (shared) after the hotel and answers `VERSION_CONFLICT` when a merge moved the row meanwhile (MD-10).
 - Tests: `review-03-employees.test.ts` ("review 04 and review 03 F-21: small points around employees").
+
+## Review 05 fixes, part 1 (1 Dec 2026)
+
+- F-01: salary and bank details are asked in the person's home hotel only; who cannot see it gets the replacement text (the field check has no fallback to "any hotel"; `anyUnit` only for IP addresses). The three tables of working conditions, salaries and bank details carry row-level security (`app.employee_in_scope`: an assignment in a hotel of the scope, or the person).
+- F-03: the person export's files: their own records; what they filed for others is named, not included.
+- F-04: a warning is managed (removed, replaced, changed) only with `hr.disciplinary_manage`; its subject reads only.
+- F-06: a substitute is an internal, active colleague of the hotel for the whole period (`platform/rights/works-in.ts`); the engine passes rights only while the substitute still works there and the person is active. A representation needs an end, at most `representation.maxDays` (60).
+- F-07: an exit for a person with roles beyond the actor's area needs `admin.users_manage` over that account; an exit whose deactivation day has passed needs it in the home hotel. The job ends only the roles in the hotels the person leaves and deactivates the account only when no role remains. `reactivateEmployee` (route `POST /admin/employees/:id/reactivate`) brings a deactivated employee back.
+- Rule X-21 with its test `tests/rule-second-way.test.ts`.

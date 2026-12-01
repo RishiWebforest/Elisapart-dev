@@ -29,7 +29,9 @@ const assertVisible = (tx: Tx, ctx: AuthContext, userId: string, access: 'read' 
 const ipProtection = <T extends { userId: string | null }>(paths: readonly (keyof T & string)[]) => ({
   fieldKey: 'identity.security.ip',
   paths,
-  subject: (row: T) => ({ unitId: null, subjectUserId: row.userId }),
+  // The reader reaches these accounts through `admin.sessions_manage` in their hotels (assertVisible); the
+  // field asks for the right in any hotel (review 05, F-01: only where it is meant).
+  subject: (row: T) => ({ unitId: null, subjectUserId: row.userId, anyUnit: true }),
 });
 
 export interface UserSessionsView {

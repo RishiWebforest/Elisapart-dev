@@ -2726,7 +2726,9 @@
     "progress": "{done} von {total} erledigt",
     "reason": "Grund",
     "reminders": "Hinweise",
-    "reminders-value": "{days} Tage vor dem Austritt, wenn noch etwas offen ist"
+    "reminders-value": "{days} Tage vor dem Austritt, wenn noch etwas offen ist",
+    "reactivate": "Reaktivieren",
+    "reactivate-subtitle": "Die Person ist wieder aktiv, ohne Austrittsdatum. Ihr Konto wird unter „Benutzer & Rechte“ wieder freigeschaltet."
   },
   "livestatus": {
     "2-offline-clock-events-synchronised": "2 Offline-Buchungen synchronisiert – bitte prüfen",

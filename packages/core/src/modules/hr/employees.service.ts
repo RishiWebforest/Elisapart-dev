@@ -29,7 +29,9 @@ import {
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
-import { visibleUsersWhere } from '../../platform/rights/visibility';
+import { assertUserVisible, visibleUsersWhere } from '../../platform/rights/visibility';
+import { HR_SETTINGS } from '../../platform/settings/catalogue';
+import { getSetting } from '../../platform/settings/settings.service';
 import { conditionsOf, type EmployeeConditions } from './record';
 import { assignmentSpan, invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
 
@@ -653,6 +655,26 @@ export async function setExitDate(
       employee.assignments.some((row) => row.effectiveFrom > exitDate && (row.effectiveTo === null || row.effectiveTo > row.effectiveFrom))
     )
       throw validation('exitDate', 'before_assignment', 'An assignment starts after this exit date.');
+    // Review 05, F-07 (decision 7): a person whose account holds a role beyond the actor's area (another
+    // hotel, a group of hotels, the group, Super Admin) is let go only by who manages that account. An exit
+    // whose deactivation day has passed already is "deactivate now", with its right.
+    const linked = await tx.user.findFirst({ where: { employeeId: id }, select: { id: true } });
+    if (linked) {
+      const roles = await tx.roleAssignment.findMany({
+        where: { userId: linked.id, endedAt: null, OR: [{ validTo: null }, { validTo: { gt: ctx.now } }] },
+        select: { scopeType: true, scopeUnitId: true },
+      });
+      let beyond = false;
+      for (const role of roles) {
+        if (role.scopeType !== 'UNIT' || !role.scopeUnitId) beyond = true;
+        else if (!(await can(tx, ctx, OFFBOARD, { unitId: role.scopeUnitId, access: 'write' }))) beyond = true;
+        if (beyond) break;
+      }
+      if (beyond) await assertUserVisible(tx, ctx, USERS_MANAGE, linked.id, 'write');
+    }
+    const delay = await getSetting(tx, HR_SETTINGS.deactivationDelayDays);
+    const deactivationDay = new Date(exitDate.getTime() + delay * 86_400_000);
+    if (dayOf(deactivationDay) <= berlinDate(ctx.now)) await authorize(tx, ctx, USERS_MANAGE, { unitId: home.unitId, access: 'write' });
     await tx.employee.update({
       where: { id },
       data: { exitDate, lifecycleStatus: 'EXIT_SCHEDULED', version: { increment: 1 }, updatedById: ctx.principal.userId },

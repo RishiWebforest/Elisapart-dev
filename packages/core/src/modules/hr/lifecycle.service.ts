@@ -246,7 +246,7 @@ export interface Offboarding {
   checks: OffboardingCheck[];
   userId: string | null;
   version: number;
-  may: { deactivateNow: boolean };
+  may: { deactivateNow: boolean; reactivate: boolean };
 }
 
 const addDays = (day: string, days: number) => {
@@ -298,7 +298,10 @@ export async function offboardingOf(ctx: AuthContext, employeeId: string): Promi
       checks: await checksOf(tx, user?.id ?? null, home.unitId, ctx.now),
       userId: user?.id ?? null,
       version: employee.version,
-      may: { deactivateNow: offboard && manageUsers && employee.lifecycleStatus !== 'DEACTIVATED' },
+      may: {
+        deactivateNow: offboard && manageUsers && employee.lifecycleStatus !== 'DEACTIVATED' && user?.id !== ctx.principal.userId,
+        reactivate: offboard && manageUsers && employee.lifecycleStatus === 'DEACTIVATED',
+      },
     };
   });
 }
@@ -327,8 +330,19 @@ async function deactivate(
   if (employee.lifecycleStatus === 'DEACTIVATED') return false;
   const unitId = employee.assignments[0]?.unitId ?? null;
   const user = employee.user;
+  // Review 05, F-07 (decision 7): the person leaves the hotels of their assignments. Roles there end;
+  // roles elsewhere (another hotel without an assignment, a group of hotels, the group) stay, and the
+  // account is deactivated only when nothing remains.
+  const left = [...new Set((await tx.employeeUnit.findMany({ where: { employeeId }, select: { unitId: true } })).map((row) => row.unitId))];
   if (user) {
-    if (user.status !== 'DEACTIVATED') {
+    await tx.roleAssignment.updateMany({
+      where: { userId: user.id, endedAt: null, scopeType: 'UNIT', scopeUnitId: { in: left } },
+      data: { endedAt: now },
+    });
+    const remaining = await tx.roleAssignment.count({
+      where: { userId: user.id, endedAt: null, OR: [{ validTo: null }, { validTo: { gt: now } }] },
+    });
+    if (remaining === 0 && user.status !== 'DEACTIVATED') {
       await tx.user.update({
         where: { id: user.id },
         data: {
@@ -342,19 +356,25 @@ async function deactivate(
       });
       await tx.accountToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: now } });
       await endSessionsOf(tx, user.id, 'ACCOUNT_DEACTIVATED', { endedById: by.userId === SYSTEM_USER_ID ? null : by.userId, now });
+    } else {
+      await tx.user.update({ where: { id: user.id }, data: { rightsVersion: { increment: 1 } } });
     }
-    await tx.roleAssignment.updateMany({ where: { userId: user.id, endedAt: null }, data: { endedAt: now } });
     const today = new Date(`${berlinDate(now)}T00:00:00Z`);
     await tx.fixedSubstitute.updateMany({
-      where: { OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], validTo: null, validFrom: { lt: today } },
+      where: {
+        unitId: { in: left },
+        OR: [{ principalUserId: user.id }, { substituteUserId: user.id }],
+        validTo: null,
+        validFrom: { lt: today },
+      },
       data: { validTo: today, version: { increment: 1 } },
     });
     await tx.representation.updateMany({
-      where: { OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], status: 'ACTIVE' },
+      where: { unitId: { in: left }, OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], status: 'ACTIVE' },
       data: { status: 'ENDED', endedAt: now, endReason: 'deactivated', version: { increment: 1 } },
     });
     await tx.representation.updateMany({
-      where: { OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], status: 'SCHEDULED' },
+      where: { unitId: { in: left }, OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], status: 'SCHEDULED' },
       data: { status: 'CANCELLED', endedAt: now, endReason: 'deactivated', version: { increment: 1 } },
     });
   }
@@ -391,6 +411,52 @@ export async function deactivateNow(
     const linked = await tx.user.findFirst({ where: { employeeId }, select: { id: true } });
     if (linked?.id === ctx.principal.userId) throw invalidState('You cannot deactivate yourself.');
     await deactivate(tx, employeeId, { userId: ctx.principal.userId, actor: actorOf(ctx, home.unitId) }, ctx.now, reason);
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
+  });
+}
+
+/**
+ * Review 05 fixes, decision 7: a deactivated employee comes back (the Super Admin: offboarding and account
+ * rights in the home hotel), with a reason. The record is active again (or in onboarding, when it was never
+ * finished) without an exit date; the account is reactivated on the Users page, as before.
+ */
+export async function reactivateEmployee(
+  ctx: AuthContext,
+  employeeId: string,
+  input: { version: number; reason: string },
+): Promise<EmployeeDetail> {
+  if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+  const reason = input.reason.trim();
+  if (!reason) throw validation('reason', 'required', 'A reason');
+  if (reason.length > 500) throw validation('reason', 'too_long', 'At most 500 characters');
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { employee, home } = await forChange(tx, ctx, employeeId, OFFBOARD, input.version);
+    await authorize(tx, ctx, USERS_MANAGE, { unitId: home.unitId, access: 'write' });
+    if (employee.lifecycleStatus !== 'DEACTIVATED') throw invalidState('This employee is not deactivated.');
+    const status = employee.onboardedAt ? 'ACTIVE' : 'ONBOARDING';
+    await tx.employee.update({
+      where: { id: employeeId },
+      data: {
+        lifecycleStatus: status,
+        exitDate: null,
+        reactivatedAt: ctx.now,
+        reactivatedById: ctx.principal.userId,
+        version: { increment: 1 },
+        updatedById: ctx.principal.userId,
+      },
+    });
+    await writeAudit(tx, actorOf(ctx, home.unitId), {
+      unitId: home.unitId,
+      module: 'hr',
+      entityType: 'Employee',
+      entityId: employeeId,
+      action: 'STATUS_CHANGE',
+      changes: [
+        { field: 'status', old: 'DEACTIVATED', new: status },
+        { field: 'exitDate', old: employee.exitDate ? dayOf(employee.exitDate) : null, new: null },
+      ],
+      reason,
+    });
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
   });
 }

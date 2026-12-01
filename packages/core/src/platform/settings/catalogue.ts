@@ -549,6 +549,13 @@ export const HR_SETTINGS = {
     overridePolicy: 'CENTRAL_ONLY',
     source: 'step 3 plan (RE-5, AUTH-18)',
   }),
+  representationMaxDays: defineSetting({
+    key: 'representation.maxDays',
+    schema: z.number().int().min(1).max(365),
+    default: 60,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'review 05 fixes, decision 14: a representation has an end, at most this many days after its start',
+  }),
   returnSummaryRemindAfterHours: defineSetting({
     key: 'returnSummary.remindAfterHours',
     schema: z.number().int().min(1).max(168),

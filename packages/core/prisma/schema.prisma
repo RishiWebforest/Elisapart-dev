@@ -354,6 +354,7 @@ model User {
   employeeOwnChangesSeen     EmployeeOwnChange[]   @relation("EmployeeOwnChangeNoticedBy")
   departmentHeadsCreated     DepartmentHead[]      @relation("DepartmentHeadCreatedBy")
   employeesOnboarded         Employee[]            @relation("EmployeeOnboardedBy")
+  employeesReactivated       Employee[]            @relation("EmployeeReactivatedBy")
   fixedSubstituteOf          FixedSubstitute[]     @relation("FixedSubstitutePrincipal")
   fixedSubstituteFor         FixedSubstitute[]     @relation("FixedSubstituteSubstitute")
   representedBy              Representation[]      @relation("RepresentationPrincipal")
@@ -1604,6 +1605,9 @@ model Employee {
   /// OF-3, OF-4: deactivated after the exit, by the job or at once by the Super Admin (with a note).
   deactivatedAt           DateTime?               @map("deactivated_at") @db.Timestamptz(6)
   deactivationNote        String?                 @map("deactivation_note")
+  /// Review 05 fixes, decision 7: brought back by the Super Admin after a deactivation.
+  reactivatedAt           DateTime?               @map("reactivated_at") @db.Timestamptz(6)
+  reactivatedById         String?                 @map("reactivated_by_id") @db.Uuid
   anonymisedAt            DateTime?               @map("anonymised_at") @db.Timestamptz(6)
   createdAt               DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
   createdById             String?                 @map("created_by_id") @db.Uuid
@@ -1611,12 +1615,13 @@ model Employee {
   updatedById             String?                 @map("updated_by_id") @db.Uuid
   version                 Int                     @default(1)
 
-  onboardedBy User?          @relation("EmployeeOnboardedBy", fields: [onboardedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_onboarded_by_id_fkey")
-  createdBy   User?          @relation("EmployeeCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_created_by_id_fkey")
-  updatedBy   User?          @relation("EmployeeUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_updated_by_id_fkey")
+  reactivatedBy User?          @relation("EmployeeReactivatedBy", fields: [reactivatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_reactivated_by_id_fkey")
+  onboardedBy   User?          @relation("EmployeeOnboardedBy", fields: [onboardedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_onboarded_by_id_fkey")
+  createdBy     User?          @relation("EmployeeCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_created_by_id_fkey")
+  updatedBy     User?          @relation("EmployeeUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_updated_by_id_fkey")
   /// The account of this person, when one is linked (users.employee_id).
-  user        User?
-  assignments EmployeeUnit[]
+  user          User?
+  assignments   EmployeeUnit[]
 
   terms              EmployeeTerms[]
   salaries           EmployeeSalary[]

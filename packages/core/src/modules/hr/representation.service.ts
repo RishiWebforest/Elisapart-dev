@@ -21,6 +21,7 @@ import { getSetting } from '../../platform/settings/settings.service';
 import { raisedByDatabase } from '../../db/conflicts';
 import { loadVisible } from './employees.service';
 import { invalidState, notFound, validation, versionConflict } from './shared';
+import { worksInUnit } from '../../platform/rights/works-in';
 
 const MANAGE = 'admin.substitutes_manage';
 const SENSITIVE_GRANT = 'admin.delegation_sensitive_grant';
@@ -73,22 +74,9 @@ const nameOf = (user: { id: string; displayName: string }): PersonRef => ({ user
 const dayOf = (date: Date) => date.toISOString().slice(0, 10);
 const people = { select: { id: true, displayName: true } } as const;
 
-/** RE-1, RE-6: the person works in that hotel: an active role there (or one for every hotel). */
-async function worksIn(tx: Tx, userId: string, unitId: string, now: Date): Promise<boolean> {
-  const count = await tx.roleAssignment.count({
-    where: {
-      userId,
-      endedAt: null,
-      validFrom: { lte: now },
-      AND: [
-        { OR: [{ validTo: null }, { validTo: { gt: now } }] },
-        { OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE'] } }] },
-      ],
-      user: { status: { not: 'DEACTIVATED' } },
-    },
-  });
-  return count > 0;
-}
+/** RE-1, RE-6, review 05 F-06: an internal, active colleague of the hotel for the whole period. */
+const worksIn = (tx: Tx, userId: string, unitId: string, from: Date, until: Date | null = null) =>
+  worksInUnit(tx, userId, unitId, from, until);
 
 /** The person's account and home hotel, as the reader may see them (E-1). */
 async function principalOf(tx: Tx, ctx: AuthContext, employeeId: string) {
@@ -220,7 +208,14 @@ export async function setFixedSubstitute(ctx: AuthContext, id: string, input: Fi
       return;
     }
     if (input.substituteUserId === user.id) throw validation('substituteUserId', 'self', 'Someone else.');
-    if (!(await worksIn(tx, input.substituteUserId, unitId, ctx.now))) {
+    if (
+      !(await worksIn(
+        tx,
+        input.substituteUserId,
+        unitId,
+        new Date(Math.max(ctx.now.getTime(), new Date(`${input.validFrom}T00:00:00Z`).getTime())),
+      ))
+    ) {
       throw new AppError('SUBSTITUTE_NOT_IN_HOTEL', 422, 'The substitute does not work in this hotel.');
     }
     // A running fixed substitute ends where the new one starts.
@@ -307,10 +302,15 @@ export async function startRepresentation(ctx: AuthContext, id: string, input: R
   if (Number.isNaN(startsAt.getTime())) throw validation('startsAt', 'invalid', 'A time');
   if (endsAt && (Number.isNaN(endsAt.getTime()) || endsAt <= startsAt)) throw validation('endsAt', 'before_start', 'After the start.');
   if (endsAt && endsAt <= ctx.now) throw validation('endsAt', 'past', 'In the future.');
+  // Review 05 fixes, decision 14: a representation has an end, at most `representation.maxDays` after its start.
+  if (!endsAt) throw validation('endsAt', 'required', 'An end date');
   await withScope(scopeOf(ctx), async (tx) => {
     const { unitId, user } = await principalOf(tx, ctx, input.employeeId);
     await authorize(tx, ctx, MANAGE, { unitId, access: 'write' });
     if (!user) throw invalidState('The person has no account.');
+    const maxDays = await getSetting(tx, HR_SETTINGS.representationMaxDays);
+    if (endsAt && endsAt.getTime() - startsAt.getTime() > maxDays * 86_400_000)
+      throw validation('endsAt', 'too_long', `At most ${maxDays} days`);
     const existing = await tx.representation.findUnique({ where: { id }, select: { principalUserId: true } });
     if (existing) {
       if (existing.principalUserId !== user.id) throw notFound();
@@ -324,7 +324,7 @@ export async function startRepresentation(ctx: AuthContext, id: string, input: R
     const substituteUserId = input.substituteUserId ?? fixed?.substituteUserId;
     if (!substituteUserId) throw validation('substituteUserId', 'required', 'A substitute');
     if (substituteUserId === user.id) throw validation('substituteUserId', 'self', 'Someone else.');
-    if (!(await worksIn(tx, substituteUserId, unitId, ctx.now))) {
+    if (!(await worksIn(tx, substituteUserId, unitId, startsAt > ctx.now ? startsAt : ctx.now, endsAt))) {
       throw new AppError('SUBSTITUTE_NOT_IN_HOTEL', 422, 'The substitute does not work in this hotel.');
     }
     // A start within the next minute is "now" (the form sends the moment it was filled in).

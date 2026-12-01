@@ -198,8 +198,7 @@ const holdsLine = async (userId: string) => {
 // ── D1 ───────────────────────────────────────────────────────────────────
 // X2#0 and S3a#2 (the same defect, two reviewers)
 describe('D1 a hotel director switches a hotel disciplinary document type to normal', () => {
-  // KNOWN-ISSUE: review 05, F-05 (probe D1); the fix takes this mark off.
-  it.fails('D1 the director then reads the disciplinary document filed under it', async () => {
+  it('D1 the director then reads the disciplinary document filed under it', async () => {
     const holds = await holdsLine(directorA);
     const local = await createMasterValue(await as(directorA), newId(), {
       listKey: 'document-type',
@@ -207,7 +206,8 @@ describe('D1 a hotel director switches a hotel disciplinary document type to nor
       unitId: unitA,
       centralMappingId: types.abmahnung as string,
     });
-    const first = await setDocumentTypeRules(await as(directorA), local.id, {
+    // Review 05 fixes, decision 6: the marks are Central's; the Super Admin sets them in the set-up.
+    const first = await setDocumentTypeRules(await sa(), local.id, {
       validity: 'NONE',
       personnel: true,
       sensitivity: 'DISCIPLINARY',

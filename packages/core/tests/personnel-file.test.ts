@@ -319,7 +319,8 @@ describe('the retention scan (PF-8)', () => {
   it('lists the documents of a person who left more than three years ago, from the exit date', async () => {
     const employee = await createEmployee(await laA(), newId(), person({ entryDate: day(-3000) }));
     const doc = await documentFor(directorA, employee.id, 'arbeitsvertrag', 'EMPLOYEE_VISIBLE', `Alt ${tag}`);
-    await setExitDate(await laA(), employee.id, { version: employee.version, exitDate: day(-1200), reason: 'Ausgeschieden (Altdaten)' });
+    // Review 05, F-07: an exit whose deactivation day has passed needs the user-management right (the Super Admin).
+    await setExitDate(await sa(), employee.id, { version: employee.version, exitDate: day(-1200), reason: 'Ausgeschieden (Altdaten)' });
     await runRetentionScan();
     const due = await ownerQuery<{ category_key: string; anchor_on: string }>(
       pool,

@@ -9,7 +9,7 @@ import { berlinDate } from '../../dates';
 import { permissionByKey } from '../catalogue';
 
 /** Current members of every group, with the members of its sub-groups. */
-async function loadGroupMembers(tx: Tx, now: Date): Promise<Map<string, string[]>> {
+export async function loadGroupMembers(tx: Tx, now: Date): Promise<Map<string, string[]>> {
   const [groups, members] = await inOrder([
     () => tx.unitGroup.findMany({ where: { archivedAt: null }, select: { id: true, parentId: true } }),
     () =>
@@ -161,13 +161,21 @@ export const delegable = (key: string) => {
   return Boolean(definition && !definition.sensitive && !/^(hr|payroll|admin)\./.test(key));
 };
 
-async function representationSources(tx: Tx, userId: string, now: Date): Promise<GrantSource[]> {
+async function representationSources(tx: Tx, userId: string, now: Date, own: EffectiveGrants): Promise<GrantSource[]> {
   const running = await tx.representation.findMany({
     where: { substituteUserId: userId, status: 'ACTIVE', startsAt: { lte: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
     select: { unitId: true, principalUserId: true },
   });
+  if (running.length === 0) return [];
+  // Review 05, F-06, F-10: only an internal, active colleague who still works in that hotel acts for
+  // someone; an ended support access, an external office or a person who left gets nothing.
+  const substitute = await tx.user.findUnique({ where: { id: userId }, select: { kind: true, status: true } });
+  if (!substitute || substitute.kind !== 'INTERNAL' || substitute.status !== 'ACTIVE') return [];
   const sources: GrantSource[] = [];
   for (const row of running) {
+    if (!own.units.has(row.unitId)) continue;
+    const principalAccount = await tx.user.findUnique({ where: { id: row.principalUserId }, select: { status: true } });
+    if (principalAccount?.status !== 'ACTIVE') continue;
     const principal = computeEffectiveGrants(await loadGrantInputs(tx, row.principalUserId, now));
     const inUnit = principal.units.get(row.unitId);
     if (!inUnit) continue;
@@ -187,8 +195,10 @@ export async function loadEffectiveGrants(
   extraSources: readonly GrantSource[] = [],
 ): Promise<EffectiveGrants> {
   return withScope(systemScope('resolve grants'), async (tx) => {
-    const represented = await representationSources(tx, userId, now);
-    const grants = computeEffectiveGrants(await loadGrantInputs(tx, userId, now, [...extraSources, ...represented]));
+    const inputs = await loadGrantInputs(tx, userId, now, extraSources);
+    const own = computeEffectiveGrants(inputs);
+    const represented = await representationSources(tx, userId, now, own);
+    const grants = represented.length > 0 ? computeEffectiveGrants({ ...inputs, extraSources: [...extraSources, ...represented] }) : own;
     const headed = await loadHeadedDepartments(tx, userId, now);
     return headed.size > 0 ? { ...grants, headedDepartments: headed } : grants;
   });
