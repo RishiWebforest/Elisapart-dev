@@ -2911,7 +2911,8 @@
     "used-nowhere": "Noch in keinem Datensatz verwendet.",
     "used-until": "{used} (bis {date})",
     "value-central": "Zentraler Wert",
-    "value-local": "Lokaler Wert · {hotel}"
+    "value-local": "Lokaler Wert · {hotel}",
+    "noun-personnel-documents": "{count, plural, one {# Personalunterlage} other {# Personalunterlagen}}"
   },
   "max": {
     "adjusted-after-close": "Nach Abschluss angepasst",

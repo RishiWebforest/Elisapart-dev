@@ -13,7 +13,7 @@ import { captureError } from '../error-log/capture';
 import { logger } from '../logger';
 import type { RecordType } from '../registry/record-types';
 import { deliveryRules } from './delivery.service';
-import { notify } from './notify';
+import { notify, type Recipients } from './notify';
 import { inQuietPeriod, quietPeriodEnd } from './schedule';
 
 export interface ReminderStep {
@@ -86,7 +86,17 @@ export interface DueReminder {
 }
 
 /** What a module answers for one of its reminders: send this event with these values, or skip and why. */
-export type ReminderAnswer = { event: string; params: Record<string, string | number | null> } | { skip: string };
+export type ReminderAnswer =
+  | {
+      event: string;
+      params: Record<string, string | number | null>;
+      /** Review 05, F-20: who gets it instead of the row's recipient (e.g. who manages a personnel file). */
+      recipients?: Recipients;
+      /** And who gets it besides them, with their own values when they differ (a link to another page). */
+      also?: Recipients;
+      alsoParams?: Record<string, string | number | null>;
+    }
+  | { skip: string };
 
 export interface ReminderSource {
   check(tx: Tx, reminder: DueReminder, now: Date): Promise<ReminderAnswer>;
@@ -126,12 +136,23 @@ async function fireOne(id: string, now: Date): Promise<'sent' | 'skipped' | null
       recordType: reminder.entityType as RecordType,
       recordId: reminder.entityId,
       unitId: reminder.unitId,
-      recipients: { users: [reminder.recipientUserId] },
+      recipients: answer.recipients ?? { users: [reminder.recipientUserId] },
       actorUserId: null,
       params: answer.params,
       dedupeKey: `reminder:${reminder.id}`,
       reminderId: reminder.id,
     });
+    if (answer.also)
+      await notify(tx, {
+        event: answer.event,
+        recordType: reminder.entityType as RecordType,
+        recordId: reminder.entityId,
+        unitId: reminder.unitId,
+        recipients: answer.also,
+        actorUserId: null,
+        params: answer.alsoParams ?? answer.params,
+        dedupeKey: `reminder:${reminder.id}:also`,
+      });
     await tx.reminder.update({ where: { id: reminder.id }, data: { state: 'SENT', sentAt: now } });
     return 'sent';
   });

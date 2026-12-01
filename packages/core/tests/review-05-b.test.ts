@@ -467,8 +467,7 @@ describe('B7 a corrected entry date and the dated rows', () => {
 
 describe('B8 the audit search and internal disciplinary personnel documents', () => {
   // S1b#3
-  // KNOWN-ISSUE: review 05, F-17 (probe B8); the fix takes this mark off.
-  it.fails('B8 a director without the disciplinary right finds the internal warning in the audit search', async () => {
+  it('B8 a director without the disciplinary right finds the internal warning in the audit search', async () => {
     const employee = await createEmployee(await sa(), newId(), person({ unitId: unitC, unitDepartmentId: depC }));
     const types = await system((tx) =>
       tx.masterValue.findMany({ where: { listKey: 'document-type', unitId: null, code: 'abmahnung' }, select: { id: true } }),
@@ -530,8 +529,7 @@ describe('B8 the audit search and internal disciplinary personnel documents', ()
 
 describe('B9 the reason of a salary change', () => {
   // S1b#4
-  // KNOWN-ISSUE: review 05, F-17 (probe B9); the fix takes this mark off.
-  it.fails('B9 a director without the salary right reads and finds the reason of a salary change', async () => {
+  it('B9 a director without the salary right reads and finds the reason of a salary change', async () => {
     const made = await createEmployee(await sa(), newId(), person());
     await changeSalary(await sa(), made.id, newId(), { effectiveFrom: made.entryDate, monthlyGrossCents: 300_000 });
     const reasonText = `Korrektur auf 3.400 EUR ${tag}`;

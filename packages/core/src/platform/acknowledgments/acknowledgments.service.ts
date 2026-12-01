@@ -13,6 +13,7 @@ import { isUuid } from '../lists';
 import { notify } from '../notifications/notify';
 import { cancelReminders, scheduleReminders, type ReminderAnswer, type ReminderSource } from '../notifications/reminders.service';
 import { recordAccess } from '../registry/access';
+import { authorize } from '../rights/engine/authorize';
 import { actorOf, buildAuthContext, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { NOTIFICATION_SETTINGS } from '../settings/catalogue';
@@ -167,6 +168,11 @@ export async function askToConfirm(ctx: AuthContext, fileId: string, input: AskI
   if (ctx.viewAs) throw readOnly();
   const access = await recordAccess(ctx, 'File', fileId);
   if (!access.manage) throw new AppError('PERMISSION_DENIED', 403, 'Only who may change the file asks for read and understood.');
+  // Review 05, F-19: on a personnel document only who manages personnel files there asks for confirmations.
+  await withScope(scopeOf(ctx), async (tx) => {
+    const document = await tx.personnelDocument.findFirst({ where: { fileId }, select: { unitId: true } });
+    if (document) await authorize(tx, ctx, 'hr.personnel_file_manage', { unitId: document.unitId, access: 'write' });
+  });
   const wanted = [...new Set(input.userIds ?? [])];
   if (wanted.length === 0 || wanted.length > MAX_ASKED || wanted.some((id) => !isUuid(id))) {
     throw new AppError('VALIDATION_ERROR', 400, `One to ${MAX_ASKED} people.`, [{ field: 'userIds', code: 'invalid', message: 'Invalid' }]);
@@ -498,8 +504,15 @@ export async function askAgainForVersion(tx: Tx, fileId: string, versionNo: numb
     people.set(row.userId, row);
   }
   const file = await fileFacts(tx, fileId);
+  // F-18: a personnel document no longer marked for its person does not ask them again.
+  const document = await tx.personnelDocument.findFirst({ where: { fileId }, select: { employeeId: true, visibility: true } });
+  const hidden =
+    document && document.visibility !== 'EMPLOYEE_VISIBLE'
+      ? new Set((await tx.user.findMany({ where: { employeeId: document.employeeId }, select: { id: true } })).map((user) => user.id))
+      : new Set<string>();
   let asked = 0;
   for (const row of people.values()) {
+    if (hidden.has(row.userId)) continue;
     const exists = await tx.acknowledgment.findFirst({
       where: { entityType: 'File', entityId: fileId, entityVersion: versionNo, userId: row.userId, status: { not: 'CANCELLED' } },
       select: { id: true },
@@ -540,9 +553,23 @@ export async function askAgainForVersion(tx: Tx, fileId: string, versionNo: numb
  * AK-6: a file on no record any more needs no confirmation. With `versionNo`: only what is open for that
  * version (it was taken out because a virus was found; whoever manages the file asks again, FL-13).
  */
-export async function cancelForFile(tx: Tx, fileId: string, reason: string, now: Date, versionNo?: number): Promise<number> {
+export async function cancelForFile(
+  tx: Tx,
+  fileId: string,
+  reason: string,
+  now: Date,
+  versionNo?: number,
+  /** Review 05, F-18: only these people's requests (a personnel document no longer shown to its person). */
+  userIds?: readonly string[],
+): Promise<number> {
   const open = await tx.acknowledgment.findMany({
-    where: { entityType: 'File', entityId: fileId, status: 'PENDING', ...(versionNo === undefined ? {} : { entityVersion: versionNo }) },
+    where: {
+      entityType: 'File',
+      entityId: fileId,
+      status: 'PENDING',
+      ...(versionNo === undefined ? {} : { entityVersion: versionNo }),
+      ...(userIds ? { userId: { in: [...userIds] } } : {}),
+    },
     select: { id: true },
   });
   for (const row of open) {

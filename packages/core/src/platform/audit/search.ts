@@ -156,7 +156,9 @@ export function entryConditions(reach: AuditReach, filters: AuditFilters, period
   if (q) {
     // Field names only, never values: a search must not find a protected value the reader may not see.
     const like = `%${likeText(q)}%`;
-    parts.push(Prisma.sql`(process_number ILIKE ${like} OR actor_label ILIKE ${like} OR reason ILIKE ${like}
+    // F-17: the reason of an entry with a protected value is not searched (it is hidden with the value).
+    parts.push(Prisma.sql`(process_number ILIKE ${like} OR actor_label ILIKE ${like}
+      OR (reason ILIKE ${like} AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(changes) AS change WHERE change->>'sensitivity' IS NOT NULL))
       OR EXISTS (SELECT 1 FROM jsonb_array_elements(changes) AS change WHERE change->>'field' ILIKE ${like}))`);
   }
   return Prisma.join(parts, ' AND ');

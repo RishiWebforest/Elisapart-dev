@@ -27,6 +27,7 @@ import {
   setDocumentTypeRules,
   setExitDate,
   setUnitDepartment,
+  updateFile,
   updatePersonnelDocument,
   uploadContent,
   type CreateEmployeeInput,
@@ -208,5 +209,17 @@ describe('X-21: a second way runs what the first way runs', () => {
     const second = await answer(takeOverTask(await as(substitute), representationId, task.id));
     expect(first).not.toBe('ok');
     expect(second).not.toBe('ok');
+  });
+
+  it('the type of a personnel document: the personnel service and the file viewer refuse a warning alike (F-19)', async () => {
+    const employee = await createEmployee(await as(director), newId(), person());
+    const doc = await documentOf(employee.id, 'arbeitsvertrag', 'EMPLOYEE_VISIBLE');
+    const row = await system((tx) => tx.personnelDocument.findUniqueOrThrow({ where: { id: doc.id }, select: { version: true } }));
+    const file = await system((tx) => tx.file.findUniqueOrThrow({ where: { id: doc.fileId }, select: { version: true } }));
+    const first = await answer(
+      updatePersonnelDocument(await as(director), doc.id, { version: row.version, documentTypeId: types.abmahnung }),
+    );
+    const second = await answer(updateFile(await as(director), doc.fileId, { version: file.version, documentTypeId: types.abmahnung }));
+    expect([first, second]).toEqual(['PERMISSION_DENIED', 'PERMISSION_DENIED']);
   });
 });

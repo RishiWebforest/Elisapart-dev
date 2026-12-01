@@ -60,7 +60,11 @@ export const MASTER_LISTS: readonly MasterListDef[] = [
     storage: 'GENERIC',
     allowsLocal: true,
     reviewLocal: true,
-    uses: [{ table: 'files', column: 'document_type_id', noun: 'files' }],
+    // Review 05, F-34: a merge moves the personnel documents with their files.
+    uses: [
+      { table: 'files', column: 'document_type_id', noun: 'files' },
+      { table: 'personnel_documents', column: 'document_type_id', noun: 'personnel-documents' },
+    ],
   },
   {
     // Step 3, part 1: a working-time model (40 h, 48 h, a hotel's part-time model); its values are in

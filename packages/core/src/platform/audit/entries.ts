@@ -134,8 +134,21 @@ export async function presentEntries(tx: Tx, ctx: AuthContext, rows: RawEntry[],
   const ids = new Set<string>();
   const views: EntryView[] = [];
   const shown: Array<{ unitId: string | null; fieldKey: string; entityType: string; entityId: string }> = [];
+  // Review 05, F-17 (decision 8): an entry about a personnel document the reader may not open is left out,
+  // as the record itself is (an internal document, a warning); asked once per document.
+  const documents = new Map<string, boolean>();
+  const opens = async (id: string) => {
+    if (!documents.has(id)) {
+      const { readsPersonnelDocument } = await import('../../modules/hr/personnel.service');
+      documents.set(id, await readsPersonnelDocument(tx, ctx, id));
+    }
+    return documents.get(id) === true;
+  };
   for (const row of rows) {
+    if (row.entityType === 'PersonnelDocument' && !(await opens(row.entityId))) continue;
+    if (row.rootEntityType === 'PersonnelDocument' && !(await opens(row.rootEntityId))) continue;
     const changes: EntryChange[] = [];
+    let anyHidden = false;
     for (const change of storedChanges(row.changes)) {
       if (change.sensitivity) {
         const definition = PROTECTED_KEYS.has(change.sensitivity) ? protectedField(change.sensitivity) : null;
@@ -146,6 +159,7 @@ export async function presentEntries(tx: Tx, ctx: AuthContext, rows: RawEntry[],
         };
         if (!definition || !canReveal(ctx, definition, subject)) {
           changes.push({ field: change.field, old: null, new: null, hidden: true });
+          anyHidden = true;
           continue;
         }
         shown.push({ unitId: row.unitId, fieldKey: change.sensitivity, entityType: row.entityType, entityId: row.entityId });
@@ -172,7 +186,8 @@ export async function presentEntries(tx: Tx, ctx: AuthContext, rows: RawEntry[],
       rootId: row.rootEntityId,
       processNumber: row.processNumber,
       changes,
-      reason: row.reason,
+      // F-17: the reason of a change whose value is hidden is hidden with it (it often names the value).
+      reason: anyHidden ? null : row.reason,
       names: {},
     });
   }

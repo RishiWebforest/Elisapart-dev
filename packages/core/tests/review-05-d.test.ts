@@ -245,8 +245,7 @@ describe('D1 a hotel director switches a hotel disciplinary document type to nor
 // ── D2 ───────────────────────────────────────────────────────────────────
 describe('D2 a document made internal keeps what hangs on it for the person', () => {
   // S3a#1 and S3b#4 (the open request part)
-  // KNOWN-ISSUE: review 05, F-18 (probe D2a); the fix takes this mark off.
-  it.fails('D2a the open "read and understood" request stays with the title after the document is made internal', async () => {
+  it('D2a the open "read and understood" request stays with the title after the document is made internal', async () => {
     const { employeeId, userId } = await personWithAccount();
     const title = `Hausordnung-${tag}`;
     const doc = await documentFor(superAdmin, employeeId, types.arbeitsvertrag as string, 'EMPLOYEE_VISIBLE', title);
@@ -279,8 +278,7 @@ describe('D2 a document made internal keeps what hangs on it for the person', ()
   });
 
   // S3b#4 (the new version part)
-  // KNOWN-ISSUE: review 05, F-18 (probe D2b); the fix takes this mark off.
-  it.fails('D2b a new version of the now internal document asks the person again', async () => {
+  it('D2b a new version of the now internal document asks the person again', async () => {
     const { employeeId, userId } = await personWithAccount();
     const pendingV2 = async (fileId: string) =>
       (
@@ -320,8 +318,7 @@ describe('D2 a document made internal keeps what hangs on it for the person', ()
   });
 
   // S3b#4 (the validity reminder part)
-  // KNOWN-ISSUE: review 05, F-18 (probe D2c); the fix takes this mark off.
-  it.fails("D2c the person's own upload made internal keeps its validity reminders to the person, with the title", async () => {
+  it("D2c the person's own upload made internal keeps its validity reminders to the person, with the title", async () => {
     const { userId } = await personWithAccount();
     const id = newId();
     await createOwnDocument(await as(userId), id, { documentTypeId: types.schulungsnachweis as string });
@@ -393,8 +390,7 @@ describe('D3 the uploader keeps changing the file of an official personnel docum
   });
 
   // S3a#3 and S3b#5 (second part: the person after official)
-  // KNOWN-ISSUE: review 05, F-19 (probe D3a); the fix takes this mark off.
-  it.fails('D3a the person changes title and type of their own upload after it became official', async () => {
+  it('D3a the person changes title and type of their own upload after it became official', async () => {
     const userId = state.userId as string;
     const fileId = state.ownFileId as string;
     // Control: the same person on a document HR filed for them.
@@ -428,8 +424,7 @@ describe('D3 the uploader keeps changing the file of an official personnel docum
   });
 
   // FR-C#3
-  // KNOWN-ISSUE: review 05, F-19 (probe D3b); the fix takes this mark off.
-  it.fails('D3b the uploader counts as "manages the file" after the document became official', async () => {
+  it('D3b the uploader counts as "manages the file" after the document became official', async () => {
     const userId = state.userId as string;
     const fileId = state.ownFileId as string;
     const controlEdit = (await fileDetail(await as(userId), state.adminFileId as string)).may.edit;
@@ -447,8 +442,7 @@ describe('D3 the uploader keeps changing the file of an official personnel docum
 // ── D4 ───────────────────────────────────────────────────────────────────
 // S3b#5 (first part)
 describe('D4 the viewer changes a personnel file to the disciplinary type', () => {
-  // KNOWN-ISSUE: review 05, F-19 (probe D4); the fix takes this mark off.
-  it.fails('D4 a hotel director without the disciplinary right sets the type "Abmahnung" through updateFile', async () => {
+  it('D4 a hotel director without the disciplinary right sets the type "Abmahnung" through updateFile', async () => {
     const holds = await holdsLine(directorA);
     const { employeeId, userId } = await personWithAccount();
     const doc = await documentFor(superAdmin, employeeId, types.arbeitsvertrag as string, 'EMPLOYEE_VISIBLE', `Normal-${tag}`);
@@ -478,8 +472,7 @@ describe('D4 the viewer changes a personnel file to the disciplinary type', () =
 // ── D5 ───────────────────────────────────────────────────────────────────
 // S3b#7
 describe("D5 the person export's access sheet shows internal documents exist", () => {
-  // KNOWN-ISSUE: review 05, F-34 (probe D5); the fix takes this mark off.
-  it.fails('D5 HR opens an internal document; the person export part "access" names hr.file.internal', async () => {
+  it('D5 HR opens an internal document; the person export part "access" names hr.file.internal', async () => {
     const { employeeId, userId } = await personWithAccount();
     const doc = await documentFor(superAdmin, employeeId, types.arbeitsvertrag as string, 'INTERNAL', `Intern-${tag}`);
     await personnelDocument(await sa(), doc.id);

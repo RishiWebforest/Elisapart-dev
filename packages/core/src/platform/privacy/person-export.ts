@@ -820,9 +820,24 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
         orderBy: { occurredAt: 'asc' },
         take: 50_000,
       });
+      // Review 05, decision 9 (F-34): access to a personnel document not shown to the person (internal, or a
+      // warning not marked for them) is left out of their own export; it stays in the access log for Central.
+      const hiddenDocuments = new Set(
+        (
+          await tx.personnelDocument.findMany({
+            where: {
+              id: { in: rows.filter((row) => row.entityType === 'PersonnelDocument' && row.entityId).map((row) => row.entityId as string) },
+              visibility: { not: 'EMPLOYEE_VISIBLE' },
+            },
+            select: { id: true },
+          })
+        ).map((row) => row.id),
+      );
       const lines: string[][] = [];
-      for (const row of rows)
+      for (const row of rows) {
+        if (row.entityType === 'PersonnelDocument' && row.entityId && hiddenDocuments.has(row.entityId)) continue;
         lines.push([at(row.occurredAt), await people.label(row.userId), row.accessType, row.fieldKey ?? '', row.permissionKey ?? '']);
+      }
       return { tables: [{ sheet: 'Zugriffe', header: HEADERS[lang].Zugriffe as string[], rows: lines }], files: [] };
     }
   }

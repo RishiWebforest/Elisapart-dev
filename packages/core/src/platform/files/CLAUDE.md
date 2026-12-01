@@ -74,3 +74,10 @@ The upload session, then the file (a new version, a change of title or tags); a 
 - FL-13 (`infected.ts`): a virus takes only its version out. A file with another usable version returns to it and stays on its records (requests open for the removed version are closed; who manages the file asks again). A file without one leaves its records through `detachLink`. The uploader is told wherever the file was (the message is their own; for a task it opens the task); for a processor's document also who keeps the register.
 - An upload announced again after its time ran out, or after it failed, renews its session (the dialog's "retry" keeps the id).
 - Test: `tests/rule-file-paths.test.ts` walks `FILE_PLACES`; a new place adds its row there.
+
+## Review 05 fixes (1 Dec 2026)
+
+- F-02 (decision 3): a file on a personnel document or a one-file place is never offered as "use the existing file"; a new version needs the right to add on every record the file is on.
+- F-19: on a personnel document, title, tags and validity are changed by who the place says manages it (being the uploader is not enough); the type is changed in the personnel file only (`PERMISSION_DENIED`). `fileDetail` logs opening an internal or disciplinary personnel document (F-34).
+- F-18, F-20: the validity reminders of a personnel document's file go to the person while it is marked for them and to who manages the file in its hotel (`personnelOf` in `file-reminders.ts`).
+- F-34: `cleanupUploads` also removes personnel documents whose file never arrived within a day; a personnel document's file is never in search.

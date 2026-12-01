@@ -119,7 +119,7 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
       // Step 3, part 2: by the document's own rule (PF-2, PF-3); opening it is logged when it is sensitive.
       const { personnelDocument } = await import('../../modules/hr/personnel.service');
       return async (ctx, id) => {
-        const doc = await personnelDocument(ctx, id);
+        const doc = await personnelDocument(ctx, id, { evenRemoved: true });
         return {
           unitId: doc.unitId,
           historyUnits: [doc.unitId],

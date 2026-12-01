@@ -155,6 +155,8 @@ export interface EmployeeDetail extends EmployeeConditions {
     revealBank: boolean;
     /** F-36: the Representation tab is for who keeps substitutes (`admin.substitutes_manage`). */
     representation: boolean;
+    /** F-34: the personnel file tab, for who views personnel files in the person's home hotel. */
+    personnelFile: boolean;
   };
   /**
    * Only on the answer to a change: the reader no longer sees this person afterwards (E-1), because the
@@ -410,7 +412,7 @@ export async function detailOf(
   const home = homeAssignment(employee.assignments, today);
   const mayAt = (key: string) => (home ? can(tx, ctx, key, { unitId: home.unitId, access: 'write' }) : Promise.resolve(false));
   const units = [...new Set(employee.assignments.map((row) => row.unitId))];
-  const [edit, exit, editSalary, editBank, revealBank, addHotel, manageUsers, openAccount, representation] = await inOrder([
+  const [edit, exit, editSalary, editBank, revealBank, addHotel, manageUsers, openAccount, representation, personnelFile] = await inOrder([
     () => mayAt(EDIT),
     () => mayAt(OFFBOARD),
     () => mayAt('hr.salary_edit'),
@@ -426,6 +428,10 @@ export async function detailOf(
         ? tx.user.findFirst({ where: { id: employee.user.id, ...visibleUsersWhere(ctx, USERS_VIEW, ctx.now) }, select: { id: true } })
         : Promise.resolve(null),
     () => can(tx, ctx, 'admin.substitutes_manage', { unitId: 'ANY', access: 'read' }),
+    () =>
+      home
+        ? can(tx, ctx, 'hr.personnel_file_view', { unitId: home.unitId, access: 'read', record: { subjectEmployeeId: employee.id } })
+        : Promise.resolve(false),
   ]);
   // The buttons on an assignment follow the right in that assignment's hotel (the server asks there too).
   const editIn = new Map<string, boolean>();
@@ -465,6 +471,7 @@ export async function detailOf(
       editBank,
       revealBank: revealBank || employee.user?.id === ctx.principal.userId,
       representation: Boolean(representation),
+      personnelFile: Boolean(personnelFile),
     },
   };
 }

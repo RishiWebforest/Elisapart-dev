@@ -7,11 +7,14 @@
 // sees only what is marked for them.
 import { withScope, type Tx } from '../../db/scope';
 import { recordSensitiveAccess, writeAudit } from '../../platform/audit/audit.service';
+import { SYSTEM_ACTOR, SYSTEM_USER_ID } from '../../platform/actor';
 import { berlinDate } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { PAYROLL_CERTIFICATE_TYPE } from '../../platform/files/catalogue';
 import { usableType } from '../../platform/files/document-types';
 import { tilesOn, type FileTile } from '../../platform/files/files.service';
+import { planFileReminders } from '../../platform/files/file-reminders';
+import { cancelForFile } from '../../platform/acknowledgments/acknowledgments.service';
 import type { FileActor, PlaceRecord } from '../../platform/files/places';
 import { isUuid } from '../../platform/lists';
 import { notify } from '../../platform/notifications/notify';
@@ -467,6 +470,22 @@ export async function updatePersonnelDocument(
       // The file carries the document's type, so its validity rule and retention follow it (DT-1, RT-7).
       await tx.file.update({ where: { id: row.fileId }, data: { documentTypeId: data.documentTypeId } });
     }
+    if (data.visibility && row.fileId) {
+      // F-18: a document no longer marked for the person closes its open "read and understood" requests to
+      // them; its validity reminders are planned again for whom it is shown to now.
+      if (data.visibility !== 'EMPLOYEE_VISIBLE') {
+        const person = await tx.user.findMany({ where: { employeeId: row.employeeId }, select: { id: true } });
+        await cancelForFile(
+          tx,
+          row.fileId,
+          'no longer shown to the person',
+          ctx.now,
+          undefined,
+          person.map((user) => user.id),
+        );
+      }
+      await planFileReminders(tx, row.fileId, ctx.now);
+    }
     if (makeOfficial) changes.push({ field: 'official', old: null, new: ctx.now.toISOString() });
     await writeAudit(tx, actorOf(ctx, row.unitId), {
       unitId: row.unitId,
@@ -487,11 +506,16 @@ export async function updatePersonnelDocument(
  * EMP-22, ADM-21: one document, before its viewer opens. An internal or disciplinary document opened by
  * someone other than the person is written to the access log (PF-3); a download is logged by the file service.
  */
-export async function personnelDocument(ctx: AuthContext, id: string): Promise<PersonnelDocumentView> {
+export async function personnelDocument(
+  ctx: AuthContext,
+  id: string,
+  /** F-34: the history asks for a removed document too; who could read it still reads its history. */
+  options: { evenRemoved?: boolean } = {},
+): Promise<PersonnelDocumentView> {
   if (!isUuid(id)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     const row = await loadRow(tx, id);
-    const view = row && !row.removedAt ? (await viewsOf(tx, ctx, [row]))[0] : undefined;
+    const view = row && (!row.removedAt || options.evenRemoved) ? (await viewsOf(tx, ctx, [row]))[0] : undefined;
     if (!row || !view) throw notFound();
     const sensitive =
       row.visibility === 'INTERNAL' ? 'hr.file.internal' : view.type.sensitivity === 'DISCIPLINARY' ? 'hr.file.disciplinary' : null;
@@ -545,6 +569,70 @@ export async function myDocuments(ctx: AuthContext): Promise<MyDocuments> {
 // ── The file place `PersonnelDocument/file` (platform/files/places.ts) ──────
 
 /** The check of every way to the file of a personnel document (FL-1 with PF-2, PF-3). */
+/**
+ * Review 05, F-17: may the reader open this personnel document (PF-2, PF-3)? The audit search and the
+ * history ask it for every entry about a personnel document and leave out the others. Answers only yes or no.
+ */
+/**
+ * Review 05, F-34: opening an internal or disciplinary document is written to the access log on every way
+ * in: the document (`personnelDocument`), the file viewer and its history. The person's own documents are not.
+ */
+export async function logPersonnelDocumentOpen(tx: Tx, ctx: AuthContext, id: string): Promise<void> {
+  const row = await loadRow(tx, id);
+  if (!row || ctx.principal.employeeId === row.employeeId) return;
+  const sensitive =
+    row.visibility === 'INTERNAL'
+      ? 'hr.file.internal'
+      : row.documentType.documentType?.sensitivity === 'DISCIPLINARY'
+        ? 'hr.file.disciplinary'
+        : null;
+  if (!sensitive) return;
+  await recordSensitiveAccess(tx, {
+    unitId: row.unitId,
+    userId: ctx.viewAs?.adminUserId ?? ctx.principal.userId,
+    ...(ctx.viewAs ? { viewAsSessionId: ctx.viewAs.viewAsSessionId } : {}),
+    accessType: 'VIEW_FIELD',
+    fieldKey: sensitive,
+    subjectEmployeeId: row.employeeId,
+    entityType: 'PersonnelDocument',
+    entityId: id,
+  });
+}
+
+/**
+ * F-34: a document whose file never arrived is removed a day after it was made (by the hourly clean-up of
+ * uploads); it was never seen by anyone but who made it.
+ */
+export async function removeDocumentsWithoutFile(tx: Tx, now: Date): Promise<number> {
+  const stale = await tx.personnelDocument.findMany({
+    where: { fileId: null, removedAt: null, createdAt: { lt: new Date(now.getTime() - 86_400_000) } },
+    select: { id: true, unitId: true },
+    take: 500,
+  });
+  for (const row of stale) {
+    const changed = await tx.personnelDocument.updateMany({
+      where: { id: row.id, fileId: null, removedAt: null },
+      data: { removedAt: now, removedById: SYSTEM_USER_ID, version: { increment: 1 } },
+    });
+    if (changed.count === 0) continue;
+    await writeAudit(tx, SYSTEM_ACTOR, {
+      unitId: row.unitId,
+      module: 'hr',
+      entityType: 'PersonnelDocument',
+      entityId: row.id,
+      action: 'STATUS_CHANGE',
+      changes: [{ field: 'removed', old: null, new: now.toISOString() }],
+      reason: 'no file arrived',
+    });
+  }
+  return stale.length;
+}
+
+export async function readsPersonnelDocument(tx: Tx, ctx: AuthContext, id: string): Promise<boolean> {
+  const row = await loadRow(tx, id);
+  return Boolean(row && (await accessTo(tx, ctx, row)));
+}
+
 export async function personnelDocumentForFiles(tx: Tx, ctx: AuthContext, id: string): Promise<PlaceRecord> {
   const row = await loadRow(tx, id);
   const access = row && (await accessTo(tx, ctx, row));

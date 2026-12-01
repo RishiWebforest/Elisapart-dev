@@ -208,6 +208,8 @@ describe('employees: create, read, hotels', () => {
       ...{ edit: false, exit: false, addHotel: false, linkAccount: false, editSalary: false, editBank: false },
       revealBank: true,
       representation: false,
+      // Review 05 fixes, F-34: the personnel file tab is for who views personnel files in the home hotel.
+      personnelFile: false,
     });
     await expect(getEmployee(self, other.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(createEmployee(self, newId(), person())).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });

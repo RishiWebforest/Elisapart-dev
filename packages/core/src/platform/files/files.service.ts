@@ -852,11 +852,18 @@ export async function scanBlob(job: { blobId: string }): Promise<{ verdict: stri
 }
 
 /** The job `files.cleanup` (UP-2, SC-2), every hour: uploads that were never finished expire; files still waiting for the virus check are sent to it again. */
-export async function cleanupUploads(now: Date = new Date()): Promise<{ expired: number; rescanned: number; waitingLong: number }> {
+export async function cleanupUploads(
+  now: Date = new Date(),
+): Promise<{ expired: number; rescanned: number; waitingLong: number; emptyDocumentsRemoved: number }> {
   const done = await withScope(systemScope('files: cleanup'), (tx) =>
     tx.uploadSession.updateMany({ where: { status: 'CREATED', expiresAt: { lt: now } }, data: { status: 'EXPIRED' } }),
   );
-  return { expired: done.count, ...(await sweepWaitingScans(now)) };
+  // Review 05, F-34: a personnel document whose file never arrived goes after a day.
+  const { removeDocumentsWithoutFile } = await import('../../modules/hr/personnel.service');
+  const emptyDocumentsRemoved = await withScope(systemScope('files: cleanup, documents without a file'), (tx) =>
+    removeDocumentsWithoutFile(tx, now),
+  );
+  return { expired: done.count, ...(await sweepWaitingScans(now)), emptyDocumentsRemoved };
 }
 
 /** A file waits for its check at least this long before the hourly look asks again (its own tries come first). */
@@ -959,6 +966,11 @@ export async function fileDetail(
   return withScope(scopeOf(ctx), async (tx) => {
     const seen = await visibleLinks(tx, ctx, fileId);
     if (seen.length === 0) throw notFound();
+    // Review 05, F-34: the viewer of an internal or disciplinary personnel document is logged as opening it.
+    for (const entry of seen.filter((item) => item.link.entityType === 'PersonnelDocument')) {
+      const { logPersonnelDocumentOpen } = await import('../../modules/hr/personnel.service');
+      await logPersonnelDocumentOpen(tx, ctx, entry.link.entityId);
+    }
     const file = await tx.file.findUniqueOrThrow({
       where: { id: fileId },
       select: {
@@ -1010,7 +1022,8 @@ export async function fileDetail(
     const current = file.versions.find((version) => version.id === file.currentVersionId);
     const kind = kindOfMime(current?.blob.mimeType ?? '');
     const manages = seen.some((entry) => entry.record.manage);
-    const mine = file.uploadedById === ctx.principal.userId;
+    // F-19: on a personnel document being the uploader gives nothing of its own (the place decides).
+    const mine = file.uploadedById === ctx.principal.userId && !seen.some((entry) => entry.link.entityType === 'PersonnelDocument');
     const from = options.fromLinkId ? seen.find((entry) => entry.link.id === options.fromLinkId) : undefined;
     const download = holdsAll(ctx, DOWNLOAD, file.unitId);
     const writable = !ctx.viewAs;
@@ -1125,9 +1138,14 @@ export async function updateFile(ctx: AuthContext, fileId: string, change: FileC
         retentionCategoryKey: true,
       },
     });
-    if (file.uploadedById !== ctx.principal.userId && !seen.some((entry) => entry.record.manage)) {
+    // Review 05, F-19: on a personnel document the personnel rules decide (the place's `manage`: who manages
+    // the file, or the person while their own upload is not official); being the uploader is not enough.
+    const personnel = seen.some((entry) => entry.link.entityType === 'PersonnelDocument');
+    if ((personnel || file.uploadedById !== ctx.principal.userId) && !seen.some((entry) => entry.record.manage)) {
       throw denied('Only who uploaded the file or manages the record may change it.');
     }
+    if (personnel && change.documentTypeId !== undefined && change.documentTypeId !== file.documentTypeId)
+      throw denied('The type of a personnel document is changed in the personnel file.');
     if (file.version !== change.version) throw new AppError('VERSION_CONFLICT', 409, 'The file was changed meanwhile.');
     const typeId = change.documentTypeId === undefined ? file.documentTypeId : change.documentTypeId;
     const oldDay = file.validUntil ? file.validUntil.toISOString().slice(0, 10) : null;

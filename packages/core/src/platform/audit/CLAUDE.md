@@ -33,3 +33,8 @@ Written since step 1 (`../../../../../../docs/plans/foundation.md` X-1 to X-5); 
 ## Tests
 
 `packages/core/tests/history-audit.test.ts`; the history checks in `tasks.test.ts`, `employees.test.ts`, `masterdata.test.ts`, `review-03-*.test.ts` read through `historyOf` (`tests/helpers.ts`); `tests/navigation.test.ts` (the menu entry); `apps/web/e2e/history-audit.spec.ts`.
+
+## Review 05 fixes (1 Dec 2026; F-17, decision 8)
+
+- `presentEntries` leaves out entries about a personnel document (as the record or the root) that the reader may not open, asked once per document (`readsPersonnelDocument` in `modules/hr`). Pages can be shorter than 50 then; the cursor stays on the raw rows.
+- The reason of an entry with a hidden value is hidden with it; the text search does not read the reason of an entry that carries a protected value.

@@ -2911,7 +2911,8 @@
     "used-nowhere": "Not used in any record yet.",
     "used-until": "{used} (until {date})",
     "value-central": "Central value",
-    "value-local": "Local value · {hotel}"
+    "value-local": "Local value · {hotel}",
+    "noun-personnel-documents": "{count, plural, one {# personnel document} other {# personnel documents}}"
   },
   "max": {
     "adjusted-after-close": "Adjusted after close",

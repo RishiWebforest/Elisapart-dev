@@ -321,7 +321,7 @@ export function EmployeeRecord({
         label={name}
         tabs={[
           { href: `/admin/employees/${employee.id}`, label: t('tab-data') },
-          { href: `/admin/employees/${employee.id}?tab=file`, label: t('tab-file') },
+          ...(employee.may.personnelFile ? [{ href: `/admin/employees/${employee.id}?tab=file`, label: t('tab-file') }] : []),
           { href: `/admin/employees/${employee.id}?tab=onboarding`, label: t('tab-onboarding') },
           { href: `/admin/employees/${employee.id}?tab=offboarding`, label: t('tab-offboarding') },
           ...(employee.may.representation

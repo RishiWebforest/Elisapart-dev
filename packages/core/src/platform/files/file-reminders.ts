@@ -3,6 +3,7 @@
 // one the day after the date ("expired"), to the person who uploaded the current version. Planned again
 // when the date or the version changes; cancelled when the file is on no record any more.
 import type { Tx } from '../../db/scope';
+import { SYSTEM_USER_ID } from '../actor';
 import { berlinDayStart, berlinDayTime, nextDay } from '../dates';
 import { cancelReminders, scheduleReminders, type ReminderSource } from '../notifications/reminders.service';
 import { NOTIFICATION_SETTINGS } from '../settings/catalogue';
@@ -18,12 +19,28 @@ function hrefOf(entityType: string, entityId: string): string | null {
   return null;
 }
 
+/**
+ * Review 05, F-18 and F-20 (PF-6): a file of a personnel document is reminded to the person while the
+ * document is marked for them, and to who manages the file in its hotel (`check` adds them). Without the
+ * person the series is kept under the system account, so nobody but the managers is told.
+ */
+async function personnelOf(tx: Tx, fileId: string) {
+  const document = await tx.personnelDocument.findFirst({
+    where: { fileId, removedAt: null },
+    select: { id: true, unitId: true, employeeId: true, visibility: true },
+  });
+  if (!document) return null;
+  const person = await tx.user.findFirst({ where: { employeeId: document.employeeId, status: 'ACTIVE' }, select: { id: true } });
+  return { ...document, personUserId: document.visibility === 'EMPLOYEE_VISIBLE' ? (person?.id ?? null) : null };
+}
+
 export async function planFileReminders(tx: Tx, fileId: string, now: Date): Promise<number> {
   const file = await tx.file.findUnique({
     where: { id: fileId },
     select: { unitId: true, validUntil: true, currentVersion: { select: { uploadedById: true } } },
   });
-  const recipient = file?.currentVersion?.uploadedById;
+  const personnel = file ? await personnelOf(tx, fileId) : null;
+  const recipient = personnel ? (personnel.personUserId ?? SYSTEM_USER_ID) : file?.currentVersion?.uploadedById;
   if (!file || !file.validUntil || !recipient) {
     await cancelReminders(tx, 'File', fileId, 'no validity date');
     return 0;
@@ -69,9 +86,22 @@ export const FILE_REMINDERS: ReminderSource = {
     if (!link) return { skip: 'file on no record' };
     if (!file.validUntil || berlinDayStart(dayOf(file.validUntil)).getTime() !== reminder.anchorAt.getTime())
       return { skip: 'validity date changed' };
-    if (file.currentVersion?.uploadedById !== reminder.recipientUserId) return { skip: 'a newer version by someone else' };
     const day = dayOf(file.validUntil);
     const days = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${dayOf(new Date())}T00:00:00Z`)) / 86_400_000);
+    const personnel = await personnelOf(tx, reminder.entityId);
+    if (personnel) {
+      // F-18: the person only while the document is marked for them; F-20: who manages the file always.
+      const values = { title: file.title, date: day.split('-').reverse().join('.'), days: Math.max(days, 0) };
+      const managers = { holders: { right: 'hr.personnel_file_manage', unitId: personnel.unitId } };
+      const forManagers = { ...values, href: `/admin/employees/${personnel.employeeId}?tab=file` };
+      const event = reminder.purpose === 'expired' ? 'files.validity.expired' : 'files.validity.expiring';
+      if (personnel.personUserId !== reminder.recipientUserId)
+        return reminder.recipientUserId === SYSTEM_USER_ID
+          ? { event, params: forManagers, recipients: managers }
+          : { skip: 'no longer shown to this person' };
+      return { event, params: { ...values, href: '/documents' }, also: managers, alsoParams: forManagers };
+    }
+    if (file.currentVersion?.uploadedById !== reminder.recipientUserId) return { skip: 'a newer version by someone else' };
     return {
       event: reminder.purpose === 'expired' ? 'files.validity.expired' : 'files.validity.expiring',
       params: {

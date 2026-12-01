@@ -258,12 +258,30 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
       }
     }
 
-    // ── the personnel file's document types (step 3, part 2), each once, by its code ──
+    // ── the personnel file's document types (step 3, part 2), each once, by its code or its name ──
     for (const [index, type] of STARTER_PERSONNEL_TYPES.entries()) {
       const there = await client.query(`SELECT 1 FROM master_values WHERE list_key = 'document-type' AND unit_id IS NULL AND code = $1`, [
         type.code,
       ]);
       if (there.rowCount) continue;
+      // Review 05, F-40: a central value of the same name made by hand before is the type: it becomes a
+      // personnel type (its other rules stay), and "Abmahnung" is marked disciplinary, so no second value of
+      // the same name is tried and the warnings filed under it are protected.
+      const named = await client.query<{ id: string }>(
+        `SELECT id FROM master_values WHERE list_key = 'document-type' AND unit_id IS NULL AND lower(label) = lower($1) LIMIT 1`,
+        [type.de],
+      );
+      const existing = named.rows[0];
+      if (existing) {
+        await client.query(
+          `INSERT INTO document_types (value_id, validity_date_mode, retention_category_key, personnel, sensitivity, required_at_onboarding)
+           VALUES ($1, $2::validity_date_mode, 'personnel-file', true, $3::document_sensitivity, $4)
+           ON CONFLICT (value_id) DO UPDATE SET personnel = true,
+             sensitivity = CASE WHEN $3::document_sensitivity = 'DISCIPLINARY' THEN 'DISCIPLINARY'::document_sensitivity ELSE document_types.sensitivity END`,
+          [existing.id, type.validity, type.sensitivity, type.requiredAtOnboarding],
+        );
+        continue;
+      }
       const id = newId();
       await client.query(
         `INSERT INTO master_values (id, list_key, unit_id, code, label, labels, is_local, review_status, sort_order, created_by_id, updated_by_id)

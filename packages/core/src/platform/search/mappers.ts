@@ -92,6 +92,9 @@ async function fileRow(tx: Tx, id: string): Promise<SearchRow | null> {
     },
   });
   if (!file || file.links.length === 0) return null;
+  // Review 05, F-34: a personnel document's file is not in search, neither its title nor its text; it is
+  // found through the person's personnel file only.
+  if (file.links.some((link) => link.entityType === 'PersonnelDocument')) return null;
   const taskIds = new Set<string>();
   let onUnit = false;
   for (const link of file.links) {

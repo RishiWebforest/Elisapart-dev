@@ -80,3 +80,8 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 ## Tests
 
 `packages/core/tests/notifications.test.ts`, `packages/core/tests/push.test.ts`, `packages/core/tests/unit/notification-schedule.test.ts` (the time table, both daylight-saving nights), `apps/web/e2e/info-board.spec.ts`, `packages/core/tests/reminders.test.ts`, `apps/web/e2e/app-and-push.spec.ts`, `apps/web/e2e/rules.spec.ts`; review 04: `packages/core/tests/review-04-fixes-notifications.test.ts` (PS-3, S-7, NT-11, NT-12; a failure of one reminder or one recipient is made by a trigger the test adds and removes), `apps/web/tests/review-04-fixes-routes.test.ts`. Tests register push with an address of a real push service's host (`https://fcm.googleapis.com/fcm/send/…`); nothing is sent there (memory transport).
+
+## Review 05 fixes (1 Dec 2026)
+
+- A reminder's answer may name its own `recipients` (instead of the row's recipient) and `also` with `alsoParams` (a second message, key `reminder:<id>:also`): used by the validity reminders of personnel documents (F-20).
+- Events `account.rights.sensitive-ending` (RE-5, from the job `hr.tick`) and the value `bank: replaced` of `hr.employee.own-change` (decision 10).
