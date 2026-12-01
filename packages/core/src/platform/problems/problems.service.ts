@@ -84,13 +84,14 @@ export async function reportProblem(
   const reporter = ctx.principal.userId;
   // Slice 2h: the error this report belongs to, when its error reference is one of the portal's (`E-…`).
   // Read before the transaction, as the system: error occurrences are system administration's rows.
-  const errorEventId = errorReference?.startsWith('E-')
-    ? ((
-        await withScope(systemScope('problem report: the error it names'), (tx) =>
-          tx.errorEvent.findUnique({ where: { reference: errorReference }, select: { id: true } }),
-        )
-      )?.id ?? null)
+  // ER-10 (review 04, F-25): only an error the reporter met themselves is linked. A reference of someone
+  // else's failure (typed in, or passed on) stays in the report as the text it is, without a link.
+  const named = errorReference?.startsWith('E-')
+    ? await withScope(systemScope('problem report: the error it names'), (tx) =>
+        tx.errorEvent.findUnique({ where: { reference: errorReference }, select: { id: true, userId: true } }),
+      )
     : null;
+  const errorEventId = named && named.userId === reporter ? named.id : null;
   const made = withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, RIGHT, {
       unitId: activeUnitId && ctx.grants.unitIds.includes(activeUnitId) ? activeUnitId : 'ANY',

@@ -94,8 +94,11 @@ export interface RestoreTestView {
 }
 
 export interface RestoreTestStatus {
-  /** `NONE`: no due day yet (no test recorded and no backup reported). `DUE_SOON`: within the reminder days. */
-  state: 'NONE' | 'OK' | 'DUE_SOON' | 'DUE';
+  /**
+   * `NONE`: no due day yet (no test recorded and no backup reported). `DUE_SOON`: within the reminder days.
+   * `FAILED` (BK-7): the last test failed; a new one is due now, until one that passed is recorded.
+   */
+  state: 'NONE' | 'OK' | 'DUE_SOON' | 'DUE' | 'FAILED';
   last: RestoreTestView | null;
   dueOn: string | null;
   intervalDays: number;
@@ -163,7 +166,16 @@ async function restoreStatus(tx: Tx, now: Date): Promise<RestoreTestStatus> {
   const last = recent[0] ?? null;
   // D-10: the due day is worked out. Before the first test: the interval after the first successful backup.
   const first = last ? null : await tx.backupRun.findFirst({ where: { state: 'SUCCEEDED' }, orderBy: { finishedAt: 'asc' } });
-  const dueOn = last ? dayOf(last.nextDueOn) : first ? addDays(berlinDate(first.finishedAt), intervalDays) : null;
+  // BK-7 (review 04, F-08): a test that failed says the backups may not be usable. Nothing is stored for
+  // that: the state is worked out from the last test, and a new test is due from the day of the failed one.
+  const failed = last?.result === 'FAILED';
+  const dueOn = last
+    ? failed
+      ? dayOf(last.performedOn)
+      : dayOf(last.nextDueOn)
+    : first
+      ? addDays(berlinDate(first.finishedAt), intervalDays)
+      : null;
   const today = berlinDate(now);
   const backups = await tx.backupRun.findMany({
     where: { state: 'SUCCEEDED' },
@@ -171,7 +183,7 @@ async function restoreStatus(tx: Tx, now: Date): Promise<RestoreTestStatus> {
     take: 10,
   });
   return {
-    state: !dueOn ? 'NONE' : today >= dueOn ? 'DUE' : today >= addDays(dueOn, -remindDays) ? 'DUE_SOON' : 'OK',
+    state: failed ? 'FAILED' : !dueOn ? 'NONE' : today >= dueOn ? 'DUE' : today >= addDays(dueOn, -remindDays) ? 'DUE_SOON' : 'OK',
     last: last ? testView(last) : null,
     dueOn,
     intervalDays,
@@ -327,6 +339,21 @@ export async function recordRestoreTest(ctx: AuthContext, id: string, input: Res
         { field: 'nextDueOn', old: null, new: nextDueOn },
       ],
     });
+    // BK-7: a failed test is told at once to who sees System status (not to who recorded it: NT-2), unless a
+    // later test is on record already (a failed test of last month entered after this month's passed one).
+    const newer = await tx.restoreTest.count({ where: { performedOn: { gt: dateOf(input.performedOn) } } });
+    if (result === 'FAILED' && newer === 0) {
+      await notify(tx, {
+        event: 'backups.restore-test',
+        recordType: 'RestoreTest',
+        recordId: id,
+        unitId: null,
+        recipients: { groupHolders: { right: STATUS_RIGHT } },
+        actorUserId: ctx.principal.userId,
+        params: { due: 'failed', date: shownDay(input.performedOn), last: shownDay(input.performedOn) },
+        dedupeKey: `backups.restore-test:failed:${id}`,
+      });
+    }
     return testView(await tx.restoreTest.findUniqueOrThrow({ where: { id }, include: testInclude }));
   }).catch(async (error: unknown) => {
     // Sent twice at the same moment (a double tap): the second answer is the test the first one recorded.

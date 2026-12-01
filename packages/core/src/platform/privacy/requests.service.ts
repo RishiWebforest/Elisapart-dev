@@ -4,7 +4,7 @@
 // the day it came in and the day it should be answered by (`privacy.dataAccess.answerDays`). The Super
 // Admin (admin.data_export_person) is told, can enter a request that came by letter or e-mail, and marks
 // it answered once the export was handed over; the person is told. One open request per person.
-import { withScope, type Tx } from '../../db/scope';
+import { systemScope, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../audit/audit.service';
 import { berlinDate, isCalendarDay } from '../dates';
 import { AppError } from '../errors';
@@ -28,6 +28,21 @@ const readOnly = () => new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be ch
 const day = (date: Date | null) => (date ? date.toISOString().slice(0, 10) : null);
 const dateOf = (value: string) => new Date(`${value}T00:00:00Z`);
 const addDays = (value: string, days: number) => day(new Date(dateOf(value).getTime() + days * 86_400_000)) as string;
+/** One calendar month on: the same day of the next month, or its last day when it has no such day (31 Jan: 28 or 29 Feb). */
+export function addOneMonth(value: string): string {
+  const [year = 0, month = 1, dayOfMonth = 1] = value.split('-').map(Number);
+  const lastOfNext = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return day(new Date(Date.UTC(year, month, Math.min(dayOfMonth, lastOfNext)))) as string;
+}
+/**
+ * DP-5 (review 04, F-17): the day a request must be answered by: `privacy.dataAccess.answerDays` after it
+ * came in, and never later than one calendar month after it (the law's own limit).
+ */
+export function answerByDay(receivedOn: string, answerDays: number): string {
+  const byDays = addDays(receivedOn, answerDays);
+  const byMonth = addOneMonth(receivedOn);
+  return byDays < byMonth ? byDays : byMonth;
+}
 
 export interface DataRequestView {
   id: string;
@@ -151,7 +166,7 @@ async function openRequest(
       source: input.source,
       reference: input.reference,
       receivedOn: dateOf(input.receivedOn),
-      answerBy: dateOf(addDays(input.receivedOn, answerDays)),
+      answerBy: dateOf(answerByDay(input.receivedOn, answerDays)),
       createdById: ctx.principal.userId,
     },
     include,
@@ -221,6 +236,9 @@ export async function withdrawMyRequest(ctx: AuthContext, id: string, version: n
     if (!row || row.subjectUserId !== ctx.principal.userId) throw notFound();
     if (row.version !== version) throw conflict();
     if (row.state !== 'OPEN') throw new AppError('INVALID_STATE', 409, 'Only an open request can be withdrawn.');
+    // DP-5 (review 04, F-17): a request that came by letter or e-mail was entered by the Super Admin; it is
+    // closed by its answer, not by a click of the person (who may not know it was entered).
+    if (row.source !== 'PORTAL') throw new AppError('INVALID_STATE', 409, 'Only a request made in the portal can be withdrawn here.');
     const next = await tx.dataAccessRequest.update({
       where: { id },
       data: { state: 'WITHDRAWN', withdrawnAt: ctx.now, version: { increment: 1 } },
@@ -280,6 +298,20 @@ export async function answerDataRequest(
   const today = berlinDate(ctx.now);
   if (!isCalendarDay(input.handedOverOn)) throw invalid('handedOverOn', 'invalid', 'A day');
   if (input.handedOverOn > today) throw invalid('handedOverOn', 'future', 'Not in the future');
+  const exportJobId = input.exportJobId || null;
+  if (exportJobId && !isUuid(exportJobId)) throw invalid('exportJobId', 'invalid', 'A data export of this person');
+  // DP-5 (review 04, F-17): the export an answer names is a data export of this person that is ready. An
+  // export is its asker's own (row-level security), and another Super Admin may have made it, so it is read
+  // as the system, before the transaction (never a second connection inside one); the right is checked first.
+  const named = exportJobId
+    ? await withScope(scopeOf(ctx), async (tx) => {
+        await authorize(tx, ctx, EXPORT_RIGHT, { unitId: null, access: 'write' });
+      }).then(() =>
+        withScope(systemScope('privacy: the export an answer names'), (tx) =>
+          tx.exportJob.findUnique({ where: { id: exportJobId }, select: { kind: true, status: true, parameters: true } }),
+        ),
+      )
+    : null;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, EXPORT_RIGHT, { unitId: null, access: 'write' });
     await tx.$queryRaw`SELECT 1 AS locked FROM data_access_requests WHERE id = ${id}::uuid FOR UPDATE`;
@@ -288,13 +320,19 @@ export async function answerDataRequest(
     if (row.version !== input.version) throw conflict();
     if (row.state !== 'OPEN') throw new AppError('INVALID_STATE', 409, 'Only an open request can be answered.');
     if (input.handedOverOn < (day(row.receivedOn) as string)) throw invalid('handedOverOn', 'before', 'Not before the request came in');
+    if (exportJobId) {
+      const subject = (named?.parameters as { subjectUserId?: unknown } | null)?.subjectUserId;
+      if (!named || named.kind !== 'person' || subject !== row.subjectUserId)
+        throw invalid('exportJobId', 'not_this_person', 'A data export of this person');
+      if (named.status !== 'READY') throw invalid('exportJobId', 'not_ready', 'The export is not ready (or no longer kept)');
+    }
     const next = await tx.dataAccessRequest.update({
       where: { id },
       data: {
         state: 'ANSWERED',
         answeredOn: dateOf(input.handedOverOn),
         answeredById: ctx.principal.userId,
-        exportJobId: input.exportJobId && isUuid(input.exportJobId) ? input.exportJobId : null,
+        exportJobId,
         version: { increment: 1 },
       },
       include,

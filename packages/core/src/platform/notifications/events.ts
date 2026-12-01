@@ -48,7 +48,63 @@ export interface EventTypeDef {
   line: Text;
   /** The push text on a locked phone when `pushKind` is GENERIC. */
   generic?: Text;
+  /**
+   * DX-3: what the values of this message are, where the name of a value does not say it already
+   * (`VALUE_KINDS`). A value every text uses must be known one way or the other; a test checks it.
+   */
+  values?: Readonly<Record<string, ValueKind>>;
 }
+
+/**
+ * DX-3 (review 04, F-07): what a value in a message is, for a person's data export.
+ * - `person`: the name of a person. The export shows other people by role and hotel, never by name.
+ * - `text`: something a person wrote (a comment, a reason, a note, a description). Left out of the export.
+ * - `record`: the record's own (its title, a date, a number, a hotel). Shown as it is.
+ */
+export type ValueKind = 'person' | 'text' | 'record';
+
+/**
+ * What a value is by its name, in every message. `name` and `summary` are not here on purpose: a name can
+ * be a person's or a thing's, and a summary is whatever the module wrote, so each message that uses one
+ * says which (`values`).
+ */
+export const VALUE_KINDS: Readonly<Record<string, ValueKind>> = {
+  actor: 'person',
+  person: 'person',
+  comment: 'text',
+  reason: 'text',
+  note: 'text',
+  description: 'text',
+  text: 'text',
+  title: 'record',
+  record: 'record',
+  label: 'record',
+  target: 'record',
+  outcome: 'record',
+  kind: 'record',
+  hotel: 'record',
+  unit: 'record',
+  due: 'record',
+  date: 'record',
+  days: 'record',
+  hours: 'record',
+  time: 'record',
+  from: 'record',
+  until: 'record',
+  last: 'record',
+  count: 'record',
+  again: 'record',
+  module: 'record',
+  area: 'record',
+  page: 'record',
+  reference: 'record',
+  errorReference: 'record',
+  screenshot: 'record',
+  nameEn: 'record',
+  item: 'record',
+  kept: 'record',
+  since: 'record',
+};
 
 const both = (de: string, en: string): Text => ({ de, en });
 
@@ -255,6 +311,8 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       '{kept, select, yes {This version was deleted; the file shows its last checked version again.} other {The file was deleted and is nowhere to be seen.}} Check the device it came from.',
     ),
     generic: both('Hinweis zu deinem Upload', 'A notice about your upload'),
+    // The file's name.
+    values: { name: 'record' },
   },
   {
     // Review 04 (SC-2): files that wait for the virus check; to system administration, once per outage.
@@ -364,6 +422,7 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     recordType: 'ExportJob',
     title: both('Export fertig: {name}', 'Export ready: {name}'),
     line: both('Herunterladen bis {date}.', 'Download until {date}.'),
+    values: { name: 'record' },
   },
   {
     key: 'exports.export.failed',
@@ -375,6 +434,7 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     recordType: 'ExportJob',
     title: both('Export fehlgeschlagen: {name}', 'Export failed: {name}'),
     line: both('Bitte starten Sie ihn noch einmal.', 'Please start it again.'),
+    values: { name: 'record' },
   },
   // ── Security alerts (holders of admin.sessions_manage) ────────────────────
   {
@@ -388,6 +448,8 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     title: both('Auffällige Anmeldung: {name}', 'Suspicious sign-in: {name}'),
     line: both('Prüfe die Sitzungen und Geräte des Kontos.', "Check the account's sessions and devices."),
     generic: both('Auffällige Anmeldung', 'Suspicious sign-in'),
+    // The account the sign-in was on.
+    values: { name: 'person' },
   },
   // ── Master data (a hotel's local value reviewed by Central) ───────────────
   {
@@ -436,6 +498,8 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       '{kind, select, localValue {Neuer lokaler Wert von {hotel}} other {Eine Anfrage}}, von {actor}.',
       '{kind, select, localValue {A new local value from {hotel}} other {A request}}, by {actor}.',
     ),
+    // The value's name today (a local list value). A module whose summary names a person says so here.
+    values: { summary: 'record' },
   },
   // ── Privacy (slice 2g, DP-2, DP-4; the group "System", which cannot be switched off) ──────────
   {
@@ -452,6 +516,8 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       'Answer by {date}. The data export is under Users & rights.',
     ),
     generic: both('Eine Anfrage nach Daten ist eingegangen', 'A request for data has come in'),
+    // Who asked.
+    values: { name: 'person' },
   },
   {
     key: 'privacy.request.answered',
@@ -482,6 +548,8 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       '{name} on {page}, error reference {errorReference}{screenshot, select, yes {, with a screenshot} other {}}: "{description}"',
     ),
     generic: both('Ein Problem wurde gemeldet', 'A problem was reported'),
+    // Who reported it.
+    values: { name: 'person' },
   },
   {
     key: 'problems.report.replied',
@@ -527,6 +595,7 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       'Seit {time} Uhr schlagen die Prüfungen fehl. Alle Seiten bleiben nutzbar. Einzelheiten unter Schnittstellen.',
       'The checks have failed since {time}. Every page stays usable. Details under Interfaces.',
     ),
+    values: { name: 'record' },
   },
   {
     key: 'interfaces.restored',
@@ -538,6 +607,7 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     recordType: 'InterfaceConnection',
     title: both('Verbindung wiederhergestellt: {name}', 'Connection restored: {nameEn}'),
     line: both('Wieder erreichbar seit {time} Uhr.', 'Reachable again since {time}.'),
+    values: { name: 'record' },
   },
   // ── Backups and restore tests (slice 2h, BK-3, BK-5; to system administration) ─────────────
   {
@@ -582,13 +652,14 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     pushKind: 'FULL',
     emailOffices: false,
     recordType: 'RestoreTest',
+    // BK-7: `due` = failed for a test recorded as failed (told at once).
     title: both(
-      '{due, select, yes {Wiederherstellungstest fällig} other {Wiederherstellungstest steht an}}',
-      '{due, select, yes {Restore test due} other {Restore test coming up}}',
+      '{due, select, yes {Wiederherstellungstest fällig} failed {Wiederherstellungstest nicht bestanden} other {Wiederherstellungstest steht an}}',
+      '{due, select, yes {Restore test due} failed {Restore test failed} other {Restore test coming up}}',
     ),
     line: both(
-      '{last, select, none {Bisher ist kein Test erfasst.} other {Der letzte Test war am {last}.}} Bitte bis {date} einplanen und unter Systemstatus erfassen.',
-      '{last, select, none {No test has been recorded so far.} other {The last test was on {last}.}} Please plan it by {date} and record it on System status.',
+      '{due, select, failed {Der Test vom {date} wurde nicht bestanden: die Sicherungen sind möglicherweise nicht verwendbar. Ursache klären und einen neuen Test unter Systemstatus erfassen.} other {{last, select, none {Bisher ist kein Test erfasst.} other {Der letzte Test war am {last}.}} Bitte bis {date} einplanen und unter Systemstatus erfassen.}}',
+      '{due, select, failed {The test of {date} failed: the backups may not be usable. Find the cause and record a new test on System status.} other {{last, select, none {No test has been recorded so far.} other {The last test was on {last}.}} Please plan it by {date} and record it on System status.}}',
     ),
   },
   // ── Processor register (slice 2h, PR-5) ───────────────────────────────────────────────────
@@ -605,6 +676,7 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       'Die nächste Prüfung dieses Dienstes war für den {date} vorgesehen. Vertrag und Datenschutzinformation ansehen, dann den nächsten Termin setzen.',
       'The next review of this service was set for {date}. Look at the agreement and the privacy information, then set the next day.',
     ),
+    values: { name: 'record' },
   },
   // ── System ────────────────────────────────────────────────────────────────
   {
@@ -682,6 +754,80 @@ export function fill(template: string, params: Record<string, unknown>): string 
     i = close + 1;
   }
   return out;
+}
+
+/** The names of the values a text uses, also those inside the branches of a choice. */
+export function valuesIn(template: string): string[] {
+  const names = new Set<string>();
+  let i = 0;
+  while (i < template.length) {
+    const open = template.indexOf('{', i);
+    if (open < 0) break;
+    let depth = 0;
+    let close = open;
+    for (; close < template.length; close += 1) {
+      if (template[close] === '{') depth += 1;
+      if (template[close] === '}') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    const inner = template.slice(open + 1, close);
+    const comma = inner.indexOf(',');
+    if (comma < 0) names.add(inner.trim());
+    else {
+      names.add(inner.slice(0, comma).trim());
+      // The branches: "label {text} label {text}"; the values are in the texts.
+      const branches = inner.slice(inner.indexOf(',', comma + 1) + 1);
+      let j = 0;
+      while (j < branches.length) {
+        const start = branches.indexOf('{', j);
+        if (start < 0) break;
+        let d = 0;
+        let end = start;
+        for (; end < branches.length; end += 1) {
+          if (branches[end] === '{') d += 1;
+          if (branches[end] === '}') {
+            d -= 1;
+            if (d === 0) break;
+          }
+        }
+        for (const name of valuesIn(branches.slice(start + 1, end))) names.add(name);
+        j = end + 1;
+      }
+    }
+    i = close + 1;
+  }
+  return [...names];
+}
+
+/** DX-3: what a value of a message is; undefined for a value nobody declared (the export then leaves it out). */
+export const valueKind = (event: EventTypeDef, name: string): ValueKind | undefined => event.values?.[name] ?? VALUE_KINDS[name];
+
+/**
+ * DX-3 (review 04, F-07): a message as a person's data export shows it. Who acted is given as role and
+ * hotel (`actor`, worked out by the caller from the account that acted); any other person as "another
+ * person"; what someone wrote is left out and says so. A value nobody declared is treated as someone's
+ * text: left out.
+ */
+export function renderForExport(
+  key: string,
+  params: Record<string, unknown>,
+  locale: string,
+  words: { actor: string; anotherPerson: string; leftOut: string },
+): { title: string; line: string } {
+  const event = eventType(key);
+  if (!event) return { title: key, line: '' };
+  const lang: Locale = languageIn(event.title, locale);
+  const shown: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(params)) {
+    const kind = valueKind(event, name);
+    if (kind === 'record') shown[name] = value;
+    else if (value === undefined || value === null || value === '') shown[name] = value;
+    else if (kind === 'person') shown[name] = name === 'actor' ? words.actor : words.anotherPerson;
+    else shown[name] = words.leftOut;
+  }
+  return { title: fill(event.title[lang], shown), line: fill(event.line[lang], shown) };
 }
 
 export interface RenderedNotification {

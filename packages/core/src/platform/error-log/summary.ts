@@ -78,10 +78,18 @@ export function moduleOf(source: 'API' | 'PAGE' | 'JOB', route: string | null): 
   const parts = route
     .replace(/^\/api\/v1/, '')
     .split('/')
-    .filter(Boolean);
+    .filter(Boolean)
+    // ER-10 (review 04, F-25): a page's route as the framework names it carries the folders that only
+    // group pages ("(app)") and ends with the file ("page"); neither says which area failed. Before, every
+    // failed page was filed under "(app)".
+    .filter((part) => !/^\(.*\)$/.test(part))
+    .filter(
+      (part, index, all) => !(index === all.length - 1 && /^(page|layout|route|loading|error|not-found|template|default)$/.test(part)),
+    );
+  const isId = (part: string | undefined) => part === undefined || part === ':id' || /^\[.*\]$/.test(part);
   const [first, second] = parts;
-  if (!first) return 'home';
-  return (first === 'admin' || first === 'settings' || first === 'account') && second && second !== ':id' ? second : first;
+  if (!first || isId(first)) return 'home';
+  return (first === 'admin' || first === 'settings' || first === 'account') && !isId(second) ? (second as string) : first;
 }
 
 /** ER-3: identical failures share this: the kind, the cleaned message, where it happened and the top of the trace. */

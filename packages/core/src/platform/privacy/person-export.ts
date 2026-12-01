@@ -20,7 +20,7 @@ import { languageIn } from '../languages/text';
 import { isUuid } from '../lists';
 import { logger } from '../logger';
 import { notify } from '../notifications/notify';
-import { renderNotification } from '../notifications/events';
+import { renderForExport } from '../notifications/events';
 import { authorize } from '../rights/engine/authorize';
 import { actorOf, buildAuthContext, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
@@ -251,6 +251,7 @@ const T = {
     central: 'Zentrale',
     yes: 'ja',
     no: 'nein',
+    textLeftOut: '(Text einer anderen Person, nicht enthalten)',
     fileChecking: 'nicht enthalten: die Virenprüfung läuft noch',
     fileNotAvailable: 'nicht enthalten: nicht verfügbar',
     parts: {
@@ -280,6 +281,7 @@ const T = {
     central: 'Central',
     yes: 'yes',
     no: 'no',
+    textLeftOut: '(another person’s text, not included)',
     fileChecking: 'not included: the virus check is still running',
     fileNotAvailable: 'not included: not available',
     parts: {
@@ -660,15 +662,23 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
         take: 20_000,
       });
       const preference = await tx.notificationPreference.findUnique({ where: { userId: subject } });
+      // DX-3 (review 04, F-07): the message as the person got it, with other people by role and hotel and
+      // without what others wrote. Each message type says which of its values those are (`events.ts`).
+      const messageRows: string[][] = [];
+      for (const row of notifications) {
+        const text = renderForExport(row.eventTypeKey, (row.params ?? {}) as Record<string, unknown>, lang, {
+          actor: await people.label(row.actorUserId),
+          anotherPerson: t.someone,
+          leftOut: t.textLeftOut,
+        });
+        messageRows.push([at(row.createdAt), `${text.title}${text.line ? ` – ${text.line}` : ''}`, at(row.readAt)]);
+      }
       return {
         tables: [
           {
             sheet: 'Nachrichten',
             header: HEADERS[lang].Nachrichten as string[],
-            rows: notifications.map((row) => {
-              const text = renderNotification(row.eventTypeKey, (row.params ?? {}) as Record<string, unknown>, lang);
-              return [at(row.createdAt), `${text.title}${text.line ? ` – ${text.line}` : ''}`, at(row.readAt)];
-            }),
+            rows: messageRows,
           },
           {
             sheet: 'Benachrichtigungen',

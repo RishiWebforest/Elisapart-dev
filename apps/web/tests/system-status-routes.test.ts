@@ -88,9 +88,35 @@ describe('a failure is kept and names its reference (ER-1, ER-2)', () => {
 
   it('a person finds the reference of their own failed page', async () => {
     const digest = `d-${newId()}`;
-    const kept = await captureError({ source: 'PAGE', route: '/tasks', error: new Error(`page ${digest}`), digest });
+    // ER-10: the page hook notes the failure for the person whose session the failing request carried.
+    const kept = await captureError({ source: 'PAGE', route: '/tasks', error: new Error(`page ${digest}`), digest, userId: anna.id });
     const found = await getReference(request('GET', `/api/v1/errors/reference?digest=${digest}`, anna.cookie));
     expect(await data(found)).toEqual({ reference: kept?.reference });
+    expect((await getReference(request('GET', `/api/v1/errors/reference?digest=${digest}`, director.cookie))).status).toBe(404);
+    // A failure nobody's session carried is handed to nobody.
+    const nobody = `d-${newId()}`;
+    await captureError({ source: 'PAGE', route: '/tasks', error: new Error(`page ${nobody}`), digest: nobody });
+    expect((await getReference(request('GET', `/api/v1/errors/reference?digest=${nobody}`, anna.cookie))).status).toBe(404);
+  });
+
+  it('the page hook notes whose session the failing request carried (ER-10)', async () => {
+    const { onRequestError } = await import('../instrumentation');
+    const digest = `d-${newId()}`;
+    const failure = Object.assign(new Error(`hook ${digest}`), { digest });
+    const before = process.env.NEXT_RUNTIME;
+    process.env.NEXT_RUNTIME = 'nodejs';
+    try {
+      await onRequestError(
+        failure,
+        { path: '/tasks', method: 'GET', headers: { cookie: `other=1; ${anna.cookie}` } },
+        { routerKind: 'App Router', routePath: '/(app)/tasks/page', routeType: 'render' },
+      );
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(process.env, 'NEXT_RUNTIME');
+      else process.env.NEXT_RUNTIME = before;
+    }
+    const found = await getReference(request('GET', `/api/v1/errors/reference?digest=${digest}`, anna.cookie));
+    expect(found.status).toBe(200);
     expect((await getReference(request('GET', `/api/v1/errors/reference?digest=${digest}`, director.cookie))).status).toBe(404);
   });
 });

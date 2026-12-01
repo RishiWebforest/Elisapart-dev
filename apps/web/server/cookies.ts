@@ -13,7 +13,12 @@ export const DEVICE_COOKIE = () => name('ep_device');
 const DEVICE_MAX_AGE_SECONDS = 400 * 86_400; // the longest lifetime browsers accept
 
 export function readCookie(request: Request, cookieName: string): string | null {
-  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+  return cookieFrom(request.headers.get('cookie'), cookieName);
+}
+
+/** The same from the text of a Cookie header (the page failure hook gets plain headers, not a Request). */
+export function cookieFrom(header: string | null | undefined, cookieName: string): string | null {
+  for (const part of (header ?? '').split(';')) {
     const [key, ...rest] = part.trim().split('=');
     if (key !== cookieName) continue;
     try {

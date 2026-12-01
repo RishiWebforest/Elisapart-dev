@@ -241,6 +241,21 @@ export interface AuthenticateOptions {
 const ACTIVITY_WRITE_INTERVAL_MS = 15_000;
 
 /**
+ * Whose session a cookie names, when that session is open; null otherwise. Changes nothing (no activity
+ * counted, nothing ended): for the page failure hook, which only notes who met the failure (ER-10).
+ */
+export async function sessionUserId(sessionToken: string | null | undefined, now: Date = new Date()): Promise<string | null> {
+  if (!sessionToken) return null;
+  const session = await authTx((tx) =>
+    tx.session.findUnique({
+      where: { tokenHash: hashSecret(sessionToken) },
+      select: { userId: true, endedAt: true, absoluteExpiresAt: true },
+    }),
+  );
+  return session && !session.endedAt && now < session.absoluteExpiresAt ? session.userId : null;
+}
+
+/**
  * Resolves the session cookie. Ends an expired session, locks an idle one, and refuses what the
  * session's state does not allow (permissions §d step 0).
  */

@@ -7,6 +7,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   AppError,
+  answerDataRequest,
   buildAuthContext,
   buildViewAsContext,
   clearGrantCache,
@@ -72,8 +73,7 @@ afterAll(async () => {
 });
 
 describe('privacy probes', () => {
-  // KNOWN-ISSUE: review 04, F-17 (probe P6); fixed in the fix round for review 04.
-  it.fails('P6 a person withdraws a request the Super Admin entered', async () => {
+  it('P6 a person withdraws a request the Super Admin entered', async () => {
     const id = newId();
     const entered = await enterDataRequest(await as(admin), ben, id, { receivedOn: dayFromToday(-1), reference: 'Brief vom Montag' });
     const result = await answer(withdrawMyRequest(await as(ben), id, (entered as { version: number }).version));
@@ -85,6 +85,9 @@ describe('privacy probes', () => {
     out(`P6 ${obs}`);
     expect(control, `control ${obs}`).toBe('ok');
     expect(result, `P6 ${obs}`).not.toBe('ok');
+    // Added with the fix (DP-5): the entered request now stays open, so it is answered here. The probes after
+    // this one set up with Ben having no open request, which the withdrawal used to leave behind.
+    await answerDataRequest(await as(admin), id, { version: (entered as { version: number }).version, handedOverOn: dayFromToday(0) });
   });
 
   it('P7 a finished person export downloaded after the Super Admin role is gone', async () => {
@@ -133,8 +136,7 @@ describe('privacy probes', () => {
     expect(obs.startsWith('refused'), `P13 ${obs}`).toBe(true);
   });
 
-  // KNOWN-ISSUE: review 04, F-07 (probe P14); fixed in the fix round for review 04.
-  it.fails('P14 the messages part of a person export', async () => {
+  it('P14 the messages part of a person export', async () => {
     const tag = newId().slice(-6);
     const made = await createTask(await as(director), newId(), {
       unitId: unit,

@@ -70,9 +70,21 @@ test('a reported backup shows on System status; a failed and an overdue one warn
   // No sideways scrolling on the phone.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-  // "Record restore test": today, the reported backup, passed.
-  await page.getByRole('button', { name: 'Wiederherstellungstest erfassen' }).first().click();
+  // BK-7 (review 04): a restore test that failed: a red banner, and a new test is due now.
   const sheet = page.getByRole('dialog', { name: 'Wiederherstellungstest erfassen' });
+  await page.getByRole('button', { name: 'Wiederherstellungstest erfassen' }).first().click();
+  await sheet.getByLabel('Nicht bestanden').check();
+  await sheet.getByLabel('Notizen').fill('Die Wiederherstellung brach ab.');
+  await sheet.getByRole('button', { name: 'Erfassen' }).click();
+  const failedTest = page.locator('[data-restore-banner="FAILED"]');
+  await expect(failedTest).toContainText('wurde nicht bestanden. Die Sicherungen sind möglicherweise nicht verwendbar.');
+  await expect(page.getByRole('alert').filter({ hasText: 'Der letzte Wiederherstellungstest wurde nicht bestanden' })).toBeVisible();
+  await expect(page.getByTestId('restore-next')).toHaveText('Nächster Test: jetzt fällig, bis ein bestandener Test erfasst ist.');
+  await shot(page, 'sa16-restore-failed');
+
+  // "Record restore test": today, the reported backup, passed. The red banner goes.
+  await page.getByRole('button', { name: 'Wiederherstellungstest erfassen' }).first().click();
+  await sheet.getByLabel('Bestanden', { exact: true }).check();
   await expect(sheet.getByLabel('Welche Sicherung *')).toContainText('Datenbank ·');
   await sheet.getByLabel('Notizen').fill('In die Testumgebung zurückgespielt, Anmeldung und drei Dokumente geprüft.');
   await shot(page, 'sa16-restore-test');
@@ -81,6 +93,7 @@ test('a reported backup shows on System status; a failed and an overdue one warn
   await expect(tests).toContainText(`${shown(dayFromToday(0))} · Datenbank ·`);
   await expect(tests).toContainText('Bestanden');
   await expect(page.getByTestId('restore-next')).toHaveText(`Nächster Test fällig am ${shown(dayFromToday(90))}`);
+  await expect(failedTest).toHaveCount(0);
   await expect(tiles).toContainText(`Wiederherstellungstest${shown(dayFromToday(0))}`);
 
   await expect(async () => {

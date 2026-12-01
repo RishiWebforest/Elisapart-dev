@@ -26,6 +26,7 @@ import {
   summarise,
   systemStatus,
 } from '../src';
+import { moduleOf } from '../src/platform/error-log/summary';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
 import { assignRole, createUnit, createUser, system } from './helpers';
@@ -129,11 +130,66 @@ describe('keeping an error never does harm (ER-5)', () => {
 
   it('a person finds the reference of their own failed page, not someone else’s', async () => {
     const digest = `digest-${newId()}`;
-    const kept = await captureError({ source: 'PAGE', route: '/tasks', error: failure(`Seite ${digest}`), digest });
+    // ER-10: the failure is noted for the person whose session the failing request carried.
+    const kept = await captureError({ source: 'PAGE', route: '/tasks', error: failure(`Seite ${digest}`), digest, userId: anna });
     expect(await errorReferenceFor(anna, digest)).toBe(kept?.reference);
-    // It is hers now: the director does not find it.
     expect(await errorReferenceFor(director, digest)).toBeNull();
     expect(await errorReferenceFor(anna, 'unknown')).toBeNull();
+    // The same failure met by the director has the same code and a reference of its own: each finds theirs.
+    const second = await captureError({ source: 'PAGE', route: '/tasks', error: failure(`Seite ${digest}`), digest, userId: director });
+    expect(second?.reference).not.toBe(kept?.reference);
+    expect(await errorReferenceFor(director, digest)).toBe(second?.reference);
+    expect(await errorReferenceFor(anna, digest)).toBe(kept?.reference);
+    // A failure without a person (nobody was signed in) is not handed to whoever asks first.
+    const nobody = `digest-${newId()}`;
+    await captureError({ source: 'PAGE', route: '/tasks', error: failure(`Seite ${nobody}`), digest: nobody });
+    expect(await errorReferenceFor(anna, nobody)).toBeNull();
+    expect(await errorReferenceFor(director, nobody)).toBeNull();
+  });
+
+  it('a failure is filed under the area it happened in (ER-10)', () => {
+    // Pages, as the framework names their route: folders that only group pages and the file name say nothing.
+    expect(moduleOf('PAGE', '/(app)/tasks/[id]/page')).toBe('tasks');
+    expect(moduleOf('PAGE', '/(app)/tasks/page')).toBe('tasks');
+    expect(moduleOf('PAGE', '/(app)/settings/system/page')).toBe('system');
+    expect(moduleOf('PAGE', '/(app)/settings/users/[id]/sessions/page')).toBe('users');
+    expect(moduleOf('PAGE', '/(app)/account/privacy/page')).toBe('privacy');
+    expect(moduleOf('PAGE', '/(app)/page')).toBe('home');
+    expect(moduleOf('PAGE', '/(app)/layout')).toBe('home');
+    expect(moduleOf('PAGE', '/(auth)/sign-in/page')).toBe('sign-in');
+    // API routes and jobs, as before.
+    expect(moduleOf('API', '/api/v1/tasks/:id')).toBe('tasks');
+    expect(moduleOf('API', '/api/v1/admin/users/:id')).toBe('users');
+    expect(moduleOf('API', '/api/v1/settings/:id')).toBe('settings');
+    expect(moduleOf('JOB', 'notifications.tick')).toBe('notifications');
+    expect(moduleOf('API', null)).toBe('platform');
+  });
+
+  it('a problem report is linked only to an error the reporter met themselves (ER-10)', async () => {
+    const tag = newId().slice(-8);
+    const theirs = await captureError({ source: 'PAGE', route: '/tasks', error: failure(`Fremd ${tag}`), userId: director });
+    const own = await captureError({ source: 'PAGE', route: '/tasks', error: failure(`Eigen ${tag}`), userId: anna });
+    const asAnna = await as(anna);
+    const report = (errorReference: string | undefined) =>
+      reportProblem(asAnna, newId(), {
+        area: 'Aufgaben',
+        page: '/tasks',
+        occurredAt: new Date().toISOString(),
+        description: `Verweis ${tag}`,
+        errorReference,
+      });
+    const withTheirs = await report(theirs?.reference);
+    const withOwn = await report(own?.reference);
+    // The reference someone else got stays in the report as the text it is, without a link to their failure.
+    expect(await problemReportDetail(await as(admin), withTheirs.id)).toMatchObject({
+      errorReference: theirs?.reference,
+      errorGroupId: null,
+    });
+    expect(await problemReportDetail(await as(admin), withOwn.id)).toMatchObject({
+      errorReference: own?.reference,
+      errorGroupId: own?.groupId,
+    });
+    expect((await errorGroupDetail(await as(admin), theirs?.groupId ?? '')).reports.map((entry) => entry.id)).not.toContain(withTheirs.id);
   });
 });
 

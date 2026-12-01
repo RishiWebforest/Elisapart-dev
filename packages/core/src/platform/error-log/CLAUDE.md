@@ -31,6 +31,7 @@ A module needs no code for this. A refusal (400 to 499) is not an error.
 | ER-7: "Mark as completed"; the same error reopens it | `setErrorGroupState`, `keep` | `VERSION_CONFLICT` 409 |
 | ER-8: occurrences pruned after the keep days; the group stays | `pruneErrors` | – |
 | ER-9: `admin.system_status_view` at group level | every read and write | `PERMISSION_DENIED` 403 |
+| ER-10 (review 04, F-25): a failed page's occurrence carries the person whose session the failing request had (`apps/web/instrumentation.ts` reads the session cookie with `sessionUserId`); `errorReferenceFor` finds only that person's own, and one without a person is handed to nobody. A problem report is linked to an error only when the reporter met it themselves (the typed reference stays as text). A page failure is filed under its area: `moduleOf` drops the folders that only group pages (`(app)`) and the file name (`page`) | `errorReferenceFor`, `moduleOf`, `reportProblem` (`../problems`) | – |
 
 ## Job run log
 
@@ -38,4 +39,4 @@ A module needs no code for this. A refusal (400 to 499) is not an error.
 
 ## Tests
 
-`packages/core/tests/error-log.test.ts` (the first tests: keeping an error never does harm), `apps/web/tests/system-status-routes.test.ts`, `apps/web/e2e/system-status.spec.ts`. "Make a test error" and "Test the error page" on SA-16 make a failure on purpose.
+`packages/core/tests/error-log.test.ts` (the first tests: keeping an error never does harm), `apps/web/tests/system-status-routes.test.ts`, `apps/web/e2e/system-status.spec.ts`. "Make a test error" and "Test the error page" on SA-16 make a failure on purpose. Review 04 (ER-10): three tests in `packages/core/tests/error-log.test.ts`.

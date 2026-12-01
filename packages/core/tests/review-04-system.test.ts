@@ -57,8 +57,7 @@ afterAll(async () => {
 });
 
 describe('system probes', () => {
-  // KNOWN-ISSUE: review 04, F-08 (probe P8); fixed in the fix round for review 04.
-  it.fails('P8 a failed restore test', async () => {
+  it('P8 a failed restore test', async () => {
     const run = await recordBackupRun(
       {
         kind: 'DATABASE',

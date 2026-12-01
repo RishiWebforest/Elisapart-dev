@@ -20,10 +20,11 @@ The portal does not make backups. The hosting side makes them and reports each r
 | BK-4: a restore test by hand: the day (not in the future), which backup, the result, notes; the next is due `system.restoreTest.intervalDays` (90) later; the same id again returns it | `recordRestoreTest` | `VALIDATION_ERROR` 400 |
 | BK-5: reminded `system.restoreTest.remindDaysBefore` (14) days before the due day and on it, once each (`backups.restore-test`); the banner shows from the first reminder. Before the first test, the due day is the interval after the first successful backup | `restoreStatus`, `monitorBackups` | – |
 | BK-6: `admin.system_status_view` at group level | every read and `recordRestoreTest` | `PERMISSION_DENIED` 403 |
+| BK-7 (review 04, F-08): after a restore test that failed the state is `FAILED` (worked out from the last test, nothing stored): a red banner, the tile marked, "next test: due now" until a test that passed is recorded; who sees System status is told at once (`backups.restore-test` with `due: failed`), except who recorded it, and except for a failed test of an earlier day entered after a newer one | `restoreStatus`, `recordRestoreTest` | – |
 | PR-5 (processor register): a service's next-review day reminds who keeps the register, once per day set (`processors.review`) | `monitorBackups` | – |
 
 "Told once" (`tellOnce`): the watch runs every hour; a message whose key is already written is not asked for again. The fan-out's own rule (one message per person and key) holds either way.
 
 ## Tests
 
-`packages/core/tests/backups.test.ts`, `apps/web/tests/backups-routes.test.ts`, `apps/web/e2e/backups.spec.ts` (it runs the real command).
+`packages/core/tests/backups.test.ts`, `apps/web/tests/backups-routes.test.ts`, `apps/web/e2e/backups.spec.ts` (it runs the real command). Review 04: BK-7 in `packages/core/tests/review-04-fixes-privacy-status.test.ts`, probe P8 in `review-04-system.test.ts`, and the failed test in `apps/web/e2e/backups.spec.ts`.

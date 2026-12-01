@@ -147,20 +147,21 @@ async function keep(input: CaptureInput): Promise<CapturedError> {
 }
 
 /**
- * The reference of a failed page, by the framework's code the error page holds (ER-2). A person finds
- * their own failure: an occurrence without a person (the hook does not know who asked) becomes theirs
- * when they ask; someone else's is not found.
+ * The reference of a failed page, by the framework's code the error page holds (ER-2, ER-10).
+ *
+ * A person finds their own failure and nobody else's: the occurrence carries the person whose session the
+ * failing request had (the page hook reads it from the request). The framework's code is the same for the
+ * same failure whoever met it, so an occurrence without a person is not handed to whoever asks first
+ * (review 04, F-25): it stays with system administration, and the page shows the framework's code.
  */
 export async function errorReferenceFor(userId: string, digest: string): Promise<string | null> {
   if (!digest || digest.length > 100) return null;
   return withScope(systemScope('a person finds the reference of their own failed page'), async (tx) => {
     const event = await tx.errorEvent.findFirst({
-      where: { digest, occurredAt: { gt: new Date(Date.now() - 86_400_000) }, OR: [{ userId }, { userId: null }] },
+      where: { digest, userId, occurredAt: { gt: new Date(Date.now() - 86_400_000) } },
       orderBy: { occurredAt: 'desc' },
-      select: { id: true, reference: true, userId: true },
+      select: { reference: true },
     });
-    if (!event) return null;
-    if (!event.userId) await tx.errorEvent.update({ where: { id: event.id }, data: { userId } });
-    return event.reference;
+    return event?.reference ?? null;
   });
 }

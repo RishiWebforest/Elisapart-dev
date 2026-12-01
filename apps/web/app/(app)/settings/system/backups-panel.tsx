@@ -37,7 +37,7 @@ export function backupTiles(backups: BackupStatus, t: Translate): { label: strin
     {
       label: t('tile-restore-test'),
       value: backups.restoreTest.last ? formatDay(backups.restoreTest.last.performedOn) : t('none-recorded'),
-      tone: backups.restoreTest.state === 'DUE' || backups.restoreTest.state === 'DUE_SOON',
+      tone: ['DUE', 'DUE_SOON', 'FAILED'].includes(backups.restoreTest.state),
     },
   ];
 }
@@ -68,6 +68,19 @@ export function BackupBanners({ backups, viewing, onRecord }: { backups: BackupS
           </Alert>
         ) : null,
       )}
+      {restore.state === 'FAILED' && restore.last ? (
+        // BK-7: the last restore test failed: the backups may not be usable.
+        <Alert tone="danger" title={t('restore-failed-title')}>
+          <div className="flex flex-col items-start gap-2" data-restore-banner="FAILED">
+            <span>{t('restore-failed-text', { date: formatDay(restore.last.performedOn) })}</span>
+            {viewing ? null : (
+              <Button size="small" variant="outline" onClick={onRecord}>
+                {t('record-restore-test')}
+              </Button>
+            )}
+          </div>
+        </Alert>
+      ) : null}
       {restore.dueOn && (restore.state === 'DUE' || restore.state === 'DUE_SOON') ? (
         <Alert tone="warning" title={restore.state === 'DUE' ? t('restore-due-title') : t('restore-soon-title')}>
           <div className="flex flex-col items-start gap-2" data-restore-banner={restore.state}>
@@ -163,7 +176,7 @@ export function BackupsPanel({ backups, viewing, onRecord }: { backups: BackupSt
       </ul>
       {restore.dueOn ? (
         <p className="text-sm" data-testid="restore-next">
-          {t('restore-next', { date: formatDay(restore.dueOn) })}
+          {restore.state === 'FAILED' ? t('restore-next-now') : t('restore-next', { date: formatDay(restore.dueOn) })}
         </p>
       ) : null}
       <p className="text-xs text-fg-muted">{t('backups-note')}</p>
