@@ -244,8 +244,7 @@ describe('C1 an exit set by a hotel director deactivates accounts outside their 
 // ── S4#1 ────────────────────────────────────────────────────────────────
 describe('C2 one failing leaver stops the hourly job hr.tick for everyone', () => {
   // S4#1
-  // KNOWN-ISSUE: review 05, F-21 (probe C2); the fix takes this mark off.
-  it.fails('C2 a leaver whose account cannot be deactivated (LAST_SUPER_ADMIN raised) and a second leaver', async () => {
+  it('C2 a leaver whose account cannot be deactivated (LAST_SUPER_ADMIN raised) and a second leaver', async () => {
     // Control: without the failure, a leaver is deactivated by the job.
     const plain = await staff('EMP', unitA);
     if ((await setExitPast(superAdmin, plain.employee)) !== 'ok') throw new Error('setup: exit of control leaver');

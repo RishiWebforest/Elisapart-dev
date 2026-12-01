@@ -2728,7 +2728,8 @@
     "reminders": "Reminders",
     "reminders-value": "{days} days before the exit, if something is still open",
     "reactivate": "Reactivate",
-    "reactivate-subtitle": "The person is active again, without an exit date. Their account is reactivated under \"Users & rights\"."
+    "reactivate-subtitle": "The person is active again, without an exit date. Their account is reactivated under \"Users & rights\".",
+    "managed-elsewhere": "Onboarding and offboarding are kept in the person's home hotel."
   },
   "livestatus": {
     "2-offline-clock-events-synchronised": "2 offline clock events synchronised – please review",

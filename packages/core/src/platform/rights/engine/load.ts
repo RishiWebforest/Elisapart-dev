@@ -146,7 +146,20 @@ async function loadHeadedDepartments(tx: Tx, userId: string, now: Date): Promise
     where: { employeeId: account.employeeId, effectiveFrom: { lte: today }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }] },
     select: { unitId: true, unitDepartmentId: true },
   });
-  for (const row of rows) headed.set(row.unitId, [...(headed.get(row.unitId) ?? []), row.unitDepartmentId]);
+  // Review 05, F-12: a head counts only while the head works in that hotel today.
+  const working = new Set(
+    (
+      await tx.employeeUnit.findMany({
+        where: {
+          employeeId: account.employeeId,
+          effectiveFrom: { lte: today },
+          OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }],
+        },
+        select: { unitId: true },
+      })
+    ).map((row) => row.unitId),
+  );
+  for (const row of rows) if (working.has(row.unitId)) headed.set(row.unitId, [...(headed.get(row.unitId) ?? []), row.unitDepartmentId]);
   return headed;
 }
 

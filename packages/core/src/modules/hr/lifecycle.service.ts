@@ -8,6 +8,9 @@ import { SYSTEM_ACTOR, SYSTEM_USER_ID } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
+import { captureError } from '../../platform/error-log/capture';
+import { logger } from '../../platform/logger';
+import { raisedByDatabase } from '../../db/conflicts';
 import { isUuid } from '../../platform/lists';
 import { notifyOnce } from '../../platform/notifications/notify';
 import { authorize, can } from '../../platform/rights/engine/authorize';
@@ -19,6 +22,7 @@ import { endSessionsOf } from '../auth/tokens.service';
 import { detailOf, forChange, loadVisible, type EmployeeDetail } from './employees.service';
 import { invalidState, lockEmployee, notFound, validation } from './shared';
 import { endRepresentationsWhereGone } from './representation.service';
+import { endHeads } from './heads';
 
 const CREATE = 'hr.employee_create';
 const OFFBOARD = 'hr.offboarding_manage';
@@ -50,6 +54,8 @@ export interface Onboarding {
   done: number;
   total: number;
   version: number;
+  /** F-22: the reader does not see the person's home hotel; onboarding is kept there. */
+  managedElsewhere: boolean;
   may: { finish: boolean; markNotApplicable: boolean };
 }
 
@@ -127,8 +133,20 @@ export async function onboardingOf(ctx: AuthContext, employeeId: string): Promis
   if (!isUuid(employeeId)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     const employee = await loadVisible(tx, ctx, employeeId);
-    const home = employee.assignments.find((row) => row.isHome) ?? employee.assignments[0];
-    if (!home) throw notFound();
+    // F-22: onboarding belongs to the home hotel; a reader who does not see it gets the tab without actions.
+    const home = employee.assignments.find((row) => row.isHome) ?? null;
+    if (!home)
+      return {
+        employeeId,
+        status: employee.lifecycleStatus,
+        onboardedAt: employee.onboardedAt?.toISOString() ?? null,
+        items: [],
+        done: 0,
+        total: 0,
+        version: employee.version,
+        managedElsewhere: true,
+        may: { finish: false, markNotApplicable: false },
+      };
     const items = withSkips(await checklistOf(tx, employeeId, home.unitId, ctx.now), notApplicableOf(employee.onboardingNotApplicable));
     const mayCreate =
       !ctx.viewAs && (await can(tx, ctx, CREATE, { unitId: home.unitId, access: 'write', record: { subjectEmployeeId: employeeId } }));
@@ -140,6 +158,7 @@ export async function onboardingOf(ctx: AuthContext, employeeId: string): Promis
       done: items.filter((item) => item.done || item.notApplicable !== null).length,
       total: items.length,
       version: employee.version,
+      managedElsewhere: false,
       may: {
         finish: mayCreate && employee.onboardedAt === null && open(items).length === 0,
         markNotApplicable: mayCreate && employee.onboardedAt === null,
@@ -247,6 +266,8 @@ export interface Offboarding {
   checks: OffboardingCheck[];
   userId: string | null;
   version: number;
+  /** F-22: the reader does not see the person's home hotel; offboarding is kept there. */
+  managedElsewhere: boolean;
   may: { deactivateNow: boolean; reactivate: boolean };
 }
 
@@ -261,7 +282,12 @@ async function checksOf(tx: Tx, userId: string | null, unitId: string, now: Date
     ? {
         acknowledgments: await tx.acknowledgment.count({ where: { userId, unitId, status: 'PENDING' } }),
         tasks: await tx.task.count({ where: { assigneeUserId: userId, unitId, status: { in: ['OPEN', 'IN_PROGRESS', 'FOR_REVIEW'] } } }),
-        roles: await tx.roleAssignment.count({ where: { userId, endedAt: null, OR: [{ validTo: null }, { validTo: { gt: now } }] } }),
+        // F-35: roles and rights given by hand, running or planned.
+        roles:
+          (await tx.roleAssignment.count({ where: { userId, endedAt: null, OR: [{ validTo: null }, { validTo: { gt: now } }] } })) +
+          (await tx.permissionOverride.count({
+            where: { userId, effect: 'GRANT', revokedAt: null, OR: [{ validTo: null }, { validTo: { gt: now } }] },
+          })),
         representations: await tx.representation.count({ where: { substituteUserId: userId, status: { in: ['SCHEDULED', 'ACTIVE'] } } }),
       }
     : { acknowledgments: 0, tasks: 0, roles: 0, representations: 0 };
@@ -281,11 +307,25 @@ export async function offboardingOf(ctx: AuthContext, employeeId: string): Promi
   if (!isUuid(employeeId)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     const employee = await loadVisible(tx, ctx, employeeId);
-    const home = employee.assignments.find((row) => row.isHome) ?? employee.assignments[0];
-    if (!home) throw notFound();
+    // F-22: offboarding belongs to the home hotel; a reader who does not see it gets the tab without actions.
+    const home = employee.assignments.find((row) => row.isHome) ?? null;
     const user = await tx.user.findFirst({ where: { employeeId }, select: { id: true } });
     const delay = await getSetting(tx, HR_SETTINGS.deactivationDelayDays);
     const exitDate = employee.exitDate ? dayOf(employee.exitDate) : null;
+    if (!home)
+      return {
+        employeeId,
+        status: employee.lifecycleStatus,
+        exitDate,
+        deactivationOn: exitDate ? addDays(exitDate, delay) : null,
+        deactivatedAt: employee.deactivatedAt?.toISOString() ?? null,
+        alertDaysBefore: [],
+        checks: [],
+        userId: user?.id ?? null,
+        version: employee.version,
+        managedElsewhere: true,
+        may: { deactivateNow: false, reactivate: false },
+      };
     const record = { subjectEmployeeId: employeeId };
     const offboard = !ctx.viewAs && (await can(tx, ctx, OFFBOARD, { unitId: home.unitId, access: 'write', record }));
     const manageUsers = await can(tx, ctx, USERS_MANAGE, { unitId: home.unitId, access: 'write' });
@@ -299,6 +339,7 @@ export async function offboardingOf(ctx: AuthContext, employeeId: string): Promi
       checks: await checksOf(tx, user?.id ?? null, home.unitId, ctx.now),
       userId: user?.id ?? null,
       version: employee.version,
+      managedElsewhere: false,
       may: {
         deactivateNow: offboard && manageUsers && employee.lifecycleStatus !== 'DEACTIVATED' && user?.id !== ctx.principal.userId,
         reactivate: offboard && manageUsers && employee.lifecycleStatus === 'DEACTIVATED',
@@ -318,17 +359,27 @@ async function deactivate(
   by: { userId: string; actor: Parameters<typeof writeAudit>[1] },
   now: Date,
   note: string | null,
+  due?: { delayDays: number },
 ) {
   await lockEmployee(tx, employeeId);
   const employee = await tx.employee.findUniqueOrThrow({
     where: { id: employeeId },
     select: {
+      exitDate: true,
       lifecycleStatus: true,
       user: { select: { id: true, status: true } },
       assignments: { where: { isHome: true }, select: { unitId: true }, take: 1 },
     },
   });
   if (employee.lifecycleStatus === 'DEACTIVATED') return false;
+  // F-21: the job reads its list first; under the lock it looks again. An exit cancelled or moved meanwhile is left.
+  if (
+    due &&
+    (employee.lifecycleStatus !== 'EXIT_SCHEDULED' ||
+      !employee.exitDate ||
+      addDays(dayOf(employee.exitDate), due.delayDays) > berlinDate(now))
+  )
+    return false;
   const unitId = employee.assignments[0]?.unitId ?? null;
   const user = employee.user;
   // Review 05, F-07 (decision 7): the person leaves the hotels of their assignments. Roles there end;
@@ -363,6 +414,8 @@ async function deactivate(
     // Decision 5e (F-10): representations and fixed-substitute entries end through the one way they end.
     await endRepresentationsWhereGone(tx, user.id, now, by.actor);
   }
+  // F-12: a deactivated person heads no department any more.
+  await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated');
   await tx.employee.update({
     where: { id: employeeId },
     data: { lifecycleStatus: 'DEACTIVATED', deactivatedAt: now, deactivationNote: note, version: { increment: 1 } },
@@ -397,6 +450,11 @@ export async function deactivateNow(
     if (linked?.id === ctx.principal.userId) throw invalidState('You cannot deactivate yourself.');
     await deactivate(tx, employeeId, { userId: ctx.principal.userId, actor: actorOf(ctx, home.unitId) }, ctx.now, reason);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
+  }).catch((error: unknown) => {
+    // F-35: the database keeps the last Super Admin; the answer says so plainly, as the Users page does.
+    if (raisedByDatabase(error, 'LAST_SUPER_ADMIN'))
+      throw new AppError('LAST_SUPER_ADMIN', 409, 'The last Super Admin cannot be deactivated.');
+    throw error;
   });
 }
 
@@ -452,6 +510,8 @@ export interface LifecycleTick {
   salaryMissing: number;
   alerts: number;
   deactivated: number;
+  /** F-21: people the job could not handle; each is kept as an error and the others go on. */
+  lifecycleFailed: number;
 }
 
 /**
@@ -460,7 +520,17 @@ export interface LifecycleTick {
  * deactivates the people whose exit lies `deactivationDelayDays` back. Running it twice changes nothing.
  */
 export async function runLifecycleTick(now: Date = new Date()): Promise<LifecycleTick> {
-  const result: LifecycleTick = { salaryMissing: 0, alerts: 0, deactivated: 0 };
+  const result: LifecycleTick = { salaryMissing: 0, alerts: 0, deactivated: 0, lifecycleFailed: 0 };
+  // F-21: each person in a transaction of their own; one that fails is kept and the others go on.
+  const each = async (employeeId: string, step: () => Promise<void>) => {
+    try {
+      await step();
+    } catch (error) {
+      result.lifecycleFailed += 1;
+      logger.error({ employeeId, err: error }, 'hr.tick: a person failed');
+      await captureError({ source: 'JOB', route: 'hr.tick', error, unitId: null });
+    }
+  };
   const today = berlinDate(now);
   // ON-3: who is onboarding and has only the salary missing.
   const onboarding = await withScope(systemScope('hr: tick, onboarding'), (tx) =>
@@ -478,22 +548,24 @@ export async function runLifecycleTick(now: Date = new Date()): Promise<Lifecycl
   for (const person of onboarding) {
     const unitId = person.assignments[0]?.unitId;
     if (!unitId) continue;
-    await withScope(systemScope('hr: tick, onboarding'), async (tx) => {
-      const items = withSkips(await checklistOf(tx, person.id, unitId, now), notApplicableOf(person.onboardingNotApplicable));
-      const missing = open(items);
-      if (missing.length !== 1 || missing[0]?.key !== 'salary') return;
-      const told = await notifyOnce(tx, {
-        event: 'hr.onboarding.salary-missing',
-        recordType: 'Employee',
-        recordId: person.id,
-        unitId,
-        recipients: { holders: { right: SALARY_EDIT, unitId } },
-        actorUserId: null,
-        params: { name: `${person.firstName} ${person.lastName}` },
-        dedupeKey: `hr.onboarding.salary-missing:${person.id}`,
-      });
-      if (told) result.salaryMissing += 1;
-    });
+    await each(person.id, () =>
+      withScope(systemScope('hr: tick, onboarding'), async (tx) => {
+        const items = withSkips(await checklistOf(tx, person.id, unitId, now), notApplicableOf(person.onboardingNotApplicable));
+        const missing = open(items);
+        if (missing.length !== 1 || missing[0]?.key !== 'salary') return;
+        const told = await notifyOnce(tx, {
+          event: 'hr.onboarding.salary-missing',
+          recordType: 'Employee',
+          recordId: person.id,
+          unitId,
+          recipients: { holders: { right: SALARY_EDIT, unitId } },
+          actorUserId: null,
+          params: { name: `${person.firstName} ${person.lastName}` },
+          dedupeKey: `hr.onboarding.salary-missing:${person.id}`,
+        });
+        if (told) result.salaryMissing += 1;
+      }),
+    );
   }
 
   // OF-2 and OF-3: who has an exit date.
@@ -516,32 +588,37 @@ export async function runLifecycleTick(now: Date = new Date()): Promise<Lifecycl
     const exit = dayOf(person.exitDate as Date);
     const unitId = person.assignments[0]?.unitId;
     if (addDays(exit, leaving.delay) <= today) {
-      const done = await withScope(systemScope('hr: tick, deactivation'), (tx) =>
-        deactivate(tx, person.id, { userId: SYSTEM_USER_ID, actor: SYSTEM_ACTOR }, now, null),
-      );
-      if (done) result.deactivated += 1;
+      await each(person.id, async () => {
+        const done = await withScope(systemScope('hr: tick, deactivation'), (tx) =>
+          deactivate(tx, person.id, { userId: SYSTEM_USER_ID, actor: SYSTEM_ACTOR }, now, null, { delayDays: leaving.delay }),
+        );
+        if (done) result.deactivated += 1;
+      });
       continue;
     }
     if (!unitId) continue;
     for (const days of leaving.alertDays) {
       // The alert of a lead time is due from that day on until the exit, once (a worker that was down catches up).
       if (addDays(exit, -days) > today || exit < today) continue;
-      await withScope(systemScope('hr: tick, offboarding alert'), async (tx) => {
-        const checks = await checksOf(tx, person.user?.id ?? null, unitId, now);
-        const openCount = checks.reduce((sum, check) => sum + (check.count ?? 0), 0);
-        if (openCount === 0) return;
-        const told = await notifyOnce(tx, {
-          event: 'hr.offboarding.alert',
-          recordType: 'Employee',
-          recordId: person.id,
-          unitId,
-          recipients: { holders: { right: OFFBOARD, unitId } },
-          actorUserId: null,
-          params: { name: `${person.firstName} ${person.lastName}`, date: exit, count: openCount },
-          dedupeKey: `hr.offboarding.alert:${person.id}:${exit}:${days}`,
-        });
-        if (told) result.alerts += 1;
-      });
+      await each(person.id, () =>
+        withScope(systemScope('hr: tick, offboarding alert'), async (tx) => {
+          const checks = await checksOf(tx, person.user?.id ?? null, unitId, now);
+          // F-35: roles and rights end by themselves at the deactivation; they are listed, not "open".
+          const openCount = checks.filter((check) => check.key !== 'roles').reduce((sum, check) => sum + (check.count ?? 0), 0);
+          if (openCount === 0) return;
+          const told = await notifyOnce(tx, {
+            event: 'hr.offboarding.alert',
+            recordType: 'Employee',
+            recordId: person.id,
+            unitId,
+            recipients: { holders: { right: OFFBOARD, unitId } },
+            actorUserId: null,
+            params: { name: `${person.firstName} ${person.lastName}`, date: exit, count: openCount },
+            dedupeKey: `hr.offboarding.alert:${person.id}:${exit}:${days}`,
+          });
+          if (told) result.alerts += 1;
+        }),
+      );
     }
   }
   return result;

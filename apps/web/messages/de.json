@@ -2728,7 +2728,8 @@
     "reminders": "Hinweise",
     "reminders-value": "{days} Tage vor dem Austritt, wenn noch etwas offen ist",
     "reactivate": "Reaktivieren",
-    "reactivate-subtitle": "Die Person ist wieder aktiv, ohne Austrittsdatum. Ihr Konto wird unter „Benutzer & Rechte“ wieder freigeschaltet."
+    "reactivate-subtitle": "Die Person ist wieder aktiv, ohne Austrittsdatum. Ihr Konto wird unter „Benutzer & Rechte“ wieder freigeschaltet.",
+    "managed-elsewhere": "Ein- und Austritt werden im Stammhotel der Person gepflegt."
   },
   "livestatus": {
     "2-offline-clock-events-synchronised": "2 Offline-Buchungen synchronisiert – bitte prüfen",

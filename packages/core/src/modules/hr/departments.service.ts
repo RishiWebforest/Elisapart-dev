@@ -13,6 +13,7 @@ import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { managedUnits } from '../../platform/rights/visibility';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
+import { endHeads, giveHeadProfiles } from './heads';
 import { raisedByDatabase } from '../../db/conflicts';
 import { isUuid } from '../../platform/lists';
 
@@ -301,6 +302,8 @@ async function switchInUnit(tx: Tx, ctx: AuthContext, unitId: string, department
   const rowId = row?.id ?? newId();
   if (row) {
     await tx.unitDepartment.update({ where: { id: row.id }, data: { active, version: { increment: 1 }, updatedById: by } });
+    // F-12: switched off, the department loses its head; switched on again it starts without one.
+    if (!active) await endHeads(tx, { unitDepartmentId: row.id }, berlinDate(ctx.now), actorOf(ctx, unitId), 'department switched off');
   } else {
     const last = await tx.unitDepartment.aggregate({ where: { unitId }, _max: { sortOrder: true } });
     await tx.unitDepartment.create({
@@ -395,6 +398,12 @@ export async function setDepartmentHead(
       },
     });
     await touchRights(tx, input.employeeId);
+    // Decision 15: a department head is also an employee; the two profiles come with the head.
+    await giveHeadProfiles(
+      tx,
+      { id, employeeId: input.employeeId, unitId: unitDepartment.unitId, effectiveFrom: input.effectiveFrom },
+      { userId: ctx.principal.userId, actor: actorOf(ctx, unitDepartment.unitId) },
+    );
     await writeAudit(tx, actorOf(ctx, unitDepartment.unitId), {
       unitId: unitDepartment.unitId,
       module: 'hr',
@@ -439,7 +448,8 @@ export async function endDepartmentHead(
     if (row.version !== input.version) throw versionConflict();
     if (input.effectiveTo < berlinDate(ctx.now)) throw validation('effectiveTo', 'past', 'Today or later.');
     const end = dateOnly(input.effectiveTo);
-    if (end <= row.effectiveFrom) throw validation('effectiveTo', 'before_start', 'After the first day.');
+    // F-35: a head set by mistake is withdrawn on its first day (an empty period); never before it.
+    if (end < row.effectiveFrom) throw validation('effectiveTo', 'before_start', 'Not before the first day.');
     if (row.effectiveTo && row.effectiveTo <= end) throw invalidState('This head ends earlier already.');
     await tx.departmentHead.update({ where: { id }, data: { effectiveTo: end, version: { increment: 1 } } });
     await touchRights(tx, row.employeeId);

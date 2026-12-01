@@ -207,6 +207,8 @@ export interface EntityRule {
   ownWhere?: (ctx: AuthContext) => Record<string, unknown> | null;
   /** Prisma field holding the record's department, for DEPARTMENT grants. */
   departmentField?: string;
+  /** The condition for "in a headed department", when a field alone is not enough (dates). */
+  departmentWhere?: (unitDepartmentIds: readonly string[], ctx: AuthContext) => Record<string, unknown>;
   /** Prisma field holding the subject employee, for per-subject denies. */
   subjectField?: string;
 }
@@ -252,7 +254,7 @@ export async function scopeFilter(
       if (own) alternatives.push(own);
       const headed = ctx.headedDepartments.get(unitId) ?? [];
       if (scopes.includes('DEPARTMENT') && rule.departmentField && headed.length)
-        alternatives.push({ [rule.departmentField]: { in: headed } });
+        alternatives.push(rule.departmentWhere ? rule.departmentWhere(headed, ctx) : { [rule.departmentField]: { in: headed } });
     }
     if (!alternatives.length) continue;
     const conditions: Record<string, unknown>[] = [{ [rule.unitField]: unitId }, { OR: alternatives }];

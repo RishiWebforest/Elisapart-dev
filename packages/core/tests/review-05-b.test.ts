@@ -212,8 +212,7 @@ describe('B1 a hotel director and the working-time models', () => {
 
 describe('B2 a person who moved to another department and the head of the old one', () => {
   // S2#1
-  // KNOWN-ISSUE: review 05, F-12 (probe B2); the fix takes this mark off.
-  it.fails('B2 the head of Housekeeping still sees a person moved to Reception from today', async () => {
+  it('B2 the head of Housekeeping still sees a person moved to Reception from today', async () => {
     const house = await department(unitA);
     const front = await department(unitA);
     const head = await employeeWithAccount({ unitDepartmentId: house.unitDepartmentId }, [
@@ -258,8 +257,7 @@ describe('B2 a person who moved to another department and the head of the old on
 
 describe('B3 a headship that never ends', () => {
   // S2#2 (part: the person leaves the hotel)
-  // KNOWN-ISSUE: review 05, F-12 (probe B3a); the fix takes this mark off.
-  it.fails('B3a the head ends their assignment in the hotel and keeps the department reach', async () => {
+  it('B3a the head ends their assignment in the hotel and keeps the department reach', async () => {
     const house = await department(unitA);
     const member = await createEmployee(await sa(), newId(), person({ unitDepartmentId: house.unitDepartmentId }));
     const made = await createEmployee(await sa(), newId(), person({ unitId: unitB, unitDepartmentId: depB }));
@@ -294,8 +292,7 @@ describe('B3 a headship that never ends', () => {
   });
 
   // S2#2 (part: the person is deactivated)
-  // KNOWN-ISSUE: review 05, F-12 (probe B3b); the fix takes this mark off.
-  it.fails('B3b a deactivated head is still named on the Departments tab', async () => {
+  it('B3b a deactivated head is still named on the Departments tab', async () => {
     const house = await department(unitA);
     const head = await employeeWithAccount({ unitDepartmentId: depA }, [
       ['EMP', unitA],
@@ -315,8 +312,7 @@ describe('B3 a headship that never ends', () => {
   });
 
   // S2#2 (part: the department is switched off and on again)
-  // KNOWN-ISSUE: review 05, F-12 (probe B3c); the fix takes this mark off.
-  it.fails('B3c a department switched off and on again brings its old head back', async () => {
+  it('B3c a department switched off and on again brings its old head back', async () => {
     const headed = await department(unitA);
     const busy = await department(unitA);
     await createEmployee(await sa(), newId(), person({ unitDepartmentId: busy.unitDepartmentId }));

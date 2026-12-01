@@ -7,6 +7,7 @@ import { isSameId, isUniqueViolation, raisedByDatabase } from '../../db/conflict
 import { inOrder, withScope, type Tx } from '../../db/scope';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
+import { endHeads } from './heads';
 import { AppError } from '../../platform/errors';
 import { lockMasterList, lockPerson } from '../../platform/locks';
 import { newId } from '../../platform/ids';
@@ -50,6 +51,11 @@ const ASSIGNMENT_RULE: EntityRule = {
   unitField: 'unitId',
   ownWhere: (ctx) => ({ employee: { user: { is: { id: ctx.principal.userId } } } }),
   departmentField: 'unitDepartmentId',
+  // F-12: a department head reaches the people who are in the department today or later, not those who left it.
+  departmentWhere: (ids, ctx) => {
+    const today = dateOnly(berlinDate(ctx.now));
+    return { unitDepartmentId: { in: ids }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }] };
+  },
   subjectField: 'employeeId',
 };
 
@@ -935,6 +941,8 @@ export async function endAssignment(
       data: { effectiveTo: to, version: { increment: 1 }, updatedById: ctx.principal.userId },
     });
     await auditAssignment(tx, ctx, employeeId, row.unitId, row.id, 'UPDATE', [{ field: 'effectiveTo', old: null, new: input.effectiveTo }]);
+    // F-12: being head in that hotel ends with the assignment there.
+    await endHeads(tx, { employeeId, unitId: row.unitId }, input.effectiveTo, actorOf(ctx, row.unitId), 'assignment ended');
     // E-1: an end that is today or earlier takes the person out of this hotel's sight. The change is
     // kept, and its answer shows the result one last time, marked `gone`.
     const { shown, visible } = await visibleAssignments(tx, ctx);
@@ -1029,7 +1037,8 @@ export async function linkAccount(
         throw new AppError('ACCOUNT_NOT_INTERNAL', 422, 'Only an internal account can belong to an employee.');
       }
       if (user.employeeId) throw alreadyLinked();
-      await tx.user.update({ where: { id: user.id }, data: { employeeId } });
+      // F-35: the engine reads being head through this link; the account's rights are renewed.
+      await tx.user.update({ where: { id: user.id }, data: { employeeId, rightsVersion: { increment: 1 } } });
     } else if (current) {
       // E-6: removing the link asks what linking asks: the account is in the actor's area.
       const mine = await tx.user.findFirst({
@@ -1037,7 +1046,7 @@ export async function linkAccount(
         select: { id: true },
       });
       if (!mine) throw notFound();
-      await tx.user.update({ where: { id: current }, data: { employeeId: null } });
+      await tx.user.update({ where: { id: current }, data: { employeeId: null, rightsVersion: { increment: 1 } } });
     }
     await tx.employee.update({ where: { id: employeeId }, data: { version: { increment: 1 }, updatedById: ctx.principal.userId } });
     await writeAudit(tx, actorOf(ctx, home.unitId), {

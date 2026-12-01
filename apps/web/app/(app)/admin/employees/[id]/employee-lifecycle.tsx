@@ -76,6 +76,8 @@ export function OnboardingTab({ data }: { data: Onboarding }) {
   }
 
   const finished = data.onboardedAt !== null;
+  // F-22: kept in the person's home hotel; a reader who does not see it gets no checklist here.
+  if (data.managedElsewhere) return <Alert tone="info" title={t('managed-elsewhere')} />;
   return (
     <div className="flex flex-col gap-4" data-onboarding>
       {problem ? <Alert tone="danger" title={problem} /> : null}
@@ -213,6 +215,7 @@ export function OffboardingTab({ data }: { data: Offboarding }) {
 
   const link = (key: string) =>
     key === 'tasks' ? '/tasks' : key === 'roles' && data.userId ? `/settings/users/${data.userId}/rights` : null;
+  if (data.managedElsewhere) return <Alert tone="info" title={t('managed-elsewhere')} />;
   return (
     <div className="flex flex-col gap-4" data-offboarding>
       <Panel

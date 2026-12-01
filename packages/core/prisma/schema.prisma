@@ -959,6 +959,8 @@ enum RoleAssignmentSource {
   SETUP_ASSISTANT
   SUPPORT_GRANT
   IMPORT
+  /// Review 05 fixes, decision 15: given with a department head (`source_id` = the head row).
+  DEPARTMENT_HEAD
 
   @@map("role_assignment_source")
   @@schema("public")
