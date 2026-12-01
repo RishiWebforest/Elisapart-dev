@@ -17,9 +17,9 @@ test('a saved view of Employees with two columns hidden, opened again from its a
   const sheet = page.getByRole('dialog', { name: 'Ansicht & Spalten' });
   await sheet.getByRole('switch', { name: 'Funktion anzeigen' }).click();
   await sheet.getByRole('switch', { name: 'Hotels anzeigen' }).click();
-  await sheet.getByRole('button', { name: 'Abteilung nach unten' }).click();
-  // Past the hidden Funktion and past Status: Status comes first.
-  await sheet.getByRole('button', { name: 'Abteilung nach unten' }).click();
+  await sheet.getByRole('switch', { name: 'Arbeitszeitmodell anzeigen' }).click();
+  // Past the hidden Funktion and Arbeitszeitmodell and past Status: Status comes first.
+  for (let step = 0; step < 3; step += 1) await sheet.getByRole('button', { name: 'Abteilung nach unten' }).click();
   await sheet.getByLabel('Name der Ansicht').fill(`Front office ${tag}`);
   await shot(page, 'com19');
   await sheet.getByRole('button', { name: 'Als neue Ansicht speichern' }).click();
@@ -27,6 +27,7 @@ test('a saved view of Employees with two columns hidden, opened again from its a
   const headings = page.locator('thead th');
   await expect(headings.filter({ hasText: 'Funktion' })).toHaveCount(0);
   await expect(headings.filter({ hasText: 'Hotels' })).toHaveCount(0);
+  await expect(headings.filter({ hasText: 'Arbeitszeitmodell' })).toHaveCount(0);
   await expect(headings.nth(1)).toContainText('Status');
   await expect(headings.nth(2)).toContainText('Abteilung');
   // Opened again by its address alone: the same columns.

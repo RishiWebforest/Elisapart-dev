@@ -2,7 +2,7 @@
 // An employee is a group-level record without a hotel of its own: who may see it comes from the
 // person's assignments to hotels (employee_units, unit-owned and under row-level security). Every
 // read of `employees` therefore goes through `visibleAssignments`; there is no other way in (E-1).
-// Salary, bank details, working conditions and the personnel file are not part of this slice.
+// Working conditions, salary, bank details, own changes and headships (step 3, part 1) are read in `record.ts`.
 import { isSameId, isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
 import { inOrder, withScope, type Tx } from '../../db/scope';
 import { diffChanges, writeAudit } from '../../platform/audit/audit.service';
@@ -30,6 +30,7 @@ import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rig
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { visibleUsersWhere } from '../../platform/rights/visibility';
+import { conditionsOf, type EmployeeConditions } from './record';
 import { assignmentSpan, invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
 
 /** E-10: the list an employee's function is a value of. */
@@ -96,6 +97,9 @@ export interface EmployeeRow {
   functionTitle: string | null;
   /** The hotels the person belongs to today, as far as the reader may see them. */
   hotels: { unitId: string; shortName: string }[];
+  /** The working-time model of today (E-12), German and English. */
+  workingTimeModel: string | null;
+  workingTimeModelEn: string | null;
   hasAccount: boolean;
 }
 
@@ -111,7 +115,7 @@ export interface EmployeeList {
   suggestedNumber: string | null;
 }
 
-export interface EmployeeDetail {
+export interface EmployeeDetail extends EmployeeConditions {
   id: string;
   employeeNumber: string;
   firstName: string;
@@ -129,7 +133,16 @@ export interface EmployeeDetail {
   assignments: EmployeeAssignment[];
   /** The linked account; `canOpen` when the reader may open it in the rights editor. */
   account: { userId: string; displayName: string; status: string; canOpen: boolean } | null;
-  may: { edit: boolean; exit: boolean; addHotel: boolean; linkAccount: boolean };
+  may: {
+    edit: boolean;
+    exit: boolean;
+    addHotel: boolean;
+    linkAccount: boolean;
+    /** E-14, E-15: enter a salary, bank details; see the full bank details. */
+    editSalary: boolean;
+    editBank: boolean;
+    revealBank: boolean;
+  };
   /**
    * Only on the answer to a change: the reader no longer sees this person afterwards (E-1), because the
    * change ended their hotel's assignment as of today or earlier. The answer shows the result once more.
@@ -139,6 +152,10 @@ export interface EmployeeDetail {
 
 const include = {
   user: { select: { id: true, displayName: true, status: true } },
+  terms: {
+    orderBy: [{ effectiveFrom: 'desc' as const }, { id: 'desc' as const }],
+    select: { effectiveFrom: true, effectiveTo: true, workingTimeModel: { select: { label: true, labels: true } } },
+  },
   assignments: {
     orderBy: [{ effectiveFrom: 'asc' as const }, { id: 'asc' as const }],
     include: {
@@ -235,6 +252,7 @@ function homeAssignment(rows: readonly LoadedAssignment[], today: string): Loade
 
 function rowOf(employee: Loaded, today: string): EmployeeRow {
   const main = mainAssignment(employee.assignments, today);
+  const model = employee.terms.find((row) => dayOf(row.effectiveFrom) <= today && (!row.effectiveTo || dayOf(row.effectiveTo) > today));
   const hotels = new Map<string, string>();
   for (const row of employee.assignments) if (periodOf(row, today) === 'CURRENT') hotels.set(row.unitId, row.unit.shortName);
   return {
@@ -247,6 +265,8 @@ function rowOf(employee: Loaded, today: string): EmployeeRow {
     departmentName: main?.unitDepartment.department.name ?? null,
     functionTitle: main?.functionValue.label ?? null,
     hotels: [...hotels].map(([unitId, shortName]) => ({ unitId, shortName })),
+    workingTimeModel: model?.workingTimeModel.label ?? null,
+    workingTimeModelEn: (model?.workingTimeModel.labels as { en?: string } | null)?.en ?? null,
     hasAccount: employee.user !== null,
   };
 }
@@ -339,7 +359,7 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
 }
 
 /** E-1: the employee if the reader may see one of the person's assignments; "not found" otherwise. */
-async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded> {
+export async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded> {
   if (!isUuid(id)) throw notFound();
   const { shown, visible } = await visibleAssignments(tx, ctx);
   const [employee] = await loadEmployees(tx, { id, assignments: { some: visible } }, shown);
@@ -347,14 +367,25 @@ async function loadVisible(tx: Tx, ctx: AuthContext, id: string): Promise<Loaded
   return employee;
 }
 
-async function detailOf(tx: Tx, ctx: AuthContext, employee: Loaded): Promise<EmployeeDetail> {
+export async function detailOf(
+  tx: Tx,
+  ctx: AuthContext,
+  employee: Loaded,
+  options: { revealSalary?: boolean } = {},
+): Promise<EmployeeDetail> {
   const today = berlinDate(ctx.now);
   const home = homeAssignment(employee.assignments, today);
   const mayAt = (key: string) => (home ? can(tx, ctx, key, { unitId: home.unitId, access: 'write' }) : Promise.resolve(false));
   const units = [...new Set(employee.assignments.map((row) => row.unitId))];
-  const [edit, exit, addHotel, manageUsers, openAccount] = await inOrder([
+  const [edit, exit, editSalary, editBank, revealBank, addHotel, manageUsers, openAccount] = await inOrder([
     () => mayAt(EDIT),
     () => mayAt(OFFBOARD),
+    () => mayAt('hr.salary_edit'),
+    () => mayAt('hr.bank_edit'),
+    () =>
+      home
+        ? can(tx, ctx, 'hr.bank_view', { unitId: home.unitId, access: 'read', record: { subjectEmployeeId: employee.id } })
+        : Promise.resolve(false),
     () => can(tx, ctx, TRANSFER, { unitId: 'ANY', access: 'write' }),
     () => can(tx, ctx, USERS_MANAGE, { unitId: 'ANY', access: 'write' }),
     () =>
@@ -365,7 +396,9 @@ async function detailOf(tx: Tx, ctx: AuthContext, employee: Loaded): Promise<Emp
   // The buttons on an assignment follow the right in that assignment's hotel (the server asks there too).
   const editIn = new Map<string, boolean>();
   for (const unitId of units) editIn.set(unitId, await can(tx, ctx, EDIT, { unitId, access: 'write' }));
+  const conditions = await conditionsOf(tx, ctx, employee.id, home?.unitId ?? null, { mayNotice: edit, shownUnitIds: units, ...options });
   return {
+    ...conditions,
     id: employee.id,
     employeeNumber: employee.employeeNumber,
     firstName: employee.firstName,
@@ -384,7 +417,15 @@ async function detailOf(tx: Tx, ctx: AuthContext, employee: Loaded): Promise<Emp
     account: employee.user
       ? { userId: employee.user.id, displayName: employee.user.displayName, status: employee.user.status, canOpen: openAccount !== null }
       : null,
-    may: { edit, exit, addHotel: addHotel && edit, linkAccount: edit && manageUsers },
+    may: {
+      edit,
+      exit,
+      addHotel: addHotel && edit,
+      linkAccount: edit && manageUsers,
+      editSalary,
+      editBank,
+      revealBank: revealBank || employee.user?.id === ctx.principal.userId,
+    },
   };
 }
 
@@ -510,7 +551,7 @@ export async function createEmployee(ctx: AuthContext, id: string, input: Create
  * check the right in the person's home hotel. Master data belongs to the home hotel; someone who
  * sees the person only through another hotel may not change it.
  */
-async function forChange(
+export async function forChange(
   tx: Tx,
   ctx: AuthContext,
   id: string,
@@ -592,7 +633,11 @@ export async function updateEmployee(
 }
 
 /** E-5: "Set exit date". The person stays active until the day; deactivation is part of offboarding (step 3). */
-export async function setExitDate(ctx: AuthContext, id: string, input: { version: number; exitDate: string }): Promise<EmployeeDetail> {
+export async function setExitDate(
+  ctx: AuthContext,
+  id: string,
+  input: { version: number; exitDate: string; reason?: string | null },
+): Promise<EmployeeDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     const { employee, home } = await forChange(tx, ctx, id, OFFBOARD, input.version);
     if (employee.lifecycleStatus !== 'ACTIVE' && employee.lifecycleStatus !== 'EXIT_SCHEDULED') {
@@ -600,6 +645,13 @@ export async function setExitDate(ctx: AuthContext, id: string, input: { version
     }
     const exitDate = dateOnly(input.exitDate);
     if (exitDate < employee.entryDate) throw validation('exitDate', 'before_entry', 'The exit date is before the entry date.');
+    // E-18: not before today without a reason; not before the start of an assignment that runs or is planned.
+    const reason = input.reason?.trim() || null;
+    if (input.exitDate < berlinDate(ctx.now) && !reason) throw validation('reason', 'required', 'An exit date in the past needs a reason.');
+    if (
+      employee.assignments.some((row) => row.effectiveFrom > exitDate && (row.effectiveTo === null || row.effectiveTo > row.effectiveFrom))
+    )
+      throw validation('exitDate', 'before_assignment', 'An assignment starts after this exit date.');
     await tx.employee.update({
       where: { id },
       data: { exitDate, lifecycleStatus: 'EXIT_SCHEDULED', version: { increment: 1 }, updatedById: ctx.principal.userId },
@@ -614,6 +666,7 @@ export async function setExitDate(ctx: AuthContext, id: string, input: { version
         { field: 'status', old: employee.lifecycleStatus, new: 'EXIT_SCHEDULED' },
         { field: 'exitDate', old: employee.exitDate ? dayOf(employee.exitDate) : null, new: input.exitDate },
       ],
+      reason: reason ?? undefined,
     });
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
   });
@@ -784,6 +837,9 @@ export async function addAssignment(
     if (employee.lifecycleStatus === 'DEACTIVATED') throw invalidState('This employee is deactivated.');
     const from = dateOnly(input.effectiveFrom);
     if (from < employee.entryDate) throw validation('effectiveFrom', 'before_entry', 'The date is before the entry date.');
+    // E-18: a further hotel cannot start on or after the exit date.
+    if (employee.exitDate && from >= employee.exitDate)
+      throw validation('effectiveFrom', 'after_exit', 'The date is on or after the exit date.');
     await lockUnit(tx, input.unitId);
     await activeDepartment(tx, input.unitId, input.unitDepartmentId);
     const functionName = await assertValueUsable(tx, FUNCTION_LIST, input.unitId, input.functionValueId, 'functionValueId');

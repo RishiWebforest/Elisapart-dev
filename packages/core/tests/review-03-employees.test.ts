@@ -166,7 +166,15 @@ describe('review 03, employees: a person who works in two hotels', () => {
     const { employee, home, further } = await floater();
     const seen = await getEmployee(await laB(), employee.id);
     expect(seen.assignments.map((a) => a.id)).toEqual([further]);
-    expect(seen.may).toEqual({ edit: false, exit: false, addHotel: false, linkAccount: false });
+    expect(seen.may).toEqual({
+      edit: false,
+      exit: false,
+      addHotel: false,
+      linkAccount: false,
+      editSalary: false,
+      editBank: false,
+      revealBank: false,
+    });
     expect(await answer(updateEmployee(await laB(), employee.id, { ...master(seen), lastName: 'Geändert' }))).toBe('RECORD_OUT_OF_SCOPE');
     expect(await answer(setExitDate(await laB(), employee.id, { version: seen.version, exitDate: day(30) }))).toBe('RECORD_OUT_OF_SCOPE');
     expect(await answer(linkAccount(await laB(), employee.id, { version: seen.version, userId: null }))).toBe('RECORD_OUT_OF_SCOPE');
@@ -422,7 +430,15 @@ describe('review 03, employees: who may change what', () => {
     clearGrantCache();
     const me = () => buildAuthContext(account);
     const own = await getEmployee(await me(), created.id);
-    expect(own.may).toEqual({ edit: false, exit: false, addHotel: false, linkAccount: false });
+    expect(own.may).toEqual({
+      edit: false,
+      exit: false,
+      addHotel: false,
+      linkAccount: false,
+      editSalary: false,
+      editBank: false,
+      revealBank: true,
+    });
     const row = own.assignments[0];
     expect(await answer(updateEmployee(await me(), created.id, { ...master(own), phone: '+49 000' }))).toBe('PERMISSION_DENIED');
     expect(await answer(setExitDate(await me(), created.id, { version: own.version, exitDate: day(5) }))).toBe('PERMISSION_DENIED');
@@ -555,8 +571,12 @@ describe('review 03, employees: versions, states and day borders', () => {
 
   it('exit date: the entry day itself is accepted, the day before is not; a second exit date replaces the first; the database holds the rule too', async () => {
     const created = await createEmployee(await laA(), newId(), person({ entryDate: day(-10) }));
-    expect(await answer(setExitDate(await laA(), created.id, { version: created.version, exitDate: day(-11) }))).toBe('VALIDATION_ERROR');
-    const first = await setExitDate(await laA(), created.id, { version: created.version, exitDate: day(-10) });
+    expect(
+      await answer(setExitDate(await laA(), created.id, { version: created.version, exitDate: day(-11), reason: 'Nachgetragen' })),
+    ).toBe('VALIDATION_ERROR');
+    // E-18 (step 3): a day in the past needs a reason.
+    expect(await answer(setExitDate(await laA(), created.id, { version: created.version, exitDate: day(-10) }))).toBe('VALIDATION_ERROR');
+    const first = await setExitDate(await laA(), created.id, { version: created.version, exitDate: day(-10), reason: 'Nachgetragen' });
     expect([first.status, first.exitDate]).toEqual(['EXIT_SCHEDULED', day(-10)]);
     const second = await setExitDate(await laA(), created.id, { version: first.version, exitDate: day(40) });
     expect([second.status, second.exitDate]).toEqual(['EXIT_SCHEDULED', day(40)]);

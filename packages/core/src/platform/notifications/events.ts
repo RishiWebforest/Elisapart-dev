@@ -15,6 +15,7 @@ export const NOTIFICATION_GROUPS = {
   account: { mandatory: true },
   security: { mandatory: false },
   masterdata: { mandatory: false },
+  employees: { mandatory: false },
   files: { mandatory: false },
   comments: { mandatory: false },
   acknowledgments: { mandatory: true },
@@ -29,7 +30,7 @@ type Text = Record<Locale, string>;
 export interface EventTypeDef {
   key: string;
   group: NotificationGroup;
-  module: 'platform' | 'admin' | 'tasks';
+  module: 'platform' | 'admin' | 'tasks' | 'hr';
   /** Breaks the quiet period (NT-5, decision D-1): emergencies only, none in 2b. Fixed in code. */
   breaksQuietHours: boolean;
   /**
@@ -465,6 +466,24 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       '{outcome, select, MERGE {Zusammengeführt mit „{target}“} KEEP_LOCAL {Als lokaler Wert bestätigt} other {Als zentraler Wert übernommen}} · {note}',
       '{outcome, select, MERGE {Merged into "{target}"} KEEP_LOCAL {Confirmed as a local value} other {Adopted as a central value}} · {note}',
     ),
+  },
+  // ── Employees (build step 3) ───────────────────────────────────────────────
+  {
+    key: 'hr.employee.own-change',
+    group: 'employees',
+    module: 'hr',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'Employee',
+    title: both('{name} hat eigene Daten geändert', '{name} changed their own data'),
+    line: both(
+      'Geändert: {fields}.{bank, select, yes { Die neue Bankverbindung geht in die nächste Abrechnung.} other {}}',
+      'Changed: {fields}.{bank, select, yes { The new bank details go into the next payroll.} other {}}',
+    ),
+    generic: both('Eine Person hat eigene Daten geändert', 'Someone changed their own data'),
+    // Who changed it; which fields (phone, address, bank).
+    values: { name: 'person', fields: 'record', bank: 'record' },
   },
   // ── Retention (slice 2f, RT-4) ─────────────────────────────────────────────
   {

@@ -89,7 +89,8 @@ export async function buildAuthContext(userId: string, options: ContextOptions =
     now,
     sessionId: options.sessionId,
     ...(supportAccessGrantId ? { supportAccessGrantId } : {}),
-    headedDepartments: new Map(),
+    // E-17: the departments the person heads, read with the grants (cached with them, renewed each day).
+    headedDepartments: new Map(grants.headedDepartments ?? []),
   };
 }
 

@@ -73,9 +73,9 @@ describe('permission catalogue', () => {
 });
 
 describe('protected fields', () => {
-  it('has the 21 rows of §c, with unique keys', () => {
+  it('has the rows of §c less job ticket and job bike (step 3, decision 6): 20, with unique keys', () => {
     const keys = PROTECTED_FIELDS.map((field) => field.key);
-    expect(keys).toHaveLength(21);
+    expect(keys).toHaveLength(20);
     expect(new Set(keys).size).toBe(keys.length);
   });
 

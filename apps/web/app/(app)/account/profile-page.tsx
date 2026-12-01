@@ -2,8 +2,8 @@
 // COM-20 My profile (slice 2g part 1; PR-1 to PR-5, decision D-2). The account card is read only: name,
 // e-mail and roles are changed by the central administration. The settings apply at once, as in the
 // account menu, and are saved with the account: language, appearance, larger text, start hotel (two or
-// more hotels only) and display filter. The employee cards of the frame come with step 3.
-import type { AccountProfile } from '@elisapart/core';
+// more hotels only) and display filter. The employee cards (step 3) are in `my-employee.tsx`.
+import type { AccountProfile, EmployeeDetail } from '@elisapart/core';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -17,6 +17,7 @@ import type { OfferedLanguage } from '@/i18n/locales';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 import { textIn } from '@/lib/text-in';
+import { MyEmployee } from './my-employee';
 
 type Preferences = AccountProfile['preferences'];
 
@@ -25,11 +26,13 @@ export function ProfilePage({
   languages,
   units,
   mayFilter,
+  employee,
 }: {
   profile: AccountProfile;
   languages: OfferedLanguage[];
   units: { id: string; shortName: string }[];
   mayFilter: boolean;
+  employee: EmployeeDetail | null;
 }) {
   const t = useTranslations('account');
   const tShell = useTranslations('shell');
@@ -194,7 +197,7 @@ export function ProfilePage({
           ) : null}
         </div>
       </Panel>
-      <p className="text-xs text-fg-muted">{t('employee-part-later')}</p>
+      {employee ? <MyEmployee employee={employee} /> : null}
     </div>
   );
 }

@@ -114,6 +114,9 @@ model Unit {
   interfaceConnections     InterfaceConnection[]
   retentionCandidates      RetentionCandidate[]
 
+  employeeOwnChanges EmployeeOwnChange[]
+  departmentHeads    DepartmentHead[]
+
   @@map("units")
   @@schema("public")
 }
@@ -337,6 +340,13 @@ model User {
   processorsCreated          Processor[]             @relation("ProcessorCreatedBy")
   processorsUpdated          Processor[]             @relation("ProcessorUpdatedBy")
   errorEvents                ErrorEvent[]
+
+  workingTimeModelsUpdated WorkingTimeModel[]    @relation("WorkingTimeModelUpdatedBy")
+  employeeTermsCreated     EmployeeTerms[]       @relation("EmployeeTermsCreatedBy")
+  employeeSalariesCreated  EmployeeSalary[]      @relation("EmployeeSalaryCreatedBy")
+  employeeBankCreated      EmployeeBankAccount[] @relation("EmployeeBankAccountCreatedBy")
+  employeeOwnChangesSeen   EmployeeOwnChange[]   @relation("EmployeeOwnChangeNoticedBy")
+  departmentHeadsCreated   DepartmentHead[]      @relation("DepartmentHeadCreatedBy")
 
   @@map("users")
   @@schema("public")
@@ -1540,6 +1550,8 @@ model UnitDepartment {
   updatedBy  User?          @relation("UnitDepartmentUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_departments_updated_by_id_fkey")
   employees  EmployeeUnit[]
 
+  heads DepartmentHead[]
+
   @@unique([unitId, departmentId], map: "unit_departments_unit_department_key")
   @@unique([unitId, id], map: "unit_departments_unit_id_id_key")
   @@map("unit_departments")
@@ -1575,6 +1587,12 @@ model Employee {
   /// The account of this person, when one is linked (users.employee_id).
   user        User?
   assignments EmployeeUnit[]
+
+  terms        EmployeeTerms[]
+  salaries     EmployeeSalary[]
+  bankAccounts EmployeeBankAccount[]
+  ownChanges   EmployeeOwnChange[]
+  headOf       DepartmentHead[]
 
   @@index([lastName, firstName], map: "employees_name_idx")
   @@map("employees")
@@ -1785,6 +1803,9 @@ model MasterValue {
   employeeUnits  EmployeeUnit[]
   documentType   DocumentType?
   filesOfType    File[]         @relation("FileDocumentType")
+
+  workingTimeModel WorkingTimeModel? @relation("WorkingTimeModelValue")
+  employeeTerms    EmployeeTerms[]   @relation("EmployeeTermsModel")
 
   @@index([unitId], map: "master_values_unit_idx")
   @@index([centralMappingId], map: "master_values_mapping_idx")
@@ -3311,5 +3332,153 @@ model RestoreTest {
 
   @@index([performedOn(sort: Desc)], map: "restore_tests_performed_idx")
   @@map("restore_tests")
+  @@schema("public")
+}
+
+/// Build step 3, part 1: the values of a working-time model (a value of the master list `working-time-model`).
+model WorkingTimeModel {
+  valueId                String   @id @map("value_id") @db.Uuid
+  weeklyMinutes          Int      @map("weekly_minutes")
+  workdaysPerWeek        Decimal  @map("workdays_per_week") @db.Decimal(3, 1)
+  defaultAnnualLeaveDays Decimal  @map("default_annual_leave_days") @db.Decimal(5, 2)
+  updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById            String?  @map("updated_by_id") @db.Uuid
+  version                Int      @default(1)
+
+  value     MasterValue @relation("WorkingTimeModelValue", fields: [valueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "working_time_models_value_id_fkey")
+  updatedBy User?       @relation("WorkingTimeModelUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "working_time_models_updated_by_id_fkey")
+
+  @@map("working_time_models")
+  @@schema("public")
+}
+
+/// Build step 3, part 1 (E-12): the working conditions of a person by date. Group-level like `employees`.
+model EmployeeTerms {
+  id                    String    @id @db.Uuid
+  employeeId            String    @map("employee_id") @db.Uuid
+  effectiveFrom         DateTime  @map("effective_from") @db.Date
+  effectiveTo           DateTime? @map("effective_to") @db.Date
+  workingTimeModelId    String    @map("working_time_model_id") @db.Uuid
+  weeklyMinutes         Int       @map("weekly_minutes")
+  workdaysPerWeek       Decimal   @map("workdays_per_week") @db.Decimal(3, 1)
+  annualLeaveDays       Decimal   @map("annual_leave_days") @db.Decimal(5, 2)
+  annualLeaveOverridden Boolean   @default(false) @map("annual_leave_overridden")
+  jobTicket             Boolean   @default(false) @map("job_ticket")
+  jobBike               Boolean   @default(false) @map("job_bike")
+  changeNote            String?   @map("change_note")
+  createdById           String?   @map("created_by_id") @db.Uuid
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  version               Int       @default(1)
+
+  employee         Employee    @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_terms_employee_id_fkey")
+  workingTimeModel MasterValue @relation("EmployeeTermsModel", fields: [workingTimeModelId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_terms_working_time_model_id_fkey")
+  createdBy        User?       @relation("EmployeeTermsCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_terms_created_by_id_fkey")
+
+  @@index([workingTimeModelId], map: "employee_terms_model_idx")
+  @@map("employee_terms")
+  @@schema("public")
+}
+
+/// Build step 3, part 1 (E-14): monthly gross salary by date. Read only through the salary service.
+model EmployeeSalary {
+  id                String    @id @db.Uuid
+  employeeId        String    @map("employee_id") @db.Uuid
+  effectiveFrom     DateTime  @map("effective_from") @db.Date
+  effectiveTo       DateTime? @map("effective_to") @db.Date
+  monthlyGrossCents BigInt    @map("monthly_gross_cents")
+  changeNote        String?   @map("change_note")
+  createdById       String?   @map("created_by_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  employee  Employee @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_salaries_employee_id_fkey")
+  createdBy User?    @relation("EmployeeSalaryCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_salaries_created_by_id_fkey")
+
+  @@map("employee_salaries")
+  @@schema("public")
+}
+
+enum BankAccountSource {
+  EMPLOYEE
+  ADMIN
+  IMPORT
+
+  @@map("bank_account_source")
+  @@schema("public")
+}
+
+/// Build step 3, part 1 (E-15): payment details; a change is a new row. Read only through the bank service.
+model EmployeeBankAccount {
+  id            String            @id @db.Uuid
+  employeeId    String            @map("employee_id") @db.Uuid
+  effectiveFrom DateTime          @map("effective_from") @db.Date
+  accountHolder String            @map("account_holder")
+  iban          String
+  bic           String?
+  bankName      String?           @map("bank_name")
+  source        BankAccountSource
+  createdById   String?           @map("created_by_id") @db.Uuid
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  employee   Employee            @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_bank_accounts_employee_id_fkey")
+  createdBy  User?               @relation("EmployeeBankAccountCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_bank_accounts_created_by_id_fkey")
+  ownChanges EmployeeOwnChange[]
+
+  @@index([employeeId, effectiveFrom(sort: Desc), createdAt(sort: Desc)], map: "employee_bank_accounts_employee_idx")
+  @@map("employee_bank_accounts")
+  @@schema("public")
+}
+
+enum EmployeeOwnChangeField {
+  PHONE
+  ADDRESS
+  BANK
+
+  @@map("employee_own_change_field")
+  @@schema("public")
+}
+
+/// Build step 3, part 1 (E-16): a change a person made to their own data, for the home hotel's notice.
+model EmployeeOwnChange {
+  id              String                 @id @db.Uuid
+  unitId          String                 @map("unit_id") @db.Uuid
+  employeeId      String                 @map("employee_id") @db.Uuid
+  field           EmployeeOwnChangeField
+  oldValue        Json                   @default("{}") @map("old_value")
+  newValue        Json                   @default("{}") @map("new_value")
+  bankAccountId   String?                @map("bank_account_id") @db.Uuid
+  payrollRelevant Boolean                @default(false) @map("payroll_relevant")
+  noticedById     String?                @map("noticed_by_id") @db.Uuid
+  noticedAt       DateTime?              @map("noticed_at") @db.Timestamptz(6)
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  unit        Unit                 @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_own_changes_unit_id_fkey")
+  employee    Employee             @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_own_changes_employee_id_fkey")
+  bankAccount EmployeeBankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_own_changes_bank_account_id_fkey")
+  noticedBy   User?                @relation("EmployeeOwnChangeNoticedBy", fields: [noticedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employee_own_changes_noticed_by_id_fkey")
+
+  @@index([employeeId, createdAt(sort: Desc)], map: "employee_own_changes_employee_idx")
+  @@map("employee_own_changes")
+  @@schema("public")
+}
+
+/// Build step 3, part 1 (E-17): who heads a department in a hotel from a day. Read by the rights engine.
+model DepartmentHead {
+  id               String    @id @db.Uuid
+  unitId           String    @map("unit_id") @db.Uuid
+  unitDepartmentId String    @map("unit_department_id") @db.Uuid
+  employeeId       String    @map("employee_id") @db.Uuid
+  effectiveFrom    DateTime  @map("effective_from") @db.Date
+  effectiveTo      DateTime? @map("effective_to") @db.Date
+  createdById      String?   @map("created_by_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  version          Int       @default(1)
+
+  unit           Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "department_heads_unit_id_fkey")
+  unitDepartment UnitDepartment @relation(fields: [unitId, unitDepartmentId], references: [unitId, id], onDelete: NoAction, onUpdate: NoAction, map: "department_heads_unit_department_fkey")
+  employee       Employee       @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "department_heads_employee_id_fkey")
+  createdBy      User?          @relation("DepartmentHeadCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "department_heads_created_by_id_fkey")
+
+  @@index([employeeId], map: "department_heads_employee_idx")
+  @@map("department_heads")
   @@schema("public")
 }

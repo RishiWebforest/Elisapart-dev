@@ -76,3 +76,18 @@ export function fromFieldValue(value: string, timeZone = TIME_ZONE): Date {
   // Once more with the offset at the result, for values within hours of a clock change.
   return new Date(asUtc.getTime() - ahead(first));
 }
+
+/** An amount in cents as euros, "2.450,00 €", the same in every language (as the dates, X-8). */
+export function formatEuro(cents: number): string {
+  return new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(cents / 100);
+}
+
+/** Minutes as hours with up to two decimals, "38,5" (German decimal comma in every language, as amounts). */
+export function formatHours(minutes: number): string {
+  return new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 }).format(minutes / 60);
+}
+
+/** A number of days with up to one or two decimals, "5,5". */
+export function formatDays(days: number): string {
+  return new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 }).format(days);
+}

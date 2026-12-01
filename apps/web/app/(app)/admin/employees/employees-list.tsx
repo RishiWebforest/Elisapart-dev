@@ -1,12 +1,12 @@
 'use client';
 // ADM-19 Employees. States: base, multi-hotel (several hotels in the last column), deactivated
 // ("show deactivated"), exit scheduled, new employee. The filters live in the address, so a filtered
-// list can be linked and reloaded. Left for build step 3: the working-time model column.
+// list can be linked and reloaded. Build step 3: the working-time model of today as a column.
 import type { EmployeeList, EmployeeRow } from '@elisapart/core';
 import { ChevronRight, Contact, Plus, SearchX } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { ClickableRow, RowArrow } from '@/components/admin/clickable-row';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
@@ -37,7 +37,7 @@ import { ViewButton } from '@/components/views/views-sheet';
 import type { ViewSettings } from '@elisapart/core';
 
 /** The columns after the name (COM-19: ordered and hidden by a saved view). */
-const EMPLOYEE_COLUMNS = ['department', 'function', 'status', 'hotels'] as const;
+const EMPLOYEE_COLUMNS = ['department', 'function', 'model', 'status', 'hotels'] as const;
 type EmployeeColumn = (typeof EMPLOYEE_COLUMNS)[number];
 
 interface Query {
@@ -107,7 +107,7 @@ export function EmployeesList({
   query,
   hotel,
   units,
-  columns = null,
+  columns: savedColumns = null,
 }: {
   list: EmployeeList;
   query: Query;
@@ -119,6 +119,7 @@ export function EmployeesList({
   const tCommon = useTranslations('common');
   const tUsers = useTranslations('users');
   const tPick = useTranslations('pickers');
+  const locale = useLocale();
   const router = useRouter();
   const statusLabel = useStatusLabel();
   const say: Say = (key, values) => t(key as never, values as never);
@@ -156,6 +157,11 @@ export function EmployeesList({
       columns: settings.columns ? settings.columns.map((column) => `${column.shown ? '' : '-'}${column.key}`).join(',') : undefined,
       view: viewId ?? undefined,
     });
+  // A view saved before a column existed (the model came with step 3) gets the new column at the end, shown,
+  // so saving it again keeps every column of the list once.
+  const columns = savedColumns
+    ? [...savedColumns, ...EMPLOYEE_COLUMNS.filter((key) => !savedColumns.some((c) => c.key === key)).map((key) => ({ key, shown: true }))]
+    : null;
   const order = (columns ?? EMPLOYEE_COLUMNS.map((key) => ({ key, shown: true })))
     .filter((column) => column.shown)
     .map((column) => column.key as EmployeeColumn);
@@ -205,6 +211,14 @@ export function EmployeesList({
   }
 
   const hotelsOf = (row: EmployeeRow) => row.hotels.map((h) => h.shortName).join(', ') || '—';
+  const cellOf = (key: Exclude<EmployeeColumn, 'status'>, row: EmployeeRow) =>
+    key === 'department'
+      ? (row.departmentName ?? '—')
+      : key === 'function'
+        ? (row.functionTitle ?? '—')
+        : key === 'model'
+          ? (locale === 'en' && row.workingTimeModelEn) || row.workingTimeModel || '—'
+          : hotelsOf(row);
   const text = (name: keyof typeof form, label: string, type = 'text') => (
     <Field label={`${label} *`} htmlFor={`emp-${name}`} error={errors.fields[name]}>
       {type === 'date' ? (
@@ -312,6 +326,7 @@ export function EmployeesList({
             columns={[
               { key: 'department', label: t('department') },
               { key: 'function', label: t('function') },
+              { key: 'model', label: t('column-model') },
               { key: 'status', label: tCommon('status') },
               { key: 'hotels', label: t('hotels') },
             ]}
@@ -368,7 +383,13 @@ export function EmployeesList({
                   </SortHeading>
                 ) : (
                   <th key={key} className="px-3 py-2 text-start font-medium">
-                    {key === 'department' ? t('department') : key === 'function' ? t('function') : t('hotels')}
+                    {key === 'department'
+                      ? t('department')
+                      : key === 'function'
+                        ? t('function')
+                        : key === 'model'
+                          ? t('column-model')
+                          : t('hotels')}
                   </th>
                 ),
               )}
@@ -391,7 +412,7 @@ export function EmployeesList({
                     </td>
                   ) : (
                     <td key={key} className="px-3 py-3 text-fg-muted">
-                      {key === 'department' ? (row.departmentName ?? '—') : key === 'function' ? (row.functionTitle ?? '—') : hotelsOf(row)}
+                      {cellOf(key, row)}
                     </td>
                   ),
                 )}
@@ -412,13 +433,7 @@ export function EmployeesList({
                   <p className="truncate text-xs text-fg-muted">
                     {order
                       .filter((key) => key !== 'status')
-                      .map((key) =>
-                        key === 'department'
-                          ? (row.departmentName ?? '—')
-                          : key === 'function'
-                            ? (row.functionTitle ?? '—')
-                            : hotelsOf(row),
-                      )
+                      .map((key) => cellOf(key, row))
                       .join(' · ')}
                   </p>
                 </div>

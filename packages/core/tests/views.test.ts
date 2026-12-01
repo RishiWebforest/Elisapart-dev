@@ -32,7 +32,7 @@ const answer = (promise: Promise<unknown>) =>
     (error: unknown) => code(error),
   );
 const columns = (hidden: string[] = []) =>
-  ['department', 'function', 'status', 'hotels'].map((key) => ({ key, shown: !hidden.includes(key) }));
+  ['department', 'function', 'model', 'status', 'hotels'].map((key) => ({ key, shown: !hidden.includes(key) }));
 
 beforeAll(async () => {
   unitA = await createUnit('SVA');

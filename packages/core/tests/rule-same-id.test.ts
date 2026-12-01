@@ -11,6 +11,7 @@ import {
   announceUpload,
   AppError,
   buildAuthContext,
+  changeOwnBank,
   clearGrantCache,
   createAccount,
   createDepartment,
@@ -32,6 +33,7 @@ import {
   saveProcessor,
   savePushSubscription,
   saveView,
+  setDepartmentHead,
   setHold,
   setUnitDepartment,
   startImport,
@@ -68,6 +70,11 @@ let taskB: string;
 let departmentA: string;
 let functionId: string;
 let backupRun: string;
+/** Step 3: the employees linked to anna (hotel A) and berta (hotel B), and one department of hotel A per round to head. */
+let annaEmployee: string;
+let bertaEmployee: string;
+let departmentB: string;
+const headDepartments: string[] = [];
 const roles = new Map<string, string>();
 const tag = Date.now().toString(36).slice(-5);
 
@@ -87,7 +94,47 @@ interface Row {
   foreign?: () => Promise<{ id: string; again: (id: string) => Promise<unknown> }>;
 }
 
+const ownBank = (n: number) => ({ accountHolder: `Probe ${n}`, iban: 'DE89 3704 0044 0532 0130 00' });
+
 const rows: Row[] = [
+  {
+    route: 'account/employee/bank/[id]',
+    table: 'employee_bank_accounts',
+    make: async (id, n) => changeOwnBank(await as(anna), id, ownBank(n)),
+    foreign: async () => {
+      const id = newId();
+      await changeOwnBank(await as(berta), id, ownBank(0));
+      return { id, again: async (same) => changeOwnBank(await as(anna), same, ownBank(1)) };
+    },
+  },
+  {
+    route: 'admin/department-heads/[id]',
+    table: 'department_heads',
+    // Each round its own department: one head per department at a time.
+    make: async (id, n) =>
+      setDepartmentHead(await as(directorA), id, {
+        unitDepartmentId: headDepartments[n] ?? '',
+        employeeId: annaEmployee,
+        effectiveFrom: berlinDate(new Date()),
+      }),
+    foreign: async () => {
+      const id = newId();
+      await setDepartmentHead(await as(directorB), id, {
+        unitDepartmentId: departmentB,
+        employeeId: bertaEmployee,
+        effectiveFrom: berlinDate(new Date()),
+      });
+      return {
+        id,
+        again: async (same) =>
+          setDepartmentHead(await as(directorA), same, {
+            unitDepartmentId: departmentA,
+            employeeId: annaEmployee,
+            effectiveFrom: berlinDate(new Date()),
+          }),
+      };
+    },
+  },
   {
     route: 'account/data-requests/[id]',
     table: 'data_access_requests',
@@ -394,6 +441,31 @@ beforeAll(async () => {
     name: `Front Office ${tag}`,
   });
   departmentA = (await setUnitDepartment(await as(directorA), unitA, department.id, true)).inUnit?.unitDepartmentId as string;
+  departmentB = (await setUnitDepartment(await as(directorB), unitB, department.id, true)).inUnit?.unitDepartmentId as string;
+  for (let n = 0; n < ROUNDS; n += 1) {
+    const extra = await createDepartment(await as(admin), newId(), {
+      code: `H${tag}${n}`.toUpperCase().slice(0, 10),
+      name: `Leitung ${tag} ${n}`,
+    });
+    headDepartments.push((await setUnitDepartment(await as(directorA), unitA, extra.id, true)).inUnit?.unitDepartmentId as string);
+  }
+  const employeeOf = async (director: string, userId: string, unitId: string, unitDepartmentId: string, n: string) => {
+    const made = await createEmployee(await as(director), newId(), {
+      employeeNumber: `SH-${tag}-${n}`,
+      firstName: 'Hanna',
+      lastName: `Probe ${n}`,
+      email: `hanna-${tag}-${n}@example.test`,
+      phone: '+49 331 555 0101',
+      entryDate: dayFromToday(-30),
+      unitId,
+      unitDepartmentId,
+      functionValueId: functionId,
+    });
+    await system((tx) => tx.user.update({ where: { id: userId }, data: { employeeId: made.id } }));
+    return made.id;
+  };
+  annaEmployee = await employeeOf(directorA, anna, unitA, departmentA, 'a');
+  bertaEmployee = await employeeOf(directorB, berta, unitB, departmentB, 'b');
   taskA = (
     await createTask(await as(directorA), newId(), { unitId: unitA, title: 'Für Kommentare', assigneeUserId: anna, dueOn: dayFromToday(1) })
   ).id;

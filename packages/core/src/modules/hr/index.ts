@@ -1,5 +1,13 @@
-// Employees and departments (ADM-19, ADM-20; first slice of build step 3).
-export { createDepartment, listDepartments, renameDepartment, setDepartmentActive, setUnitDepartment } from './departments.service';
+// Employees and departments (build step 3).
+export {
+  createDepartment,
+  endDepartmentHead,
+  listDepartments,
+  renameDepartment,
+  setDepartmentActive,
+  setDepartmentHead,
+  setUnitDepartment,
+} from './departments.service';
 export type { CreateDepartmentInput, DepartmentList, DepartmentRow } from './departments.service';
 export {
   addAssignment,
@@ -29,3 +37,19 @@ export type {
   EmployeeStatus,
   LinkableAccount,
 } from './employees.service';
+export {
+  changeBank,
+  changeOwnBank,
+  changeSalary,
+  changeTerms,
+  myEmployeeRecord,
+  noticeOwnChange,
+  normalIban,
+  revealBank,
+  revealMySalary,
+  updateOwnContact,
+} from './conditions.service';
+export type { BankDetails, BankInput, OwnContactInput, TermsInput } from './conditions.service';
+export type { BankView, EmployeeConditions, HeadshipView, OwnChangeView, SalaryView, TermsView } from './record';
+export { setWorkingTimeModelValues, workingTimeModelValues, workingTimeModelsFor, WORKING_TIME_LIST } from './working-time.service';
+export type { WorkingTimeModelOption, WorkingTimeModelView, WorkingTimeValues } from './working-time.service';

@@ -3,7 +3,7 @@
 // Every change is saved at once. Push on this device is the browser's permission plus a subscription
 // of this device (PS-1).
 import type { NotificationSettingsView } from '@elisapart/core';
-import { BellRing, CheckSquare, Database, Lock, Moon, ShieldAlert, UserRound, type LucideIcon } from 'lucide-react';
+import { BellRing, CheckSquare, Database, Lock, Moon, ShieldAlert, UserRound, UsersRound, type LucideIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState, useSyncExternalStore } from 'react';
 import { PageHeader } from '@/components/admin/page-header';
@@ -15,7 +15,13 @@ import { api, ApiError } from '@/lib/api';
 import { disablePush, enablePush, pushState, type PushState } from '@/lib/push';
 import { cn } from '@/lib/cn';
 
-const GROUP_ICONS: Record<string, LucideIcon> = { tasks: CheckSquare, account: UserRound, security: ShieldAlert, masterdata: Database };
+const GROUP_ICONS: Record<string, LucideIcon> = {
+  tasks: CheckSquare,
+  account: UserRound,
+  security: ShieldAlert,
+  masterdata: Database,
+  employees: UsersRound,
+};
 const never = () => () => undefined;
 
 export function NotificationSettingsPage({ initial }: { initial: NotificationSettingsView }) {

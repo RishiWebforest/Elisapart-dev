@@ -11,6 +11,8 @@ import {
   buildAuthContext,
   cancelTask,
   changeAssignment,
+  changeSalary,
+  changeTerms,
   clearGrantCache,
   completeTask,
   createDepartment,
@@ -25,12 +27,14 @@ import {
   newId,
   reviewTask,
   setExitDate,
+  setDepartmentHead,
   setModuleRowStage,
   setUnitDepartment,
   startTask,
 } from '../src';
 import { hashPassword } from '../src/modules/auth/crypto';
 import { berlinDate } from '../src/platform/dates';
+import { STARTER_WORKING_TIME_MODELS } from '../src/platform/files/catalogue';
 
 export const DEMO_PASSWORD = 'Elisapart-Demo-2026';
 const DOMAIN = 'elisapart.example';
@@ -169,6 +173,14 @@ export async function seedDemo(): Promise<DemoSummary> {
   };
 
   // ── Employees, each with the account and the profile that fits ─────────────
+  // The two starter working-time models (seeded with the rights, OQ-20), by their code.
+  const models: Record<string, string> = {};
+  for (const starter of STARTER_WORKING_TIME_MODELS) {
+    const value = await system((tx) =>
+      tx.masterValue.findFirst({ where: { listKey: 'working-time-model', unitId: null, label: starter.de } }),
+    );
+    if (value) models[starter.code] = value.id;
+  }
   let number = 1000;
   const employees = new Map<string, { id: string; userId: string | null }>();
   const employee = async (
@@ -204,6 +216,25 @@ export async function seedDemo(): Promise<DemoSummary> {
       functionValueId: await functionValue(functionTitle),
     });
     if (user) await linkAccount(await sa(), id, { version: created.version, userId: user.id });
+    // Step 3, part 1: working conditions from the entry date (full time 40 h, the 48 h model for the
+    // directors), a salary, and the head of the department for a department head, from today.
+    const director = profile === 'LA';
+    await changeTerms(await sa(), id, newId(), {
+      effectiveFrom: entryDate,
+      workingTimeModelId: director ? (models.vz48 as string) : (models.vz40 as string),
+      jobTicket: number % 3 === 0,
+      jobBike: number % 4 === 0,
+    });
+    await changeSalary(await sa(), id, newId(), {
+      effectiveFrom: entryDate,
+      monthlyGrossCents: (director ? 520_000 : profile === 'DH' ? 360_000 : 265_000) + (number % 7) * 5_000,
+    });
+    if (profile === 'DH')
+      await setDepartmentHead(await sa(), newId(), {
+        unitDepartmentId: inHotel.get(`${unitId}:${department}`) as string,
+        employeeId: id,
+        effectiveFrom: berlinDate(new Date()),
+      });
     employees.set(name, { id, userId: user?.id ?? null });
     return { id, userId: user?.id ?? null, email: user?.email };
   };

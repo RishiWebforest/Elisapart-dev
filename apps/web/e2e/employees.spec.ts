@@ -101,6 +101,31 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await page.getByRole('dialog', { name: 'Verlauf' }).getByRole('button', { name: 'Schließen' }).last().click();
   await shot(page, 'adm20');
 
+  // Step 3, part 1: working conditions from the entry date, a salary and bank details (the Super Admin
+  // holds every right of the record).
+  await page.getByRole('button', { name: 'Änderung mit Gültigkeitsdatum' }).click();
+  const termsSheet = page.getByRole('dialog');
+  await expect(termsSheet.getByLabel('Gültig ab *')).toHaveValue('01.01.2025');
+  await pick(page, termsSheet.getByLabel('Arbeitszeitmodell *'), 'Vollzeit 40 h · 5 Tage');
+  await termsSheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(page.getByText('40 Std./Woche · 5 Tage/Woche · 30 Urlaubstage')).toBeVisible();
+  await page.getByRole('button', { name: 'Gehalt ändern' }).click();
+  const salarySheet = page.getByRole('dialog');
+  await salarySheet.getByLabel('Monatsgehalt brutto (€) *').fill('2.450,00');
+  await salarySheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(page.getByText(/2\.450,00\s€ seit 01\.01\.2025/)).toBeVisible();
+  await page.getByRole('button', { name: 'Bankverbindung ändern' }).click();
+  const bankSheet = page.getByRole('dialog');
+  await bankSheet.getByLabel('IBAN *').fill('DE00 1234 5678 9012 3456 78');
+  await bankSheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(bankSheet.getByText('Diese IBAN ist nicht gültig.')).toBeVisible();
+  await bankSheet.getByLabel('IBAN *').fill('DE89 3704 0044 0532 0130 00');
+  await bankSheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(page.getByText('IBAN endet auf 3000')).toBeVisible();
+  await page.getByRole('button', { name: 'Bankverbindung anzeigen' }).click();
+  await expect(page.getByText('DE89370400440532013000')).toBeVisible();
+  await shot(page, 'adm20-conditions');
+
   await page.goto('/admin/employees?q=Haidari');
   await expect(page.locator('a:visible', { hasText: 'Fatima Haidari' })).toBeVisible();
   await expect(page.locator('a:visible', { hasText: 'Housekeeping · Zimmerreinigung' })).toBeVisible();

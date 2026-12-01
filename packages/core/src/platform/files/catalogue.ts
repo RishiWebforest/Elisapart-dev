@@ -108,3 +108,20 @@ export const STARTER_DOCUMENT_TYPES: ReadonlyArray<{ code: string; de: string; e
   { code: 'logo', de: 'Logo', en: 'Logo', retentionCategory: 'media' },
   { code: 'other', de: 'Sonstiges', en: 'Other', retentionCategory: null },
 ];
+
+/**
+ * The working-time models the list `working-time-model` starts with (step 3, part 1; OQ-20): written once,
+ * when the list has no values yet; after that the Super Admin keeps them (and hotels add their part-time
+ * models as local values). Leave days are the proposed default (OQ-121), changed on the value.
+ */
+export const STARTER_WORKING_TIME_MODELS: ReadonlyArray<{
+  code: string;
+  de: string;
+  en: string;
+  weeklyMinutes: number;
+  workdays: number;
+  leaveDays: number;
+}> = [
+  { code: 'vz40', de: 'Vollzeit 40 h · 5 Tage', en: 'Full time 40 h · 5 days', weeklyMinutes: 2400, workdays: 5, leaveDays: 30 },
+  { code: 'vz48', de: 'Vollzeit 48 h · 6 Tage', en: 'Full time 48 h · 6 days', weeklyMinutes: 2880, workdays: 6, leaveDays: 30 },
+];

@@ -1,6 +1,6 @@
 # Module: hr (employees and departments)
 
-First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap order (`../../../../../../docs/plans/demo-employees-tasks.md`). Screens ADM-19 and ADM-20 in a thin form. The full plan for step 3 is still to be written; where it decides differently, a migration follows.
+First slice built on 23 Nov 2026 for a demo, out of roadmap order (`../../../../../../docs/plans/demo-employees-tasks.md`). Build step 3 follows the plan `../../../../../../docs/plans/employees.md` (approved 1 Dec 2026) in three parts; part 1 (the full record) is built: rules E-12 to E-18 below.
 
 ## What it owns
 
@@ -10,6 +10,12 @@ First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap 
 | `unit_departments` | A hotel | Which departments the hotel has switched on |
 | `employees` | The group (no `unit_id`, no row-level security) | Master data. **Never read it without `visibleAssignments`** (see E-1 and E-8) |
 | `employee_units` | A hotel | Effective-dated `[effective_from, effective_to)`: hotel, department, function (a master value, E-10); one row is the home hotel |
+| `working_time_models` | The group (side table of the master list `working-time-model`, key `value_id`) | Weekly minutes, workdays, default leave of a model. Kept on Master data (SA-08) with the right that keeps the value (`working-time.service.ts`) |
+| `employee_terms` | The group, as `employees` | Working conditions by date, `[effective_from, effective_to)`, no overlap per person (exclusion). Values are copied from the model when set (E-12) |
+| `employee_salaries` | The group, as `employees` | Monthly gross in cents by date, no overlap. Only `record.ts` (`conditionsOf`, through the field rules) and `conditions.service.ts` read it |
+| `employee_bank_accounts` | The group, as `employees` | Append-only (no update or delete for the app role); the newest row from today on counts |
+| `employee_own_changes` | A hotel (home hotel at the time; row-level security) | What the person changed themselves (phone, address, bank: only the last four characters) until someone marks it seen |
+| `department_heads` | A hotel (row-level security) | Who heads a department of a hotel from a day; one head per department at a time (exclusion `department_heads_one_head`); never deleted |
 
 `users.employee_id` links an account to its employee (foreign key since this slice; the database allows it for internal accounts only). The rights engine reads it as `principal.employeeId`.
 
@@ -31,7 +37,22 @@ First slice of build step 3, built on 23 Nov 2026 for a demo and out of roadmap 
 | E-10 (slice 2a, decision D-7): an employee's function is a value of the master list `employee-function` (`employee_units.function_value_id`): a central value or one of the assignment's hotel, active when it is chosen. A value the assignment already has stays when something else changes, also after it was deactivated. Requests send `functionValueId`; answers carry it and the name as `functionTitle`; the history names functions by name | `assertValueUsable` (it takes the list's lock shared, after the employee and the hotel) in `createEmployee`, `changeAssignment`, `addAssignment` | `VALIDATION_ERROR` 400 (field `functionValueId`, reason `not_in_list` or `not_active`) |
 | E-11 (slice 2a, decision D-8): a department is taken out of the central list, or back into it, with `admin.master_data_central` and a view of the employees of every hotel. Out is refused while a hotel has it switched on with current or future employees; hotels that had it switched on without anyone lose it in the same step; a department that is out cannot be switched on | `setDepartmentActive`; routes `admin/departments/:id/deactivate`, `reactivate` | `DEPARTMENT_IN_USE` 409 (detail: how many hotels), `INVALID_STATE` 409, `PERMISSION_DENIED` 403 |
 
-Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee_edit`, `hr.offboarding_manage` (exit date), `hr.unit_transfer` (add a hotel), `admin.master_data_central` (add, rename a department), `admin.master_data_local` (switch per hotel), `admin.users_manage` (link an account).
+**Build step 3, part 1 (the record):**
+
+| Rule | Where | Error |
+|---|---|---|
+| E-12: working conditions are dated. The first entry starts on the entry date; a change from a later day ends the running row the day before; the same day corrects the row in place; a day before today needs a reason (kept as the row's note and in the history). Model values are copied, so a later change of the model changes nobody. A model without values cannot be chosen | `changeTerms` (`placeDated`), `usableModel` | `VALIDATION_ERROR` (`effectiveFrom.first_from_entry`, `before_entry`; `reason.required`; `workingTimeModelId.no_values`, `not_in_list`, `not_active`) |
+| E-13: leave left empty is the model's default; a different value is marked "set for this person" (`annualLeaveOverridden`) | `changeTerms` | – |
+| E-14: salary is entered with `hr.salary_edit`, shown through the protected field `hr.employee.salary` (`hr.salary_view`; every reveal logged); others get `hiddenText` and `entered`. The history entry carries `sensitivity: 'hr.employee.salary'`. On My profile the person's own salary comes only with "Show" (`revealMySalary`, logged) | `changeSalary`, `conditionsOf`, `revealMySalary` | `PERMISSION_DENIED` 403 |
+| E-15: bank details from today or later with `hr.bank_edit`; the IBAN checksum is checked (`normalIban`). Everyone who sees the record gets the last four characters; the holder and "Show" (`revealBank`, logged) need `hr.bank_view` or are the person's own | `changeBank`, `revealBank` | `VALIDATION_ERROR` (`iban.invalid`, `effectiveFrom.past`), `PERMISSION_DENIED` |
+| E-16: the person changes their own phone and address (`updateOwnContact`) and bank details from today (`changeOwnBank`, marked for payroll) with `hr.profile_edit_own` (scope own: `ownerEmployeeIds`). Each change is a row in `employee_own_changes` and the message `hr.employee.own-change` to who edits employees in the home hotel (and who sees bank details, for a bank change). Who may edit the record sees the rows and marks them seen | `updateOwnContact`, `changeOwnBank`, `noticeOwnChange` | `VERSION_CONFLICT`, `NOT_FOUND` (no employee linked) |
+| E-17: a department head from today or later (`admin.master_data_local` in the hotel); the person works in the hotel that day; one head at a time. The head ends from a day after the first (rows are never removed). The engine reads the heads into `headedDepartments` (`loadHeadedDepartments`), so a right with the scope "department" reaches the people of that department; the account's `rights_version` is raised on every change | `setDepartmentHead`, `endDepartmentHead`, `engine/load.ts` | `PERIOD_OVERLAP` 409, `VALIDATION_ERROR` (`effectiveFrom.past`, `employeeId.not_in_hotel`, `effectiveTo.before_start`), `INVALID_STATE` |
+| E-18: an exit date before today needs a reason; it may not lie before the start of an assignment; "Add hotel" cannot start on or after the exit date | `setExitDate`, `addAssignment` | `VALIDATION_ERROR` |
+| X-19: a change under the page's id sent twice is one change (the employee lock serialises them); an id of another person's row answers "not found"; a head id of a hotel the caller cannot see answers "not found" (`sameIdAgain`) | the services above | `NOT_FOUND` |
+
+The record page shows the parts through `conditionsOf` (`record.ts`), with the employee already visible to the reader. The list shows today's working-time model.
+
+Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee_edit`, `hr.offboarding_manage` (exit date), `hr.unit_transfer` (add a hotel), `hr.salary_view`, `hr.salary_edit`, `hr.bank_view`, `hr.bank_edit`, `hr.profile_edit_own`, `admin.master_data_central` (add, rename a department; central model values), `admin.master_data_local` (switch per hotel; department heads; a hotel's own model values), `admin.users_manage` (link an account). The protected field of job ticket and job bike was removed (step 3, decision 6): they are plain fields of the working conditions.
 
 ## The list
 
@@ -41,7 +62,7 @@ Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee
 
 `setDepartmentActive` locks the hotels that have the department switched on (lowest id first), then the department; `setUnitDepartment` takes the department's lock shared when it switches on, so "out of the list" and "switch on" cannot pass each other.
 
-Every change to one employee starts with `lockEmployee` (row lock on `employees`), then reads. Writes that depend on a hotel's departments take `lockUnit` before reading the department, the same lock `setUnitDepartment` takes, so "switch off" and "assign someone" cannot pass each other.
+Every change to one employee starts with `lockEmployee` (row lock on `employees`), then reads; this holds for the working conditions, salary, bank details and the person's own changes too (see the table in `AGENT.md`). Writes that depend on a hotel's departments take `lockUnit` before reading the department, the same lock `setUnitDepartment` takes, so "switch off" and "assign someone" cannot pass each other.
 
 ## History
 
@@ -55,13 +76,13 @@ Every change to one employee starts with `lockEmployee` (row lock on `employees`
 
 `listLinkableAccounts(ctx, employeeId, { q, cursor, limit })` answers a part of the free internal accounts with `nextCursor` (rule PK-1); it searches name and address.
 
-## Not built yet (step 3)
+## Not built yet (step 3, parts 2 and 3)
 
-Salary, bank details, working conditions, time-clock PIN, personnel file, onboarding, offboarding with the deactivation job (an employee past their exit date stays "exit scheduled"), change of home hotel, department heads (the engine's `headedDepartments` is still empty, so a department head sees only their own record), changes made by the employee, local departments of a hotel.
+Personnel file (part 2); onboarding, offboarding with the deactivation job (an employee past their exit date stays "exit scheduled"), change of home hotel, representation (part 3). Time-clock PIN (step 6). Local departments of a hotel. A department head does not see more tasks: department tasks moved out (step 3, decision 4).
 
 ## Tests
 
-`tests/employees.test.ts`, `tests/review-03-employees.test.ts`; the function as a list value and the migration that made it one in `tests/masterdata.test.ts`. A test names a function with `functionValue('Rezeption')` from the factories. Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.
+`tests/employees.test.ts`, `tests/review-03-employees.test.ts`, `tests/employees-record.test.ts` (part 1, with the person export); the function as a list value and the migration that made it one in `tests/masterdata.test.ts`. A test names a function with `functionValue('Rezeption')` from the factories. Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.
 
 ## Review 04 and review 03 F-21, small points (fix round of 1 Dec 2026)
 

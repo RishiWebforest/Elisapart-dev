@@ -9,7 +9,7 @@ import { newId } from '../ids';
 import { INTERFACES } from '../interfaces/registry';
 import { MASTER_LISTS } from '../masterdata/lists';
 import { CORE_PROCESSORS } from '../processors/core';
-import { RETENTION_CATEGORIES, STARTER_DOCUMENT_TYPES } from '../files/catalogue';
+import { RETENTION_CATEGORIES, STARTER_DOCUMENT_TYPES, STARTER_WORKING_TIME_MODELS } from '../files/catalogue';
 import { EVENT_TYPES, NOTIFICATION_GROUPS } from '../notifications/events';
 import { CATALOGUE, PROTECTED_FIELDS } from './catalogue';
 import { SEEDED_CUSTOM_ROLES, STANDARD_ROLES, type RoleDef } from './catalogue/roles';
@@ -249,6 +249,23 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
           id,
           type.retentionCategory,
         ]);
+      }
+    }
+
+    // ── starter working-time models (step 3, part 1), once: only while the list has no values ──
+    const models = await client.query(`SELECT count(*)::int AS n FROM master_values WHERE list_key = 'working-time-model'`);
+    if ((models.rows[0] as { n: number } | undefined)?.n === 0) {
+      for (const [index, model] of STARTER_WORKING_TIME_MODELS.entries()) {
+        const id = newId();
+        await client.query(
+          `INSERT INTO master_values (id, list_key, unit_id, code, label, labels, is_local, review_status, sort_order, created_by_id, updated_by_id)
+           VALUES ($1, 'working-time-model', NULL, $2, $3, $4::jsonb, false, 'NOT_REQUIRED', $5, $6, $6)`,
+          [id, model.code, model.de, JSON.stringify({ en: model.en }), (index + 1) * 10, SYSTEM_USER_ID],
+        );
+        await client.query(
+          `INSERT INTO working_time_models (value_id, weekly_minutes, workdays_per_week, default_annual_leave_days) VALUES ($1, $2, $3, $4)`,
+          [id, model.weeklyMinutes, model.workdays, model.leaveDays],
+        );
       }
     }
 

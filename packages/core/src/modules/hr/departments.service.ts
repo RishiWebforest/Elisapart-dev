@@ -4,14 +4,17 @@
 import { isUniqueViolation } from '../../db/conflicts';
 import { inOrder, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
+import { sameIdAgain } from '../../platform/same-id';
 import { AppError } from '../../platform/errors';
-import { berlinDate, dateOnly } from '../../platform/dates';
+import { berlinDate, dateOnly, dayOf, isCalendarDay } from '../../platform/dates';
 import { newId } from '../../platform/ids';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { managedUnits } from '../../platform/rights/visibility';
 import type { AuthContext } from '../../platform/rights/engine/types';
-import { invalidState, lockUnit, notFound, versionConflict } from './shared';
+import { invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
+import { raisedByDatabase } from '../../db/conflicts';
+import { isUuid } from '../../platform/lists';
 
 const CENTRAL = 'admin.master_data_central';
 const LOCAL = 'admin.master_data_local';
@@ -30,7 +33,13 @@ export interface DepartmentRow {
   active: boolean;
   version: number;
   /** For the hotel asked for: is the department switched on there, and how many people belong to it today. */
-  inUnit: { unitDepartmentId: string; active: boolean; employees: number } | null;
+  inUnit: {
+    unitDepartmentId: string;
+    active: boolean;
+    employees: number;
+    /** E-17: who heads it there today, or from a later day. */
+    head: { id: string; employeeId: string; name: string; effectiveFrom: string; effectiveTo: string | null; version: number } | null;
+  } | null;
 }
 
 export interface DepartmentList {
@@ -56,6 +65,12 @@ async function departmentRows(tx: Tx, ctx: AuthContext, unitId: string | null, i
           id: true,
           active: true,
           _count: { select: { employees: { where: { effectiveFrom: { lte: dateOnly(today) }, ...currentOrFuture(today) } } } },
+          heads: {
+            where: currentOrFuture(today),
+            orderBy: { effectiveFrom: 'asc' },
+            take: 1,
+            include: { employee: { select: { firstName: true, lastName: true } } },
+          },
         },
       },
     },
@@ -68,7 +83,23 @@ async function departmentRows(tx: Tx, ctx: AuthContext, unitId: string | null, i
       name: department.name,
       active: department.active,
       version: department.version,
-      inUnit: row ? { unitDepartmentId: row.id, active: row.active, employees: row._count.employees } : null,
+      inUnit: row
+        ? {
+            unitDepartmentId: row.id,
+            active: row.active,
+            employees: row._count.employees,
+            head: row.heads[0]
+              ? {
+                  id: row.heads[0].id,
+                  employeeId: row.heads[0].employeeId,
+                  name: `${row.heads[0].employee.firstName} ${row.heads[0].employee.lastName}`,
+                  effectiveFrom: dayOf(row.heads[0].effectiveFrom),
+                  effectiveTo: row.heads[0].effectiveTo ? dayOf(row.heads[0].effectiveTo) : null,
+                  version: row.heads[0].version,
+                }
+              : null,
+          }
+        : null,
     };
   });
 }
@@ -303,4 +334,124 @@ export async function setUnitDepartment(ctx: AuthContext, unitId: string, depart
     if (!row) throw notFound();
     return row;
   });
+}
+
+// ── Department heads (E-17) ──────────────────────────────────────────────────
+
+const headOverlap = () =>
+  new AppError('PERIOD_OVERLAP', 409, 'The department has a head in that period already. End that first.', [
+    { field: 'effectiveFrom', code: 'overlap', message: 'Another head in that period' },
+  ]);
+
+/** The person's account, whose rights now change (the engine reads department heads with the grants). */
+async function touchRights(tx: Tx, employeeId: string): Promise<void> {
+  await tx.user.updateMany({ where: { employeeId }, data: { rightsVersion: { increment: 1 } } });
+}
+
+/**
+ * E-17: a person heads a department of a hotel from a day (`admin.master_data_local` there). The person
+ * works in that hotel on that day; one head per department at a time. The same id again returns the list.
+ */
+export async function setDepartmentHead(
+  ctx: AuthContext,
+  id: string,
+  input: { unitDepartmentId: string; employeeId: string; effectiveFrom: string },
+): Promise<DepartmentList> {
+  if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+  if (!isUuid(id) || !isUuid(input.unitDepartmentId) || !isUuid(input.employeeId)) throw notFound();
+  if (!isCalendarDay(input.effectiveFrom)) throw validation('effectiveFrom', 'invalid', 'A day');
+  const unitId = await withScope(scopeOf(ctx), async (tx) => {
+    const unitDepartment = await tx.unitDepartment.findUnique({ where: { id: input.unitDepartmentId }, select: { unitId: true } });
+    if (!unitDepartment) throw notFound();
+    await authorize(tx, ctx, LOCAL, { unitId: unitDepartment.unitId, access: 'write' });
+    if (await tx.departmentHead.findUnique({ where: { id }, select: { id: true } })) return unitDepartment.unitId;
+    if (input.effectiveFrom < berlinDate(ctx.now)) throw validation('effectiveFrom', 'past', 'Today or later.');
+    // The lock order: the employee, then the hotel.
+    await lockEmployee(tx, input.employeeId);
+    await lockUnit(tx, unitDepartment.unitId);
+    // X-19: a second request with the same id waited for the locks and finds the first.
+    if (await tx.departmentHead.findUnique({ where: { id }, select: { id: true } })) return unitDepartment.unitId;
+    const day = dateOnly(input.effectiveFrom);
+    const works = await tx.employeeUnit.findFirst({
+      where: {
+        employeeId: input.employeeId,
+        unitId: unitDepartment.unitId,
+        effectiveFrom: { lte: day },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gt: day } }],
+      },
+      select: { id: true },
+    });
+    if (!works) throw validation('employeeId', 'not_in_hotel', 'The person does not work in this hotel on that day.');
+    const active = await tx.unitDepartment.findFirst({ where: { id: input.unitDepartmentId, active: true }, select: { id: true } });
+    if (!active) throw invalidState('This department is not switched on in the hotel.');
+    await tx.departmentHead.create({
+      data: {
+        id,
+        unitId: unitDepartment.unitId,
+        unitDepartmentId: input.unitDepartmentId,
+        employeeId: input.employeeId,
+        effectiveFrom: day,
+        createdById: ctx.principal.userId,
+      },
+    });
+    await touchRights(tx, input.employeeId);
+    await writeAudit(tx, actorOf(ctx, unitDepartment.unitId), {
+      unitId: unitDepartment.unitId,
+      module: 'hr',
+      entityType: 'UnitDepartment',
+      entityId: input.unitDepartmentId,
+      action: 'UPDATE',
+      changes: [
+        { field: 'head', old: null, new: input.employeeId },
+        { field: 'headFrom', old: null, new: input.effectiveFrom },
+      ],
+    });
+    return unitDepartment.unitId;
+  }).catch(async (error: unknown) => {
+    if (raisedByDatabase(error, 'department_heads_one_head')) throw headOverlap();
+    // X-19: the id is a head of a hotel the caller does not see (row-level security hid it): "not found".
+    return sameIdAgain(error, () =>
+      withScope(
+        scopeOf(ctx),
+        async (tx) => (await tx.departmentHead.findUnique({ where: { id }, select: { unitId: true } }))?.unitId ?? null,
+      ),
+    );
+  });
+  return listDepartments(ctx, unitId);
+}
+
+/** E-17: the head ends from a day (today or later); the rights follow. */
+export async function endDepartmentHead(
+  ctx: AuthContext,
+  id: string,
+  input: { version: number; effectiveTo: string },
+): Promise<DepartmentList> {
+  if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+  if (!isUuid(id)) throw notFound();
+  if (!isCalendarDay(input.effectiveTo)) throw validation('effectiveTo', 'invalid', 'A day');
+  const unitId = await withScope(scopeOf(ctx), async (tx) => {
+    const seen = await tx.departmentHead.findUnique({ where: { id }, select: { unitId: true, employeeId: true } });
+    if (!seen) throw notFound();
+    await authorize(tx, ctx, LOCAL, { unitId: seen.unitId, access: 'write' });
+    await lockEmployee(tx, seen.employeeId);
+    await tx.$queryRaw`SELECT 1 AS locked FROM department_heads WHERE id = ${id}::uuid FOR UPDATE`;
+    const row = await tx.departmentHead.findUniqueOrThrow({ where: { id } });
+    if (row.version !== input.version) throw versionConflict();
+    if (input.effectiveTo < berlinDate(ctx.now)) throw validation('effectiveTo', 'past', 'Today or later.');
+    const end = dateOnly(input.effectiveTo);
+    if (end <= row.effectiveFrom) throw validation('effectiveTo', 'before_start', 'After the first day.');
+    if (row.effectiveTo && row.effectiveTo <= end) throw invalidState('This head ends earlier already.');
+    await tx.departmentHead.update({ where: { id }, data: { effectiveTo: end, version: { increment: 1 } } });
+    await touchRights(tx, row.employeeId);
+    await writeAudit(tx, actorOf(ctx, row.unitId), {
+      unitId: row.unitId,
+      module: 'hr',
+      entityType: 'UnitDepartment',
+      entityId: row.unitDepartmentId,
+      action: 'UPDATE',
+      changes: [{ field: 'headUntil', old: row.effectiveTo ? dayOf(row.effectiveTo) : null, new: input.effectiveTo }],
+    });
+    return row.unitId;
+  });
+  return listDepartments(ctx, unitId);
 }

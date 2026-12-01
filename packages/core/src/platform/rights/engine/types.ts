@@ -47,6 +47,8 @@ export interface EffectiveGrants {
   supportGrantIds?: string[];
   /** Support accounts: the running access per unit (R-16: an action carries the access of its hotel). */
   supportGrantByUnit?: ReadonlyMap<string, string>;
+  /** E-17 (build step 3): the departments the person heads today, per hotel (unit department ids). */
+  headedDepartments?: ReadonlyMap<string, string[]>;
 }
 
 export interface AuthContext {

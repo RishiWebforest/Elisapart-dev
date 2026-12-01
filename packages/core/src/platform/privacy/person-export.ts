@@ -445,7 +445,45 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
               .filter(Boolean)
               .join(', '),
           ],
+          ['Telefon / Phone', user.employee.phone],
         );
+      if (user.employee) {
+        // Build step 3, part 1 (DX-3): the person's own working conditions, salary, bank details and the
+        // changes they made themselves. Their own salary and bank details are theirs to have in full.
+        const employeeId = user.employee.id;
+        const period = (from: Date, to: Date | null) => `${onDay(from)}${to ? ` – ${onDay(new Date(to.getTime() - 86_400_000))}` : ''}`; // the end is stored as the first day without it
+        for (const row of await tx.employeeTerms.findMany({
+          where: { employeeId },
+          orderBy: { effectiveFrom: 'asc' },
+          include: { workingTimeModel: { select: { label: true } } },
+        }))
+          rows.push([
+            `Arbeitszeit / Working time ${period(row.effectiveFrom, row.effectiveTo)}`,
+            [
+              row.workingTimeModel.label,
+              `${row.weeklyMinutes / 60} h`,
+              `${Number(row.workdaysPerWeek)} d`,
+              `${Number(row.annualLeaveDays)} Urlaub / leave`,
+              `Jobticket ${yesNo(row.jobTicket)}`,
+              `Jobrad / Job bike ${yesNo(row.jobBike)}`,
+            ].join(' · '),
+          ]);
+        for (const row of await tx.employeeSalary.findMany({ where: { employeeId }, orderBy: { effectiveFrom: 'asc' } }))
+          rows.push([
+            `Gehalt brutto / Gross salary ${period(row.effectiveFrom, row.effectiveTo)}`,
+            (Number(row.monthlyGrossCents) / 100).toFixed(2) + ' EUR',
+          ]);
+        for (const row of await tx.employeeBankAccount.findMany({
+          where: { employeeId },
+          orderBy: [{ effectiveFrom: 'asc' }, { createdAt: 'asc' }],
+        }))
+          rows.push([
+            `Bankverbindung / Bank details ${onDay(row.effectiveFrom)}`,
+            [row.accountHolder, row.iban, row.bic, row.bankName].filter(Boolean).join(' · '),
+          ]);
+        for (const row of await tx.employeeOwnChange.findMany({ where: { employeeId }, orderBy: { createdAt: 'asc' } }))
+          rows.push([`Eigene Änderung / Own change ${at(row.createdAt)}`, `${row.field}${row.noticedAt ? ` (${at(row.noticedAt)})` : ''}`]);
+      }
       const roles = await tx.roleAssignment.findMany({
         where: { userId: subject },
         orderBy: { validFrom: 'asc' },

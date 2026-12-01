@@ -53,19 +53,8 @@ export const PROTECTED_FIELDS: readonly ProtectedFieldDef[] = [
     logAccess: true,
     meaning: 'HR · IBAN, BIC, account holder',
   },
-  // The document says "amounts"; the data model has the two yes/no columns on EmployeeTerms.
-  {
-    key: 'hr.employee.jobTicketJobBike',
-    entityName: 'EmployeeTerms',
-    fieldPaths: ['jobTicket', 'jobBike'],
-    category: 'PAYROLL',
-    reveal: { kind: 'PERMISSIONS', allOf: ['hr.salary_view'] },
-    editPermissionKey: 'hr.salary_edit',
-    selfVisible: true,
-    maskStyle: 'REPLACEMENT_TEXT',
-    logAccess: true,
-    meaning: 'HR · job ticket / job bike amounts',
-  },
+  // Job ticket and job bike are not protected (step 3 decision 6, 1 Dec 2026): two yes/no values payroll reads,
+  // not secret; the data model calls them not sensitive.
   // Rows with visibility = INTERNAL_ONLY. Edited by: "same + hr.personnel_file_manage" (both needed).
   // Mask: document not listed; the count "n internal documents" is shown only to hr.personnel_file_manage.
   {

@@ -31,3 +31,14 @@ export const departmentCode = z
   .toUpperCase()
   .regex(/^[A-Z][A-Z0-9]{1,9}$/, 'two to ten capital letters or digits');
 export const departmentName = z.string().trim().min(1).max(60);
+
+/** Step 3, part 1: an employee and a new sub-record under an id from the page (X-19). */
+export const newEmployeeSubParams = z.object({ id: z.uuid(), sid: z.uuidv7() });
+export const employeeSubParams = z.object({ id: z.uuid(), sid: z.uuid() });
+export const reason = z.string().trim().max(500).nullable().optional();
+export const bankBody = {
+  accountHolder: z.string().trim().min(1).max(120),
+  iban: z.string().trim().min(15).max(42),
+  bic: z.string().trim().max(11).nullable().optional(),
+  bankName: z.string().trim().max(120).nullable().optional(),
+};

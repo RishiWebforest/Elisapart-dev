@@ -57,6 +57,17 @@ export const MASTER_LISTS: readonly MasterListDef[] = [
     reviewLocal: true,
     uses: [{ table: 'files', column: 'document_type_id', noun: 'files' }],
   },
+  {
+    // Step 3, part 1: a working-time model (40 h, 48 h, a hotel's part-time model); its values are in
+    // `working_time_models`.
+    key: 'working-time-model',
+    label: { de: 'Arbeitszeitmodelle', en: 'Working-time models' },
+    module: 'hr',
+    storage: 'GENERIC',
+    allowsLocal: true,
+    reviewLocal: true,
+    uses: [{ table: 'employee_terms', column: 'working_time_model_id', noun: 'employees' }],
+  },
 ];
 
 export const masterList = (key: string): MasterListDef | undefined => MASTER_LISTS.find((list) => list.key === key);

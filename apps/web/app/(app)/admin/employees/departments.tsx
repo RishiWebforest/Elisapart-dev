@@ -1,8 +1,9 @@
 'use client';
 // The "Departments" tab of ADM-19: the central list, and for the active hotel which departments it
 // has. Adding and renaming needs the central master-data right; a hotel switches its own on and off.
-// The designed master-data screen (SA-08, ADM-79) replaces this tab with slice 2a.
-import type { DepartmentList, DepartmentRow } from '@elisapart/core';
+// The designed master-data screen (SA-08, ADM-79) replaces this tab with slice 2a. Step 3 (E-17): who
+// heads the department in the hotel, set from a day and ended from a day, with the local master-data right.
+import type { DepartmentList, DepartmentRow, EmployeeRow } from '@elisapart/core';
 import { Network, Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -17,11 +18,14 @@ import { Badge } from '@/components/admin/badge';
 import { Alert } from '@/components/ui/alert';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { DateField } from '@/components/ui/date-field';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
+import { PickerField } from '@/components/ui/picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { dayBefore, formatDay, todayInBerlin } from '@/lib/format';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 import { EmployeesTabs } from './employees-list';
@@ -39,6 +43,45 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [taking, setTaking] = useState<DepartmentRow | null>(null);
+  // E-17: the department whose head is set or ended, the person and the day.
+  const [heading, setHeading] = useState<{ row: DepartmentRow; kind: 'set' | 'end'; id: string } | null>(null);
+  const [head, setHead] = useState<{ id: string; label: string } | null>(null);
+  const [headDay, setHeadDay] = useState(todayInBerlin());
+  const tPick = useTranslations('pickers');
+
+  function openHead(row: DepartmentRow, kind: 'set' | 'end') {
+    setHead(null);
+    setHeadDay(todayInBerlin());
+    setErrors(noErrors);
+    setBusy(false);
+    setHeading({ row, kind, id: newId() });
+  }
+
+  async function saveHead(event: FormEvent) {
+    event.preventDefault();
+    if (!heading?.row.inUnit) return;
+    const fields: Record<string, string> = {};
+    if (heading.kind === 'set' && !head) fields.employeeId = tUsers('required');
+    if (!headDay) fields[heading.kind === 'set' ? 'effectiveFrom' : 'effectiveTo'] = tUsers('required');
+    if (Object.keys(fields).length > 0) return setErrors({ fields });
+    setBusy(true);
+    try {
+      const current = heading.row.inUnit.head;
+      if (heading.kind === 'set')
+        await api(`/admin/department-heads/${heading.id}`, {
+          method: 'PUT',
+          body: { unitDepartmentId: heading.row.inUnit.unitDepartmentId, employeeId: head?.id, effectiveFrom: headDay },
+        });
+      else if (current)
+        await api(`/admin/department-heads/${current.id}/end`, { body: { version: current.version, effectiveTo: headDay } });
+      setHeading(null);
+      setBusy(false);
+      router.refresh();
+    } catch (error) {
+      setErrors(hrErrors(error, say, shared));
+      setBusy(false);
+    }
+  }
 
   function close() {
     setSheet(null);
@@ -137,7 +180,33 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
                 {hotel && row.inUnit?.active ? (
                   <p className="text-xs text-fg-muted">{t('people-count', { count: row.inUnit.employees })}</p>
                 ) : null}
+                {hotel && row.inUnit?.active ? (
+                  <p className="text-xs text-fg-muted" data-department-head>
+                    {row.inUnit.head
+                      ? [
+                          t('head-is', { name: row.inUnit.head.name }),
+                          row.inUnit.head.effectiveFrom > todayInBerlin()
+                            ? t('head-from', { date: formatDay(row.inUnit.head.effectiveFrom) })
+                            : null,
+                          row.inUnit.head.effectiveTo ? t('head-until', { date: formatDay(dayBefore(row.inUnit.head.effectiveTo)) }) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : t('no-head')}
+                  </p>
+                ) : null}
               </div>
+              {hotel && row.inUnit?.active && list.may.manageLocal ? (
+                row.inUnit.head && !row.inUnit.head.effectiveTo ? (
+                  <Button variant="ghost" size="small" onClick={() => openHead(row, 'end')}>
+                    {t('end-head')}
+                  </Button>
+                ) : !row.inUnit.head ? (
+                  <Button variant="ghost" size="small" onClick={() => openHead(row, 'set')}>
+                    {t('set-head')}
+                  </Button>
+                ) : null
+              ) : null}
               {list.may.manageCentral ? (
                 <Button
                   variant="ghost"
@@ -221,6 +290,55 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
             {t('switch-on-here', { hotel: hotel.shortName })}
           </label>
         ) : null}
+      </Sheet>
+      <Sheet
+        open={heading !== null}
+        onClose={() => setHeading(null)}
+        title={heading?.kind === 'end' ? t('end-head') : t('set-head')}
+        subtitle={heading ? t('head-subtitle', { name: heading.row.name, hotel: hotel?.shortName ?? '' }) : undefined}
+        closeLabel={tUsers('close')}
+        onSubmit={saveHead}
+        footer={<SheetFooter onClose={() => setHeading(null)} busy={busy} label={tCommon('save')} />}
+      >
+        {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
+        {heading?.kind === 'set' && hotel ? (
+          <Field label={`${t('head-person')} *`} htmlFor="head-person" error={errors.fields.employeeId}>
+            <PickerField
+              id="head-person"
+              value={head}
+              invalid={Boolean(errors.fields.employeeId)}
+              title={tPick('choose-employee')}
+              searchLabel={tPick('search-name-number')}
+              load={async (q, cursor) => {
+                const page = Number(cursor ?? '1');
+                const params = new URLSearchParams({ unitId: hotel.id, page: String(page), limit: '30' });
+                if (q) params.set('q', q);
+                const result = await api<{ items: EmployeeRow[] }>(`/admin/employees?${params.toString()}`);
+                return {
+                  items: result.items.map((e) => ({
+                    id: e.id,
+                    label: `${e.firstName} ${e.lastName}`,
+                    sub: [e.employeeNumber, e.departmentName].filter(Boolean).join(' · '),
+                  })),
+                  nextCursor: result.items.length === 30 ? String(page + 1) : null,
+                };
+              }}
+              onChange={(item) => setHead(item ? { id: item.id, label: item.label } : null)}
+            />
+          </Field>
+        ) : null}
+        <Field
+          label={`${heading?.kind === 'end' ? t('head-last-day-plus-one') : t('head-from-day')} *`}
+          htmlFor="head-day"
+          error={errors.fields.effectiveFrom ?? errors.fields.effectiveTo}
+        >
+          <DateField
+            id="head-day"
+            value={headDay}
+            invalid={Boolean(errors.fields.effectiveFrom ?? errors.fields.effectiveTo)}
+            onChange={setHeadDay}
+          />
+        </Field>
       </Sheet>
       <Dialog
         open={taking !== null}

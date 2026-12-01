@@ -46,7 +46,7 @@ const assign = (
   );
 
 describe('catalogue seed', () => {
-  it('writes the catalogue: 212 permissions, 39 sensitive, 21 protected fields, ten roles', async () => {
+  it('writes the catalogue: 212 permissions, 39 sensitive, 20 protected fields, ten roles', async () => {
     const counts = await system(async (tx) => ({
       permissions: await tx.permission.count(),
       sensitive: await tx.permission.count({ where: { sensitive: true } }),
@@ -54,7 +54,7 @@ describe('catalogue seed', () => {
       // Other test files add custom roles to the shared database; the seed's own are the nine profiles and one custom role.
       roles: await tx.role.count({ where: { OR: [{ kind: 'STANDARD' }, { key: 'GROUP_MANAGER' }] } }),
     }));
-    expect(counts).toEqual({ permissions: 212, sensitive: 39, fields: 21, roles: 10 });
+    expect(counts).toEqual({ permissions: 212, sensitive: 39, fields: 20, roles: 10 });
   });
 
   it('every standard profile holds exactly its default permissions from the catalogue', async () => {

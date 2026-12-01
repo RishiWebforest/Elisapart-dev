@@ -35,6 +35,12 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       await getSeries(ctx, job.recordId);
       return true;
     }
+    if (job.recordType === 'Employee') {
+      // Step 3: whoever may open the employee record.
+      const { getEmployee } = await import('../../modules/hr/employees.service');
+      await getEmployee(ctx, job.recordId);
+      return true;
+    }
     if (job.recordType === 'MasterValue') {
       await getMasterValue(ctx, job.recordId);
       return true;

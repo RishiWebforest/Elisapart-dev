@@ -1,8 +1,8 @@
 'use client';
 // ADM-20 Employee record. States: base, exit scheduled, effective-dated future change, several
 // hotels, edit master data, change department or function from a date, add hotel, end assignment,
-// set or cancel exit, link account. Left for build step 3: salary, bank details, working-time model,
-// time-clock PIN, changes made by the employee, change of home hotel, and the other tabs.
+// set or cancel exit, link account. Build step 3, part 1: working conditions, salary, bank details,
+// changes made by the employee and the departments the person heads (`employee-conditions.tsx`).
 import type { EmployeeAssignment, EmployeeDetail, LinkableAccount } from '@elisapart/core';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -28,6 +28,7 @@ import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 import { STATUS_TONE, useStatusLabel } from '../employees-list';
 import { useUnitDepartments } from '../use-unit-departments';
+import { EmployeeConditions } from './employee-conditions';
 
 type SheetKind =
   | { kind: 'edit' }
@@ -343,8 +344,8 @@ export function EmployeeRecord({ employee, units }: { employee: EmployeeDetail; 
                 </li>
               ))}
             </ul>
-            <p className="text-xs text-fg-muted">{t('not-in-slice')}</p>
           </Panel>
+          {home ? <EmployeeConditions employee={employee} homeUnitId={home.unitId} /> : null}
         </div>
 
         <div className="flex flex-col gap-6">

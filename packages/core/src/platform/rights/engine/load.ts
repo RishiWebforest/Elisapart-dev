@@ -5,6 +5,7 @@ import { inOrder, systemScope, withScope, type Tx } from '../../../db/scope';
 import type { RecordScope } from '../catalogue/types';
 import { computeEffectiveGrants, type GrantInputs, type GrantSource } from './compute';
 import type { EffectiveGrants } from './types';
+import { berlinDate } from '../../dates';
 
 /** Current members of every group, with the members of its sub-groups. */
 async function loadGroupMembers(tx: Tx, now: Date): Promise<Map<string, string[]>> {
@@ -130,12 +131,32 @@ export async function loadGrantInputs(tx: Tx, userId: string, now: Date, extraSo
   };
 }
 
+/**
+ * E-17 (build step 3): the departments the person heads today, per hotel (unit department ids). A right
+ * with the scope "department" reaches the records of these departments. Read with the grants, so a change
+ * of head bumps the person's rights version.
+ */
+async function loadHeadedDepartments(tx: Tx, userId: string, now: Date): Promise<Map<string, string[]>> {
+  const account = await tx.user.findUnique({ where: { id: userId }, select: { employeeId: true } });
+  const headed = new Map<string, string[]>();
+  if (!account?.employeeId) return headed;
+  const today = new Date(`${berlinDate(now)}T00:00:00Z`);
+  const rows = await tx.departmentHead.findMany({
+    where: { employeeId: account.employeeId, effectiveFrom: { lte: today }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }] },
+    select: { unitId: true, unitDepartmentId: true },
+  });
+  for (const row of rows) headed.set(row.unitId, [...(headed.get(row.unitId) ?? []), row.unitDepartmentId]);
+  return headed;
+}
+
 export async function loadEffectiveGrants(
   userId: string,
   now: Date = new Date(),
   extraSources: readonly GrantSource[] = [],
 ): Promise<EffectiveGrants> {
-  return withScope(systemScope('resolve grants'), async (tx) =>
-    computeEffectiveGrants(await loadGrantInputs(tx, userId, now, extraSources)),
-  );
+  return withScope(systemScope('resolve grants'), async (tx) => {
+    const grants = computeEffectiveGrants(await loadGrantInputs(tx, userId, now, extraSources));
+    const headed = await loadHeadedDepartments(tx, userId, now);
+    return headed.size > 0 ? { ...grants, headedDepartments: headed } : grants;
+  });
 }

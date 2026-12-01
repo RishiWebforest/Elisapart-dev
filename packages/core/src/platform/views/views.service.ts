@@ -27,7 +27,7 @@ export const VIEW_LISTS = {
     beyondOwn: true,
     filters: ['status', 'departmentId', 'showDeactivated'],
     sorts: ['name', 'number', 'status'],
-    columns: ['department', 'function', 'status', 'hotels'],
+    columns: ['department', 'function', 'model', 'status', 'hotels'],
   },
   accounts: {
     right: 'admin.users_view',

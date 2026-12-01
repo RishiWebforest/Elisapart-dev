@@ -203,7 +203,10 @@ describe('employees: create, read, hotels', () => {
     clearGrantCache();
     const self = await buildAuthContext(account);
     expect((await listEmployees(self)).items.map((row) => row.id)).toEqual([mine.id]);
-    expect((await getEmployee(self, mine.id)).may).toEqual({ edit: false, exit: false, addHotel: false, linkAccount: false });
+    expect((await getEmployee(self, mine.id)).may).toEqual({
+      ...{ edit: false, exit: false, addHotel: false, linkAccount: false, editSalary: false, editBank: false },
+      revealBank: true,
+    });
     await expect(getEmployee(self, other.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(createEmployee(self, newId(), person())).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     const change = { ...person(), employeeNumber: mine.employeeNumber, version: mine.version + 1 };

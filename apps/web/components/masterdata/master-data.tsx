@@ -27,6 +27,7 @@ import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
 import { HistoryButton } from '@/components/history/history-panel';
 import { DocumentTypeRules } from '@/components/files/document-type-rules';
+import { WorkingTimeValues } from './working-time-values';
 import { SortHeading, SortSelect } from '@/components/admin/sort';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -688,6 +689,7 @@ export function ValueSheet({
         )}
 
         {value.listKey === 'document-type' ? <DocumentTypeRules valueId={value.id} editable={editable} /> : null}
+        {value.listKey === 'working-time-model' ? <WorkingTimeValues valueId={value.id} editable={editable} /> : null}
         <div className="flex flex-col gap-1 text-sm">
           <p className="font-medium">{t('used-in')}</p>
           {detail && detail.usedIn.length > 0 ? (

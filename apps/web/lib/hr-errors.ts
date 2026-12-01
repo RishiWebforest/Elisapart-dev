@@ -21,6 +21,17 @@ const DETAIL: Record<string, string> = {
   before_start: 'error-before-start',
   after_exit: 'error-after-exit',
   after_assignment: 'error-after-assignment',
+  first_from_entry: 'error-first-from-entry',
+  no_values: 'error-no-values',
+};
+
+/** Step 3: reasons whose text depends on the field. */
+const FIELD_DETAIL: Record<string, string> = {
+  'reason:required': 'error-reason',
+  'iban:invalid': 'error-iban',
+  'bic:invalid': 'error-bic',
+  'effectiveFrom:past': 'error-not-past',
+  'effectiveFrom:today': 'error-not-past',
 };
 
 /** `say` looks up a key of the `employees` group, `shared` one of the `users` group (texts every form shares). */
@@ -44,7 +55,12 @@ export function hrErrors(error: unknown, say: Say, shared: Say): FormErrors {
       for (const detail of error.details) {
         const field = (detail.field ?? '').replace(/^body\./, '').split('.')[0] ?? '';
         if (!field) continue;
-        const own = DETAIL[detail.code];
+        // Any refusal of an IBAN (too short as well as a wrong checksum) reads the same.
+        if (field === 'iban' && detail.code !== 'required') {
+          fields.iban = say('error-iban');
+          continue;
+        }
+        const own = FIELD_DETAIL[`${field}:${detail.code}`] ?? DETAIL[detail.code];
         if (own) fields[field] = say(own);
         else if (detail.code === 'too_big') fields[field] = shared('too-long-plain');
         else if (field === 'email') fields.email = shared('email-invalid');
