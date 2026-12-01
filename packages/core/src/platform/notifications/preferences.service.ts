@@ -168,7 +168,16 @@ export async function savePushSubscription(
       // devices registering at the same moment cannot both take the last place. A device that already
       // has push (the same address again, or a new address for it) takes no new place.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`push-devices:${userId}`}))`;
-      const elsewhere = await tx.pushSubscription.count({ where: { userId, revokedAt: null, deviceId: { not: deviceId } } });
+      // Review 05, F-31: only devices where the account still has an open session count. An address left in a
+      // shared browser after someone else signed in there receives nothing (PS-1) and takes no place.
+      const elsewhere = await tx.pushSubscription.count({
+        where: {
+          userId,
+          revokedAt: null,
+          deviceId: { not: deviceId },
+          device: { sessions: { some: { userId, endedAt: null } } },
+        },
+      });
       const limit = await getSetting(tx, NOTIFICATION_SETTINGS.pushMaxDevicesPerAccount, { at: ctx.now });
       if (elsewhere >= limit) {
         throw new AppError('PUSH_DEVICE_LIMIT', 409, `At most ${limit} devices with push per account. Switch push off on one first.`, [

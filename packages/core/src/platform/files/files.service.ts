@@ -577,6 +577,10 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
     const session = await tx.uploadSession.findUniqueOrThrow({ where: { id: uploadId } });
     if (session.status === 'COMPLETED' && session.resultFileId) return completedTileIn(tx, ctx, session.resultFileId);
     if (session.status !== 'CREATED') throw new AppError('INVALID_STATE', 409, 'This upload has expired. Start it again.');
+    // Review 05, F-23: the place's lock (the one `attachFile` takes) before "is a file there already?", so two
+    // first uploads to a place that holds one file at the same moment end as one file with two versions.
+    if (!session.targetFileId && session.targetEntityType && session.targetEntityId)
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`files:${session.targetEntityType}:${session.targetEntityId}:${session.targetPurpose ?? 'attachment'}`}))`;
     const target = session.targetFileId
       ? await resolveTarget(tx, ctx, { fileId: session.targetFileId })
       : await resolveTarget(tx, ctx, {

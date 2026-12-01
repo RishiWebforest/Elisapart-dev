@@ -175,6 +175,11 @@ const PLACES: readonly FilePlace[] = [
       const { taskForFiles } = await import('../../modules/tasks/tasks.service');
       return { ...(await taskForFiles(tx, ctx, recordId)), href: `/tasks/${recordId}` };
     },
+    // Review 05, F-27: the last proof of a handed-in task stays, also against a "done" at the same moment.
+    async onUnlinked(tx, by, recordId) {
+      const { guardProofRemoval } = await import('../../modules/tasks/tasks.service');
+      await guardProofRemoval(tx, by.userId, recordId);
+    },
   },
   {
     // Slice 2e (CL-4): the photos of a checklist item, added by the task's responsible person while the
@@ -189,6 +194,11 @@ const PLACES: readonly FilePlace[] = [
     async load(tx, ctx, recordId) {
       const { checklistItemForFiles } = await import('../../modules/tasks/checklist.service');
       return checklistItemForFiles(tx, ctx, recordId);
+    },
+    // Review 05, F-27: the photo of an answered item stays.
+    async onUnlinked(tx, by, recordId) {
+      const { guardPhotoRemoval } = await import('../../modules/tasks/checklist.service');
+      await guardPhotoRemoval(tx, by.userId, recordId);
     },
   },
   logoPlace('logo'),

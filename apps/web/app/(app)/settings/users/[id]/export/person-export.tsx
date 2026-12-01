@@ -123,7 +123,8 @@ export function PersonExport({ view, viewing }: { view: PersonDataExport; viewin
           body: { receivedOn: sheetForm.day, reference: sheetForm.reference.trim() },
         });
       else {
-        const ready = view.exports.find((job) => job.state === 'READY' || job.state === 'EXPIRED');
+        // Review 05, F-32: only an export that can still be downloaded goes with the answer.
+        const ready = view.exports.find((job) => job.state === 'READY');
         await api(`/admin/data-requests/${sheet.request.id}/answer`, {
           method: 'POST',
           body: { version: sheet.request.version, handedOverOn: sheetForm.day, exportJobId: ready?.id ?? null },

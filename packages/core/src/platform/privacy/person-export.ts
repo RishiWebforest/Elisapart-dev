@@ -13,6 +13,7 @@ import { inOrder, systemScope, withScope, type Tx } from '../../db/scope';
 import { recordSensitiveAccess, writeAudit } from '../audit/audit.service';
 import { berlinDate, berlinTime } from '../dates';
 import { csvFile } from '../csv';
+import { sameIdAgain } from '../same-id';
 import { AppError } from '../errors';
 import { fileStorage } from '../files/storage';
 import { enqueue, QUEUES } from '../jobs';
@@ -153,6 +154,9 @@ export async function requestPersonExport(
   const me = ctx.principal.userId;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, EXPORT_RIGHT, { unitId: null, access: 'write' });
+    // Review 05, F-25 (X-19): the asker's lock first, then "is this id there?", as the audit export does, so
+    // the same request twice at the same moment answers the job twice.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('export:' || ${me}))`;
     const again = await tx.exportJob.findUnique({ where: { id }, include: { requestedBy: { select: { displayName: true } } } });
     if (again) return exportViewOf(again, me);
     const person = await tx.user.findUnique({ where: { id: subjectUserId }, select: { id: true, displayName: true } });
@@ -162,8 +166,7 @@ export async function requestPersonExport(
       if (!request || request.subjectUserId !== subjectUserId || request.state !== 'OPEN')
         throw invalid('requestId', 'not_open', 'An open request of this person');
     }
-    // One export of the asker at a time (as in slice 2d, EX-1).
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('export:' || ${me}))`;
+    // One export of the asker at a time (as in slice 2d, EX-1); the lock is held since the start.
     const running = await tx.exportJob.findFirst({
       where: { requestedById: me, status: { in: ['QUEUED', 'RUNNING'] } },
       select: { id: true },
@@ -201,7 +204,10 @@ export async function requestPersonExport(
       permissionKey: EXPORT_RIGHT,
     });
     return exportViewOf(row, me);
-  });
+  }).catch((error: unknown) =>
+    // F-25: an id of another Super Admin's export (row-level security hid it) answers "not found".
+    sameIdAgain<PersonExportView>(error, async () => null),
+  );
 }
 
 /** DX-5: a download of a person export is in the audit log and in the person's access log. */

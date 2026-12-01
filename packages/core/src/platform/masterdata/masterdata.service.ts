@@ -627,7 +627,18 @@ export async function updateMasterValue(ctx: AuthContext, id: string, input: Upd
     const { value, list } = await forChange(tx, ctx, id, input.version);
     // MD-10 (review 04, F-23): a value that is out of use (deactivated, or merged into a central one) keeps
     // what it was; it is brought back first, and a merged one stays as the record of the merge.
-    if (!value.active) throw invalidState('This value is out of use. Bring it back before changing it.');
+    // Review 05, F-38: one change is open to a hotel's own value that is out of use and was not merged: a new
+    // central value, when the one it counted as was switched off, so it can be brought back afterwards.
+    const remapOnly =
+      !value.active &&
+      value.unitId !== null &&
+      value.reviewStatus !== 'MERGED' &&
+      input.centralMappingId !== undefined &&
+      input.label === undefined &&
+      input.labelEn === undefined &&
+      input.synonyms === undefined &&
+      input.sortOrder === undefined;
+    if (!value.active && !remapOnly) throw invalidState('This value is out of use. Bring it back before changing it.');
     const label = input.label === undefined ? value.label : input.label.trim();
     const labelEn = input.labelEn === undefined ? english(value.labels) : input.labelEn?.trim() || null;
     if (input.synonyms !== undefined && value.unitId && input.synonyms.length > 0)

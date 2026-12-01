@@ -434,7 +434,14 @@ export async function runRetentionScan(now: Date = new Date()): Promise<{ due: n
     for (const fileId of new Set(onClosed.map((link) => link.fileId))) {
       const file = await tx.file.findUnique({
         where: { id: fileId },
-        select: { id: true, unitId: true, title: true, createdAt: true, retentionCategoryKey: true },
+        select: {
+          id: true,
+          unitId: true,
+          title: true,
+          createdAt: true,
+          retentionCategoryKey: true,
+          currentVersion: { select: { versionNo: true, uploadedAt: true } },
+        },
       });
       const category = RETENTION_CATEGORIES.find((entry) => entry.key === file?.retentionCategoryKey);
       if (!file || !category) continue;
@@ -446,7 +453,9 @@ export async function runRetentionScan(now: Date = new Date()): Promise<{ due: n
       const lastClosed = (tasks as Array<{ day: string; number: string }>).reduce((latest, task) =>
         task.day > latest.day ? task : latest,
       );
-      const anchor = fileAnchor(category.anchor, file.createdAt, lastClosed.day);
+      // Review 05, F-29: the period counts from the content kept now: a later version starts it again.
+      const madeOn = file.currentVersion && file.currentVersion.versionNo > 1 ? file.currentVersion.uploadedAt : file.createdAt;
+      const anchor = fileAnchor(category.anchor, madeOn, lastClosed.day);
       if (!anchor) continue;
       const due = addYears(anchor, await yearsFor(tx, category.key, anchor, now));
       if (due > today) continue;

@@ -4,11 +4,14 @@
 // text it is. A plain number or a phone number ("+49 331 555 1004", "-12,5") stays as it is: it can call
 // nothing.
 const FORMULA_START = /^[=+\-@\t\r\n]/;
-const PLAIN_NUMBER = /^[+-]?[\d\s().,/-]+$/;
+// Review 05, F-38: only a plain number ("-12,5", "-1.250,00") or a phone number ("+49 331 555 1004") stays
+// as it is; anything else that starts like a formula, also arithmetic of digits ("-1-1", "-10/2"), is text.
+const PLAIN_NUMBER = /^-?\d+(?:[.,]\d{3})*(?:[.,]\d+)?$/;
+const PHONE_NUMBER = /^\+\d[\d ()]*$/;
 
 /** One cell, quoted, with its quotes doubled, and made harmless when it could be a formula. */
 export function csvCell(value: string): string {
-  const safe = FORMULA_START.test(value) && !PLAIN_NUMBER.test(value) ? `'${value}` : value;
+  const safe = FORMULA_START.test(value) && !PLAIN_NUMBER.test(value) && !PHONE_NUMBER.test(value) ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 

@@ -106,9 +106,19 @@ async function documentsOf(tx: Tx, ids: string[]): Promise<Map<string, Set<strin
       unlinkedAt: null,
       file: { currentVersion: { blob: { scanStatus: 'PENDING' } } },
     },
-    select: { entityId: true, purpose: true },
+    select: { entityId: true, purpose: true, fileId: true },
   });
-  for (const link of waiting) map.set(link.entityId, (map.get(link.entityId) ?? new Set()).add(`${link.purpose}:checking`));
+  for (const link of waiting) {
+    const set = map.get(link.entityId) ?? new Set<string>();
+    set.add(`${link.purpose}:checking`);
+    // Review 05, F-26: a renewed document whose new version waits for its check still counts by its
+    // earlier, checked version, so the interfaces that use the service stay on meanwhile.
+    const earlier = await tx.fileVersion.count({
+      where: { fileId: link.fileId, blob: { scanStatus: { in: ['CLEAN', 'NOT_SCANNED'] } } },
+    });
+    if (earlier > 0) set.add(link.purpose);
+    map.set(link.entityId, set);
+  }
   return map;
 }
 

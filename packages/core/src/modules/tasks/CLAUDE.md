@@ -125,3 +125,8 @@ Confirmed as built on 26 Nov 2026: "done" is accepted straight from "open"; a ta
 - `TaskDetail.may.manage`: manages the task in every state (the record's access answer uses it for comments, CM-9). `may.series`: may open the series the task comes from; the screen offers "Series" only then.
 - The Tasks module can never be switched off (`NEVER_OFF_MODULES`), so the job has nothing to check there (review 04, F-19: does not apply).
 - X-19: a series sent twice at once is one series; another hotel's id answers "not found".
+
+## Review 05 fixes (1 Dec 2026)
+
+- F-27 (K-7): a photo an answered checklist item asked for is not taken off (`fixed`; `guardPhotoRemoval`), and the last proof of a handed-in task stays (`guardProofRemoval`). Both run when the file leaves the record (the place's `onUnlinked`) and hold the task's row, as "done" does, so a removal and "done" at the same moment follow one another. A removal by the system (a virus) goes through; approving checks again.
+- F-11: taking over a task in a representation refuses its reviewer and moves the reminders (`modules/hr`). F-36: a task the reader stands in for, or one taken over while they were away, opens through `readsTaskThroughRepresentation`.

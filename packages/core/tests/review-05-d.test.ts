@@ -537,9 +537,7 @@ describe('D6 two first uploads at the same moment into a one-file place', () => 
     return { bad: false, line: `${label} ${seen.join(' ')}` };
   }
 
-  // KNOWN-ISSUE: review 05, F-23 (probe D6); the fix takes this mark off.
-
-  it.fails('D6 personnel document, processor document and logo: one file each, the second a version or refused', async () => {
+  it('D6 personnel document, processor document and logo: one file each, the second a version or refused', async () => {
     // Control: one after the other, the second upload is a new version of the first file.
     const employee = await createEmployee(await sa(), newId(), person());
     const controlDoc = newId();
@@ -627,8 +625,7 @@ describe('D6 two first uploads at the same moment into a one-file place', () => 
 // ── D7 ───────────────────────────────────────────────────────────────────
 // FR-B#3
 describe('D7 a new version waiting for its scan makes a documented service "documentation missing"', () => {
-  // KNOWN-ISSUE: review 05, F-26 (probe D7); the fix takes this mark off.
-  it.fails('D7 new versions of both documents; the first scan to finish switches the interface off for good', async () => {
+  it('D7 new versions of both documents; the first scan to finish switches the interface off for good', async () => {
     const processorId = newId();
     await saveProcessor(await sa(), processorId, {
       name: `Erneuert ${tag} ${newId().slice(-6)}`,
@@ -685,8 +682,7 @@ describe('D7 a new version waiting for its scan makes a documented service "docu
 // ── D8 ───────────────────────────────────────────────────────────────────
 // FR-D#1
 describe("D8 a file's retention period counts from its first version", () => {
-  // KNOWN-ISSUE: review 05, F-29 (probe D8); the fix takes this mark off.
-  it.fails('D8 an invoice whose version 1 is 12 years old and version 2 came today is listed due', async () => {
+  it('D8 an invoice whose version 1 is 12 years old and version 2 came today is listed due', async () => {
     const accounting = await createMasterValue(await sa(), newId(), {
       listKey: 'document-type',
       label: `Beleg ${tag} ${newId().slice(-6)}`,

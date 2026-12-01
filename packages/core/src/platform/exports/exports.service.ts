@@ -139,7 +139,12 @@ export async function requestExport(ctx: AuthContext, id: string, input: ExportR
         unitId: unit,
         requestedById: ctx.principal.userId,
         kind: input.kind,
-        parameters: { filters, period: { from: period.from, to: period.to } },
+        // Review 05, F-30: the hotels it covers, for the check at download.
+        parameters: {
+          filters,
+          period: { from: period.from, to: period.to },
+          reach: { central: auditReach(ctx)?.central ?? false, units: [...(auditReach(ctx)?.units ?? [])] },
+        },
         format: input.format,
         rowsTotal: total,
       },
@@ -233,7 +238,18 @@ export async function exportContent(ctx: AuthContext, id: string): Promise<{ fil
   if (row.expiresAt && row.expiresAt.getTime() <= ctx.now.getTime()) throw notFound();
   if (row.kind !== 'person') {
     // The audit log and the access log: the same check as when the export was asked for.
-    const stored = row.parameters as unknown as { filters?: AuditFilters & AccessFilters; period?: { from: string; to: string } };
+    const stored = row.parameters as unknown as {
+      filters?: AuditFilters & AccessFilters;
+      period?: { from: string; to: string };
+      reach?: { central: boolean; units: string[] };
+    };
+    // F-30: the reader still holds the right in every hotel the export covers (one asked for, or all it
+    // covered when it was made); an export from before this rule is handed out only centrally.
+    const now = auditReach(ctx);
+    const unit = stored.filters?.unit;
+    const covered = unit && unit !== 'group' ? [unit] : stored.reach ? (stored.reach.central ? null : stored.reach.units) : null;
+    if (!now?.central && (covered === null || covered.some((u) => !now?.units.includes(u))))
+      throw new AppError('PERMISSION_DENIED', 403, 'This export covers a hotel whose audit log you no longer read.');
     conditionsOf(ctx, row.kind as ExportKind, { ...(stored.filters ?? {}), from: stored.period?.from, to: stored.period?.to });
   }
   const bytes = await fileStorage().get(row.storageKey as string);

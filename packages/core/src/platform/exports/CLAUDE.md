@@ -26,3 +26,8 @@ The worker's job `exports.run` (`runExport`) rebuilds the person's rights (`buil
 ## Tests
 
 `packages/core/tests/acknowledgments-exports.test.ts` (`runExports` in `testing` runs the waiting jobs); `apps/web/e2e/acknowledgments-export.spec.ts`.
+
+## Review 05 fixes (1 Dec 2026; F-30)
+
+- An audit export keeps the hotels it covered when it was made (`parameters.reach`). It is downloaded only while the reader still reads the audit log of every one of them (or of the hotel asked for); an export from before this rule only centrally.
+- CSV (F-38): only a plain number or a phone number that starts like a formula stays as it is; anything else, arithmetic of digits too, is written as text (`platform/csv.ts`).

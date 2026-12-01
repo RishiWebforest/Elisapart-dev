@@ -31,3 +31,7 @@ PLAT-74 · SA-28 Processor register (a tab of "Interfaces"). Plan: `../../../../
 - `refreshProcessorState(tx, by, id)` takes who acts (a person or the system: a document removed for a virus).
 - An interface switched off because its service lost its documents gets its own history entry (`InterfaceConnection`, reason "its service is no longer documented").
 - X-19: "Add" sent twice at once is one service.
+
+## Review 05 fixes (1 Dec 2026; F-26)
+
+A renewed document whose new version waits for its check still counts by its earlier, checked version (`documentsOf`): the service stays documented and its interfaces stay on.

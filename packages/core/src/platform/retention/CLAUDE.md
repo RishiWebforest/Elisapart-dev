@@ -37,3 +37,7 @@ The run: confirm, then delete or anonymise the due records with their children (
 - A retention period is changed only by `setRetentionPeriod` (right `admin.retention_manage`, the minimum, a day it starts). The settings carry `ownScreen`, and the general settings change (`changeSetting`, right `admin.settings_central`) answers `NOT_FOUND` for them.
 - A record that was kept longer leaves the list once it is no longer due (reopened, a longer period, a file whose category changed): the scan's clean-up includes `KEPT` rows; one still due keeps its row.
 - Tests: `retention.test.ts` ("review 04: small points of retention").
+
+## Review 05 fixes (1 Dec 2026; F-29)
+
+A file's period that starts on the day it was made counts from its current version when that is a later one (the content kept now).

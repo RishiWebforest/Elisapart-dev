@@ -9,6 +9,7 @@
 import type { Prisma } from '../../generated/prisma/client';
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
+import { SYSTEM_USER_ID } from '../../platform/actor';
 import { AppError } from '../../platform/errors';
 import { notify } from '../../platform/notifications/notify';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
@@ -262,7 +263,7 @@ export async function checklistItemForFiles(
 ): Promise<{ unitId: string; label: string; href: string; open: boolean; manage: boolean; fixed: boolean }> {
   const item = await tx.checklistItem.findUnique({
     where: { id: itemId },
-    select: { label: true, position: true, photoRequired: true, run: { select: { taskId: true } } },
+    select: { label: true, position: true, photoRequired: true, result: true, run: { select: { taskId: true } } },
   });
   if (!item) throw notFound();
   const task = await loadVisible(tx, ctx, item.run.taskId);
@@ -275,9 +276,25 @@ export async function checklistItemForFiles(
     // the responsible person, or who manages the task.
     open: open(task.status) && (roles.assignee || roles.manage),
     manage: roles.manage,
-    // K-7: the photo an item asked for stays once the task is handed in.
-    fixed: item.photoRequired && handedIn(task.status),
+    // K-7: the photo an item asked for stays once the task is handed in; F-27: also once the item is answered.
+    fixed: item.photoRequired && (handedIn(task.status) || item.result !== 'OPEN'),
   };
+}
+
+/**
+ * Review 05, F-27: a photo an answered item asked for is not taken off (run when the file has left). It holds
+ * the task's row, as answering and "done" do, so a removal and "done" at the same moment follow one another.
+ * A removal by the system (a virus) goes through; approving checks again (`missingPhotos`).
+ */
+export async function guardPhotoRemoval(tx: Tx, byUserId: string, itemId: string): Promise<void> {
+  if (byUserId === SYSTEM_USER_ID) return;
+  const item = await tx.checklistItem.findUnique({ where: { id: itemId }, select: { run: { select: { taskId: true } } } });
+  if (!item) return;
+  await tx.$queryRaw`SELECT 1 AS locked FROM tasks WHERE id = ${item.run.taskId}::uuid FOR UPDATE`;
+  const now = await tx.checklistItem.findUnique({ where: { id: itemId }, select: { photoRequired: true, result: true } });
+  const photos = await tx.fileLink.count({ where: { entityType: 'ChecklistItem', entityId: itemId, purpose: 'photo', unlinkedAt: null } });
+  if (now?.photoRequired && now.result !== 'OPEN' && photos === 0)
+    throw new AppError('INVALID_STATE', 409, 'The photo of an answered item stays. Open the item again first.');
 }
 
 /** K-7: the positions of answered items that ask for a photo and have none (it was removed for a virus). */

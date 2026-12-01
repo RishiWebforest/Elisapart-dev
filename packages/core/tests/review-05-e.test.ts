@@ -119,8 +119,7 @@ afterAll(async () => {
 // FR-B#1: requestPersonExport reads "is this id there?" before the asker's lock; same id twice at once.
 
 describe('E1 a person export under the same id', () => {
-  // KNOWN-ISSUE: review 05, F-25 (probe E1a); the fix takes this mark off.
-  it.fails('E1a the same request twice at the same moment (12 rounds) answers the job twice', async () => {
+  it('E1a the same request twice at the same moment (12 rounds) answers the job twice', async () => {
     const subject = await createUser();
     const ctx = await sa();
     const input = { parts: ['account'], tableFormat: 'CSV', reason: 'Review 05 probe' };
@@ -171,9 +170,7 @@ describe('E1 a person export under the same id', () => {
     expect(bad, `E1a ${obs}`).toEqual([]);
   });
 
-  // KNOWN-ISSUE: review 05, F-25 (probe E1b); the fix takes this mark off.
-
-  it.fails('E1b the id of another Super Admin’s person export answers NOT_FOUND', async () => {
+  it('E1b the id of another Super Admin’s person export answers NOT_FOUND', async () => {
     const subject = await createUser();
     const input = { parts: ['account'], tableFormat: 'CSV', reason: 'Review 05 probe' };
     const foreign = newId();
@@ -235,8 +232,7 @@ describe('E2, E3 tasks', () => {
   });
 
   // FR-C#0
-  // KNOWN-ISSUE: review 05, F-27 (probe E2); the fix takes this mark off.
-  it.fails('E2 a checklist photo removed after the item was answered, then "done" on a task without review', async () => {
+  it('E2 a checklist photo removed after the item was answered, then "done" on a task without review', async () => {
     const template = newId();
     await createTemplate(await sa(), template, {
       kind: 'CHECKLIST',
@@ -284,8 +280,7 @@ describe('E2, E3 tasks', () => {
   });
 
   // FR-C#1
-  // KNOWN-ISSUE: review 05, F-28 (probe E3); the fix takes this mark off.
-  it.fails('E3 the reason of a withdrawn comment in the task’s History, read by the reviewer', async () => {
+  it('E3 the reason of a withdrawn comment in the task’s History, read by the reviewer', async () => {
     const reason = `Gehört nicht hierher ${tag}`;
     const made = await createTask(await as(director), newId(), {
       unitId: unitT,
@@ -320,8 +315,7 @@ describe('E2, E3 tasks', () => {
 // FR-D#2: an audit export after the asker lost one of the hotels it covers.
 
 describe('E4 audit export after a hotel’s right is gone', () => {
-  // KNOWN-ISSUE: review 05, F-30 (probe E4); the fix takes this mark off.
-  it.fails('E4 a director of A and B exports, loses A, and downloads', async () => {
+  it('E4 a director of A and B exports, loses A, and downloads', async () => {
     const director = await createUser();
     await assignRole(director, 'LA', unitA);
     await assignRole(director, 'LA', unitB);
@@ -383,8 +377,7 @@ describe('E4 audit export after a hotel’s right is gone', () => {
 // FR-D#5: the plain-number exception of csvCell.
 
 describe('E5 csv cells', () => {
-  // KNOWN-ISSUE: review 05, F-38 (probe E5); the fix takes this mark off.
-  it.fails('E5 arithmetic made of digits and operators is written as text', () => {
+  it('E5 arithmetic made of digits and operators is written as text', () => {
     const controls = {
       '=1+1': csvCell('=1+1'),
       '+1+1': csvCell('+1+1'),
@@ -410,8 +403,7 @@ describe('E5 csv cells', () => {
 // FR-E#0: two people switch push on in turn in one browser.
 
 describe('E6 push in a shared browser', () => {
-  // KNOWN-ISSUE: review 05, F-31 (probe E6); the fix takes this mark off.
-  it.fails('E6 two people take turns in one browser; the first is refused after the limit', async () => {
+  it('E6 two people take turns in one browser; the first is refused after the limit', async () => {
     const limit = await withScope(systemScope('probe'), (tx) => getSetting(tx, NOTIFICATION_SETTINGS.pushMaxDevicesPerAccount));
     const a = await createUser();
     await assignRole(a, 'EMP', unitP);
@@ -515,8 +507,7 @@ describe('E7 answering a privacy request when the export has expired (service ha
 // FR-G#1: a hotel's value whose central value was switched off while it was out of use.
 
 describe('E8 a hotel value whose central value was switched off', () => {
-  // KNOWN-ISSUE: review 05, F-38 (probe E8); the fix takes this mark off.
-  it.fails('E8 the hotel has a way to bring the word back', async () => {
+  it('E8 the hotel has a way to bring the word back', async () => {
     const LIST = 'employee-function';
     const director = await createUser();
     await assignRole(director, 'LA', unitM);

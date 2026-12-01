@@ -85,3 +85,4 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 
 - A reminder's answer may name its own `recipients` (instead of the row's recipient) and `also` with `alsoParams` (a second message, key `reminder:<id>:also`): used by the validity reminders of personnel documents (F-20).
 - Events `account.rights.sensitive-ending` (RE-5, from the job `hr.tick`) and the value `bank: replaced` of `hr.employee.own-change` (decision 10).
+- F-31: the device limit for push counts only devices where the account still has an open session; an address left in a shared browser after someone else signed in there receives nothing (PS-1) and takes no place.

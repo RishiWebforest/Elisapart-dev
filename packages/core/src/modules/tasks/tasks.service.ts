@@ -7,6 +7,7 @@ import { isUniqueViolation } from '../../db/conflicts';
 import { inOrder, withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, berlinDayEnd, berlinDayTime, berlinTime } from '../../platform/dates';
+import { SYSTEM_USER_ID } from '../../platform/actor';
 import { AppError } from '../../platform/errors';
 import {
   afterName,
@@ -387,6 +388,19 @@ export async function taskForFiles(
 
 /** K-7: handed in for review, or closed: what was handed in stays as it is. */
 export const handedIn = (status: string): boolean => status === 'FOR_REVIEW' || status === 'COMPLETED' || status === 'CANCELLED';
+
+/**
+ * Review 05, F-27 (K-7): taking proof off a task that asks for it, run when the file has left (`onUnlinked`).
+ * It holds the task's row, as "done" does, so the two follow one another: once the task is handed in, the
+ * last proof stays. A removal by the system (a virus) goes through; approving checks again.
+ */
+export async function guardProofRemoval(tx: Tx, byUserId: string, taskId: string): Promise<void> {
+  if (byUserId === SYSTEM_USER_ID) return;
+  await tx.$queryRaw`SELECT 1 AS locked FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE`;
+  const task = await tx.task.findUnique({ where: { id: taskId }, select: { status: true, proofRequired: true } });
+  if (task?.proofRequired && handedIn(task.status) && (await proofCount(tx, taskId)) === 0)
+    throw new AppError('INVALID_STATE', 409, 'The proof of a task that was handed in stays.');
+}
 
 /** TK-2: the files on a task (its "Files" block). */
 const proofCount = (tx: Tx, taskId: string) =>

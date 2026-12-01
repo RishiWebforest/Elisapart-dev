@@ -81,3 +81,4 @@ The upload session, then the file (a new version, a change of title or tags); a 
 - F-19: on a personnel document, title, tags and validity are changed by who the place says manages it (being the uploader is not enough); the type is changed in the personnel file only (`PERMISSION_DENIED`). `fileDetail` logs opening an internal or disciplinary personnel document (F-34).
 - F-18, F-20: the validity reminders of a personnel document's file go to the person while it is marked for them and to who manages the file in its hotel (`personnelOf` in `file-reminders.ts`).
 - F-34: `cleanupUploads` also removes personnel documents whose file never arrived within a day; a personnel document's file is never in search.
+- F-23: a first upload into a record takes the place's lock (the one `attachFile` takes) before it looks for a file there, so two first uploads to a one-file place at the same moment end as one file with two versions.

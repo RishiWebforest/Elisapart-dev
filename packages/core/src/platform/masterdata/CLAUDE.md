@@ -77,3 +77,8 @@ Which hotels' own values a reader gets is `reachOf(ctx)`: every hotel for who ke
 - The name check looks at central values first, so the answer for a word that is both a central synonym and an old value of the hotel is always "use the central value" (it used to depend on the order of the rows).
 - A change of an employee's department looks at the function again under the list's lock (`changeAssignment` in `modules/hr`): a merge moves assignments without the employee's lock, and the change could write the merged value back.
 - Tests: `masterdata.test.ts` ("review 04: small points of master data"), `review-03-employees.test.ts` (the merge against a department change, a dozen rounds).
+
+## Review 05 fixes (1 Dec 2026)
+
+- F-13: "used by" of the working-time models counts through the person's assignments (`hotelThroughEmployee`). F-34: merging a document type moves the personnel documents too (`uses`).
+- F-38: a hotel's value that is out of use (not merged) can get a new central value (`updateMasterValue` with `centralMappingId` only) when the one it counted as was switched off, and then be brought back.

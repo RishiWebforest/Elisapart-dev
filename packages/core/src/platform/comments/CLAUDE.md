@@ -42,3 +42,7 @@ The comment row (`FOR UPDATE`), then nothing else. Mentions are checked before t
 - The reason of a withdrawal is shown to the author and to who manages the record.
 - A refused mention names only people of the record's hotel.
 - X-19: the same comment sent twice at once is one comment; another hotel's id answers "not found". The limit of five files holds when two arrive at once (X-20, `attachFile`).
+
+## Review 05 fixes (1 Dec 2026; F-28)
+
+The History panel hides why a comment was withdrawn as the Comments panel does (CM-9): for the author and who manages the record only (`historyIn` with `manages`).

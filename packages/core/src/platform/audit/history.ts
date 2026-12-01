@@ -39,6 +39,11 @@ export interface HistoryReach {
    * they did themselves. This is the reader's user id.
    */
   ownConfirmations?: string;
+  /**
+   * Review 05, F-28 (CM-9): the reader manages the record. Otherwise the reason a comment was withdrawn is
+   * shown only to its author, as in the Comments panel.
+   */
+  manages?: boolean;
 }
 
 /** The entries about confirmations a reader who does not manage the file may get; `whole`: with their fields. */
@@ -97,6 +102,21 @@ export async function historyIn(
     .slice(0, limit)
     // AK-7: someone else's request says that it was made, not from whom or until when.
     .map((row) => (me && row.entityType === 'Acknowledgment' && row.actorUserId !== me ? { ...row, changes: [] } : row));
+  // F-28: why a comment was withdrawn is for its author and for who manages the record.
+  if (target.reach.manages === false) {
+    const ids = page.filter((row) => row.entityType === 'Comment' && row.reason).map((row) => row.entityId);
+    const authors = new Map(
+      ids.length
+        ? (await tx.comment.findMany({ where: { id: { in: ids } }, select: { id: true, authorUserId: true } })).map((c) => [
+            c.id,
+            c.authorUserId,
+          ])
+        : [],
+    );
+    for (const [index, row] of page.entries())
+      if (row.entityType === 'Comment' && row.reason && authors.get(row.entityId) !== ctx.principal.userId)
+        page[index] = { ...row, reason: null };
+  }
   const last = page.at(-1);
   return {
     entries: await presentEntries(tx, ctx, page),
@@ -125,6 +145,7 @@ export async function recordHistoryPage(
           units: access.historyUnits,
           strict: access.historyStrict,
           ...(access.type === 'File' && !access.manage ? { ownConfirmations: ctx.principal.userId } : {}),
+          manages: access.manage,
         },
       },
       query,
