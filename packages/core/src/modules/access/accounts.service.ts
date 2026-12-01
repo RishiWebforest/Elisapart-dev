@@ -461,7 +461,11 @@ export async function deactivateAccount(
     await lockPerson(tx, userId);
     const reason = input.reason.trim();
     if (!reason) throw reasonRequired();
-    if (userId === ctx.principal.userId) throw invalidState('You cannot deactivate your own account.');
+    // Review 05 fixes (the open point of 25 Nov): the refusal names its reason, so the screen says it plainly.
+    if (userId === ctx.principal.userId)
+      throw new AppError('INVALID_STATE', 409, 'You cannot deactivate your own account.', [
+        { field: 'userId', code: 'own_account', message: 'Your own account' },
+      ]);
     const user = await loadAccount(tx, userId, ctx.now);
     if (user.status === 'DEACTIVATED') throw invalidState('This account is already deactivated.');
 

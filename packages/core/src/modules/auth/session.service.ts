@@ -107,6 +107,18 @@ async function endReplacedSessions(tx: Tx, input: StartSessionInput, now: Date):
   return ended;
 }
 
+async function browserShown(tx: Tx, input: StartSessionInput): Promise<boolean> {
+  if (!input.deviceKey || !input.previousSessionToken) return false;
+  const hash = hashSecret(input.deviceKey);
+  const earlier = await tx.session.findFirst({
+    where: { tokenHash: hashSecret(input.previousSessionToken) },
+    select: { device: { select: { deviceKeyHash: true } } },
+  });
+  if (!earlier || !sameHash(earlier.device.deviceKeyHash, hash)) return false;
+  const own = await tx.device.findFirst({ where: { userId: input.user.id, deviceKeyHash: hash }, select: { id: true } });
+  return !own;
+}
+
 export async function startSession(tx: Tx, input: StartSessionInput): Promise<StartedSession> {
   const now = input.now ?? new Date();
   const lifetimeDays = await getSetting(tx, AUTH_SETTINGS.sessionAbsoluteLifetimeDays);
@@ -119,7 +131,12 @@ export async function startSession(tx: Tx, input: StartSessionInput): Promise<St
   if (device) {
     await tx.device.update({ where: { id: device.id }, data: { lastSeenAt: now, lastIp: input.client.ip } });
   } else {
-    const secret = newSecret();
+    // Review 05 fixes (the open point of 1 Dec, with F-31): a shared browser keeps its device cookie when
+    // the browser shows it is that browser (it also sends a session cookie of that device, open or ended);
+    // this person gets a device of their own under the same key, so the person before is not "a new device"
+    // when they come back. A device cookie alone (it could be copied, F-38) still gets a new key, and so does
+    // a key of this person's own device that was taken back.
+    const secret = (await browserShown(tx, input)) ? { secret: deviceKey as string, hash: hashSecret(deviceKey as string) } : newSecret();
     deviceKey = secret.secret;
     device = await tx.device.create({
       data: {

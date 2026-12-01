@@ -77,6 +77,7 @@ const USER_FORM_ERRORS: Record<string, string> = {
 /** The same for the user, rights and role screens; `say` looks up a key of the `users` group. */
 export function userErrors(error: unknown, say: Say): FormErrors {
   if (!(error instanceof ApiError)) return { form: say('error'), fields: {} };
+  if (error.code === 'INVALID_STATE' && error.details[0]?.code === 'own_account') return { form: say('error-own-account'), fields: {} };
   const form = USER_FORM_ERRORS[error.code];
   if (form) return { form: say(form), fields: {} };
   switch (error.code) {

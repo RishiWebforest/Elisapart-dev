@@ -115,6 +115,9 @@ export async function seedDemo(): Promise<DemoSummary> {
           displayName: `${firstName} ${lastName}`,
           organisationName: organisationName ?? null,
           status: 'ACTIVE',
+          // Review 05 fixes (the open point of 25 Nov): office accounts need a passkey, as "Add external
+          // account" marks them (setting auth.external.passkeyRequired), so they land on Security first.
+          passkeyRequired: kind === 'PAYROLL_OFFICE' || kind === 'TAX_OFFICE',
           invitedById: marlene,
         },
       });

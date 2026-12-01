@@ -213,7 +213,9 @@ export function EmployeesList({
     }
   }
 
-  const hotelsOf = (row: EmployeeRow) => row.hotels.map((h) => h.shortName).join(', ') || '—';
+  // Decision 17 (E-19): a person who also works in hotels the reader does not see reads "in n hotels".
+  const hotelsOf = (row: EmployeeRow) =>
+    row.hotelCount > row.hotels.length ? t('in-hotels', { count: row.hotelCount }) : row.hotels.map((h) => h.shortName).join(', ') || '—';
   const cellOf = (key: Exclude<EmployeeColumn, 'status'>, row: EmployeeRow) =>
     key === 'department'
       ? (row.departmentName ?? '—')

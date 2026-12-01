@@ -1,7 +1,8 @@
 // SA-14 View as user (/settings/view-as). While a view runs, the page shows it with what the person
 // sees and the button to end it; otherwise the form to start one and the log.
-import { activeView, endedView, RIGHTS_ROWS, seenRights, viewAsPage, type SessionOverview, isUuid } from '@elisapart/core';
+import { accessToPath, activeView, endedView, RIGHTS_ROWS, seenRights, viewAsPage, type SessionOverview, isUuid } from '@elisapart/core';
 import type { Metadata } from 'next';
+import { forbidden } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { orNotFound } from '@/server/admin-page';
 import { pageContext, requirePageSession } from '@/server/session';
@@ -26,7 +27,7 @@ function inUse(overview: SessionOverview, unitId: string, rowKey: string): boole
 }
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const { session, overview } = await requirePageSession();
+  const { session, overview, path } = await requirePageSession();
   const running = await activeView(session);
   if (running) {
     // The person's context, limited to what the admin may see too: the same one every page uses now.
@@ -37,6 +38,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     return <ViewAsActive view={running} seen={JSON.parse(JSON.stringify(seen))} units={overview.units ?? []} />;
   }
   const ctx = await pageContext(session);
+  // Review 05 fixes (rule N-1): the page guard when no view runs (a running view keeps the page open, to end it).
+  if ((await accessToPath(ctx, path, overview.session.activeUnitId ?? null)).access !== 'ok') forbidden();
   const page = await orNotFound(() => viewAsPage(ctx));
   const endedId = (await searchParams).ended;
   const ended = isUuid(endedId) ? await endedView(session, endedId) : null;

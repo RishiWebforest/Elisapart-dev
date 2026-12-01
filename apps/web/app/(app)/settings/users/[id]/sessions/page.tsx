@@ -24,5 +24,6 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     if (isAppError(error) && (error.status === 404 || error.status === 403)) notFound();
     throw error;
   }
-  return <UserSessions view={JSON.parse(JSON.stringify(view))} />;
+  // Review 05 fixes (the open point of 25 Nov): on one's own page the dialog says this window stays signed in.
+  return <UserSessions view={JSON.parse(JSON.stringify(view))} own={view.user.id === session.userId} />;
 }

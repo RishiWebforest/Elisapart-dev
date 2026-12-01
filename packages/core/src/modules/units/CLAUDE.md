@@ -89,3 +89,7 @@ Module row (all modules of a row move together):
 ## Review 03 F-20 (fixed 1 Dec 2026)
 
 A parallel run that was ended before its first day is marked cancelled when its approval is taken back (`cancelApprovals` takes every run of the approval that is not cancelled yet, not only those without an end): approving again for the same day works. Test: `review-03-fixes.test.ts`, "a run that was ended before its first day…".
+
+## Review 05 fixes, part 5 (1 Dec 2026)
+
+A changed hotel code is checked by its unique key (the refusal is turned into `UNIT_CODE_TAKEN`), not by reading the other units on a second connection inside the transaction.

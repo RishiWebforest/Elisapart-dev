@@ -1843,7 +1843,8 @@
     "take-out-text": "The department can then no longer be switched on in any hotel. Hotels that had it switched on without employees lose it. This is only possible while no hotel has employees in it. Nothing is deleted: you can take the department back into the list.",
     "take-out-title": "Take \"{name}\" out of the list?",
     "filter-model": "Filter by working-time model",
-    "all-models": "All working-time models"
+    "all-models": "All working-time models",
+    "in-hotels": "in {count} hotels"
   },
   "errors": {
     "affected": "Affected",
@@ -5588,7 +5589,8 @@
     "with": "With",
     "with-selected-hotels-new-hotels": "With \"Selected hotels\" new hotels are not added automatically. Set the rights per module in the rights editor afterwards. The assignment is logged.",
     "writing-direction": "Writing direction",
-    "you-will-be-notified-when": "You will be notified when it is ready; this page does not need to stay open."
+    "you-will-be-notified-when": "You will be notified when it is ready; this page does not need to stay open.",
+    "end-all-sessions-own": "You are signed out on every other device; this window stays signed in. Ending is logged."
   },
   "tasks": {
     "2-of-9-items-done": "2 of 9 items done",
@@ -6669,7 +6671,8 @@
     "view-sees-hint": "Open the pages from the menu: you see them as {name} does. Only what you may see yourself is shown.",
     "view-sees-none": "No areas that both of you may see.",
     "view-sees-row": "read: {read} · edit: {edit} · approve: {approve}",
-    "view-subtitle": "For support and checks · view only"
+    "view-subtitle": "For support and checks · view only",
+    "error-own-account": "You cannot deactivate your own account."
   },
   "vacation": {
     "2-days-returned-19-days": "2 days returned · 19 days remaining afterwards",

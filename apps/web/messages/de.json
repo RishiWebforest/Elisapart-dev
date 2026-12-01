@@ -1843,7 +1843,8 @@
     "take-out-text": "Die Abteilung kann danach in keinem Hotel mehr eingeschaltet werden. Hotels, die sie ohne Mitarbeiter eingeschaltet hatten, verlieren sie. Das geht nur, wenn in keinem Hotel Mitarbeiter zu ihr gehören. Nichts wird gelöscht: Sie können die Abteilung wieder aufnehmen.",
     "take-out-title": "„{name}“ aus der Liste nehmen?",
     "filter-model": "Nach Arbeitszeitmodell filtern",
-    "all-models": "Alle Arbeitszeitmodelle"
+    "all-models": "Alle Arbeitszeitmodelle",
+    "in-hotels": "in {count} Hotels"
   },
   "errors": {
     "affected": "Betroffen",
@@ -5588,7 +5589,8 @@
     "with": "Mit",
     "with-selected-hotels-new-hotels": "Bei „Ausgewählte Hotels“ kommen neue Hotels nicht von selbst dazu. Die Rechte je Modul legen Sie danach im Rechte-Editor fest. Die Zuordnung wird protokolliert.",
     "writing-direction": "Schreibrichtung",
-    "you-will-be-notified-when": "Sie werden benachrichtigt, sobald er fertig ist; diese Seite muss nicht offen bleiben."
+    "you-will-be-notified-when": "Sie werden benachrichtigt, sobald er fertig ist; diese Seite muss nicht offen bleiben.",
+    "end-all-sessions-own": "Du wirst auf allen anderen Geräten abgemeldet; dieses Fenster bleibt angemeldet. Das Beenden wird protokolliert."
   },
   "tasks": {
     "2-of-9-items-done": "2 von 9 Punkten erledigt",
@@ -6669,7 +6671,8 @@
     "view-sees-hint": "Öffnen Sie die Seiten über das Menü: Sie sehen sie so wie {name}. Zu sehen ist nur, was Sie selbst auch sehen dürfen.",
     "view-sees-none": "Keine Bereiche, die Sie beide sehen dürfen.",
     "view-sees-row": "lesen: {read} · bearbeiten: {edit} · freigeben: {approve}",
-    "view-subtitle": "Für Support und Prüfung · nur ansehen"
+    "view-subtitle": "Für Support und Prüfung · nur ansehen",
+    "error-own-account": "Du kannst dein eigenes Konto nicht deaktivieren."
   },
   "vacation": {
     "2-days-returned-19-days": "2 Tage zurück · Resturlaub danach 19",

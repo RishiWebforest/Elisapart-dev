@@ -9,7 +9,8 @@ import { newId } from '../../platform/ids';
 import { enqueue, QUEUES } from '../../platform/jobs';
 import { mailTransport } from '../../platform/mail/transport';
 import { renderAccountMail, validity, type AccountMailKind } from '../../platform/mail/templates';
-import { loadEffectiveGrants } from '../../platform/rights/engine/load';
+import { computeEffectiveGrants } from '../../platform/rights/engine/compute';
+import { loadGrantInputs } from '../../platform/rights/engine/load';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { languageRows, offeredAmong } from '../../platform/languages/offered';
@@ -97,6 +98,9 @@ export async function requestPasswordReset(input: { email: string; client: Clien
   const now = input.now ?? new Date();
   const email = normaliseEmail(input.email);
   const outcome = await authTx(async (tx): Promise<{ error?: AppError }> => {
+    // Review 05 fixes (the open point of 20 Nov): a lock on the address first, as sign-in has, so two requests
+    // at the same moment are looked at one after the other and the second waits out the cooldown.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`auth.reset:${email}`}, 0))::text AS locked`;
     const cooldownSeconds = await getSetting(tx, AUTH_SETTINGS.tokenResendCooldownSeconds);
     const recent = await tx.securityEvent.findFirst({
       where: {
@@ -194,9 +198,10 @@ const signedIn = (
  * P-10: a support account signs in only while a support access runs (review 01, F-02). A link still
  * saves its password or passkey; the session is what it does not get.
  */
-async function supportWaits(user: { id: string; kind: string }, now: Date): Promise<boolean> {
+async function supportWaits(tx: Tx, user: { id: string; kind: string }, now: Date): Promise<boolean> {
   if (user.kind !== 'SUPPORT') return false;
-  const grants = await loadEffectiveGrants(user.id, now);
+  // Review 05 fixes: read in the link's own transaction, never on a second connection.
+  const grants = computeEffectiveGrants(await loadGrantInputs(tx, user.id, now));
   return grants.unitIds.length === 0 && !grants.groupLevel;
 }
 
@@ -214,7 +219,7 @@ export async function completePasswordReset(input: LinkInput & { password: strin
     await endSessionsOf(tx, token.userId, 'PASSWORD_RESET', { client: input.client, now });
     await writeSecurityEvent(tx, { type: 'PASSWORD_RESET_COMPLETED', userId: token.userId, client: input.client, at: now });
     await enqueue(tx, QUEUES.mailSend, { kind: 'PASSWORD_CHANGED', userId: token.userId });
-    if (await supportWaits(token.user, now)) return null;
+    if (await supportWaits(tx, token.user, now)) return null;
     const session = await startSession(tx, {
       user: token.user,
       method: 'RECOVERY_LINK',
@@ -239,7 +244,7 @@ export async function completeInvitationWithPassword(input: LinkInput & { passwo
     await useToken(tx, token.id, now);
     await setPassword(tx, token.userId, input.password, now);
     const user = await tx.user.update({ where: { id: token.userId }, data: { status: 'ACTIVE' } });
-    if (await supportWaits(user, now)) return null;
+    if (await supportWaits(tx, user, now)) return null;
     const session = await startSession(tx, {
       user,
       method: 'RECOVERY_LINK',
@@ -274,7 +279,7 @@ export async function completeInvitationWithPasskey(
     if ('error' in stored) return stored;
     await useToken(tx, token.id, now);
     const user = await tx.user.update({ where: { id: token.userId }, data: { status: 'ACTIVE' } });
-    if (await supportWaits(user, now)) return { error: savedButInactive() };
+    if (await supportWaits(tx, user, now)) return { error: savedButInactive() };
     const session = await startSession(tx, {
       user,
       method: 'PASSKEY',

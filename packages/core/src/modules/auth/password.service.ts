@@ -3,7 +3,8 @@
 // counted per address entered, so the counter says nothing about which accounts exist.
 import type { Tx } from '../../db/scope';
 import { AppError } from '../../platform/errors';
-import { loadEffectiveGrants } from '../../platform/rights/engine/load';
+import { computeEffectiveGrants } from '../../platform/rights/engine/compute';
+import { loadEffectiveGrants, loadGrantInputs } from '../../platform/rights/engine/load';
 import { AUTH_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { burnPasswordCheck, verifyPassword } from './crypto';
@@ -94,12 +95,14 @@ async function failedAttempt(tx: Tx, email: string, userId: string | null, clien
 export async function assertMaySignIn(
   user: { id: string; kind: string; status: string; lockedUntil: Date | null },
   now: Date,
+  /** Review 05 fixes: the sign-in's own transaction; the grants are read in it, never on a second connection. */
+  tx?: Tx,
 ): Promise<void> {
   if (user.kind === 'SYSTEM') throw new AppError('INVALID_CREDENTIALS', 422, 'E-mail address or password is not correct.');
   if (user.lockedUntil && user.lockedUntil > now) throw temporarilyLocked(user.lockedUntil, now);
   if (user.status !== 'ACTIVE') throw new AppError('ACCOUNT_DEACTIVATED', 403, 'This account is not active.');
   if (user.kind === 'SUPPORT') {
-    const grants = await loadEffectiveGrants(user.id, now);
+    const grants = tx ? computeEffectiveGrants(await loadGrantInputs(tx, user.id, now)) : await loadEffectiveGrants(user.id, now);
     if (grants.unitIds.length === 0 && !grants.groupLevel)
       throw new AppError('SUPPORT_ACCESS_INACTIVE', 403, 'Support access is not active.');
   }
@@ -138,7 +141,7 @@ export async function signInWithPassword(input: PasswordSignInInput): Promise<Si
       return { error: await failedAttempt(tx, email, user.id, input.client, now) };
     }
     try {
-      await assertMaySignIn(user, now);
+      await assertMaySignIn(user, now, tx);
     } catch (error) {
       if (error instanceof AppError) return { error };
       throw error;

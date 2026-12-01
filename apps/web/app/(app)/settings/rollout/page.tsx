@@ -1,9 +1,10 @@
 // SA-17 Rollout & go-live (/settings/rollout): module rows × units, approvals, the go-live log.
 import { rollout } from '@elisapart/core';
 import type { Metadata } from 'next';
+import { requirePage } from '@/server/pages';
 import { getTranslations } from 'next-intl/server';
 import { orNotFound } from '@/server/admin-page';
-import { pageContext, requirePageSession } from '@/server/session';
+
 import { Rollout } from './rollout';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -12,8 +13,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function Page() {
-  const { session } = await requirePageSession();
-  const ctx = await pageContext(session);
+  // Review 05 fixes (rule N-1): the page guard, as on the pages of the menu.
+  const { ctx } = await requirePage();
   const view = await orNotFound(() => rollout(ctx));
   return <Rollout initial={JSON.parse(JSON.stringify(view))} />;
 }

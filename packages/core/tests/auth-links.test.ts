@@ -48,6 +48,22 @@ async function resetLinkFor(user: { id: string; email: string }, now = new Date(
 }
 
 describe('password reset', () => {
+  it('two requests for one address at the same moment queue one mail; the second waits out the cooldown (review 05 fixes)', async () => {
+    const user = await createUserWithPassword(OLD);
+    const answers = await Promise.all([
+      requestPasswordReset({ email: user.email, client }).then(
+        () => 'ok',
+        (error: unknown) => (error as { code?: string }).code ?? 'error',
+      ),
+      requestPasswordReset({ email: user.email, client }).then(
+        () => 'ok',
+        (error: unknown) => (error as { code?: string }).code ?? 'error',
+      ),
+    ]);
+    expect([...answers].sort()).toEqual(['RESEND_TOO_SOON', 'ok']);
+    expect(await queuedMail(user.id)).toHaveLength(1);
+  });
+
   it('queues a mail without the secret; the secret exists only in the e-mail and as a hash', async () => {
     const user = await createUserWithPassword(OLD);
     await requestPasswordReset({ email: user.email.toUpperCase(), client });

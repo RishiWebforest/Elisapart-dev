@@ -197,4 +197,17 @@ describe('review 05 fixes, the employee record: reported points (F-16, F-33)', (
       'VALIDATION_ERROR:exitDate.before_assignment',
     );
   });
+
+  it('E-19 (decision 17): a person who also works in a hotel the director cannot see counts both hotels, naming only the own', async () => {
+    const employee = await createEmployee(await laA(), newId(), person());
+    await addAssignment(await sa(), employee.id, newId(), {
+      unitId: unitB,
+      unitDepartmentId: departmentB,
+      functionValueId: functionId,
+      effectiveFrom: day(-5),
+    });
+    const row = (await listEmployees(await laA(), { unitId: unitA, limit: 100 })).items.find((item) => item.id === employee.id);
+    expect(row?.hotels.map((h) => h.unitId)).toEqual([unitA]);
+    expect(row?.hotelCount).toBe(2);
+  });
 });

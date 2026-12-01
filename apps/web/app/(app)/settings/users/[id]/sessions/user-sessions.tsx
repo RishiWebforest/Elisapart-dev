@@ -80,7 +80,7 @@ function Row({ icon, title, meta, action, tone }: { icon: ReactNode; title: stri
   );
 }
 
-export function UserSessions({ view }: { view: View }) {
+export function UserSessions({ view, own = false }: { view: View; own?: boolean }) {
   const t = useTranslations('system');
   const tEvents = useTranslations('securityevents');
   const tNav = useTranslations('nav');
@@ -250,7 +250,9 @@ export function UserSessions({ view }: { view: View }) {
           </>
         }
       >
-        <p className="text-sm text-fg-muted">{t('end-all-sessions-text', { name: view.user.displayName })}</p>
+        <p className="text-sm text-fg-muted">
+          {own ? t('end-all-sessions-own') : t('end-all-sessions-text', { name: view.user.displayName })}
+        </p>
       </Dialog>
     </div>
   );

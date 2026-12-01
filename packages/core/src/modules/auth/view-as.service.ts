@@ -221,13 +221,16 @@ export async function startViewAs(
   });
 }
 
-function startView(
+async function startView(
   ctx: AuthContext,
   session: Pick<SessionState, 'sessionId' | 'userId' | 'stepUpAt'>,
   input: StartViewInput,
   client: ClientInfo | undefined,
   now: Date,
 ): Promise<ViewLogEntry> {
+  // Review 05 fixes: the viewed person's rights are built before the transaction (never on a second
+  // connection inside it); a person who cannot be viewed is refused inside, as before.
+  const targetCtx = input.unitId ? await buildAuthContext(input.targetUserId, { now }).catch(() => null) : null;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW_AS, { unitId: null, access: 'write' });
     const reason = input.reason.trim();
@@ -245,8 +248,7 @@ function startView(
       throw new AppError('VIEW_AS_ALREADY_ACTIVE', 409, 'End the running view first.');
     }
     if (input.unitId) {
-      const targetCtx = await buildAuthContext(target.id, { now });
-      if (!ctx.grants.unitIds.includes(input.unitId) || !targetCtx.grants.unitIds.includes(input.unitId)) {
+      if (!ctx.grants.unitIds.includes(input.unitId) || !targetCtx?.grants.unitIds.includes(input.unitId)) {
         throw new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [
           { field: 'unitId', code: 'out_of_scope', message: 'Not a hotel of this person' },
         ]);

@@ -106,6 +106,8 @@ export interface EmployeeRow {
   functionTitle: string | null;
   /** The hotels the person belongs to today, as far as the reader may see them. */
   hotels: { unitId: string; shortName: string }[];
+  /** Decision 17 (E-19): how many hotels the person works in today, also those the reader does not see (a count only). */
+  hotelCount: number;
   /** The working-time model of today (E-12), German and English. */
   workingTimeModel: string | null;
   workingTimeModelEn: string | null;
@@ -280,6 +282,7 @@ function rowOf(employee: Loaded, today: string): EmployeeRow {
     departmentName: main?.unitDepartment.department.name ?? null,
     functionTitle: main?.functionValue.label ?? null,
     hotels: [...hotels].map(([unitId, shortName]) => ({ unitId, shortName })),
+    hotelCount: hotels.size,
     workingTimeModel: model?.workingTimeModel.label ?? null,
     workingTimeModelEn: (model?.workingTimeModel.labels as { en?: string } | null)?.en ?? null,
     hasAccount: employee.user !== null,
@@ -375,7 +378,12 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
       suggestedNumber = String((highest[0]?.max ?? 1000) + 1);
     }
     return {
-      items: employees.map((employee) => rowOf(employee, today)),
+      // Decision 17: the count of hotels through the one approved read across hotels (a number, never a row).
+      items: await (async () => {
+        const rows = employees.map((employee) => rowOf(employee, today));
+        for (const row of rows) row.hotelCount = Math.max(row.hotels.length, (await assignmentSpan(tx, row.id)).hotelsNow);
+        return rows;
+      })(),
       pagination: { page, limit, total },
       sort: sortText(sort),
       counts: {

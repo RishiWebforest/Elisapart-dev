@@ -61,7 +61,10 @@ export function SupportAccess({ view }: { view: SupportAccessView }) {
   );
   const history = past.rows;
   const active = current.filter((g) => g.state === 'ACTIVE');
-  const lastExpired = history.find((g) => g.state === 'EXPIRED' && loadedAt - new Date(g.endsAt).getTime() < DAY);
+  // Review 05 fixes (the open point of 25 Nov): the notice is about the newest access only; one that expired
+  // before a newer access started and ended says nothing any more.
+  const newest = history[0];
+  const lastExpired = newest && newest.state === 'EXPIRED' && loadedAt - new Date(newest.endsAt).getTime() < DAY ? newest : undefined;
   const areaNames = (grant: SupportGrantView) =>
     grant.areas.map((key) => (key === SENSITIVE_AREA ? t('support-area-sensitive') : rowName(key))).join(', ') || '—';
   const ordinaryAreas = (grant: SupportGrantView) =>

@@ -195,7 +195,7 @@ export async function setHold(ctx: AuthContext, id: string, input: HoldInput): P
     await tx.legalHold.create({
       data: {
         id,
-        unitId: input.unitId,
+        subjectUnitId: input.unitId,
         categoryKeys: keys,
         periodFrom: dateOf(input.periodFrom),
         periodTo: dateOf(input.periodTo),
@@ -272,7 +272,7 @@ const covering = (holds: Hold[], category: string, unitId: string | null, anchor
   holds.find(
     (hold) =>
       hold.categoryKeys.includes(category) &&
-      (hold.unitId === null || hold.unitId === unitId) &&
+      (hold.subjectUnitId === null || hold.subjectUnitId === unitId) &&
       (day(hold.periodFrom) as string) <= anchor &&
       anchor <= (day(hold.periodTo) as string),
   ) ?? null;

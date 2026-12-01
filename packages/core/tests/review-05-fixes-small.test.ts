@@ -183,4 +183,41 @@ describe('review 05 fixes, small points (F-38)', () => {
     const ended = await ownerQuery<{ ended_at: Date | null }>(pool, `SELECT ended_at FROM sessions WHERE id = $1`, [first.sessionId]);
     expect(ended[0]?.ended_at).not.toBeNull();
   });
+
+  it('a shared browser keeps its device cookie when the next person signs in there; the person before is no new device', async () => {
+    const client = { ip: '127.0.0.1', userAgent: 'Mozilla/5.0 shared' };
+    const [first, second] = [await createUser(), await createUser()];
+    const devicesOf = (userId: string) =>
+      ownerQuery<{ id: string }>(pool, `SELECT id FROM devices WHERE user_id = $1 ORDER BY first_seen_at`, [userId]);
+    const one = await authTx((tx) => startSession(tx, { user: { id: first, kind: 'INTERNAL' }, method: 'PASSWORD', client }));
+    // A device cookie alone (it could be copied) gets a key of its own.
+    const copied = await authTx((tx) =>
+      startSession(tx, { user: { id: second, kind: 'INTERNAL' }, method: 'PASSWORD', deviceKey: one.deviceKey, client }),
+    );
+    expect(copied.deviceKey).not.toBe(one.deviceKey);
+    // The next person at the same browser, which also sends the session cookie: the browser keeps its key.
+    const two = await authTx((tx) =>
+      startSession(tx, {
+        user: { id: second, kind: 'INTERNAL' },
+        method: 'PASSWORD',
+        deviceKey: one.deviceKey,
+        previousSessionToken: one.sessionToken,
+        client,
+      }),
+    );
+    expect(two.deviceKey).toBe(one.deviceKey);
+    // The person before comes back: their own device, no new one.
+    const again = await authTx((tx) =>
+      startSession(tx, {
+        user: { id: first, kind: 'INTERNAL' },
+        method: 'PASSWORD',
+        deviceKey: two.deviceKey,
+        previousSessionToken: two.sessionToken,
+        client,
+      }),
+    );
+    expect(again.deviceKey).toBe(one.deviceKey);
+    expect(await devicesOf(first)).toHaveLength(1);
+    expect(await devicesOf(second)).toHaveLength(2);
+  });
 });

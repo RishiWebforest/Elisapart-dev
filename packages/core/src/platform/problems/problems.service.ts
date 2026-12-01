@@ -139,7 +139,7 @@ export async function reportProblem(
       data: {
         id,
         reference,
-        unitId: activeUnitId && ctx.grants.unitIds.includes(activeUnitId) ? activeUnitId : null,
+        subjectUnitId: activeUnitId && ctx.grants.unitIds.includes(activeUnitId) ? activeUnitId : null,
         reporterUserId: reporter,
         area,
         page,

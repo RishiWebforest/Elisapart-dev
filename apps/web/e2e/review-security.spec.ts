@@ -235,11 +235,14 @@ test('E9: an unknown hotel shows a not-found page inside the portal, with a way 
   await welcome(page);
 });
 
-test('E9: a person without the right sees a not-found page for support access, with a way back', async ({ page }) => {
+// Changed with the review 05 fixes (part 5, the page guard on the five pages beside the menu entries): Support
+// access is a section of the menu, so a person without the right gets "no access" (rule EP-1), still with a way back.
+test('E9: a person without the right sees "no access" for support access, with a way back', async ({ page }) => {
   await signIn(page, employee.email);
   await welcome(page);
   const response = await page.goto('/settings/support');
-  expect(response?.status()).toBe(404);
+  expect(response?.status()).toBe(403);
+  await expect(page.getByRole('heading', { name: 'Kein Zugriff', exact: true })).toBeVisible();
   console.log(
     `E9 support observed: status ${response?.status()}; text "${(await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 160)}"; ` +
       `links ${await page.locator('a').count()}; navigation ${await page.getByRole('navigation').count()}`,
@@ -254,7 +257,8 @@ test('E9: a person without the right sees a not-found page for support access, w
 test('the not-found page speaks the portal language (German)', async ({ page }) => {
   await signIn(page, employee.email);
   await welcome(page);
-  const response = await page.goto('/settings/support');
+  // A single record the person may not open stays "not found" (the support page answers "no access" since part 5).
+  const response = await page.goto(`/settings/hotels/${hotelA}`);
   expect(response?.status()).toBe(404);
   const main = page.locator('main');
   console.log(`not-found text observed: "${(await main.innerText()).replace(/\s+/g, ' ')}"`);
@@ -284,7 +288,8 @@ test('a person with rights in one hotel sees only that hotel, and the other hote
 
 // Changed with slice 2a (rule EP-1, decision D-5): a section of the menu the person holds no right for
 // answers "no access" (403) and names the section, never a record; every single record and every
-// other address stays "not found".
+// other address stays "not found". Changed with the review 05 fixes (part 5): Rollout, Roles & profiles, Group
+// structure, Support access and View as user carry the page guard too, so they answer "no access".
 test('an employee without administration rights gets "no access" for a section and "not found" for everything else', async ({ page }) => {
   const { admin: superAdmin } = fixtures();
   await signIn(page, employee.email);
@@ -306,7 +311,21 @@ test('an employee without administration rights gets "no access" for a section a
   for (const address of addresses) {
     const response = await page.goto(address);
     seen.push(`${address} ${response?.status()}`);
-    expect.soft(response?.status(), address).toBe(['/settings/hotels', '/settings/users'].includes(address) ? 403 : 404);
+    expect
+      .soft(response?.status(), address)
+      .toBe(
+        [
+          '/settings/hotels',
+          '/settings/users',
+          '/settings/rollout',
+          '/settings/roles',
+          '/settings/group',
+          '/settings/support',
+          '/settings/view-as',
+        ].includes(address)
+          ? 403
+          : 404,
+      );
     // Nothing of another person's data reaches the page.
     expect.soft(await page.content(), address).not.toContain(superAdmin.email);
   }

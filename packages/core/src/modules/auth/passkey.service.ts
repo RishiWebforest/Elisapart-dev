@@ -186,7 +186,7 @@ export async function signInWithPasskey(input: PasskeySignInInput): Promise<Sign
     }
     const user = await tx.user.findUniqueOrThrow({ where: { id: passkey.userId } });
     try {
-      await assertMaySignIn(user, now);
+      await assertMaySignIn(user, now, tx);
     } catch (error) {
       if (error instanceof AppError) return { error };
       throw error;

@@ -2901,22 +2901,22 @@ enum RetentionCandidateState {
 /// A hold (RT-3, decision D-11): keeps the records of its categories, hotel (or all) and period from
 /// removal, until lifted or until a date.
 model LegalHold {
-  id           String    @id @db.Uuid
+  id            String    @id @db.Uuid
   /// The hotel whose records the hold covers; null = all hotels. A reference, not ownership: the table is read at group level only (AGENT.md keeps the name `unit_id` for ownership; renaming this column needs a migration of its own).
-  unitId       String?   @map("unit_id") @db.Uuid
-  categoryKeys String[]  @map("category_keys")
-  periodFrom   DateTime  @map("period_from") @db.Date
-  periodTo     DateTime  @map("period_to") @db.Date
-  reason       String
-  until        DateTime? @db.Date
-  setById      String    @map("set_by_id") @db.Uuid
-  setAt        DateTime  @default(now()) @map("set_at") @db.Timestamptz(6)
-  liftedById   String?   @map("lifted_by_id") @db.Uuid
-  liftedAt     DateTime? @map("lifted_at") @db.Timestamptz(6)
-  liftReason   String?   @map("lift_reason")
-  version      Int       @default(1)
+  subjectUnitId String?   @map("subject_unit_id") @db.Uuid
+  categoryKeys  String[]  @map("category_keys")
+  periodFrom    DateTime  @map("period_from") @db.Date
+  periodTo      DateTime  @map("period_to") @db.Date
+  reason        String
+  until         DateTime? @db.Date
+  setById       String    @map("set_by_id") @db.Uuid
+  setAt         DateTime  @default(now()) @map("set_at") @db.Timestamptz(6)
+  liftedById    String?   @map("lifted_by_id") @db.Uuid
+  liftedAt      DateTime? @map("lifted_at") @db.Timestamptz(6)
+  liftReason    String?   @map("lift_reason")
+  version       Int       @default(1)
 
-  unit       Unit?                @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "legal_holds_unit_id_fkey")
+  unit       Unit?                @relation(fields: [subjectUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "legal_holds_subject_unit_id_fkey")
   setBy      User                 @relation("LegalHoldSetBy", fields: [setById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "legal_holds_set_by_id_fkey")
   liftedBy   User?                @relation("LegalHoldLiftedBy", fields: [liftedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "legal_holds_lifted_by_id_fkey")
   candidates RetentionCandidate[]
@@ -3098,7 +3098,7 @@ model ProblemReport {
   id                   String             @id @db.Uuid
   reference            String             @unique(map: "problem_reports_reference_key")
   /// The hotel the reporter was working in when they sent the report, for the people who handle it. A reference, not ownership: a report belongs to its reporter and to system administration (row-level security ignores this column).
-  unitId               String?            @map("unit_id") @db.Uuid
+  subjectUnitId        String?            @map("subject_unit_id") @db.Uuid
   reporterUserId       String             @map("reporter_user_id") @db.Uuid
   area                 String
   page                 String
@@ -3119,7 +3119,7 @@ model ProblemReport {
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   version              Int                @default(1)
 
-  unit       Unit?                @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_unit_id_fkey")
+  unit       Unit?                @relation(fields: [subjectUnitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_subject_unit_id_fkey")
   reporter   User                 @relation("ProblemReportReporter", fields: [reporterUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_reporter_user_id_fkey")
   assignee   User?                @relation("ProblemReportAssignee", fields: [assigneeUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "problem_reports_assignee_user_id_fkey")
   errorEvent ErrorEvent?          @relation(fields: [errorEventId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "problem_reports_error_event_id_fkey")

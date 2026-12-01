@@ -1,6 +1,6 @@
 // Units (hotels and Central): master data, branding, module stages, go-lives and parallel runs
 // (SA-01, SA-03, SA-17). Rules: docs/plans/foundation.md M-1…M-14 and foundation-1b.md M-15…M-21.
-import { isSameId, isUniqueViolation, raisedByDatabase } from '../../db/conflicts';
+import { isSameId, isUniqueViolation, raisedByDatabase, violatedConstraint } from '../../db/conflicts';
 import { inOrder, systemScope, withScope, type Tx } from '../../db/scope';
 import { SYSTEM_ACTOR } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
@@ -518,14 +518,8 @@ export async function updateUnit(ctx: AuthContext, unitId: string, input: UnitUp
     if (data.code !== undefined) {
       if (!/^[A-Z]{3}$/.test(data.code as string)) throw validation('code', 'format', 'The code is three capital letters.');
       if (unit.codeFixedAt) throw new AppError('UNIT_CODE_FIXED', 409, 'The code is in process numbers and can no longer change.');
-      const taken = await withScope(systemScope('units.code-check'), (sys) =>
-        sys.unit.findFirst({ where: { code: data.code as string, id: { not: unitId } }, select: { id: true } }),
-      );
-      if (taken) {
-        throw new AppError('UNIT_CODE_TAKEN', 409, 'Another unit already uses this code.', [
-          { field: 'code', code: 'taken', message: 'Another unit already uses this code.' },
-        ]);
-      }
+      // Review 05 fixes: the unique key on the code decides (its refusal is turned into "taken" below); the
+      // other units are not read on a second connection while this transaction holds one.
     }
     const primary = input.colours === undefined ? (unit.branding?.primaryColor ?? null) : (input.colours?.primary ?? null);
     const accent = input.colours === undefined ? (unit.branding?.accentColor ?? null) : (input.colours?.accent ?? null);
@@ -561,6 +555,12 @@ export async function updateUnit(ctx: AuthContext, unitId: string, input: UnitUp
     if (changes.length > 0) {
       await writeAudit(tx, actorOf(ctx), { unitId, module: AUDIT_MODULE, entityType: 'Unit', entityId: unitId, action: 'UPDATE', changes });
     }
+  }).catch((error: unknown) => {
+    if (isUniqueViolation(error) && violatedConstraint(error).includes('units_code_key'))
+      throw new AppError('UNIT_CODE_TAKEN', 409, 'Another unit already uses this code.', [
+        { field: 'code', code: 'taken', message: 'Another unit already uses this code.' },
+      ]);
+    throw error;
   });
   return getUnit(ctx, unitId);
 }

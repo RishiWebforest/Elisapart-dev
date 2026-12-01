@@ -178,3 +178,7 @@ The planned change of home hotel (UT-1, UT-2) with the move of the personnel fil
 - F-34: opening an internal or disciplinary document is logged in the viewer too (`logPersonnelDocumentOpen`); a document whose file never arrived is removed a day later by the hourly clean-up of uploads (`removeDocumentsWithoutFile`); the personnel file tab needs the right to view personnel files in the home hotel (`may.personnelFile`); merging a document type moves the personnel documents (`uses` of the list); a removed document's history stays readable (`personnelDocument(…, { evenRemoved })` for the history); a personnel document's file is not in search; the person's own export leaves out access lines about documents not shown to them (decision 9).
 - F-40 (seed): a personnel type is matched by its code or by the name of a central value made by hand before; that value becomes a personnel type, and "Abmahnung" is marked disciplinary.
 - Tests: probes B8, B9, D2a, D2b, D2c, D3a, D3b, D4, D5; `review-05-fixes-personnel.test.ts`; one row of `rule-second-way.test.ts`.
+
+## Review 05 fixes, part 5 (1 Dec 2026)
+
+- Decision 17 (E-19): the employee list's row carries `hotelCount`, how many hotels the person works in today, also those the reader does not see, through the one approved read across hotels (`assignmentSpan` now also answers `hotelsNow`, a count only). The list shows "in n hotels" when the reader sees fewer.

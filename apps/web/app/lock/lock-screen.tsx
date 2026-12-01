@@ -123,9 +123,9 @@ export function LockScreen({ next, unsaved = false }: { next?: string; unsaved?:
             <h1 id="lock-name" className="text-base font-semibold">
               {state.user.displayName}
             </h1>
-            {state.session.lockedAt ? (
+            {state.session.lockedAt && state.session.lockAfterMinutes ? (
               <p className="text-xs text-fg-muted">
-                {t('locked-since', { time: formatTime(new Date(state.session.lockedAt)), minutes: state.session.lockAfterMinutes ?? 15 })}
+                {t('locked-since', { time: formatTime(new Date(state.session.lockedAt)), minutes: state.session.lockAfterMinutes })}
               </p>
             ) : null}
           </div>

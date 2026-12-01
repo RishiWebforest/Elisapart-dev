@@ -29,16 +29,21 @@ export async function lockUnit(tx: Tx, unitId: string): Promise<void> {
  * date and no row; never hand anything else out of it. If the query throws, the transaction is over
  * and nothing is left open.
  */
-export async function assignmentSpan(tx: Tx, employeeId: string): Promise<{ count: number; earliest: Date | null; latest: Date | null }> {
+export async function assignmentSpan(
+  tx: Tx,
+  employeeId: string,
+): Promise<{ count: number; earliest: Date | null; latest: Date | null; hotelsNow: number }> {
   const [before] = await tx.$queryRaw<{ scope: string; unit_ids: string; group_level: string }[]>`
     SELECT current_setting('app.scope') AS scope, current_setting('app.unit_ids') AS unit_ids, current_setting('app.group_level') AS group_level`;
   if (!before) throw new Error('the transaction has no scope');
   await tx.$executeRaw`SELECT set_config('app.scope', 'system', true)`;
   // Review 05, F-16: also the latest start of an assignment that is not empty, for the exit date.
-  const [found] = await tx.$queryRaw<{ count: number; earliest: Date | null; latest: Date | null }[]>`
+  // Review 05 fixes, decision 17 (E-19): also how many hotels the person works in today, for "in n hotels".
+  const [found] = await tx.$queryRaw<{ count: number; earliest: Date | null; latest: Date | null; hotels_now: number }[]>`
     SELECT count(*)::int AS count, min(effective_from) AS earliest,
-           max(effective_from) FILTER (WHERE effective_to IS NULL OR effective_to > effective_from) AS latest
+           max(effective_from) FILTER (WHERE effective_to IS NULL OR effective_to > effective_from) AS latest,
+           count(DISTINCT unit_id) FILTER (WHERE effective_from <= (now() AT TIME ZONE 'Europe/Berlin')::date AND (effective_to IS NULL OR effective_to > (now() AT TIME ZONE 'Europe/Berlin')::date))::int AS hotels_now
       FROM employee_units WHERE employee_id = ${employeeId}::uuid`;
   await tx.$executeRaw`SELECT set_config('app.scope', ${before.scope}, true), set_config('app.unit_ids', ${before.unit_ids}, true), set_config('app.group_level', ${before.group_level}, true)`;
-  return { count: found?.count ?? 0, earliest: found?.earliest ?? null, latest: found?.latest ?? null };
+  return { count: found?.count ?? 0, earliest: found?.earliest ?? null, latest: found?.latest ?? null, hotelsNow: found?.hotels_now ?? 0 };
 }

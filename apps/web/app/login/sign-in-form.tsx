@@ -45,18 +45,23 @@ export function SignInForm({ next, unsaved = false }: { next?: string; unsaved?:
     if (!(error instanceof ApiError)) return { tone: 'danger', title: tErrors('something-went-wrong') };
     switch (error.code) {
       case 'INVALID_CREDENTIALS': {
-        const max = Number(error.detail('maxAttempts') ?? 5);
-        const left = Number(error.detail('attemptsLeft') ?? max);
+        // Review 05 fixes (the open point of 20 Nov): the numbers come from the server only; without them
+        // the text names none.
+        const max = error.detail('maxAttempts');
+        const lock = error.detail('lockMinutes');
+        const left = error.detail('attemptsLeft');
         return {
           tone: 'danger',
           title: t('wrong-email-or-password'),
-          text: t('please-check-your-input-after', { max, minutes: Number(error.detail('lockMinutes') ?? 15), attempt: max - left }),
+          ...(max && lock && left
+            ? { text: t('please-check-your-input-after', { max: Number(max), minutes: Number(lock), attempt: Number(max) - Number(left) }) }
+            : {}),
           fieldError: true,
         };
       }
       case 'LOGIN_TEMPORARILY_LOCKED': {
         const until = new Date(error.detail('lockedUntil') ?? Date.now() + Number(error.detail('retryAfter') ?? 0) * 1000);
-        const minutes = Number(error.detail('lockMinutes') ?? Math.ceil(Number(error.detail('retryAfter') ?? 60) / 60));
+        const minutes = Number(error.detail('lockMinutes') ?? Math.ceil(Number(error.detail('retryAfter') ?? 0) / 60));
         return {
           tone: 'warning',
           title: t('too-many-failed-attempts'),
