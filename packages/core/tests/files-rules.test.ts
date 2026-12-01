@@ -194,7 +194,8 @@ describe('validity dates and their reminders (VD-1, VD-2)', () => {
       ['expired', berlinDayTime(plus, '08:00').toISOString(), 'SCHEDULED', anna],
     ]);
     // The first fires: the uploader is told on the Info Board, with the task as the link.
-    await fireDueReminders({ now: berlinDayTime(minus(7), '08:00') });
+    // F-41 (review 05): only this file's reminders, not every one the shared test database has.
+    await fireDueReminders({ now: berlinDayTime(minus(7), '08:00'), only: { entityType: 'File', entityId: file.id } });
     await deliverNotifications();
     const board = await infoBoard(await as(anna));
     expect([...board.pinned, ...board.items].find((item) => item.title === 'Läuft bald ab: Schulung.pdf')).toMatchObject({

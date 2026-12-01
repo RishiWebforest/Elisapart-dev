@@ -11,6 +11,8 @@ export interface Fixtures {
   employee: { id: string; email: string; name: string };
   support: { id: string; email: string };
   invitationLink: string;
+  /** Review 05 fixes, F-41: the people of the step 3 flows (`e2e/step-3-people.spec.ts`). */
+  step3: { laura: string; paul: string; nina: string };
 }
 
 export const fixtures = (): Fixtures => JSON.parse(readFileSync(resolve(import.meta.dirname, '.fixtures.json'), 'utf8')) as Fixtures;

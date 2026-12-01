@@ -135,7 +135,8 @@ describe('a representation (RE-2 to RE-4, RS-1, RS-2)', () => {
       endsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
     });
     expect(page.representations[0]).toMatchObject({ id, status: 'ACTIVE', substitute: { userId: substitute } });
-    clearGrantCache();
+    // Review 05, F-41: no clearing of the rights cache here: starting raises the substitute's rights version,
+    // which is what renews their rights on the next request.
     const during = await as(substitute);
     expect(during.grants.units.get(unit)?.get('tasks.manage')).toMatchObject({ actingFor: principal });
     // Never the areas of AUTH-17.
@@ -153,7 +154,7 @@ describe('a representation (RE-2 to RE-4, RS-1, RS-2)', () => {
 
     const current = (await representationOf(await la(), principalEmployee)).representations.find((row) => row.id === id);
     await endRepresentation(await la(), id, { version: current?.version ?? 1 });
-    clearGrantCache();
+    // Ending raises it again: the next request has the substitute's own rights only.
     expect((await as(substitute)).grants.units.get(unit)?.get('tasks.manage')).toBeUndefined();
     // The taken-over task stays with the substitute (AUTH-20).
     expect(

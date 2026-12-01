@@ -67,9 +67,107 @@ export default async function setup(): Promise<void> {
     await testing.system((tx) => tx.user.findUniqueOrThrow({ where: { id: employee.id }, select: { displayName: true } }))
   ).displayName;
 
+  // Review 05 fixes, F-41: the people of the step 3 flows (My documents, the return summary, the substitute's
+  // Home), made through the services as the screens would make them.
+  const sa = await core.buildAuthContext(admin.id);
+  const department = await core.createDepartment(sa, core.newId(), { code: 'E3', name: 'Empfang' });
+  const unitDepartmentId = (await core.setUnitDepartment(sa, hotel, department.id, true)).inUnit?.unitDepartmentId as string;
+  const functionValueId = await testing.functionValue('Rezeption');
+  let number = 300;
+  const staff = async (firstName: string, lastName: string, role: string) => {
+    const account = await testing.createUserWithPassword(PASSWORD);
+    await testing.assignRole(account.id, role, hotel);
+    await testing.system((tx) =>
+      tx.user.update({ where: { id: account.id }, data: { firstName, lastName, displayName: `${firstName} ${lastName}` } }),
+    );
+    const record = await core.createEmployee(sa, core.newId(), {
+      employeeNumber: String((number += 1)),
+      firstName,
+      lastName,
+      email: account.email,
+      phone: '+49 331 555 3000',
+      entryDate: '2026-01-01',
+      unitId: hotel,
+      unitDepartmentId,
+      functionValueId,
+    });
+    await core.linkAccount(sa, record.id, { version: record.version, userId: account.id });
+    core.clearGrantCache();
+    return { ...account, employeeId: record.id };
+  };
+  const contract = (
+    await testing.system((tx) =>
+      tx.masterValue.findFirstOrThrow({ where: { listKey: 'document-type', code: 'arbeitsvertrag' }, select: { id: true } }),
+    )
+  ).id;
+  const { samplePdf } = await import('../../../packages/core/src/testing/sample-pdf');
+  const fileDocument = async (employeeId: string, visibility: 'EMPLOYEE_VISIBLE' | 'INTERNAL', fileName: string) => {
+    const id = core.newId();
+    await core.createPersonnelDocument(sa, employeeId, id, { documentTypeId: contract, visibility });
+    const bytes = samplePdf(1, fileName);
+    const uploadId = core.newId();
+    const { createHash } = await import('node:crypto');
+    await core.announceUpload(sa, uploadId, {
+      fileName,
+      sizeBytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      target: { recordType: 'PersonnelDocument', recordId: id, purpose: 'file' },
+      documentTypeId: contract,
+      onDuplicate: 'new',
+    });
+    await core.uploadContent(sa, uploadId, bytes);
+  };
+  const laura = await staff('Laura', 'Akte', 'EMP');
+  await fileDocument(laura.employeeId, 'EMPLOYEE_VISIBLE', 'Arbeitsvertrag-Laura.pdf');
+  await fileDocument(laura.employeeId, 'INTERNAL', 'Interne-Notiz-Laura.pdf');
+  // Back from a representation: Paul's task was taken over by Sarah; the summary waits for Paul.
+  const paul = await staff('Paul', 'Rueckkehr', 'LA');
+  const sarah = await staff('Sarah', 'Vertretung', 'EMP');
+  const ended = core.newId();
+  const inThreeWeeks = new Date(Date.now() + 21 * 86_400_000).toISOString();
+  await core.startRepresentation(await core.buildAuthContext(admin.id), ended, {
+    employeeId: paul.employeeId,
+    substituteUserId: sarah.id,
+    startsAt: new Date().toISOString(),
+    endsAt: inThreeWeeks,
+  });
+  core.clearGrantCache();
+  const paulTask = await core.createTask(await core.buildAuthContext(admin.id), core.newId(), {
+    unitId: hotel,
+    title: 'Lieferung prüfen',
+    assigneeUserId: paul.id,
+    dueOn: '2030-01-10',
+  });
+  await core.takeOverTask(await core.buildAuthContext(sarah.id), ended, paulTask.id);
+  const page = await core.representationOf(sa, paul.employeeId);
+  await core.endRepresentation(sa, ended, { version: page.representations.find((row) => row.id === ended)?.version ?? 1 });
+  // Running now: Nina stands in for Olaf, whose open task waits on her Home.
+  const olaf = await staff('Olaf', 'Abwesend', 'LA');
+  const nina = await staff('Nina', 'Vertretung', 'EMP');
+  await core.startRepresentation(await core.buildAuthContext(admin.id), core.newId(), {
+    employeeId: olaf.employeeId,
+    substituteUserId: nina.id,
+    startsAt: new Date().toISOString(),
+    endsAt: inThreeWeeks,
+  });
+  core.clearGrantCache();
+  await core.createTask(await core.buildAuthContext(admin.id), core.newId(), {
+    unitId: hotel,
+    title: 'Angebot einholen',
+    assigneeUserId: olaf.id,
+    dueOn: '2030-01-10',
+  });
+
   writeFileSync(
     FIXTURES,
-    JSON.stringify({ hotel, admin, employee: { ...employee, name: employeeName }, support, invitationLink: invited.admin?.invitationLink }),
+    JSON.stringify({
+      hotel,
+      admin,
+      employee: { ...employee, name: employeeName },
+      support,
+      invitationLink: invited.admin?.invitationLink,
+      step3: { laura: laura.email, paul: paul.email, nina: nina.email },
+    }),
   );
   // scripts/e2e.mjs starts the notification worker once this file exists: the database is ready.
   writeFileSync(resolve(import.meta.dirname, '.setup-done'), new Date().toISOString());

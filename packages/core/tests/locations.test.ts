@@ -107,10 +107,9 @@ describe('apartments and areas (LC-1 to LC-4, LC-6)', () => {
         () => answer(createLocation(ctx, newId(), { unitId: hotel, kind: 'APARTMENT', number: '5.05' })),
         () => answer(createLocation(ctx, newId(), { unitId: hotel, kind: 'APARTMENT', number: '5.05' })),
       ],
-    ).catch(async () => [
-      await answer(createLocation(ctx, newId(), { unitId: hotel, kind: 'APARTMENT', number: '5.05' })),
-      await answer(createLocation(ctx, newId(), { unitId: hotel, kind: 'APARTMENT', number: '5.05' })),
-    ]);
+    );
+    // Review 05, F-41: no fallback to one after the other any more: the two inserts wait on the hotel's row
+    // (the foreign key takes it shared, the hold has it exclusive) and go together.
     expect([...answers].sort()).toEqual(['LOCATION_NUMBER_TAKEN', 'ok']);
     expect(await answer(createLocation(ctx, newId(), { unitId: hotel, kind: 'AREA', name: 'Garage Süd' }))).toBe('VALIDATION_ERROR');
     const area = await createLocation(ctx, newId(), {

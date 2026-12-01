@@ -8,6 +8,17 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  addAssignment,
+  addLocationNote,
+  assignRole as giveRole,
+  changeBank,
+  changeSalary,
+  changeTerms,
+  createPersonnelDocument,
+  enterDataRequest,
+  grantRight,
+  requestPersonExport,
+  setWorkingTimeModelValues,
   announceUpload,
   AppError,
   buildAuthContext,
@@ -44,6 +55,7 @@ import {
   writeComment,
 } from '../src';
 import { berlinDate } from '../src/platform/dates';
+import { authTx, startSession } from '../src/modules/auth/session.service';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
@@ -463,11 +475,111 @@ const rows: Row[] = [
       return { id, again: async () => announce(anna, taskA, `${tag}-a`) };
     },
   },
+  // Review 05, F-41: the create routes this test used to miss (it found routes by a word in their text).
+  {
+    route: 'account/push-subscriptions/[id]',
+    table: 'push_subscriptions',
+    make: async (id, n) =>
+      savePushSubscription(await as(anna), annaSession, id, {
+        endpoint: `https://fcm.googleapis.com/fcm/send/row-${tag}-${n}`,
+        p256dh: 'p'.repeat(87),
+        auth: 'a'.repeat(22),
+      }),
+  },
+  {
+    route: 'admin/employees/[id]/assignments/[aid]',
+    table: 'employee_units',
+    make: async (id, n) =>
+      addAssignment(await as(admin), principals[n] ?? '', id, {
+        unitId: unitB,
+        unitDepartmentId: departmentB,
+        functionValueId: functionId,
+        effectiveFrom: dayFromToday(1),
+      }),
+  },
+  {
+    route: 'admin/employees/[id]/bank/[sid]',
+    table: 'employee_bank_accounts',
+    make: async (id, n) => changeBank(await as(admin), principals[n] ?? '', id, ownBank(n)),
+  },
+  {
+    route: 'admin/employees/[id]/documents/[sid]',
+    table: 'personnel_documents',
+    make: async (id, n) =>
+      createPersonnelDocument(await as(admin), principals[n] ?? '', id, { documentTypeId: await ownDocument(), visibility: 'INTERNAL' }),
+  },
+  {
+    route: 'admin/employees/[id]/salary/[sid]',
+    table: 'employee_salaries',
+    make: async (id, n) =>
+      changeSalary(await as(admin), principals[n] ?? '', id, { effectiveFrom: dayFromToday(-30), monthlyGrossCents: 250_000 + n }),
+  },
+  {
+    route: 'admin/employees/[id]/terms/[sid]',
+    table: 'employee_terms',
+    make: async (id, n) =>
+      changeTerms(await as(admin), principals[n] ?? '', id, {
+        effectiveFrom: dayFromToday(-30),
+        workingTimeModelId: modelA,
+        jobTicket: false,
+        jobBike: false,
+      }),
+  },
+  {
+    route: 'admin/locations/[id]/notes/[noteId]',
+    table: 'location_notes',
+    make: async (id, n) => addLocationNote(await as(directorA), locationA, id, { body: `Notiz ${n}`, pinned: false }),
+  },
+  {
+    route: 'admin/users/[id]/data-exports/[eid]',
+    table: 'export_jobs',
+    // Each round its own asker: one export of a person at a time (EX-1).
+    make: async (id, n) =>
+      requestPersonExport(await as(personExporters[n] ?? admin), anna, id, {
+        parts: ['account'],
+        tableFormat: 'CSV',
+        reason: `Runde ${n}`,
+      }),
+  },
+  {
+    route: 'admin/users/[id]/data-requests/[rid]',
+    table: 'data_access_requests',
+    // Each round its own person: one open request per person.
+    make: async (id, n) =>
+      enterDataRequest(await as(admin), dataSubjects[n] ?? '', id, { receivedOn: dayFromToday(0), reference: `Brief ${n}` }),
+  },
+  {
+    route: 'admin/users/[id]/overrides/[oid]',
+    table: 'permission_overrides',
+    make: async (id, n) =>
+      grantRight(await as(admin), fresh, grantees[n] ?? '', id, {
+        permissionKey: 'tasks.view',
+        effect: 'GRANT',
+        recordScope: 'ALL',
+        scopeType: 'UNIT',
+        scopeUnitId: unitA,
+        reason: `Runde ${n}`,
+      }),
+  },
+  {
+    route: 'admin/users/[id]/role-assignments/[aid]',
+    table: 'role_assignments',
+    make: async (id, n) =>
+      giveRole(await as(admin), fresh, roleHolders[n] ?? '', id, { roleId: roles.get('EMP') ?? '', scopeType: 'UNIT', scopeUnitId: unitA }),
+  },
 ];
 
 const supportAccounts: string[] = [];
 const exporters: string[] = [];
 const requesters: string[] = [];
+/** Review 05, F-41: one person per round for the create routes that allow one record per person. */
+const personExporters: string[] = [];
+const dataSubjects: string[] = [];
+const grantees: string[] = [];
+const roleHolders: string[] = [];
+let locationA: string;
+let modelA: string;
+let annaSession: string;
 let foreignExporter: string;
 /** Three letters no hotel has yet, one per round: a code is unique for ever, also across test files. */
 const hotelCodes: string[] = [];
@@ -494,6 +606,16 @@ beforeAll(async () => {
     const requester = await createUser();
     await assignRole(requester, 'EMP', unitA);
     requesters.push(requester);
+  }
+  for (let n = 0; n < ROUNDS; n += 1) {
+    const exporter = await createUser();
+    await assignRole(exporter, 'SA');
+    personExporters.push(exporter);
+    dataSubjects.push(await createUser());
+    const grantee = await createUser();
+    await assignRole(grantee, 'EMP', unitA);
+    grantees.push(grantee);
+    roleHolders.push(await createUser());
   }
   foreignExporter = await createUser();
   await assignRole(foreignExporter, 'LA', unitA);
@@ -534,6 +656,19 @@ beforeAll(async () => {
     principals.push(await employeeOf(directorA, account, unitA, departmentA, `p${n}`));
   }
   bertaEmployee = await employeeOf(directorB, berta, unitB, departmentB, 'b');
+  locationA = (await createLocation(await as(directorA), newId(), { unitId: unitA, kind: 'APARTMENT', number: `SI-${tag}` })).id;
+  modelA = (await createMasterValue(await as(admin), newId(), { listKey: 'working-time-model', label: `Modell ${tag}` })).id;
+  await setWorkingTimeModelValues(await as(admin), modelA, {
+    weeklyMinutes: 2400,
+    workdaysPerWeek: 5,
+    defaultAnnualLeaveDays: 26,
+    version: 0,
+  });
+  annaSession = (
+    await authTx((tx) =>
+      startSession(tx, { user: { id: anna, kind: 'INTERNAL' }, method: 'PASSWORD', client: { ip: '127.0.0.1', userAgent: 'test' } }),
+    )
+  ).sessionId;
   taskA = (
     await createTask(await as(directorA), newId(), { unitId: unitA, title: 'Für Kommentare', assigneeUserId: anna, dueOn: dayFromToday(1) })
   ).id;
@@ -568,11 +703,30 @@ afterAll(async () => {
   await disconnectDb();
 });
 
+/**
+ * Review 05, F-41: every route whose PUT takes an id as its last part of the address makes a record under
+ * that id, except the updates named here (a setting, a type's rules, switching a department on, a value
+ * by its key); the test no longer finds routes by a word in their text.
+ */
+const NOT_CREATE: Record<string, string> = {
+  'admin/document-types/[id]': "a document type's rules",
+  'admin/employees/[id]/onboarding/items/[key]': 'an onboarding item marked by its key',
+  'admin/employees/[id]/certificates/[sid]': 'a certificate is filed on a document that exists (personnel-file.test.ts, PF-5)',
+  'admin/group-structure/group-managers/[id]': "a person's set of hotels",
+  'admin/group-structure/hotel-directors/[id]': "a hotel's director",
+  'admin/settings/[key]': 'a setting by its key',
+  'admin/units/[id]/departments/[did]': 'a department switched on or off',
+  'admin/users/[id]/field-visibility/[fieldKey]': 'a field by its key',
+  'admin/working-time-models/[id]': "a model's values",
+  'languages/[code]': 'a language by its code',
+  'retention/periods/[category]': 'a period by its category',
+};
 function routesWithNewId(dir: string, found: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) routesWithNewId(path, found);
-    else if (entry.name === 'route.ts' && readFileSync(path, 'utf8').includes('newIdParams')) found.push(path);
+    else if (entry.name === 'route.ts' && /\[[^/\]]+\]$/.test(dir) && readFileSync(path, 'utf8').includes('export const PUT'))
+      found.push(path);
   }
   return found;
 }
@@ -582,6 +736,7 @@ describe('X-19: an id that exists already gets a declared answer', () => {
     const api = join(import.meta.dirname, '../../../apps/web/app/api/v1');
     const routes = routesWithNewId(api)
       .map((path) => path.slice(api.length + 1).replace(/\/route\.ts$/, ''))
+      .filter((route) => !(route in NOT_CREATE))
       .sort();
     expect(routes.length).toBeGreaterThanOrEqual(20);
     expect(rows.map((row) => row.route).sort()).toEqual(routes);

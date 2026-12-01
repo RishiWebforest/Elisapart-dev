@@ -6,7 +6,7 @@
 //
 // A module plans its own series (tasks: `modules/tasks/task-reminders.ts`) and answers for its record
 // type in `sourceFor` below.
-import type { Prisma } from '../../generated/prisma/client';
+import { Prisma } from '../../generated/prisma/client';
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { newId } from '../ids';
 import { captureError } from '../error-log/capture';
@@ -168,7 +168,13 @@ async function fireOne(id: string, now: Date): Promise<'sent' | 'skipped' | null
  * database itself is away, the mark cannot be written either: the reminder stays and the next minute
  * meets it again.
  */
-export async function fireDueReminders(options: { now?: Date } = {}): Promise<{ sent: number; skipped: number; failed: number }> {
+export async function fireDueReminders(
+  options: {
+    now?: Date;
+    /** Review 05, F-41: only the reminders of one record (a test fires its own, not the whole database's). */
+    only?: { entityType: string; entityId: string };
+  } = {},
+): Promise<{ sent: number; skipped: number; failed: number }> {
   const now = options.now ?? new Date();
   let sent = 0;
   let skipped = 0;
@@ -179,7 +185,9 @@ export async function fireDueReminders(options: { now?: Date } = {}): Promise<{ 
       systemScope('reminders: fire'),
       (tx) =>
         tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM reminders WHERE state = 'SCHEDULED' AND fire_at <= ${now} ORDER BY fire_at, id LIMIT ${BATCH}`,
+        SELECT id FROM reminders WHERE state = 'SCHEDULED' AND fire_at <= ${now}
+           ${options.only ? Prisma.sql`AND entity_type = ${options.only.entityType} AND entity_id = ${options.only.entityId}::uuid` : Prisma.empty}
+         ORDER BY fire_at, id LIMIT ${BATCH}`,
     );
     const fresh = due.filter((row) => !tried.has(row.id));
     for (const { id } of fresh) {
