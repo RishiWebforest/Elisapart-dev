@@ -163,7 +163,8 @@ describe('employees: create, read, hotels', () => {
   it('a hotel director creates an employee in the own hotel and finds it in the list', async () => {
     const input = person({ lastName: 'Erstling' });
     const created = await createEmployee(await laA(), newId(), input);
-    expect(created).toMatchObject({ status: 'ACTIVE', employeeNumber: input.employeeNumber, account: null });
+    // Step 3, part 3 (ON-1): a new employee starts in onboarding.
+    expect(created).toMatchObject({ status: 'ONBOARDING', employeeNumber: input.employeeNumber, account: null });
     expect(created.assignments).toHaveLength(1);
     expect(created.assignments[0]).toMatchObject({
       unitId: unitA,
@@ -310,7 +311,8 @@ describe('employees: master data and exit', () => {
     const leaving = await setExitDate(await laA(), created.id, { version: created.version, exitDate: day(30) });
     expect(leaving).toMatchObject({ status: 'EXIT_SCHEDULED', exitDate: day(30) });
     const back = await cancelExit(await laA(), created.id, { version: leaving.version });
-    expect(back).toMatchObject({ status: 'ACTIVE', exitDate: null });
+    // OF-5: back to where the person was: onboarding, which was never finished here.
+    expect(back).toMatchObject({ status: 'ONBOARDING', exitDate: null });
     expect((await historyOf(await laA(), 'Employee', back.id as string)).slice(0, 2).map((h) => h.action)).toEqual([
       'STATUS_CHANGE',
       'STATUS_CHANGE',

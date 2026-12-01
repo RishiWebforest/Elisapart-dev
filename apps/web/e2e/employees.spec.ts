@@ -86,9 +86,10 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await expect(page.getByText('Austritt geplant', { exact: true })).toBeVisible();
   await shot(page, 'adm20-exit');
   await page.getByRole('button', { name: 'Austritt zurücknehmen' }).click();
-  await expect(page.getByText('Aktiv', { exact: true })).toBeVisible();
+  // Step 3, part 3 (ON-1, OF-5): a new employee is in onboarding, and returns there.
+  await expect(page.getByText('Onboarding', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Verlauf' }).click();
-  await expect(page.getByRole('dialog', { name: 'Verlauf' }).getByText('Status: Austritt geplant → Aktiv')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Verlauf' }).getByText('Status: Austritt geplant → Onboarding')).toBeVisible();
   await page.getByRole('dialog', { name: 'Verlauf' }).getByRole('button', { name: 'Schließen' }).last().click();
 
   // The account of the person: linked, with a way to its rights.
@@ -147,6 +148,22 @@ test('departments, a new employee, a change from today, exit date and linked acc
   await expect(document).toBeVisible();
   await expect(document.getByText('Intern', { exact: true })).toBeVisible();
   await shot(page, 'adm21');
+  // Step 3, part 3: the onboarding checklist (ADM-22) shows what is still missing, finishing waits for it.
+  await page.getByRole('link', { name: 'Onboarding' }).click();
+  await expect(page.locator('[data-onboarding-item="account"]').getByText('Erledigt')).toBeVisible();
+  await expect(page.locator('[data-onboarding-item="working-time"]').getByText('Erledigt')).toBeVisible();
+  await expect(page.locator('[data-onboarding-item="role"]')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Onboarding abschließen' })).toBeDisabled();
+  await shot(page, 'adm22');
+  // Offboarding (ADM-23): no exit planned; the checks of later steps say so.
+  await page.getByRole('link', { name: 'Offboarding' }).click();
+  await expect(page.getByText('Kein Austritt geplant', { exact: false })).toBeVisible();
+  await expect(page.locator('[data-offboarding-check="day-account"]').getByText('Kommt mit Ausbaustufe 6')).toBeVisible();
+  await shot(page, 'adm23');
+  // Representation (ADM-24): what a substitute never gets.
+  await page.getByRole('link', { name: 'Vertretung' }).click();
+  await expect(page.getByText('Rechteverwaltung')).toBeVisible();
+  await shot(page, 'adm24');
   await page.getByRole('link', { name: 'Stammdaten' }).click();
 
   await page.goto('/admin/employees?q=Haidari');

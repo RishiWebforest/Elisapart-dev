@@ -1,7 +1,17 @@
 // Home. Built from what exists today: the person's tasks for today, and for those who administer,
 // the numbers of employees, accounts and hotels. The designed start pages (EMP-01, ADM-01) come with
 // the modules they show (build step 11).
-import { isAppError, isUuid, listAccounts, listEmployees, listTasks, listUnits, myOpenActions } from '@elisapart/core';
+import {
+  isAppError,
+  isUuid,
+  listAccounts,
+  listEmployees,
+  listTasks,
+  listUnits,
+  myOpenActions,
+  myRepresentations,
+  myReturnSummary,
+} from '@elisapart/core';
 import { ArrowRight, Building2, CircleCheck, Contact, Users } from 'lucide-react';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
@@ -9,6 +19,8 @@ import type { ReactNode } from 'react';
 import { ListEmpty } from '@/components/admin/list-empty';
 import { OpenActions } from '@/components/acknowledgments/open-actions';
 import { InstallHint } from '@/components/app/install-hint';
+import { MyRepresentations } from '@/components/representation/my-representations';
+import { ReturnSummary } from '@/components/representation/return-summary';
 import { buttonVariants } from '@/components/ui/button';
 import { pageContext, requirePageSession } from '@/server/session';
 import { DuePill } from './tasks/task-bits';
@@ -50,6 +62,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const admin = overview.user.displayFilter !== 'PERSONAL';
   const administers = (key: string) => admin && holds(key);
 
+  // COM-33 (step 3, part 3, RS-2): a return summary waiting comes before Home, until it is confirmed.
+  const summary = await optional(true, () => myReturnSummary(ctx));
+  if (summary) return <ReturnSummary summary={JSON.parse(JSON.stringify(summary))} />;
+  const representing = await optional(true, () => myRepresentations(ctx));
+
   const [actions, today, overdue, employees, accounts, hotels] = await Promise.all([
     optional(true, () => myOpenActions(ctx)),
     optional(holds('tasks.view'), () => listTasks(ctx, { tab: 'today', unitId, limit: 5 })),
@@ -73,6 +90,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
         initial={JSON.parse(JSON.stringify(actions ?? []))}
         openId={typeof confirm === 'string' && isUuid(confirm) ? confirm : null}
       />
+      {/* RE-4 (step 3, part 3): who the person stands in for now, with that person's open tasks. */}
+      {representing && representing.length > 0 ? <MyRepresentations rows={JSON.parse(JSON.stringify(representing))} /> : null}
 
       {today ? (
         <section className="flex flex-col gap-3">

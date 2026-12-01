@@ -508,7 +508,8 @@ export async function createEmployee(ctx: AuthContext, id: string, input: Create
     const data = masterData(input);
     if (await tx.employee.findUnique({ where: { employeeNumber: data.employeeNumber }, select: { id: true } })) throw numberTaken();
     const by = ctx.principal.userId;
-    await tx.employee.create({ data: { id, ...data, lifecycleStatus: 'ACTIVE', createdById: by, updatedById: by } });
+    // Step 3, part 3 (ON-1, decision 9): a new employee starts in onboarding.
+    await tx.employee.create({ data: { id, ...data, lifecycleStatus: 'ONBOARDING', createdById: by, updatedById: by } });
     await tx.employeeUnit.create({
       data: {
         id: newId(),
@@ -640,8 +641,8 @@ export async function setExitDate(
 ): Promise<EmployeeDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     const { employee, home } = await forChange(tx, ctx, id, OFFBOARD, input.version);
-    if (employee.lifecycleStatus !== 'ACTIVE' && employee.lifecycleStatus !== 'EXIT_SCHEDULED') {
-      throw invalidState('An exit date can be set only for an active employee.');
+    if (employee.lifecycleStatus === 'DEACTIVATED') {
+      throw invalidState('An exit date can be set only for an employee who is not deactivated.');
     }
     const exitDate = dateOnly(input.exitDate);
     if (exitDate < employee.entryDate) throw validation('exitDate', 'before_entry', 'The exit date is before the entry date.');
@@ -672,14 +673,15 @@ export async function setExitDate(
   });
 }
 
-/** "Cancel exit": back to active, the exit date is removed. */
+/** "Cancel exit" (OF-5): back to active (or to onboarding, when it was never finished); the exit date is removed. */
 export async function cancelExit(ctx: AuthContext, id: string, input: { version: number }): Promise<EmployeeDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
     const { employee, home } = await forChange(tx, ctx, id, OFFBOARD, input.version);
     if (employee.lifecycleStatus !== 'EXIT_SCHEDULED') throw invalidState('No exit is scheduled for this employee.');
+    const back = employee.onboardedAt ? ('ACTIVE' as const) : ('ONBOARDING' as const);
     await tx.employee.update({
       where: { id },
-      data: { exitDate: null, lifecycleStatus: 'ACTIVE', version: { increment: 1 }, updatedById: ctx.principal.userId },
+      data: { exitDate: null, lifecycleStatus: back, version: { increment: 1 }, updatedById: ctx.principal.userId },
     });
     await writeAudit(tx, actorOf(ctx, home.unitId), {
       unitId: home.unitId,
@@ -688,7 +690,7 @@ export async function cancelExit(ctx: AuthContext, id: string, input: { version:
       entityId: id,
       action: 'STATUS_CHANGE',
       changes: [
-        { field: 'status', old: 'EXIT_SCHEDULED', new: 'ACTIVE' },
+        { field: 'status', old: 'EXIT_SCHEDULED', new: back },
         { field: 'exitDate', old: employee.exitDate ? dayOf(employee.exitDate) : null, new: null },
       ],
     });

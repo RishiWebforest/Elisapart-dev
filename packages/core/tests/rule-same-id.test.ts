@@ -13,6 +13,8 @@ import {
   buildAuthContext,
   changeOwnBank,
   createOwnDocument,
+  setFixedSubstitute,
+  startRepresentation,
   clearGrantCache,
   createAccount,
   createDepartment,
@@ -76,6 +78,8 @@ let annaEmployee: string;
 let bertaEmployee: string;
 let departmentB: string;
 const headDepartments: string[] = [];
+/** Step 3, part 3: one employee with an account per round, to be represented. */
+const principals: string[] = [];
 const roles = new Map<string, string>();
 const tag = Date.now().toString(36).slice(-5);
 
@@ -105,6 +109,30 @@ const ownDocument = async () =>
   ).id;
 
 const rows: Row[] = [
+  {
+    // Step 3, part 3 (RE-1): each round its own principal, one fixed substitute per person and hotel.
+    route: 'admin/fixed-substitutes/[id]',
+    table: 'fixed_substitutes',
+    make: async (id, n) =>
+      setFixedSubstitute(await as(directorA), id, {
+        employeeId: principals[n] ?? '',
+        substituteUserId: anna,
+        validFrom: berlinDate(new Date()),
+        coversTasksAndApprovals: true,
+      }),
+  },
+  {
+    // RE-2: each round its own principal, one representation at a time.
+    route: 'admin/representations/[id]',
+    table: 'representations',
+    make: async (id, n) =>
+      startRepresentation(await as(directorA), id, {
+        employeeId: principals[n] ?? '',
+        substituteUserId: anna,
+        startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+        endsAt: null,
+      }),
+  },
   {
     // Step 3, part 2 (PF-4): a document of one's own personnel file.
     route: 'documents/[id]',
@@ -484,6 +512,11 @@ beforeAll(async () => {
     return made.id;
   };
   annaEmployee = await employeeOf(directorA, anna, unitA, departmentA, 'a');
+  for (let n = 0; n < ROUNDS; n += 1) {
+    const account = await createUser();
+    await assignRole(account, 'EMP', unitA);
+    principals.push(await employeeOf(directorA, account, unitA, departmentA, `p${n}`));
+  }
   bertaEmployee = await employeeOf(directorB, berta, unitB, departmentB, 'b');
   taskA = (
     await createTask(await as(directorA), newId(), { unitId: unitA, title: 'Für Kommentare', assigneeUserId: anna, dueOn: dayFromToday(1) })

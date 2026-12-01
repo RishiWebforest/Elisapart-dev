@@ -74,6 +74,10 @@ export const RECORD_TYPES = {
   RestoreTest: { module: 'admin', owner: 'group' },
   // Build step 3, part 2: a document of a person's personnel file (one file each), for its files and history
   PersonnelDocument: { module: 'hr', owner: 'unit' },
+  // Build step 3, part 3: a person's fixed substitute in a hotel, a representation, a return summary
+  FixedSubstitute: { module: 'admin', owner: 'unit' },
+  Representation: { module: 'admin', owner: 'unit' },
+  ReturnSummary: { module: 'platform', owner: 'either' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

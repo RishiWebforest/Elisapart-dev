@@ -67,6 +67,8 @@ export const QUEUES = {
   interfacesCheck: 'interfaces.check',
   /** Slice 2h (BK-3, BK-5, PR-5): every hour, an overdue backup, a restore test coming up or due, a processor's review day. */
   backupsMonitor: 'backups.monitor',
+  /** Build step 3, part 3: every hour, onboarding and offboarding messages, deactivations after the exit, representations. */
+  hrTick: 'hr.tick',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -94,6 +96,7 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.jobRunsPrune, cron: '35 4 * * *' },
   { queue: QUEUES.interfacesCheck, cron: '* * * * *' },
   { queue: QUEUES.backupsMonitor, cron: '10 * * * *' },
+  { queue: QUEUES.hrTick, cron: '25 * * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

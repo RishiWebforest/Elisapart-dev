@@ -74,3 +74,30 @@ export type {
   PersonnelType,
   PersonnelVisibility,
 } from './personnel.service';
+export { deactivateNow, finishOnboarding, markOnboardingItem, offboardingOf, onboardingOf, runLifecycleTick } from './lifecycle.service';
+export type { LifecycleTick, Offboarding, OffboardingCheck, Onboarding, OnboardingItem, OnboardingKey } from './lifecycle.service';
+export {
+  acknowledgeReturnSummary,
+  endFixedSubstitute,
+  endRepresentation,
+  EXCLUDED_AREAS,
+  myRepresentations,
+  myReturnSummary,
+  representationOf,
+  runRepresentationTick,
+  setFixedSubstitute,
+  startRepresentation,
+  substituteCandidates,
+  takeOverTask,
+} from './representation.service';
+export type {
+  FixedSubstituteInput,
+  FixedSubstituteView,
+  MyRepresentation,
+  PersonRef,
+  RepresentationInput,
+  RepresentationPage,
+  RepresentationTick,
+  RepresentationView,
+  ReturnSummaryView,
+} from './representation.service';

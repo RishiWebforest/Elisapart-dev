@@ -6,6 +6,7 @@ import type { RecordScope } from '../catalogue/types';
 import { computeEffectiveGrants, type GrantInputs, type GrantSource } from './compute';
 import type { EffectiveGrants } from './types';
 import { berlinDate } from '../../dates';
+import { permissionByKey } from '../catalogue';
 
 /** Current members of every group, with the members of its sub-groups. */
 async function loadGroupMembers(tx: Tx, now: Date): Promise<Map<string, string[]>> {
@@ -149,13 +150,45 @@ async function loadHeadedDepartments(tx: Tx, userId: string, now: Date): Promise
   return headed;
 }
 
+/**
+ * RE-3 (step 3, part 3; AUTH-10, AUTH-17): while a representation runs, the substitute holds the person's
+ * delegable rights in that hotel, marked as acting for them. Never delegable: sensitive rights and the areas
+ * of AUTH-17 (every `hr.*`, `payroll.*` and `admin.*` right). Read with the grants; starting and ending a
+ * representation raises the substitute's rights version.
+ */
+export const delegable = (key: string) => {
+  const definition = permissionByKey(key);
+  return Boolean(definition && !definition.sensitive && !/^(hr|payroll|admin)\./.test(key));
+};
+
+async function representationSources(tx: Tx, userId: string, now: Date): Promise<GrantSource[]> {
+  const running = await tx.representation.findMany({
+    where: { substituteUserId: userId, status: 'ACTIVE', startsAt: { lte: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+    select: { unitId: true, principalUserId: true },
+  });
+  const sources: GrantSource[] = [];
+  for (const row of running) {
+    const principal = computeEffectiveGrants(await loadGrantInputs(tx, row.principalUserId, now));
+    const inUnit = principal.units.get(row.unitId);
+    if (!inUnit) continue;
+    sources.push((add) => {
+      for (const [key, info] of inUnit) {
+        if (!delegable(key) || info.missing.length > 0) continue;
+        for (const scope of info.scopes) add(row.unitId, key, scope, row.principalUserId);
+      }
+    });
+  }
+  return sources;
+}
+
 export async function loadEffectiveGrants(
   userId: string,
   now: Date = new Date(),
   extraSources: readonly GrantSource[] = [],
 ): Promise<EffectiveGrants> {
   return withScope(systemScope('resolve grants'), async (tx) => {
-    const grants = computeEffectiveGrants(await loadGrantInputs(tx, userId, now, extraSources));
+    const represented = await representationSources(tx, userId, now);
+    const grants = computeEffectiveGrants(await loadGrantInputs(tx, userId, now, [...extraSources, ...represented]));
     const headed = await loadHeadedDepartments(tx, userId, now);
     return headed.size > 0 ? { ...grants, headedDepartments: headed } : grants;
   });

@@ -1,0 +1,497 @@
+// Onboarding and offboarding (build step 3, part 3; docs/plans/employees.md, rules ON-1 to ON-4 and OF-1
+// to OF-5). The onboarding checklist is worked out from the record itself, not ticked by hand (ON-1); an
+// item that does not apply is marked so with a reason (ON-2). Offboarding shows what is still open (OF-1);
+// the hourly job `hr.tick` tells who manages offboarding before the exit (OF-2) and deactivates the person
+// after it (OF-3). Nothing is deleted.
+import { withScope, systemScope, type Tx } from '../../db/scope';
+import { SYSTEM_ACTOR, SYSTEM_USER_ID } from '../../platform/actor';
+import { writeAudit } from '../../platform/audit/audit.service';
+import { berlinDate, dayOf } from '../../platform/dates';
+import { AppError } from '../../platform/errors';
+import { isUuid } from '../../platform/lists';
+import { notifyOnce } from '../../platform/notifications/notify';
+import { authorize, can } from '../../platform/rights/engine/authorize';
+import { actorOf, scopeOf } from '../../platform/rights/engine/context';
+import type { AuthContext } from '../../platform/rights/engine/types';
+import { HR_SETTINGS } from '../../platform/settings/catalogue';
+import { getSetting } from '../../platform/settings/settings.service';
+import { endSessionsOf } from '../auth/tokens.service';
+import { detailOf, forChange, loadVisible, type EmployeeDetail } from './employees.service';
+import { invalidState, lockEmployee, notFound, validation } from './shared';
+
+const CREATE = 'hr.employee_create';
+const OFFBOARD = 'hr.offboarding_manage';
+const SALARY_EDIT = 'hr.salary_edit';
+const USERS_MANAGE = 'admin.users_manage';
+
+/** ON-1: the items of the checklist. `document:<typeId>` for each personnel type required at onboarding. */
+export type OnboardingKey = 'account' | 'invitation' | 'role' | 'working-time' | 'leave' | 'salary' | `document:${string}`;
+
+export interface OnboardingItem {
+  key: OnboardingKey;
+  /** For a document: the type's name. */
+  label: string | null;
+  labelEn: string | null;
+  done: boolean;
+  /** ON-2: marked "does not apply", with the reason. */
+  notApplicable: string | null;
+  /** Who completes it: the hotel, or Central (the salary, OQ-3). */
+  by: 'hotel' | 'central';
+  /** The item may be marked "does not apply" (not the working time, leave or salary). */
+  skippable: boolean;
+}
+
+export interface Onboarding {
+  employeeId: string;
+  status: EmployeeDetail['status'];
+  onboardedAt: string | null;
+  items: OnboardingItem[];
+  done: number;
+  total: number;
+  version: number;
+  may: { finish: boolean; markNotApplicable: boolean };
+}
+
+const notApplicableOf = (value: unknown): Record<string, string> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, string>) : {};
+const english = (labels: unknown): string | null => {
+  const value = (labels as { en?: unknown } | null)?.en;
+  return typeof value === 'string' && value.trim() ? value : null;
+};
+
+/** The facts behind the checklist, read in system scope by the caller or as the reader. */
+async function checklistOf(tx: Tx, employeeId: string, homeUnitId: string, now: Date): Promise<Omit<OnboardingItem, 'notApplicable'>[]> {
+  const employee = await tx.employee.findUniqueOrThrow({
+    where: { id: employeeId },
+    select: { user: { select: { id: true, status: true } } },
+  });
+  const user = employee.user;
+  const role = user
+    ? await tx.roleAssignment.count({
+        where: { userId: user.id, scopeUnitId: homeUnitId, endedAt: null, OR: [{ validTo: null }, { validTo: { gt: now } }] },
+      })
+    : 0;
+  const terms = await tx.employeeTerms.findMany({ where: { employeeId }, select: { annualLeaveDays: true } });
+  const salaries = await tx.employeeSalary.count({ where: { employeeId } });
+  const required = await tx.masterValue.findMany({
+    where: {
+      listKey: 'document-type',
+      active: true,
+      OR: [{ unitId: null }, { unitId: homeUnitId }],
+      documentType: { requiredAtOnboarding: true },
+    },
+    orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
+    select: { id: true, label: true, labels: true },
+  });
+  const filed = new Set(
+    (
+      await tx.personnelDocument.findMany({
+        where: { employeeId, removedAt: null, fileId: { not: null }, documentTypeId: { in: required.map((type) => type.id) } },
+        select: { documentTypeId: true },
+      })
+    ).map((row) => row.documentTypeId),
+  );
+  return [
+    { key: 'account', label: null, labelEn: null, done: user !== null, by: 'hotel', skippable: true },
+    {
+      key: 'invitation',
+      label: null,
+      labelEn: null,
+      done: user?.status === 'INVITED' || user?.status === 'ACTIVE',
+      by: 'hotel',
+      skippable: true,
+    },
+    { key: 'role', label: null, labelEn: null, done: role > 0, by: 'hotel', skippable: true },
+    { key: 'working-time', label: null, labelEn: null, done: terms.length > 0, by: 'hotel', skippable: false },
+    { key: 'leave', label: null, labelEn: null, done: terms.some((row) => Number(row.annualLeaveDays) > 0), by: 'hotel', skippable: false },
+    { key: 'salary', label: null, labelEn: null, done: salaries > 0, by: 'central', skippable: false },
+    ...required.map((type) => ({
+      key: `document:${type.id}` as const,
+      label: type.label,
+      labelEn: english(type.labels),
+      done: filed.has(type.id),
+      by: 'hotel' as const,
+      skippable: true,
+    })),
+  ];
+}
+
+function withSkips(items: Omit<OnboardingItem, 'notApplicable'>[], skips: Record<string, string>): OnboardingItem[] {
+  return items.map((item) => ({ ...item, notApplicable: item.skippable && !item.done ? (skips[item.key] ?? null) : null }));
+}
+const open = (items: OnboardingItem[]) => items.filter((item) => !item.done && item.notApplicable === null);
+
+/** ADM-22: the checklist of a person the reader may see (E-1). */
+export async function onboardingOf(ctx: AuthContext, employeeId: string): Promise<Onboarding> {
+  if (!isUuid(employeeId)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const employee = await loadVisible(tx, ctx, employeeId);
+    const home = employee.assignments.find((row) => row.isHome) ?? employee.assignments[0];
+    if (!home) throw notFound();
+    const items = withSkips(await checklistOf(tx, employeeId, home.unitId, ctx.now), notApplicableOf(employee.onboardingNotApplicable));
+    const mayCreate =
+      !ctx.viewAs && (await can(tx, ctx, CREATE, { unitId: home.unitId, access: 'write', record: { subjectEmployeeId: employeeId } }));
+    return {
+      employeeId,
+      status: employee.lifecycleStatus,
+      onboardedAt: employee.onboardedAt?.toISOString() ?? null,
+      items,
+      done: items.filter((item) => item.done || item.notApplicable !== null).length,
+      total: items.length,
+      version: employee.version,
+      may: {
+        finish: mayCreate && employee.onboardedAt === null && open(items).length === 0,
+        markNotApplicable: mayCreate && employee.onboardedAt === null,
+      },
+    };
+  });
+}
+
+/** ON-2: an item marked "does not apply" (with a reason), or taken back (reason null). */
+export async function markOnboardingItem(
+  ctx: AuthContext,
+  employeeId: string,
+  key: string,
+  input: { version: number; reason: string | null },
+): Promise<Onboarding> {
+  if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+  await withScope(scopeOf(ctx), async (tx) => {
+    const { employee, home } = await forChange(tx, ctx, employeeId, CREATE, input.version);
+    if (employee.onboardedAt) throw invalidState('Onboarding is finished.');
+    const items = await checklistOf(tx, employeeId, home.unitId, ctx.now);
+    const item = items.find((entry) => entry.key === key);
+    if (!item) throw notFound();
+    if (!item.skippable) throw validation('key', 'not_skippable', 'This item always applies.');
+    const reason = input.reason?.trim() || null;
+    if (reason && reason.length > 300) throw validation('reason', 'too_long', 'At most 300 characters');
+    const current = notApplicableOf(employee.onboardingNotApplicable);
+    const before = current[key] ?? null;
+    const skips = Object.fromEntries(Object.entries(current).filter(([entry]) => entry !== key));
+    if (reason) skips[key] = reason;
+    await tx.employee.update({
+      where: { id: employeeId },
+      data: { onboardingNotApplicable: skips, version: { increment: 1 }, updatedById: ctx.principal.userId },
+    });
+    await writeAudit(tx, actorOf(ctx, home.unitId), {
+      unitId: home.unitId,
+      module: 'hr',
+      entityType: 'Employee',
+      entityId: employeeId,
+      action: 'UPDATE',
+      changes: [{ field: 'onboardingNotApplicable', old: before ? { [key]: before } : null, new: reason ? { [key]: reason } : null }],
+    });
+  });
+  return onboardingOf(ctx, employeeId);
+}
+
+/** ON-2: "Finish onboarding", only when every item is done or does not apply. */
+export async function finishOnboarding(ctx: AuthContext, employeeId: string, input: { version: number }): Promise<EmployeeDetail> {
+  if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { employee, home } = await forChange(tx, ctx, employeeId, CREATE, input.version);
+    if (employee.onboardedAt || (employee.lifecycleStatus !== 'ONBOARDING' && employee.lifecycleStatus !== 'EXIT_SCHEDULED')) {
+      throw invalidState('Onboarding is finished.');
+    }
+    const items = withSkips(await checklistOf(tx, employeeId, home.unitId, ctx.now), notApplicableOf(employee.onboardingNotApplicable));
+    const missing = open(items);
+    if (missing.length > 0) {
+      throw new AppError(
+        'CHECKLIST_INCOMPLETE',
+        422,
+        'Onboarding can be finished once every item is done or does not apply.',
+        missing.map((item) => ({ field: item.key, code: 'missing', message: 'Not done' })),
+      );
+    }
+    const status = employee.lifecycleStatus === 'EXIT_SCHEDULED' ? 'EXIT_SCHEDULED' : 'ACTIVE';
+    await tx.employee.update({
+      where: { id: employeeId },
+      data: {
+        lifecycleStatus: status,
+        onboardedAt: ctx.now,
+        onboardedById: ctx.principal.userId,
+        version: { increment: 1 },
+        updatedById: ctx.principal.userId,
+      },
+    });
+    await writeAudit(tx, actorOf(ctx, home.unitId), {
+      unitId: home.unitId,
+      module: 'hr',
+      entityType: 'Employee',
+      entityId: employeeId,
+      action: 'STATUS_CHANGE',
+      changes: [{ field: 'status', old: employee.lifecycleStatus, new: status }],
+    });
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
+  });
+}
+
+// ── Offboarding ──────────────────────────────────────────────────────────────
+
+export interface OffboardingCheck {
+  key: 'acknowledgments' | 'tasks' | 'roles' | 'representations' | 'leave' | 'day-account' | 'time-items';
+  /** How many are open; null for a check of a later step. */
+  count: number | null;
+  /** The build step that brings the check (OF-1: shown, never blocking). */
+  laterStep: number | null;
+}
+
+export interface Offboarding {
+  employeeId: string;
+  status: EmployeeDetail['status'];
+  exitDate: string | null;
+  /** The day the job deactivates the person (OF-3). */
+  deactivationOn: string | null;
+  deactivatedAt: string | null;
+  alertDaysBefore: number[];
+  checks: OffboardingCheck[];
+  userId: string | null;
+  version: number;
+  may: { deactivateNow: boolean };
+}
+
+const addDays = (day: string, days: number) => {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+
+async function checksOf(tx: Tx, userId: string | null, unitId: string, now: Date): Promise<OffboardingCheck[]> {
+  const counts = userId
+    ? {
+        acknowledgments: await tx.acknowledgment.count({ where: { userId, unitId, status: 'PENDING' } }),
+        tasks: await tx.task.count({ where: { assigneeUserId: userId, unitId, status: { in: ['OPEN', 'IN_PROGRESS', 'FOR_REVIEW'] } } }),
+        roles: await tx.roleAssignment.count({ where: { userId, endedAt: null, OR: [{ validTo: null }, { validTo: { gt: now } }] } }),
+        representations: await tx.representation.count({ where: { substituteUserId: userId, status: { in: ['SCHEDULED', 'ACTIVE'] } } }),
+      }
+    : { acknowledgments: 0, tasks: 0, roles: 0, representations: 0 };
+  return [
+    { key: 'acknowledgments', count: counts.acknowledgments, laterStep: null },
+    { key: 'tasks', count: counts.tasks, laterStep: null },
+    { key: 'roles', count: counts.roles, laterStep: null },
+    { key: 'representations', count: counts.representations, laterStep: null },
+    { key: 'leave', count: null, laterStep: 7 },
+    { key: 'day-account', count: null, laterStep: 6 },
+    { key: 'time-items', count: null, laterStep: 6 },
+  ];
+}
+
+/** ADM-23: the exit, the day of deactivation and the open checks (OF-1). */
+export async function offboardingOf(ctx: AuthContext, employeeId: string): Promise<Offboarding> {
+  if (!isUuid(employeeId)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const employee = await loadVisible(tx, ctx, employeeId);
+    const home = employee.assignments.find((row) => row.isHome) ?? employee.assignments[0];
+    if (!home) throw notFound();
+    const user = await tx.user.findFirst({ where: { employeeId }, select: { id: true } });
+    const delay = await getSetting(tx, HR_SETTINGS.deactivationDelayDays);
+    const exitDate = employee.exitDate ? dayOf(employee.exitDate) : null;
+    const record = { subjectEmployeeId: employeeId };
+    const offboard = !ctx.viewAs && (await can(tx, ctx, OFFBOARD, { unitId: home.unitId, access: 'write', record }));
+    const manageUsers = await can(tx, ctx, USERS_MANAGE, { unitId: home.unitId, access: 'write' });
+    return {
+      employeeId,
+      status: employee.lifecycleStatus,
+      exitDate,
+      deactivationOn: exitDate ? addDays(exitDate, delay) : null,
+      deactivatedAt: employee.deactivatedAt?.toISOString() ?? null,
+      alertDaysBefore: await getSetting(tx, HR_SETTINGS.alertDaysBefore),
+      checks: await checksOf(tx, user?.id ?? null, home.unitId, ctx.now),
+      userId: user?.id ?? null,
+      version: employee.version,
+      may: { deactivateNow: offboard && manageUsers && employee.lifecycleStatus !== 'DEACTIVATED' },
+    };
+  });
+}
+
+/**
+ * OF-3, OF-4: deactivates a person: the account (sessions end, open links stop), its role assignments, its
+ * fixed substitute entries and representations; the status "deactivated". Nothing is deleted.
+ * Lock order: the employee, then the person (`endSessionsOf`).
+ */
+async function deactivate(
+  tx: Tx,
+  employeeId: string,
+  by: { userId: string; actor: Parameters<typeof writeAudit>[1] },
+  now: Date,
+  note: string | null,
+) {
+  await lockEmployee(tx, employeeId);
+  const employee = await tx.employee.findUniqueOrThrow({
+    where: { id: employeeId },
+    select: {
+      lifecycleStatus: true,
+      user: { select: { id: true, status: true } },
+      assignments: { where: { isHome: true }, select: { unitId: true }, take: 1 },
+    },
+  });
+  if (employee.lifecycleStatus === 'DEACTIVATED') return false;
+  const unitId = employee.assignments[0]?.unitId ?? null;
+  const user = employee.user;
+  if (user) {
+    if (user.status !== 'DEACTIVATED') {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          status: 'DEACTIVATED',
+          deactivatedAt: now,
+          deactivatedById: by.userId === SYSTEM_USER_ID ? null : by.userId,
+          deactivationReason: 'OFFBOARDING',
+          rightsVersion: { increment: 1 },
+          version: { increment: 1 },
+        },
+      });
+      await tx.accountToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: now } });
+      await endSessionsOf(tx, user.id, 'ACCOUNT_DEACTIVATED', { endedById: by.userId === SYSTEM_USER_ID ? null : by.userId, now });
+    }
+    await tx.roleAssignment.updateMany({ where: { userId: user.id, endedAt: null }, data: { endedAt: now } });
+    const today = new Date(`${berlinDate(now)}T00:00:00Z`);
+    await tx.fixedSubstitute.updateMany({
+      where: { OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], validTo: null, validFrom: { lt: today } },
+      data: { validTo: today, version: { increment: 1 } },
+    });
+    await tx.representation.updateMany({
+      where: { OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], status: 'ACTIVE' },
+      data: { status: 'ENDED', endedAt: now, endReason: 'deactivated', version: { increment: 1 } },
+    });
+    await tx.representation.updateMany({
+      where: { OR: [{ principalUserId: user.id }, { substituteUserId: user.id }], status: 'SCHEDULED' },
+      data: { status: 'CANCELLED', endedAt: now, endReason: 'deactivated', version: { increment: 1 } },
+    });
+  }
+  await tx.employee.update({
+    where: { id: employeeId },
+    data: { lifecycleStatus: 'DEACTIVATED', deactivatedAt: now, deactivationNote: note, version: { increment: 1 } },
+  });
+  await writeAudit(tx, by.actor, {
+    unitId,
+    module: 'hr',
+    entityType: 'Employee',
+    entityId: employeeId,
+    action: 'STATUS_CHANGE',
+    changes: [{ field: 'status', old: employee.lifecycleStatus, new: 'DEACTIVATED' }],
+    reason: note ?? undefined,
+  });
+  return true;
+}
+
+/** OF-4: the Super Admin deactivates at once, with a reason (who manages offboarding and accounts in the home hotel). */
+export async function deactivateNow(
+  ctx: AuthContext,
+  employeeId: string,
+  input: { version: number; reason: string },
+): Promise<EmployeeDetail> {
+  if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+  const reason = input.reason.trim();
+  if (!reason) throw validation('reason', 'required', 'A reason');
+  if (reason.length > 500) throw validation('reason', 'too_long', 'At most 500 characters');
+  return withScope(scopeOf(ctx), async (tx) => {
+    const { employee, home } = await forChange(tx, ctx, employeeId, OFFBOARD, input.version);
+    await authorize(tx, ctx, USERS_MANAGE, { unitId: home.unitId, access: 'write' });
+    if (employee.lifecycleStatus === 'DEACTIVATED') throw invalidState('This employee is deactivated.');
+    const linked = await tx.user.findFirst({ where: { employeeId }, select: { id: true } });
+    if (linked?.id === ctx.principal.userId) throw invalidState('You cannot deactivate yourself.');
+    await deactivate(tx, employeeId, { userId: ctx.principal.userId, actor: actorOf(ctx, home.unitId) }, ctx.now, reason);
+    return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
+  });
+}
+
+// ── The hourly job `hr.tick` (part 3a: onboarding and offboarding) ──────────
+
+export interface LifecycleTick {
+  salaryMissing: number;
+  alerts: number;
+  deactivated: number;
+}
+
+/**
+ * ON-3, OF-2, OF-3, once an hour: tells the Super Admin once when only the salary is missing; tells who
+ * manages offboarding the given days before an exit with something still open (once per lead time); and
+ * deactivates the people whose exit lies `deactivationDelayDays` back. Running it twice changes nothing.
+ */
+export async function runLifecycleTick(now: Date = new Date()): Promise<LifecycleTick> {
+  const result: LifecycleTick = { salaryMissing: 0, alerts: 0, deactivated: 0 };
+  const today = berlinDate(now);
+  // ON-3: who is onboarding and has only the salary missing.
+  const onboarding = await withScope(systemScope('hr: tick, onboarding'), (tx) =>
+    tx.employee.findMany({
+      where: { lifecycleStatus: { in: ['ONBOARDING', 'EXIT_SCHEDULED'] }, onboardedAt: null },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        onboardingNotApplicable: true,
+        assignments: { where: { isHome: true }, select: { unitId: true }, take: 1 },
+      },
+    }),
+  );
+  for (const person of onboarding) {
+    const unitId = person.assignments[0]?.unitId;
+    if (!unitId) continue;
+    await withScope(systemScope('hr: tick, onboarding'), async (tx) => {
+      const items = withSkips(await checklistOf(tx, person.id, unitId, now), notApplicableOf(person.onboardingNotApplicable));
+      const missing = open(items);
+      if (missing.length !== 1 || missing[0]?.key !== 'salary') return;
+      const told = await notifyOnce(tx, {
+        event: 'hr.onboarding.salary-missing',
+        recordType: 'Employee',
+        recordId: person.id,
+        unitId,
+        recipients: { holders: { right: SALARY_EDIT, unitId } },
+        actorUserId: null,
+        params: { name: `${person.firstName} ${person.lastName}` },
+        dedupeKey: `hr.onboarding.salary-missing:${person.id}`,
+      });
+      if (told) result.salaryMissing += 1;
+    });
+  }
+
+  // OF-2 and OF-3: who has an exit date.
+  const leaving = await withScope(systemScope('hr: tick, offboarding'), async (tx) => ({
+    delay: await getSetting(tx, HR_SETTINGS.deactivationDelayDays),
+    alertDays: await getSetting(tx, HR_SETTINGS.alertDaysBefore),
+    people: await tx.employee.findMany({
+      where: { lifecycleStatus: 'EXIT_SCHEDULED', exitDate: { not: null } },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        exitDate: true,
+        user: { select: { id: true } },
+        assignments: { where: { isHome: true }, select: { unitId: true }, take: 1 },
+      },
+    }),
+  }));
+  for (const person of leaving.people) {
+    const exit = dayOf(person.exitDate as Date);
+    const unitId = person.assignments[0]?.unitId;
+    if (addDays(exit, leaving.delay) <= today) {
+      const done = await withScope(systemScope('hr: tick, deactivation'), (tx) =>
+        deactivate(tx, person.id, { userId: SYSTEM_USER_ID, actor: SYSTEM_ACTOR }, now, null),
+      );
+      if (done) result.deactivated += 1;
+      continue;
+    }
+    if (!unitId) continue;
+    for (const days of leaving.alertDays) {
+      // The alert of a lead time is due from that day on until the exit, once (a worker that was down catches up).
+      if (addDays(exit, -days) > today || exit < today) continue;
+      await withScope(systemScope('hr: tick, offboarding alert'), async (tx) => {
+        const checks = await checksOf(tx, person.user?.id ?? null, unitId, now);
+        const openCount = checks.reduce((sum, check) => sum + (check.count ?? 0), 0);
+        if (openCount === 0) return;
+        const told = await notifyOnce(tx, {
+          event: 'hr.offboarding.alert',
+          recordType: 'Employee',
+          recordId: person.id,
+          unitId,
+          recipients: { holders: { right: OFFBOARD, unitId } },
+          actorUserId: null,
+          params: { name: `${person.firstName} ${person.lastName}`, date: exit, count: openCount },
+          dedupeKey: `hr.offboarding.alert:${person.id}:${exit}:${days}`,
+        });
+        if (told) result.alerts += 1;
+      });
+    }
+  }
+  return result;
+}

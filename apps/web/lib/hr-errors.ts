@@ -14,6 +14,7 @@ const FORM: Record<string, string> = {
   UNIT_OUT_OF_SCOPE: 'error-not-allowed',
   NOT_FOUND: 'error-not-allowed',
   RECORD_OUT_OF_SCOPE: 'error-out-of-area',
+  CHECKLIST_INCOMPLETE: 'error-checklist',
 };
 
 const DETAIL: Record<string, string> = {

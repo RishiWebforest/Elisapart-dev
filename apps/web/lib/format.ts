@@ -91,3 +91,10 @@ export function formatHours(minutes: number): string {
 export function formatDays(days: number): string {
   return new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 }).format(days);
 }
+
+/** The moment a Berlin calendar day begins (00:00 there), whatever the daylight-saving time. */
+export function startOfBerlinDay(day: string): Date {
+  const utc = new Date(`${day.slice(0, 10)}T00:00:00Z`);
+  const wall = (zone: string) => new Date(utc.toLocaleString('en-US', { timeZone: zone }));
+  return new Date(utc.getTime() - (wall(TIME_ZONE).getTime() - wall('UTC').getTime()));
+}

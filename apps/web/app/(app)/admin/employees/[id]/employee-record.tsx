@@ -3,7 +3,15 @@
 // hotels, edit master data, change department or function from a date, add hotel, end assignment,
 // set or cancel exit, link account. Build step 3, part 1: working conditions, salary, bank details,
 // changes made by the employee and the departments the person heads (`employee-conditions.tsx`).
-import type { EmployeeAssignment, EmployeeDetail, LinkableAccount, PersonnelFile } from '@elisapart/core';
+import type {
+  EmployeeAssignment,
+  EmployeeDetail,
+  LinkableAccount,
+  Offboarding,
+  Onboarding,
+  PersonnelFile,
+  RepresentationPage,
+} from '@elisapart/core';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -31,6 +39,8 @@ import { newId } from '@/lib/ids';
 import { STATUS_TONE, useStatusLabel } from '../employees-list';
 import { useUnitDepartments } from '../use-unit-departments';
 import { EmployeeConditions } from './employee-conditions';
+import { OffboardingTab, OnboardingTab } from './employee-lifecycle';
+import { RepresentationTab } from './employee-representation';
 
 type SheetKind =
   | { kind: 'edit' }
@@ -56,11 +66,19 @@ export function EmployeeRecord({
   employee,
   units,
   file,
+  onboarding,
+  offboarding,
+  representation,
 }: {
   employee: EmployeeDetail;
   units: { id: string; shortName: string }[];
   /** Step 3, part 2: the personnel file, when its tab is open (ADM-21). */
   file?: PersonnelFile | null;
+  /** Step 3, part 3: onboarding (ADM-22) and offboarding (ADM-23), when their tab is open. */
+  onboarding?: Onboarding | null;
+  offboarding?: Offboarding | null;
+  /** ADM-24, when its tab is open. */
+  representation?: RepresentationPage | null;
 }) {
   const t = useTranslations('employeerecord');
   const tEmployees = useTranslations('employees');
@@ -298,15 +316,31 @@ export function EmployeeRecord({
         </Alert>
       ) : null}
 
-      {/* The tabs of the drawing; onboarding, offboarding and representation come with part 3. */}
+      {/* The tabs of the drawing (the day account and the conversations come with their steps). */}
       <SectionTabs
         label={name}
         tabs={[
           { href: `/admin/employees/${employee.id}`, label: t('tab-data') },
           { href: `/admin/employees/${employee.id}?tab=file`, label: t('tab-file') },
+          { href: `/admin/employees/${employee.id}?tab=onboarding`, label: t('tab-onboarding') },
+          { href: `/admin/employees/${employee.id}?tab=offboarding`, label: t('tab-offboarding') },
+          { href: `/admin/employees/${employee.id}?tab=representation`, label: t('tab-representation') },
         ]}
-        current={file ? `/admin/employees/${employee.id}?tab=file` : `/admin/employees/${employee.id}`}
+        current={`/admin/employees/${employee.id}${
+          file
+            ? '?tab=file'
+            : onboarding
+              ? '?tab=onboarding'
+              : offboarding
+                ? '?tab=offboarding'
+                : representation
+                  ? '?tab=representation'
+                  : ''
+        }`}
       />
+      {representation ? <RepresentationTab data={representation} /> : null}
+      {onboarding ? <OnboardingTab data={onboarding} /> : null}
+      {offboarding ? <OffboardingTab data={offboarding} /> : null}
       {file ? (
         <PersonnelDocuments
           mode={{ kind: 'admin', employeeId: employee.id }}
@@ -317,7 +351,9 @@ export function EmployeeRecord({
           onChanged={() => router.refresh()}
         />
       ) : null}
-      <div className={file ? 'hidden' : 'grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'}>
+      <div
+        className={file || onboarding || offboarding || representation ? 'hidden' : 'grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'}
+      >
         <div className="flex flex-col gap-6">
           <Panel title={t('person')} actions={<Badge tone={STATUS_TONE[employee.status]}>{statusLabel(employee.status)}</Badge>}>
             <dl className="divide-y divide-border">

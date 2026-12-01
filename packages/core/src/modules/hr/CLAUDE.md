@@ -1,6 +1,6 @@
 # Module: hr (employees and departments)
 
-First slice built on 23 Nov 2026 for a demo, out of roadmap order (`../../../../../../docs/plans/demo-employees-tasks.md`). Build step 3 follows the plan `../../../../../../docs/plans/employees.md` (approved 1 Dec 2026) in three parts; part 1 (the full record) and part 2 (the personnel file) are built: rules E-12 to E-18 and PF-1 to PF-8 below.
+First slice built on 23 Nov 2026 for a demo, out of roadmap order (`../../../../../../docs/plans/demo-employees-tasks.md`). Build step 3 follows the plan `../../../../../../docs/plans/employees.md` (approved 1 Dec 2026) in three parts; all three parts are built (1 Dec 2026): the full record (E-12 to E-18), the personnel file (PF-1 to PF-8), onboarding, offboarding and representation (ON, OF, RE, RS) below. The planned change of home hotel (UT-1, UT-2) moved out of the step.
 
 ## What it owns
 
@@ -16,6 +16,10 @@ First slice built on 23 Nov 2026 for a demo, out of roadmap order (`../../../../
 | `employee_bank_accounts` | The group, as `employees` | Append-only (no update or delete for the app role); the newest row from today on counts |
 | `employee_own_changes` | A hotel (home hotel at the time; row-level security) | What the person changed themselves (phone, address, bank: only the last four characters) until someone marks it seen |
 | `personnel_documents` | A hotel: the one that holds the file, the home hotel (row-level security) | A document of a person's personnel file: type (a personnel type of the list `document-type`), visibility (no default), source, official since, removed. One file each through the place `PersonnelDocument/file`; never deleted |
+| `fixed_substitutes` | A hotel (row-level security) | A person's fixed substitute in a hotel, by account; one at a time (exclusion `fixed_substitutes_one`) |
+| `representations` | A hotel (row-level security) | A period in which a substitute acts for a person; scheduled, active, ended or cancelled; one running per person and hotel (exclusion `representations_one`) |
+| `representation_items` | A hotel (row-level security) | What was taken over (or done) in a representation |
+| `return_summaries` | The person (`app.is_me`; anyone may write one) | What the person reads on return |
 | `department_heads` | A hotel (row-level security) | Who heads a department of a hotel from a day; one head per department at a time (exclusion `department_heads_one_head`); never deleted |
 
 `users.employee_id` links an account to its employee (foreign key since this slice; the database allows it for internal accounts only). The rights engine reads it as `principal.employeeId`.
@@ -65,6 +69,26 @@ First slice built on 23 Nov 2026 for a demo, out of roadmap order (`../../../../
 
 The personnel types are seeded by their codes (`STARTER_PERSONNEL_TYPES` in `platform/files/catalogue.ts`) and kept on Master data like any document type (personnel, sensitivity, required at onboarding). A document's history is its own (record type `PersonnelDocument`), not the employee's: who sees the employee does not learn of a disciplinary document.
 
+**Build step 3, part 3 (`lifecycle.service.ts`, `representation.service.ts`; the hourly job `hr.tick`):**
+
+| Rule | Where | Error |
+|---|---|---|
+| ON-1: a new employee starts in onboarding. The checklist is worked out from the record: account, invitation sent (account invited or active), role in the home hotel, working time, leave, salary (Central), each document type required at onboarding | `createEmployee`, `checklistOf`, `onboardingOf` | – |
+| ON-2: an item that does not apply is marked so with a reason (not the working time, leave or salary); "Finish onboarding" only when every item is done or does not apply (`hr.employee_create` in the home hotel); an exit date set during onboarding keeps it open | `markOnboardingItem`, `finishOnboarding` | `CHECKLIST_INCOMPLETE` 422, `VALIDATION_ERROR` (`key.not_skippable`), `INVALID_STATE` |
+| ON-3: when only the salary is missing, who enters salaries in the home hotel is told once | `runLifecycleTick` (`notifyOnce`) | – |
+| OF-1: offboarding shows the exit, the day of deactivation (`hr.offboarding.deactivationDelayDays` after it) and what is open in the home hotel: confirmations, tasks, roles, representations by the person; the checks of steps 6 and 7 say so | `offboardingOf` | – |
+| OF-2: `hr.offboarding.alertDaysBefore` (28, 7) days before the exit, with something open, who manages offboarding in the home hotel is told, once per lead time | `runLifecycleTick` | – |
+| OF-3: the job deactivates the person after the delay: the account (sessions end, links stop, reason OFFBOARDING), role assignments, fixed substitute entries, representations; the status "deactivated". Nothing is deleted | `deactivate`, `runLifecycleTick` | – |
+| OF-4: deactivate at once with a reason (`hr.offboarding_manage` and `admin.users_manage` in the home hotel: the Super Admin by default) | `deactivateNow` | `PERMISSION_DENIED`, `VALIDATION_ERROR` |
+| OF-5: "Cancel exit" returns to active, or to onboarding when it was never finished; after the deactivation it is refused | `cancelExit` | `INVALID_STATE` |
+| RE-1: a fixed substitute per person (account) and hotel, from today on, by `admin.substitutes_manage`; the substitute works in that hotel; a new one ends the running one where it starts | `setFixedSubstitute`, `endFixedSubstitute` | `SUBSTITUTE_NOT_IN_HOTEL` 422, `PERIOD_OVERLAP` 409 |
+| RE-2: a representation by hand for a period (the fixed substitute or another person of the hotel); a start within a minute is now; it starts and ends at its times (hourly job) or is ended early | `startRepresentation`, `endRepresentation`, `runRepresentationTick` | `PERIOD_OVERLAP`, `INVALID_STATE` |
+| RE-3: while it runs, the engine gives the substitute the person's rights in that hotel marked `actingFor`, except sensitive ones and every `hr.*`, `payroll.*`, `admin.*` right (`delegable` in `engine/load.ts`); starting and ending raise the substitute's rights version | `representationSources` | – |
+| RE-4: the person's open tasks are listed on the substitute's Home; "Take over" makes the substitute responsible (it stays after the return) and is noted as an item | `myRepresentations`, `takeOverTask` | `NOT_FOUND`, `INVALID_STATE` |
+| RS-1, RS-2: when a representation that ran ends with something taken over, the person gets a return summary, shown before Home until confirmed; one reminder `returnSummary.remindAfterHours` after it was first shown | `close`, `myReturnSummary`, `acknowledgeReturnSummary`, `runRepresentationTick` | – |
+
+Lock order: the employee, then the person (`deactivate` → `endSessionsOf`); a task row, then reading its representation (`takeOverTask`); a representation row before it is closed.
+
 The record page shows the parts through `conditionsOf` (`record.ts`), with the employee already visible to the reader. The list shows today's working-time model.
 
 Rights used (none added): `hr.employee_view`, `hr.employee_create`, `hr.employee_edit`, `hr.offboarding_manage` (exit date), `hr.unit_transfer` (add a hotel), `hr.salary_view`, `hr.salary_edit`, `hr.bank_view`, `hr.bank_edit`, `hr.profile_edit_own`, `hr.personnel_file_view`, `hr.personnel_file_manage`, `hr.personnel_file_internal_view`, `hr.disciplinary_view`, `hr.disciplinary_manage`, `hr.documents_upload_own`, `payroll.documents_upload`, `admin.master_data_central` (add, rename a department; central model values), `admin.master_data_local` (switch per hotel; department heads; a hotel's own model values), `admin.users_manage` (link an account). The protected field of job ticket and job bike was removed (step 3, decision 6): they are plain fields of the working conditions.
@@ -93,11 +117,11 @@ Every change to one employee starts with `lockEmployee` (row lock on `employees`
 
 ## Not built yet (step 3, parts 2 and 3)
 
-Onboarding, offboarding with the deactivation job (an employee past their exit date stays "exit scheduled"), change of home hotel, representation (part 3). Time-clock PIN (step 6). Local departments of a hotel. A department head does not see more tasks: department tasks moved out (step 3, decision 4).
+The planned change of home hotel (UT-1, UT-2) with the move of the personnel file, moved out while building; the reminder before a sensitive right ends (RE-5); representation started by an approved absence (step 7). Time-clock PIN (step 6). Local departments of a hotel. A department head does not see more tasks: department tasks moved out (step 3, decision 4).
 
 ## Tests
 
-`tests/employees.test.ts`, `tests/review-03-employees.test.ts`, `tests/employees-record.test.ts` (part 1, with the person export); `tests/personnel-file.test.ts` (part 2); the function as a list value and the migration that made it one in `tests/masterdata.test.ts`. A test names a function with `functionValue('Rezeption')` from the factories. Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.
+`tests/employees.test.ts`, `tests/review-03-employees.test.ts`, `tests/employees-record.test.ts` (part 1, with the person export); `tests/personnel-file.test.ts` (part 2); `tests/lifecycle.test.ts`, `tests/representation.test.ts` (part 3); the function as a list value and the migration that made it one in `tests/masterdata.test.ts`. A test names a function with `functionValue('Rezeption')` from the factories. Other test files that need "this account is an employee" use `createEmployeeRecord()` from the factories.
 
 ## Review 04 and review 03 F-21, small points (fix round of 1 Dec 2026)
 

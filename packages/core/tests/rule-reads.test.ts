@@ -393,6 +393,10 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
   Processor: { none: 'of the group (admin.processors_manage)' },
   BackupRun: { none: 'of the group (admin.system_status_view)' },
   RestoreTest: { none: 'of the group (admin.system_status_view)' },
+  // Step 3, part 3: read through the employee's record (E-1) in the person's home hotel, never by a list.
+  FixedSubstitute: { none: "read through the employee's record (E-1)" },
+  Representation: { none: "read through the employee's record (E-1); the substitute's own list is theirs" },
+  ReturnSummary: { none: "a person's own (row-level security)" },
 };
 
 async function hotel(code: string, departmentId: string): Promise<Hotel> {

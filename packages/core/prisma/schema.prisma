@@ -114,9 +114,12 @@ model Unit {
   interfaceConnections     InterfaceConnection[]
   retentionCandidates      RetentionCandidate[]
 
-  employeeOwnChanges EmployeeOwnChange[]
-  departmentHeads    DepartmentHead[]
-  personnelDocuments PersonnelDocument[]
+  employeeOwnChanges  EmployeeOwnChange[]
+  departmentHeads     DepartmentHead[]
+  personnelDocuments  PersonnelDocument[]
+  fixedSubstitutes    FixedSubstitute[]
+  representations     Representation[]
+  representationItems RepresentationItem[]
 
   @@map("units")
   @@schema("public")
@@ -348,6 +351,12 @@ model User {
   employeeBankCreated        EmployeeBankAccount[] @relation("EmployeeBankAccountCreatedBy")
   employeeOwnChangesSeen     EmployeeOwnChange[]   @relation("EmployeeOwnChangeNoticedBy")
   departmentHeadsCreated     DepartmentHead[]      @relation("DepartmentHeadCreatedBy")
+  employeesOnboarded         Employee[]            @relation("EmployeeOnboardedBy")
+  fixedSubstituteOf          FixedSubstitute[]     @relation("FixedSubstitutePrincipal")
+  fixedSubstituteFor         FixedSubstitute[]     @relation("FixedSubstituteSubstitute")
+  representedBy              Representation[]      @relation("RepresentationPrincipal")
+  representing               Representation[]      @relation("RepresentationSubstitute")
+  returnSummaries            ReturnSummary[]
   personnelDocumentsCreated  PersonnelDocument[]   @relation("PersonnelDocumentCreatedBy")
   personnelDocumentsOfficial PersonnelDocument[]   @relation("PersonnelDocumentOfficialBy")
   personnelDocumentsRemoved  PersonnelDocument[]   @relation("PersonnelDocumentRemovedBy")
@@ -1566,26 +1575,34 @@ model UnitDepartment {
 /// Group-level: which hotels a person belongs to, and so who may see them, comes from EmployeeUnit.
 /// Never deleted. Salary, bank details and working conditions are separate tables of build step 3.
 model Employee {
-  id                String                  @id @db.Uuid
-  employeeNumber    String                  @unique(map: "employees_employee_number_key") @map("employee_number")
-  firstName         String                  @map("first_name")
-  lastName          String                  @map("last_name")
-  email             String                  @db.Citext
-  phone             String
-  addressStreet     String?                 @map("address_street")
-  addressPostalCode String?                 @map("address_postal_code")
-  addressCity       String?                 @map("address_city")
-  addressCountry    String?                 @map("address_country")
-  entryDate         DateTime                @map("entry_date") @db.Date
-  exitDate          DateTime?               @map("exit_date") @db.Date
-  lifecycleStatus   EmployeeLifecycleStatus @default(ACTIVE) @map("lifecycle_status")
-  anonymisedAt      DateTime?               @map("anonymised_at") @db.Timestamptz(6)
-  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdById       String?                 @map("created_by_id") @db.Uuid
-  updatedAt         DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedById       String?                 @map("updated_by_id") @db.Uuid
-  version           Int                     @default(1)
+  id                      String                  @id @db.Uuid
+  employeeNumber          String                  @unique(map: "employees_employee_number_key") @map("employee_number")
+  firstName               String                  @map("first_name")
+  lastName                String                  @map("last_name")
+  email                   String                  @db.Citext
+  phone                   String
+  addressStreet           String?                 @map("address_street")
+  addressPostalCode       String?                 @map("address_postal_code")
+  addressCity             String?                 @map("address_city")
+  addressCountry          String?                 @map("address_country")
+  entryDate               DateTime                @map("entry_date") @db.Date
+  exitDate                DateTime?               @map("exit_date") @db.Date
+  lifecycleStatus         EmployeeLifecycleStatus @default(ACTIVE) @map("lifecycle_status")
+  /// Build step 3, part 3: onboarding finished (ON-2); items marked "does not apply" { key: reason }.
+  onboardedAt             DateTime?               @map("onboarded_at") @db.Timestamptz(6)
+  onboardedById           String?                 @map("onboarded_by_id") @db.Uuid
+  onboardingNotApplicable Json                    @default("{}") @map("onboarding_not_applicable")
+  /// OF-3, OF-4: deactivated after the exit, by the job or at once by the Super Admin (with a note).
+  deactivatedAt           DateTime?               @map("deactivated_at") @db.Timestamptz(6)
+  deactivationNote        String?                 @map("deactivation_note")
+  anonymisedAt            DateTime?               @map("anonymised_at") @db.Timestamptz(6)
+  createdAt               DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById             String?                 @map("created_by_id") @db.Uuid
+  updatedAt               DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById             String?                 @map("updated_by_id") @db.Uuid
+  version                 Int                     @default(1)
 
+  onboardedBy User?          @relation("EmployeeOnboardedBy", fields: [onboardedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_onboarded_by_id_fkey")
   createdBy   User?          @relation("EmployeeCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_created_by_id_fkey")
   updatedBy   User?          @relation("EmployeeUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "employees_updated_by_id_fkey")
   /// The account of this person, when one is linked (users.employee_id).
@@ -3548,5 +3565,137 @@ model PersonnelDocument {
 
   @@index([employeeId, createdAt], map: "personnel_documents_employee_idx")
   @@map("personnel_documents")
+  @@schema("public")
+}
+
+enum RepresentationTrigger {
+  MANUAL
+  VACATION
+  ILLNESS
+
+  @@map("representation_trigger")
+  @@schema("public")
+}
+
+enum RepresentationStatus {
+  SCHEDULED
+  ACTIVE
+  ENDED
+  CANCELLED
+
+  @@map("representation_status")
+  @@schema("public")
+}
+
+enum RepresentationItemKind {
+  TAKEN_OVER
+  ACTION
+
+  @@map("representation_item_kind")
+  @@schema("public")
+}
+
+enum ReturnSummaryStatus {
+  PENDING
+  ACKNOWLEDGED
+
+  @@map("return_summary_status")
+  @@schema("public")
+}
+
+/// Build step 3, part 3 (RE-1): a person's fixed substitute in a hotel; one at a time. RLS: the hotel.
+model FixedSubstitute {
+  id                      String    @id @db.Uuid
+  unitId                  String    @map("unit_id") @db.Uuid
+  principalUserId         String    @map("principal_user_id") @db.Uuid
+  substituteUserId        String    @map("substitute_user_id") @db.Uuid
+  coversTasksAndApprovals Boolean   @default(true) @map("covers_tasks_and_approvals")
+  validFrom               DateTime  @map("valid_from") @db.Date
+  validTo                 DateTime? @map("valid_to") @db.Date
+  setById                 String?   @map("set_by_id") @db.Uuid
+  reason                  String?
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  version                 Int       @default(1)
+
+  unit            Unit             @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_unit_id_fkey")
+  principal       User             @relation("FixedSubstitutePrincipal", fields: [principalUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_principal_user_id_fkey")
+  substitute      User             @relation("FixedSubstituteSubstitute", fields: [substituteUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fixed_substitutes_substitute_user_id_fkey")
+  representations Representation[]
+
+  @@index([substituteUserId], map: "fixed_substitutes_substitute_idx")
+  @@map("fixed_substitutes")
+  @@schema("public")
+}
+
+/// Build step 3, part 3 (RE-2 to RE-4): a period in which the substitute acts for the person. RLS: the hotel.
+model Representation {
+  id                String                @id @db.Uuid
+  unitId            String                @map("unit_id") @db.Uuid
+  principalUserId   String                @map("principal_user_id") @db.Uuid
+  substituteUserId  String                @map("substitute_user_id") @db.Uuid
+  fixedSubstituteId String?               @map("fixed_substitute_id") @db.Uuid
+  trigger           RepresentationTrigger @default(MANUAL)
+  sourceType        String?               @map("source_type")
+  sourceId          String?               @map("source_id") @db.Uuid
+  startsAt          DateTime              @map("starts_at") @db.Timestamptz(6)
+  endsAt            DateTime?             @map("ends_at") @db.Timestamptz(6)
+  status            RepresentationStatus  @default(SCHEDULED)
+  activatedAt       DateTime?             @map("activated_at") @db.Timestamptz(6)
+  endedAt           DateTime?             @map("ended_at") @db.Timestamptz(6)
+  endReason         String?               @map("end_reason")
+  createdById       String?               @map("created_by_id") @db.Uuid
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  version           Int                   @default(1)
+
+  unit            Unit                 @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representations_unit_id_fkey")
+  principal       User                 @relation("RepresentationPrincipal", fields: [principalUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representations_principal_user_id_fkey")
+  substitute      User                 @relation("RepresentationSubstitute", fields: [substituteUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representations_substitute_user_id_fkey")
+  fixedSubstitute FixedSubstitute?     @relation(fields: [fixedSubstituteId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representations_fixed_substitute_id_fkey")
+  items           RepresentationItem[]
+
+  @@index([substituteUserId, status], map: "representations_substitute_idx")
+  @@index([status, startsAt], map: "representations_due_idx")
+  @@map("representations")
+  @@schema("public")
+}
+
+/// Build step 3, part 3 (RE-4, RS-1): what was taken over or done in a representation. RLS: the hotel.
+model RepresentationItem {
+  id               String                 @id @db.Uuid
+  unitId           String                 @map("unit_id") @db.Uuid
+  representationId String                 @map("representation_id") @db.Uuid
+  entityType       String                 @map("entity_type")
+  entityId         String                 @map("entity_id") @db.Uuid
+  kind             RepresentationItemKind
+  summary          String
+  occurredAt       DateTime               @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  completedAt      DateTime?              @map("completed_at") @db.Timestamptz(6)
+
+  unit           Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representation_items_unit_id_fkey")
+  representation Representation @relation(fields: [representationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "representation_items_representation_id_fkey")
+
+  @@index([representationId], map: "representation_items_representation_idx")
+  @@map("representation_items")
+  @@schema("public")
+}
+
+/// Build step 3, part 3 (RS-1, RS-2): what the person reads on return. The person's own (RLS: app.is_me).
+model ReturnSummary {
+  id                String              @id @db.Uuid
+  userId            String              @map("user_id") @db.Uuid
+  periodFrom        DateTime            @map("period_from") @db.Timestamptz(6)
+  periodTo          DateTime            @map("period_to") @db.Timestamptz(6)
+  representationIds String[]            @map("representation_ids") @db.Uuid
+  content           Json
+  generatedAt       DateTime            @default(now()) @map("generated_at") @db.Timestamptz(6)
+  status            ReturnSummaryStatus @default(PENDING)
+  firstShownAt      DateTime?           @map("first_shown_at") @db.Timestamptz(6)
+  acknowledgedAt    DateTime?           @map("acknowledged_at") @db.Timestamptz(6)
+  remindedAt        DateTime?           @map("reminded_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "return_summaries_user_id_fkey")
+
+  @@unique([userId, periodTo], map: "return_summaries_once")
+  @@map("return_summaries")
   @@schema("public")
 }

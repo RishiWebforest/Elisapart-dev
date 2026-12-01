@@ -500,6 +500,55 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     // The person whose file it is.
     values: { name: 'person' },
   },
+  {
+    // ON-3: a person's onboarding waits only for the salary, which Central enters.
+    key: 'hr.onboarding.salary-missing',
+    group: 'employees',
+    module: 'hr',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'Employee',
+    title: both('Gehalt für {name} fehlt', 'Salary missing for {name}'),
+    line: both('Das Onboarding wartet nur noch auf das Gehalt.', 'Onboarding waits only for the salary.'),
+    generic: both('Ein Onboarding wartet auf das Gehalt', 'An onboarding waits for the salary'),
+    // The person whose onboarding it is.
+    values: { name: 'person' },
+  },
+  {
+    // OF-2: before an exit, something is still open.
+    key: 'hr.offboarding.alert',
+    group: 'employees',
+    module: 'hr',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'Employee',
+    title: both('Austritt von {name}: noch offen', 'Exit of {name}: still open'),
+    line: both(
+      'Austritt am {date}. {count, plural, one {# Punkt ist} other {# Punkte sind}} noch offen.',
+      'Exit on {date}. {count, plural, one {# item is} other {# items are}} still open.',
+    ),
+    generic: both('Bei einem Austritt ist noch etwas offen', 'Something is still open for an exit'),
+    // The person leaving; the exit day; how many checks are open.
+    values: { name: 'person', date: 'record', count: 'record' },
+  },
+  {
+    // RS-2: a return summary not yet confirmed, once.
+    key: 'platform.return-summary.reminder',
+    group: 'employees',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'ReturnSummary',
+    title: both('Ihre Rückkehr-Übersicht wartet', 'Your return summary is waiting'),
+    line: both(
+      'Bitte lesen und bestätigen Sie, was während Ihrer Abwesenheit geschah.',
+      'Please read and confirm what happened while you were away.',
+    ),
+    generic: both('Eine Rückkehr-Übersicht wartet', 'A return summary is waiting'),
+  },
   // ── Retention (slice 2f, RT-4) ─────────────────────────────────────────────
   {
     key: 'retention.due',

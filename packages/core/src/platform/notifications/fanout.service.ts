@@ -123,6 +123,11 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       const row = await withScope(scopeOf(ctx), (tx) => tx.exportJob.findUnique({ where: { id: job.recordId }, select: { id: true } }));
       return row !== null;
     }
+    if (job.recordType === 'ReturnSummary') {
+      // Step 3, part 3 (RS-2): a return summary is its person's own (row-level security).
+      const row = await withScope(scopeOf(ctx), (tx) => tx.returnSummary.findUnique({ where: { id: job.recordId }, select: { id: true } }));
+      return row !== null;
+    }
     if (job.recordType === 'User') {
       if (job.recordId === ctx.principal.userId) return true;
       // Someone else's account: only who manages its sessions and may see it (security alerts).

@@ -229,6 +229,11 @@ export async function seedDemo(): Promise<DemoSummary> {
       effectiveFrom: entryDate,
       monthlyGrossCents: (director ? 520_000 : profile === 'DH' ? 360_000 : 265_000) + (number % 7) * 5_000,
     });
+    // Step 3, part 3: the demo's people finished their onboarding long ago; one newcomer is still in it.
+    if (name !== 'Luca Bianchi')
+      await system((tx) =>
+        tx.employee.update({ where: { id }, data: { lifecycleStatus: 'ACTIVE', onboardedAt: new Date(`${entryDate}T09:00:00Z`) } }),
+      );
     if (profile === 'DH')
       await setDepartmentHead(await sa(), newId(), {
         unitDepartmentId: inHotel.get(`${unitId}:${department}`) as string,

@@ -31,6 +31,8 @@ import {
   type IndexJob,
   type AccountMailJob,
   type FanoutJob,
+  runLifecycleTick,
+  runRepresentationTick,
 } from '@elisapart/core';
 import { processVersion } from '@elisapart/core/files-process';
 import { QUEUES, type QueueName } from '@elisapart/core/jobs';
@@ -80,6 +82,9 @@ export const handlers: Record<QueueName, Handler> = {
   // Slice 2h: every minute, the interfaces whose check is due (IF-2); an outage and its end are told once.
   [QUEUES.interfacesCheck]: async () => checkInterfaces(),
   [QUEUES.backupsMonitor]: async () => monitorBackups(),
+  // Build step 3, part 3 (ON-3, OF-2, OF-3): messages, deactivations after the exit.
+  // RE-2, RS-1, RS-2: representations start and end at their times; return summaries are reminded.
+  [QUEUES.hrTick]: async () => ({ ...(await runLifecycleTick()), ...(await runRepresentationTick()) }),
   // NT-11: reminders, pushes and e-mails; each step runs whatever the others do.
   [QUEUES.notificationsTick]: async () => ({ ...(await runNotificationTick()) }),
 };

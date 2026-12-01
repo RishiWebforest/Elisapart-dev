@@ -526,11 +526,44 @@ export const INTERFACE_SETTINGS = {
   }),
 } as const;
 
+/** Build step 3, part 3: offboarding (OF-2, OF-3), sensitive grants (RE-5) and the return summary (RS-2). */
+export const HR_SETTINGS = {
+  deactivationDelayDays: defineSetting({
+    key: 'hr.offboarding.deactivationDelayDays',
+    schema: z.number().int().min(0).max(90),
+    default: 14,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'step 3 plan (OF-3): the account is deactivated this many days after the exit date',
+  }),
+  alertDaysBefore: defineSetting({
+    key: 'hr.offboarding.alertDaysBefore',
+    schema: z.array(z.number().int().min(0).max(120)).min(1).max(4),
+    default: [28, 7],
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'step 3 plan (OF-2), the lead times of TIME-51',
+  }),
+  sensitiveGrantRemindHoursBefore: defineSetting({
+    key: 'rights.sensitiveGrant.remindHoursBefore',
+    schema: z.number().int().min(1).max(168),
+    default: 24,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'step 3 plan (RE-5, AUTH-18)',
+  }),
+  returnSummaryRemindAfterHours: defineSetting({
+    key: 'returnSummary.remindAfterHours',
+    schema: z.number().int().min(1).max(168),
+    default: 24,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'step 3 plan (RS-2, AUTH-21)',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
     ...Object.values(AUTH_SETTINGS),
     ...Object.values(ADMIN_SETTINGS),
+    ...Object.values(HR_SETTINGS),
     ...Object.values(RIGHTS_SETTINGS),
     ...Object.values(ABSENCE_SETTINGS),
     ...Object.values(NOTIFICATION_SETTINGS),

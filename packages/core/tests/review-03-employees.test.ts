@@ -542,7 +542,12 @@ describe('review 03, employees: versions, states and day borders', () => {
       'VERSION_CONFLICT',
     );
     const after = await getEmployee(c, employee.id);
-    expect([after.version, after.phone, after.status, after.assignments.length]).toEqual([employee.version, employee.phone, 'ACTIVE', 2]);
+    expect([after.version, after.phone, after.status, after.assignments.length]).toEqual([
+      employee.version,
+      employee.phone,
+      'ONBOARDING',
+      2,
+    ]);
   });
 
   it('wrong states: cancel without an exit, an assignment that has an end, a deactivated person', async () => {
@@ -582,7 +587,7 @@ describe('review 03, employees: versions, states and day borders', () => {
     expect([second.status, second.exitDate]).toEqual(['EXIT_SCHEDULED', day(40)]);
     expect(await answer(updateEmployee(await laA(), created.id, { ...master(second), entryDate: day(41) }))).toBe('VALIDATION_ERROR');
     const back = await cancelExit(await laA(), created.id, { version: second.version });
-    expect([back.status, back.exitDate]).toEqual(['ACTIVE', null]);
+    expect([back.status, back.exitDate]).toEqual(['ONBOARDING', null]);
     await expect(ownerQuery(owner, `UPDATE employees SET exit_date = entry_date - 1 WHERE id = $1`, [created.id])).rejects.toThrow(
       /employees_exit_after_entry/,
     );
