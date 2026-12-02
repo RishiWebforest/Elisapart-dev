@@ -88,6 +88,7 @@ export {
   acknowledgeReturnSummary,
   endFixedSubstitute,
   endRepresentation,
+  extendRepresentation,
   EXCLUDED_AREAS,
   myRepresentations,
   myReturnSummary,

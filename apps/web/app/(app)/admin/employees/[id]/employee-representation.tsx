@@ -49,7 +49,9 @@ export function RepresentationTab({ data }: { data: RepresentationPage }) {
   const router = useRouter();
   const say: Say = (key, values) => tEmployees(key as never, values as never);
   const shared: Say = (key, values) => tUsers(key as never, values as never);
-  const [sheet, setSheet] = useState<null | 'fixed' | 'start'>(null);
+  const [sheet, setSheet] = useState<null | 'fixed' | 'start' | 'extend'>(null);
+  // Review 06, F-15 (decision 9): the representation that gets a later end.
+  const [extending, setExtending] = useState<{ id: string; version: number } | null>(null);
   const [person, setPerson] = useState<{ id: string; label: string } | null>(null);
   const [from, setFrom] = useState(todayInBerlin());
   const [until, setUntil] = useState('');
@@ -79,7 +81,11 @@ export function RepresentationTab({ data }: { data: RepresentationPage }) {
     } catch (error) {
       const mapped = hrErrors(error, say, shared);
       const text =
-        error && typeof error === 'object' && 'code' in error && error.code === 'SUBSTITUTE_NOT_IN_HOTEL' ? t('not-in-hotel') : null;
+        error && typeof error === 'object' && 'code' in error && error.code === 'SUBSTITUTE_NOT_IN_HOTEL'
+          ? t('not-in-hotel')
+          : mapped.fields.principalUserId
+            ? t('principal-not-in-hotel')
+            : null;
       if (inSheet) setErrors(text ? { form: text, fields: {} } : mapped);
       else setProblem(text ?? mapped.form ?? tUsers('error'));
     } finally {
@@ -87,9 +93,21 @@ export function RepresentationTab({ data }: { data: RepresentationPage }) {
     }
   }
 
+  function openExtend(row: { id: string; version: number }) {
+    setExtending({ id: row.id, version: row.version });
+    setUntil('');
+    setErrors(noErrors);
+    setSheet('extend');
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     const fields: Record<string, string> = {};
+    if (sheet === 'extend') {
+      if (!until) return setErrors({ fields: { endsAt: tUsers('required') } });
+      if (extending) void send(`/admin/representations/${extending.id}/extend`, { version: extending.version, endsAt: endOf(until) });
+      return;
+    }
     if (!person && (sheet === 'fixed' || !data.fixed)) fields.substituteUserId = tUsers('required');
     if (!from) fields.validFrom = tUsers('required');
     // Decision 14: a representation has an end.
@@ -192,14 +210,19 @@ export function RepresentationTab({ data }: { data: RepresentationPage }) {
                 </p>
               </div>
               {data.may.manage && (row.status === 'ACTIVE' || row.status === 'SCHEDULED') ? (
-                <Button
-                  variant="ghost"
-                  size="small"
-                  disabled={busy}
-                  onClick={() => void send(`/admin/representations/${row.id}/end`, { version: row.version }, 'POST', false)}
-                >
-                  {row.status === 'ACTIVE' ? t('end') : t('cancel')}
-                </Button>
+                <>
+                  <Button variant="ghost" size="small" disabled={busy} onClick={() => openExtend(row)}>
+                    {t('extend')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="small"
+                    disabled={busy}
+                    onClick={() => void send(`/admin/representations/${row.id}/end`, { version: row.version }, 'POST', false)}
+                  >
+                    {row.status === 'ACTIVE' ? t('end') : t('cancel')}
+                  </Button>
+                </>
               ) : null}
             </li>
           ))}
@@ -228,47 +251,56 @@ export function RepresentationTab({ data }: { data: RepresentationPage }) {
       <Sheet
         open={sheet !== null}
         onClose={() => setSheet(null)}
-        title={sheet === 'fixed' ? t('set-fixed') : t('start')}
-        subtitle={sheet === 'fixed' ? t('fixed-subtitle') : t('start-subtitle')}
+        title={sheet === 'fixed' ? t('set-fixed') : sheet === 'extend' ? t('extend') : t('start')}
+        subtitle={sheet === 'fixed' ? t('fixed-subtitle') : sheet === 'extend' ? t('extend-subtitle') : t('start-subtitle')}
         closeLabel={tUsers('close')}
         onSubmit={submit}
         footer={<SheetFooter onClose={() => setSheet(null)} busy={busy} label={tCommon('save')} />}
       >
         {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
-        <Field label={`${t('substitute')} *`} htmlFor="rep-person" error={errors.fields.substituteUserId}>
-          <PickerField
-            id="rep-person"
-            value={person}
-            invalid={Boolean(errors.fields.substituteUserId)}
-            title={tPick('choose-person')}
-            searchLabel={tPick('search-name-email')}
-            load={async (q) => {
-              const params = new URLSearchParams();
-              if (q) params.set('q', q);
-              const rows = await api<Array<{ userId: string; name: string }>>(
-                `/admin/employees/${data.employeeId}/substitute-candidates?${params.toString()}`,
-              );
-              return { items: rows.map((row) => ({ id: row.userId, label: row.name })), nextCursor: null };
-            }}
-            onChange={(item) => setPerson(item ? { id: item.id, label: item.label } : null)}
-          />
-        </Field>
-        <Field
-          label={`${sheet === 'fixed' ? t('since') : t('from')} *`}
-          htmlFor="rep-from"
-          error={errors.fields.validFrom ?? errors.fields.startsAt}
-        >
-          <DateField id="rep-from" value={from} onChange={setFrom} />
-        </Field>
-        {sheet === 'start' ? (
-          <Field label={`${t('until')} *`} htmlFor="rep-until" error={errors.fields.endsAt} hint={t('until-hint')}>
-            <DateField id="rep-until" value={until} onChange={setUntil} />
+        {sheet === 'extend' ? (
+          <Field label={`${t('new-end')} *`} htmlFor="rep-new-end" error={errors.fields.endsAt} hint={t('extend-hint')}>
+            <DateField id="rep-new-end" value={until} onChange={setUntil} />
           </Field>
-        ) : (
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium">{t('covers')}</span>
-            <Switch checked={covers} label={t('covers')} onChange={setCovers} />
-          </div>
+        ) : null}
+        {sheet === 'extend' ? null : (
+          <>
+            <Field label={`${t('substitute')} *`} htmlFor="rep-person" error={errors.fields.substituteUserId}>
+              <PickerField
+                id="rep-person"
+                value={person}
+                invalid={Boolean(errors.fields.substituteUserId)}
+                title={tPick('choose-person')}
+                searchLabel={tPick('search-name-email')}
+                load={async (q) => {
+                  const params = new URLSearchParams();
+                  if (q) params.set('q', q);
+                  const rows = await api<Array<{ userId: string; name: string }>>(
+                    `/admin/employees/${data.employeeId}/substitute-candidates?${params.toString()}`,
+                  );
+                  return { items: rows.map((row) => ({ id: row.userId, label: row.name })), nextCursor: null };
+                }}
+                onChange={(item) => setPerson(item ? { id: item.id, label: item.label } : null)}
+              />
+            </Field>
+            <Field
+              label={`${sheet === 'fixed' ? t('since') : t('from')} *`}
+              htmlFor="rep-from"
+              error={errors.fields.validFrom ?? errors.fields.startsAt}
+            >
+              <DateField id="rep-from" value={from} onChange={setFrom} />
+            </Field>
+            {sheet === 'start' ? (
+              <Field label={`${t('until')} *`} htmlFor="rep-until" error={errors.fields.endsAt} hint={t('until-hint')}>
+                <DateField id="rep-until" value={until} onChange={setUntil} />
+              </Field>
+            ) : (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-medium">{t('covers')}</span>
+                <Switch checked={covers} label={t('covers')} onChange={setCovers} />
+              </div>
+            )}
+          </>
         )}
       </Sheet>
     </div>

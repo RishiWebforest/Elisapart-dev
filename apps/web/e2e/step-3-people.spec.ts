@@ -3,7 +3,7 @@
 // representation reads the return summary before any other page; a substitute finds the person's open task
 // on Home and takes it over. The people are made by `global-setup.ts` (`step3`).
 import { expect, test } from '@playwright/test';
-import { fixtures, pick, signIn } from './helpers';
+import { dayFromToday, fixtures, pick, signIn, typedDay } from './helpers';
 
 test('My documents: the document marked for the person, not the internal one', async ({ page }) => {
   await signIn(page, fixtures().step3.laura);
@@ -50,4 +50,24 @@ test('a hotel director sets a department head; the access rights wait for rights
     'Wer in diesem Hotel die Rechte verwaltet, wurde gebeten',
   );
   await expect(row.locator('[data-department-head]')).toContainText('Henrik Kopf');
+});
+
+test('a running representation is extended within the set days, not beyond (review 06, F-15)', async ({ page }) => {
+  const { admin, step3 } = fixtures();
+  await signIn(page, admin.email);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  await page.goto(`/admin/employees/${step3.olafEmployee}?tab=representation`);
+  const row = page.locator('[data-representation-row]').filter({ hasText: 'Nina Vertretung' });
+  await row.getByRole('button', { name: 'Verlängern' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Verlängern' });
+  // Beyond the set days from the start: refused next to the field.
+  await sheet.getByLabel('Neues Ende *').fill(typedDay(dayFromToday(90)));
+  await sheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(sheet.getByText('Länger, als die Einstellungen ab Beginn erlauben.')).toBeVisible();
+  const later = typedDay(dayFromToday(40));
+  await sheet.getByLabel('Neues Ende *').fill(later);
+  await sheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(sheet).toBeHidden();
+  // The row shows the moment it ends: the start of the day after the last day.
+  await expect(row).toContainText(typedDay(dayFromToday(41)));
 });

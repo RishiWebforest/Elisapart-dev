@@ -12,6 +12,7 @@ import { AppError } from '../../platform/errors';
 import { captureError } from '../../platform/error-log/capture';
 import { logger } from '../../platform/logger';
 import { newId } from '../../platform/ids';
+import { lockPerson } from '../../platform/locks';
 import { isUuid } from '../../platform/lists';
 import { notifyOnce } from '../../platform/notifications/notify';
 import { sameIdAgain } from '../../platform/same-id';
@@ -400,6 +401,10 @@ export async function startRepresentation(ctx: AuthContext, id: string, input: R
     if (substituteUserId === user.id) throw validation('substituteUserId', 'self', 'Someone else.');
     // Decision 5c (F-09): nobody starts a representation with themselves as substitute.
     if (substituteUserId === ctx.principal.userId) throw validation('substituteUserId', 'self_named', 'Someone else names you.');
+    // Review 06, F-17 (W4): the person stood in for is an internal, active colleague of the hotel for the
+    // period too; an invited account, or one without a role there, would be ended by the job within the hour.
+    if (!(await worksIn(tx, user.id, unitId, startsAt > ctx.now ? startsAt : ctx.now, endsAt)))
+      throw validation('principalUserId', 'not_in_hotel', 'The person does not work in this hotel for this period.');
     if (!(await worksIn(tx, substituteUserId, unitId, startsAt > ctx.now ? startsAt : ctx.now, endsAt))) {
       throw new AppError('SUBSTITUTE_NOT_IN_HOTEL', 422, 'The substitute does not work in this hotel.');
     }
@@ -448,6 +453,12 @@ export async function startRepresentation(ctx: AuthContext, id: string, input: R
  * end when it came early (F-36).
  */
 async function close(tx: Tx, id: string, now: Date, reason: string, actor: Actor) {
+  // Review 06, F-10 (W2): the substitute's account first, then the representation row. Deactivating the
+  // substitute locks the account and then closes; ending by hand used to lock the row and then the account
+  // (its rights version), and the two met in a deadlock. Who stands in never changes, so it is read unlocked.
+  const standing = await tx.representation.findUnique({ where: { id }, select: { substituteUserId: true } });
+  if (!standing) return null;
+  await lockPerson(tx, standing.substituteUserId);
   await tx.$queryRaw`SELECT 1 AS locked FROM representations WHERE id = ${id}::uuid FOR UPDATE`;
   const row = await tx.representation.findUnique({
     where: { id },
@@ -510,6 +521,49 @@ export async function endRepresentation(ctx: AuthContext, id: string, input: { v
     if (row.version !== input.version) throw versionConflict();
     if (row.status !== 'ACTIVE' && row.status !== 'SCHEDULED') throw invalidState('This representation is over.');
     await close(tx, id, ctx.now, 'ended by hand', actorOf(ctx, row.unitId));
+  });
+}
+
+/**
+ * Review 06, F-15 (decision 9): a representation that runs, or is planned, gets a later end, with the right
+ * that starts one. The whole period from its start stays within `representation.maxDays`; both people still
+ * work in the hotel until the new end. The same order of locks as `close`.
+ */
+export async function extendRepresentation(ctx: AuthContext, id: string, input: { version: number; endsAt: string }): Promise<void> {
+  if (ctx.viewAs) throw readOnly();
+  if (!isUuid(id)) throw notFound();
+  const endsAt = new Date(input.endsAt);
+  if (Number.isNaN(endsAt.getTime())) throw validation('endsAt', 'invalid', 'A time');
+  await withScope(scopeOf(ctx), async (tx) => {
+    const seen = await tx.representation.findUnique({ where: { id }, select: { unitId: true, substituteUserId: true } });
+    if (!seen) throw notFound();
+    await authorize(tx, ctx, MANAGE, { unitId: seen.unitId, access: 'write' });
+    await lockPerson(tx, seen.substituteUserId);
+    await tx.$queryRaw`SELECT 1 AS locked FROM representations WHERE id = ${id}::uuid FOR UPDATE`;
+    const row = await tx.representation.findUniqueOrThrow({
+      where: { id },
+      select: { unitId: true, version: true, status: true, startsAt: true, endsAt: true, principalUserId: true, substituteUserId: true },
+    });
+    if (row.version !== input.version) throw versionConflict();
+    if (row.status !== 'ACTIVE' && row.status !== 'SCHEDULED') throw invalidState('This representation is over.');
+    if (row.endsAt && endsAt <= row.endsAt) throw validation('endsAt', 'before_current', 'After the current end.');
+    const maxDays = await getSetting(tx, HR_SETTINGS.representationMaxDays);
+    if (endsAt.getTime() - row.startsAt.getTime() > maxDays * 86_400_000)
+      throw validation('endsAt', 'too_long', `At most ${maxDays} days from the start`);
+    const from = row.startsAt > ctx.now ? row.startsAt : ctx.now;
+    if (!(await worksIn(tx, row.principalUserId, row.unitId, from, endsAt)))
+      throw validation('principalUserId', 'not_in_hotel', 'The person does not work in this hotel until then.');
+    if (!(await worksIn(tx, row.substituteUserId, row.unitId, from, endsAt)))
+      throw new AppError('SUBSTITUTE_NOT_IN_HOTEL', 422, 'The substitute does not work in this hotel until then.');
+    await tx.representation.update({ where: { id }, data: { endsAt, version: { increment: 1 } } });
+    await writeAudit(tx, actorOf(ctx, row.unitId), {
+      unitId: row.unitId,
+      module: 'hr',
+      entityType: 'Representation',
+      entityId: id,
+      action: 'UPDATE',
+      changes: [{ field: 'endsAt', old: row.endsAt?.toISOString() ?? null, new: endsAt.toISOString() }],
+    });
   });
 }
 

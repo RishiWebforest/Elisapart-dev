@@ -290,6 +290,7 @@ afterAll(async () => {
 // ── M1 ───────────────────────────────────────────────────────────────────
 
 describe('M1 data migrations under forced row-level security without the system scope', () => {
+  // KNOWN-ISSUE: review 06, F-09 (probe M1a); the fix takes this mark off.
   it.fails('M1a the validity dates of file versions (20261202130000_review_05_version_dates)', async () => {
     const validity = await system((tx) =>
       tx.documentType.findFirst({
@@ -429,6 +430,7 @@ describe('M1 data migrations under forced row-level security without the system 
 // ── M2 ───────────────────────────────────────────────────────────────────
 
 describe('M2 the apartments migration twins a module-wide technology grant', () => {
+  // KNOWN-ISSUE: review 06, F-12 (probe M2); the fix takes this mark off.
   it.fails('M2 a technology grant for OWN records becomes admin.locations_manage with ALL', async () => {
     const t = await createUser();
     await assignRole(t, 'EMP', unitA);
@@ -485,7 +487,7 @@ describe('M2 the apartments migration twins a module-wide technology grant', () 
 // ── M3 ───────────────────────────────────────────────────────────────────
 
 describe('M3 sign-in and a change of the person’s sessions take their locks in opposite order', () => {
-  it.fails('M3 a sign-in that ends the earlier session meets "lockPerson, then the sessions"', async () => {
+  it('M3 a sign-in that ends the earlier session meets "lockPerson, then the sessions"', async () => {
     const password = 'correct horse battery r6b';
     // Control: the same sign-in without a held person.
     const c = await createUserWithPassword(password);
@@ -539,6 +541,7 @@ describe('M3 sign-in and a change of the person’s sessions take their locks in
 // ── M4 ───────────────────────────────────────────────────────────────────
 
 describe('M4 a waiting message whose access check fails unexpectedly', () => {
+  // KNOWN-ISSUE: review 06, F-14 (probe M4); the fix takes this mark off.
   it.fails('M4 a bundled push whose task read throws a non-AppError is sent anyway', async () => {
     const anna = await createUser();
     await assignRole(anna, 'EMP', unitA);
@@ -695,6 +698,7 @@ describe('E3 a director reaches "deactivate now" by setting the exit a day short
 // ── E4 ───────────────────────────────────────────────────────────────────
 
 describe('E4 working conditions or a salary under the id of another hotel’s row', () => {
+  // KNOWN-ISSUE: review 06, F-19 (probe E4); the fix takes this mark off.
   it.fails('E4 changeTerms and changeSalary with the ids of rows of an employee of B', async () => {
     for (const key of ['hr.salary_view', 'hr.salary_edit', 'hr.bank_view', 'hr.bank_edit']) await grant(directorA, key, unitA);
     const inB = await createEmployee(await sa(), newId(), person({ unitId: unitB, unitDepartmentId: depB }));
@@ -722,6 +726,7 @@ describe('E4 working conditions or a salary under the id of another hotel’s ro
 // ── E5 ───────────────────────────────────────────────────────────────────
 
 describe('E5 bank details: an office row entered earlier for a later day', () => {
+  // KNOWN-ISSUE: review 06, F-13 (probe E5); the fix takes this mark off.
   it.fails('E5 Y from +20 entered first, X from +10 entered second', async () => {
     const shown = async (employeeId: string, offset: number) => {
       const at = offset === 0 ? new Date() : noonOf(day(offset));
@@ -754,7 +759,7 @@ describe('E5 bank details: an office row entered earlier for a later day', () =>
 // ── W1 ───────────────────────────────────────────────────────────────────
 
 describe('W1 a planned role end counts as already over', () => {
-  it.fails('W1 the substitute’s only role in A ends in 45 days', async () => {
+  it('W1 the substitute’s only role in A ends in 45 days', async () => {
     const made: string[] = [];
     try {
       // Control: an immediate end of the substitute's role ends the representation (F-10).
@@ -813,7 +818,7 @@ describe('W1 a planned role end counts as already over', () => {
 // ── W2 ───────────────────────────────────────────────────────────────────
 
 describe('W2 ending a representation and deactivating its substitute at the same moment', () => {
-  it.fails('W2 endRepresentation and deactivateAccount meet at the representation row, 12 rounds', async () => {
+  it('W2 endRepresentation and deactivateAccount meet at the representation row, 12 rounds', async () => {
     const outcomes: string[] = [];
     let raw = 0;
     let notEnded = 0;
@@ -852,7 +857,7 @@ describe('W2 ending a representation and deactivating its substitute at the same
 // ── W3 ───────────────────────────────────────────────────────────────────
 
 describe('W3 a substitute whose role is renewed back to back', () => {
-  it.fails('W3 EMP until +9 (end of day) and EMP from +10, a representation to +20', async () => {
+  it('W3 EMP until +9 (end of day) and EMP from +10, a representation to +20', async () => {
     const made: string[] = [];
     try {
       const pc = await employeeWithAccount({}, [['LA', unitA]]);
@@ -885,7 +890,7 @@ describe('W3 a substitute whose role is renewed back to back', () => {
 // ── W4 ───────────────────────────────────────────────────────────────────
 
 describe('W4 the person stood in for is never checked', () => {
-  it.fails('W4 an INVITED person, and a person without a role in A (observation)', async () => {
+  it('W4 an INVITED person, and a person without a role in A (observation)', async () => {
     const made: string[] = [];
     try {
       const s = await createUser();
@@ -1004,6 +1009,7 @@ describe('C1 a certificate filed twice under the same id, and under another hote
 // ── P1 ───────────────────────────────────────────────────────────────────
 
 describe('P1 the push device limit and signing out and in again', () => {
+  // KNOWN-ISSUE: review 06, F-21 (probe P1); the fix takes this mark off.
   it.fails('P1 three browsers one after another with a limit of 2', async () => {
     const setTo = (value: number) =>
       withScope(systemScope('probe'), (tx) =>

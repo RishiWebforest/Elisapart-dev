@@ -170,7 +170,7 @@ export default async function setup(): Promise<void> {
       employee: { ...employee, name: employeeName },
       support,
       invitationLink: invited.admin?.invitationLink,
-      step3: { laura: laura.email, paul: paul.email, nina: nina.email, hanna: hanna.email },
+      step3: { laura: laura.email, paul: paul.email, nina: nina.email, hanna: hanna.email, olafEmployee: olaf.employeeId },
     }),
   );
   // scripts/e2e.mjs starts the notification worker once this file exists: the database is ready.

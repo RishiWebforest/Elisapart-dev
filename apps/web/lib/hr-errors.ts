@@ -36,6 +36,9 @@ const FIELD_DETAIL: Record<string, string> = {
   'bic:invalid': 'error-bic',
   'effectiveFrom:past': 'error-not-past',
   'effectiveFrom:today': 'error-not-past',
+  // Review 06, F-15: extending a representation.
+  'endsAt:too_long': 'error-too-long-period',
+  'endsAt:before_current': 'error-before-current',
 };
 
 /** `say` looks up a key of the `employees` group, `shared` one of the `users` group (texts every form shares). */

@@ -66,3 +66,7 @@ These are raised by database triggers as message text; the engine maps them to `
 
 - Don't add a `unit_id` column to a grant table: the tenancy guard would force RLS onto it, and the engine reads grants before the scope is known.
 - The seed never overwrites GROUP_MANAGER's permissions or the salary mask text after creating them: they belong to the Super Admin.
+
+## Review 06 fixes, part 2 (2 Dec 2026; F-11)
+
+`worksInUnit` counts a role until its end (`valid_to`, or `ended_at` set for a later day), not only while it has none, and roles that follow each other without a gap as one stretch over the period. The rights engine already counted planned ends this way; the two now agree.
