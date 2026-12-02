@@ -4,8 +4,7 @@
 // second way (F-02, F-04, F-05, F-07, F-10, F-11, F-19); review 06 found three more (F-01, F-02, F-03).
 // A new second way adds its row here (AGENT.md §4).
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   announceUpload,
@@ -40,15 +39,28 @@ import {
   uploadContent,
   type CreateEmployeeInput,
 } from '../src';
+import { endRoleAssignment } from '../src/modules/access/granting.service';
+import { runLifecycleTick } from '../src/modules/hr/lifecycle.service';
+import { endRepresentation, runRepresentationTick } from '../src/modules/hr/representation.service';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+import { secondWayWriters, writersOf } from './support/second-way-scan';
 
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 160)}`);
 const answer = (promise: Promise<unknown>) =>
   promise.then(
     () => 'ok',
     (error: unknown) => code(error),
+  );
+/** The answer with its reason: the first detail (`field.code`), else the message (review 07, F-21: exact refusals). */
+const exact = (promise: Promise<unknown>) =>
+  promise.then(
+    () => 'ok',
+    (error: unknown) =>
+      error instanceof AppError
+        ? `${error.code}:${error.details?.[0] ? `${error.details[0].field}.${error.details[0].code}` : error.message}`
+        : code(error),
   );
 const pool = ownerPool();
 const tag = Date.now().toString(36).slice(-5);
@@ -89,8 +101,23 @@ async function documentOf(employeeId: string, type: string, visibility: 'EMPLOYE
     onDuplicate: 'new',
   });
   const tile = await uploadContent(ctx, uploadId, bytes);
-  return { id, fileId: tile.id, linkId: tile.linkId };
+  return { id, fileId: tile.id, linkId: tile.linkId, bytes };
 }
+
+/** Announces `bytes` for `target`, as the upload dialog does. */
+const announce = async (
+  userId: string,
+  target: Parameters<typeof announceUpload>[2]['target'],
+  bytes: Buffer,
+  onDuplicate: 'ask' | 'new',
+) =>
+  announceUpload(await as(userId), newId(), {
+    fileName: 'zweiter-weg.pdf',
+    sizeBytes: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    target,
+    onDuplicate,
+  });
 
 beforeAll(async () => {
   functionId = (await functionValues(['Rezeption'])).Rezeption as string;
@@ -202,6 +229,124 @@ describe('X-21: a second way runs what the first way runs', () => {
     expect(ends).toEqual(['ENDED/1', 'ENDED/1']);
   });
 
+  it('the end of a representation, every way: by hand, the job, the substitute deactivated, either last role ending (review 05 table, review 07 F-07)', async () => {
+    const summaries = (userId: string) => system((tx) => tx.returnSummary.count({ where: { userId } }));
+    const ends: string[] = [];
+    for (const way of ['by hand', 'the job', 'substitute deactivated', "substitute's last role", "person's last role"] as const) {
+      const { principal, substitute, representationId } = await represented();
+      const task = await createTask(await as(director), newId(), {
+        unitId: unit,
+        title: `X21 ${way} ${tag}`,
+        assigneeUserId: principal,
+        dueOn: dayFromToday(3),
+      });
+      clearGrantCache();
+      await takeOverTask(await as(substitute), representationId, task.id);
+      const roleOf = async (userId: string) =>
+        (
+          await system((tx) =>
+            tx.roleAssignment.findFirstOrThrow({ where: { userId, scopeUnitId: unit, endedAt: null }, select: { id: true } }),
+          )
+        ).id;
+      if (way === 'by hand') {
+        const row = await system((tx) =>
+          tx.representation.findUniqueOrThrow({ where: { id: representationId }, select: { version: true } }),
+        );
+        await endRepresentation(await as(superAdmin), representationId, { version: row.version });
+      } else if (way === 'the job') {
+        await system((tx) =>
+          tx.representation.update({
+            where: { id: representationId },
+            data: { startsAt: new Date(Date.now() - 7_200_000), endsAt: new Date(Date.now() - 60_000) },
+          }),
+        );
+        await runRepresentationTick();
+      } else if (way === 'substitute deactivated') await deactivateAccount(await as(superAdmin), substitute, { reason: 'X-21' });
+      else if (way === "substitute's last role") await endRoleAssignment(await as(superAdmin), substitute, await roleOf(substitute));
+      else await endRoleAssignment(await as(superAdmin), principal, await roleOf(principal));
+      const row = await system((tx) => tx.representation.findUniqueOrThrow({ where: { id: representationId }, select: { status: true } }));
+      ends.push(`${way}: ${row.status}/${await summaries(principal)}`);
+    }
+    expect(ends).toEqual([
+      'by hand: ENDED/1',
+      'the job: ENDED/1',
+      'substitute deactivated: ENDED/1',
+      "substitute's last role: ENDED/1",
+      "person's last role: ENDED/1",
+    ]);
+  });
+
+  it('deactivation: the hourly job and "deactivate now" end the same things (review 05 table, review 07 F-07)', async () => {
+    const ends: string[] = [];
+    for (const way of ['deactivate now', 'the job'] as const) {
+      const employee = await createEmployee(await as(superAdmin), newId(), person());
+      const account = await createUser();
+      await assignRole(account, 'EMP', unit);
+      await linkAccount(await as(superAdmin), employee.id, { version: employee.version, userId: account });
+      const version = async () =>
+        (await system((tx) => tx.employee.findUniqueOrThrow({ where: { id: employee.id }, select: { version: true } }))).version;
+      if (way === 'deactivate now') await deactivateNow(await as(superAdmin), employee.id, { version: await version(), reason: 'X-21' });
+      else {
+        await setExitDate(await as(superAdmin), employee.id, { version: await version(), exitDate: dayFromToday(-30), reason: 'X-21' });
+        await runLifecycleTick();
+      }
+      const state = await system(async (tx) => ({
+        employee: (await tx.employee.findUniqueOrThrow({ where: { id: employee.id }, select: { lifecycleStatus: true } })).lifecycleStatus,
+        account: (await tx.user.findUniqueOrThrow({ where: { id: account }, select: { status: true } })).status,
+        roles: await tx.roleAssignment.count({ where: { userId: account, endedAt: null } }),
+      }));
+      ends.push(`${way}: ${state.employee}/${state.account}/${state.roles}`);
+    }
+    expect(ends).toEqual(['deactivate now: DEACTIVATED/DEACTIVATED/0', 'the job: DEACTIVATED/DEACTIVATED/0']);
+  });
+
+  it('a new version of a formal warning: the personnel service and the file viewer refuse its subject alike (review 05 table, review 07 F-07)', async () => {
+    const employee = await createEmployee(await as(director), newId(), person());
+    await system((tx) => tx.user.update({ where: { id: director }, data: { employeeId: employee.id } }));
+    clearGrantCache();
+    const warning = await documentOf(employee.id, 'abmahnung', 'EMPLOYEE_VISIBLE');
+    const row = await system((tx) => tx.personnelDocument.findUniqueOrThrow({ where: { id: warning.id }, select: { version: true } }));
+    const next = Buffer.from(`%PDF-1.7\n% ${tag} v2 ${newId()}\n%%EOF\n`);
+    const first = await answer(updatePersonnelDocument(await as(director), warning.id, { version: row.version, visibility: 'INTERNAL' }));
+    const second = await answer(announce(director, { fileId: warning.fileId }, next, 'new'));
+    // Control: who manages the file may give it a new version.
+    const control = await answer(announce(superAdmin, { fileId: warning.fileId }, next, 'new'));
+    await system((tx) => tx.user.update({ where: { id: director }, data: { employeeId: null } }));
+    // Both refuse: the personnel service by the right, the viewer because the document's place takes no file
+    // from its subject (the place is not open to them, FL-3).
+    expect([first, second, control]).toEqual(['PERMISSION_DENIED', 'INVALID_STATE', 'ok']);
+  });
+
+  it("use the existing file: a personnel document's file is never offered for a task; a task's file is (review 05 table, review 07 F-07)", async () => {
+    const employee = await createEmployee(await as(director), newId(), person());
+    const doc = await documentOf(employee.id, 'arbeitsvertrag', 'EMPLOYEE_VISIBLE');
+    const task = async (title: string) =>
+      createTask(await as(superAdmin), newId(), {
+        unitId: unit,
+        title: `${title} ${tag}`,
+        assigneeUserId: director,
+        dueOn: dayFromToday(3),
+      });
+    const offered = await announce(superAdmin, { recordType: 'Task', recordId: (await task('X21 Vertrag')).id }, doc.bytes, 'ask');
+    // Control: the same content on another task is offered.
+    const bytes = Buffer.from(`%PDF-1.7\n% ${tag} task ${newId()}\n%%EOF\n`);
+    const firstTask = await task('X21 erste');
+    const uploadId = newId();
+    await announceUpload(await as(superAdmin), uploadId, {
+      fileName: 'aufgabe.pdf',
+      sizeBytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      target: { recordType: 'Task', recordId: firstTask.id },
+      onDuplicate: 'new',
+    });
+    await uploadContent(await as(superAdmin), uploadId, bytes);
+    const control = await announce(superAdmin, { recordType: 'Task', recordId: (await task('X21 zweite')).id }, bytes, 'ask');
+    expect([offered.status === 'duplicate' ? 'offered' : 'own file', control.status === 'duplicate' ? 'offered' : 'own file']).toEqual([
+      'own file',
+      'offered',
+    ]);
+  });
+
   it('a new responsible person: changing it and taking the task over refuse the reviewer alike (F-11)', async () => {
     const { principal, substitute, representationId } = await represented();
     const task = await createTask(await as(director), newId(), {
@@ -249,6 +394,26 @@ describe('X-21: a second way runs what the first way runs', () => {
     expect(first).toBe('PERMISSION_DENIED');
     // The second way sets the head and leaves the profile to who may give it.
     expect({ pending: set.profilesPending, given }).toEqual({ pending: true, given: 0 });
+    // Control (review 07, F-21): who may give the profiles gives them both ways.
+    const other = await createEmployee(await as(superAdmin), newId(), person());
+    const otherAccount = await createUser();
+    await assignRole(otherAccount, 'EMP', unit);
+    await linkAccount(await as(superAdmin), other.id, { version: other.version, userId: otherAccount });
+    clearGrantCache();
+    const controlDepartment = await createDepartment(await as(superAdmin), newId(), {
+      code: `XC${tag}`.toUpperCase().slice(0, 10),
+      name: `Kontrolle ${tag}`,
+    });
+    const controlRow = await setUnitDepartment(await as(superAdmin), unit, controlDepartment.id, true);
+    const byHead = await setDepartmentHead(await as(superAdmin), newId(), {
+      unitDepartmentId: controlRow.inUnit?.unitDepartmentId as string,
+      employeeId: other.id,
+      effectiveFrom: dayFromToday(1),
+    });
+    const givenByHead = await system((tx) =>
+      tx.roleAssignment.count({ where: { userId: otherAccount, source: 'DEPARTMENT_HEAD', endedAt: null } }),
+    );
+    expect({ pending: byHead.profilesPending ?? false, givenByHead }).toEqual({ pending: false, givenByHead: 1 });
   });
 
   it('the heads of a department: switching it off in the hotel and taking it out of the central list end them alike (review 06, F-03)', async () => {
@@ -268,6 +433,8 @@ describe('X-21: a second way runs what the first way runs', () => {
         employeeId: head.id,
         effectiveFrom: dayFromToday(0),
       });
+      // Control (review 07, F-21): the head is shown before the department is switched off.
+      if (!(await headOf(department.id))) throw new Error(`control: no head shown before ${way}`);
       if (way === 'hotel') await setUnitDepartment(await as(superAdmin), unit, department.id, false);
       else await setDepartmentActive(await as(superAdmin), department.id, { version: row.version, active: false });
       if (way === 'central') await setDepartmentActive(await as(superAdmin), department.id, { version: row.version + 1, active: true });
@@ -306,7 +473,7 @@ describe('X-21: a second way runs what the first way runs', () => {
     await documentOf(employee.id, 'personalunterlage-sonstige', 'EMPLOYEE_VISIBLE');
     await system((tx) => tx.personnelDocument.updateMany({ where: { employeeId: employee.id }, data: { documentTypeId: local.id } }));
     const now = await system((tx) => tx.documentType.findUniqueOrThrow({ where: { valueId: local.id }, select: { version: true } }));
-    const first = await answer(
+    const first = await exact(
       setDocumentTypeRules(await as(superAdmin), local.id, {
         validity: 'NONE',
         personnel: true,
@@ -315,7 +482,7 @@ describe('X-21: a second way runs what the first way runs', () => {
       }),
     );
     const value = await system((tx) => tx.masterValue.findUniqueOrThrow({ where: { id: local.id }, select: { version: true } }));
-    const second = await answer(
+    const second = await exact(
       reviewMasterValue(await as(superAdmin), local.id, {
         version: value.version,
         outcome: 'MERGE',
@@ -323,47 +490,95 @@ describe('X-21: a second way runs what the first way runs', () => {
         note: 'X-21',
       }),
     );
-    expect([first, second]).toEqual(['INVALID_STATE', 'INVALID_STATE']);
+    // Review 07, F-21: each for its own reason, not any "invalid state".
+    expect([first, second]).toEqual([
+      'INVALID_STATE:Documents are filed under this type; its sensitivity stays.',
+      'INVALID_STATE:mergeIntoId.other_sensitivity',
+    ]);
   });
 
-  // Review 06, F-26 (entry condition 4 of review 07): the list of second ways is compared with the code. Every
-  // source file that writes role assignments, rights given by hand, department heads, a document type's marks,
-  // a personnel document, or deactivates someone must be named here with the rows that cover it. A new file
-  // that does any of these fails this test until it has its row.
+  // Review 06, F-26 and review 07, F-07 (decision 6): the list of second ways is compared with the code, per
+  // function. Every function that writes role assignments, rights given by hand, a role's rights, department
+  // heads, representations, file links, document types or personnel documents, or deactivates someone, must
+  // be named here with the rows that cover it. A new function that does any of these fails this test until it
+  // has its row. What the scan cannot see is in `tests/support/second-way-scan.ts` and AGENT.md §2.
   const WRITERS: Record<string, string> = {
-    'src/modules/access/granting.service.ts':
-      'the first way for roles and rights (the rights page); every other way goes through it or has a row',
-    'src/modules/access/accounts.service.ts':
-      'deactivating an account on the Users page: rows "deactivation" and "the end of a representation"',
-    'src/modules/access/support.service.ts':
-      'support access gives and ends only its own roles and rights (P-1 to P-8, group-support-view.test.ts)',
-    'src/modules/auth/bootstrap.ts': 'the first-admin command, before any account exists',
-    'src/modules/hr/departments.service.ts':
-      'department heads, and taking a department out: rows "the profiles of a department head", "the heads of a department"',
-    'src/modules/hr/heads.ts': 'a head\'s profiles through the first way, ending heads: row "the profiles of a department head"',
-    'src/modules/hr/lifecycle.service.ts': 'the exit and "deactivate now": rows "deactivation" (two) and "the end of a representation"',
-    'src/modules/hr/personnel.service.ts':
-      'the first way for a personnel document: rows "a formal warning", "the type of a personnel document"',
-    'src/platform/files/document-types.ts':
-      'the first way for a document type\'s marks: rows "the marks of a document type", "the protection of a document"',
-    'src/platform/masterdata/masterdata.service.ts': 'a merge moves the records of a value: row "the protection of a document"',
-    'src/platform/rights/seed.ts': 'the catalogue seed at deploy (no person acts)',
-    'src/testing/factories.ts': 'test factories',
+    'src/modules/access/accounts.service.ts#deactivateAccount': 'the Users page: rows "deactivation", "the end of a representation"',
+    'src/modules/access/granting.service.ts#assignRoleTx':
+      'the first way for roles (the rights page); setting a head goes through it: row "the profiles of a department head"',
+    'src/modules/access/granting.service.ts#endAssignmentTx':
+      'the first way to end a role; the last role ending: row "the end of a representation, every way"',
+    'src/modules/access/granting.service.ts#grantRightTx': 'the first way for rights given by hand (the rights page)',
+    'src/modules/access/granting.service.ts#revokeTx': 'the first way to end a right given by hand (the rights page)',
+    'src/modules/access/granting.service.ts#runSensitiveGrantReminders':
+      'marks a reminder sent (`expiry_reminder_sent_at`); changes no right',
+    'src/modules/access/roles.service.ts#createRole':
+      "the first way for a role's rights (the roles page; standard roles are locked by the database)",
+    'src/modules/access/roles.service.ts#setRolePermissions':
+      "the first way for a role's rights (the roles page; standard roles are locked by the database)",
+    'src/modules/access/support.service.ts#closeGrant':
+      'support access ends only its own roles and rights (P-1 to P-8, group-support-view.test.ts)',
+    'src/modules/access/support.service.ts#grantSupportAccess':
+      'support access gives only its own roles and rights (P-1 to P-8, group-support-view.test.ts)',
+    'src/modules/auth/bootstrap.ts#bootstrap': 'the first-admin command, before any account exists',
+    'src/modules/hr/departments.service.ts#endDepartmentHead':
+      'the first way to end a head: rows "the profiles of a department head", "the heads of a department"',
+    'src/modules/hr/departments.service.ts#setDepartmentHead': 'the first way for heads: row "the profiles of a department head"',
+    'src/modules/hr/heads.ts#endHeads': 'heads ending with the facts: row "the heads of a department"',
+    'src/modules/hr/heads.ts#giveHeadProfiles': 'a head\'s profiles through the first way: row "the profiles of a department head"',
+    'src/modules/hr/heads.ts#takeHeadProfilesBack': 'a withdrawn head\'s profiles: row "the profiles of a department head"',
+    'src/modules/hr/lifecycle.service.ts#deactivate':
+      'the exit, "deactivate now" and the job: rows "deactivation" (three), "the end of a representation"',
+    'src/modules/hr/personnel.service.ts#insertDocument':
+      'the first way for a personnel document: rows "a formal warning", "a new version of a formal warning"',
+    'src/modules/hr/personnel.service.ts#onPersonnelFileLinked': 'the place\'s step when its file arrives: row "use the existing file"',
+    'src/modules/hr/personnel.service.ts#onPersonnelFileUnlinked': 'the place\'s step when its file leaves: row "a formal warning"',
+    'src/modules/hr/personnel.service.ts#removeDocumentsWithoutFile': 'the clean-up of documents whose file never arrived (no person acts)',
+    'src/modules/hr/personnel.service.ts#updatePersonnelDocument':
+      'the first way: rows "a formal warning", "the type of a personnel document"',
+    'src/modules/hr/representation.service.ts#close': 'the one way a representation ends: row "the end of a representation, every way"',
+    'src/modules/hr/representation.service.ts#extendRepresentation':
+      'the first way to extend (review 06): `review-06-fixes-representation.test.ts`',
+    'src/modules/hr/representation.service.ts#runRepresentationTick':
+      'the job starts and ends through `close`: row "the end of a representation, every way"',
+    'src/modules/hr/representation.service.ts#startRepresentation': 'the first way to start one; the substitute rules (works-in)',
+    'src/platform/files/attach.ts#attachFile': 'the one way a file joins a record (X-20): row "use the existing file"',
+    'src/platform/files/attach.ts#detachLink': 'the one way a file leaves a record (X-20): row "a formal warning"',
+    'src/platform/files/document-types.ts#setDocumentTypeRules':
+      'the first way for a type\'s marks: rows "the marks of a document type", "the protection of a document"',
+    'src/platform/masterdata/masterdata.service.ts#reviewMasterValue':
+      'a merge moves the records of a value: row "the protection of a document"',
+    'src/platform/rights/seed.ts#seedCatalogue': 'the catalogue seed at deploy (no person acts)',
+    'src/testing/factories.ts#assignRole': 'test factories',
   };
-  const WRITES =
-    /tx\.(roleAssignment|permissionOverride|departmentHead)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\b|tx\.documentType\.(create|update|upsert)\b|tx\.personnelDocument\.(create|update|updateMany)\b|status: 'DEACTIVATED'|lifecycleStatus: 'DEACTIVATED'|(UPDATE|INSERT INTO) (role_assignments|permission_overrides|department_heads|personnel_documents|document_types)\b|Prisma\.raw\(use\.table\)/;
-  it('every second way is on the list: the files that write these rows are compared with it', () => {
-    const root = resolve(import.meta.dirname, '..');
-    const files: string[] = [];
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const path = join(dir, name);
-        if (name === 'generated' || name === 'node_modules') continue;
-        if (statSync(path).isDirectory()) walk(path);
-        else if (path.endsWith('.ts') && WRITES.test(readFileSync(path, 'utf8'))) files.push(relative(root, path));
-      }
+  it('every second way is on the list: the functions that write these rows are compared with it', () => {
+    expect(secondWayWriters(resolve(import.meta.dirname, '..'), ['src', 'scripts'])).toEqual(Object.keys(WRITERS).sort());
+  });
+
+  it('the scan sees the usual ways of writing these rows, and not a read (review 07, F-07)', () => {
+    const samples: Record<string, string> = {
+      plain: 'async function a(tx) { await tx.roleAssignment.create({ data: {} }); }',
+      'another client name': 'async function a(t) { await t.roleAssignment.create({ data: {} }); }',
+      'the client function': 'async function a() { await db().permissionOverride.updateMany({ where: {}, data: {} }); }',
+      nested: 'async function a(tx) { await tx.user.update({ where: { id }, data: { roleAssignments: { create: { roleId } } } }); }',
+      'documentType.updateMany': 'async function a(tx) { await tx.documentType.updateMany({ where: {}, data: {} }); }',
+      'personnelDocument.upsert': 'async function a(tx) { await tx.personnelDocument.upsert({ where: {}, create: {}, update: {} }); }',
+      'quoted SQL': 'async function a(tx) { await tx.$executeRaw`UPDATE "role_assignments" SET ended_at = now()`; }',
+      'lower-case SQL': "async function a(tx) { await tx.$executeRawUnsafe('update role_assignments set ended_at = now()'); }",
+      'SQL across lines': 'async function a(tx) { await tx.$executeRaw`UPDATE\n    department_heads\n  SET effective_to = now()`; }',
+      'a status from a constant':
+        'async function a(tx) { await tx.user.update({ where: { id }, data: { status: UserStatus.DEACTIVATED } }); }',
+      'rolePermission.createMany': 'async function a(tx) { await tx.rolePermission.createMany({ data: [] }); }',
+      'representation.create': 'async function a(tx) { await tx.representation.create({ data: {} }); }',
+      'fileLink.update': 'const a = async (tx) => { await tx.fileLink.update({ where: { id }, data: {} }); };',
     };
-    walk(join(root, 'src'));
-    expect(files.sort()).toEqual(Object.keys(WRITERS).sort());
+    for (const [name, text] of Object.entries(samples)) expect(writersOf('sample.ts', text), name).toEqual(['a']);
+    // Controls: reads, and a deactivated status asked for in a filter, are no writes.
+    const reads = [
+      'async function a(tx) { await tx.roleAssignment.findMany({ where: { endedAt: null } }); }',
+      "async function a(tx) { await tx.user.findMany({ where: { status: 'DEACTIVATED' } }); }",
+      'async function a(tx) { await tx.$queryRaw`SELECT 1 FROM role_assignments WHERE id = ${id}`; }',
+    ];
+    for (const text of reads) expect(writersOf('sample.ts', text), text).toEqual([]);
   });
 });
