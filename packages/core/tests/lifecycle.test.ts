@@ -193,6 +193,13 @@ describe('offboarding (OF-1 to OF-5)', () => {
     expect(user).toEqual({ status: 'DEACTIVATED', deactivationReason: 'OFFBOARDING' });
     const roles = await system((tx) => tx.roleAssignment.count({ where: { userId: account, endedAt: null } }));
     expect(roles).toBe(0);
+    // Review 06, F-24: "nothing is deleted": the record, the account and the ended roles are all still there.
+    const kept = await system(async (tx) => ({
+      employee: await tx.employee.count({ where: { id: employee.id } }),
+      account: await tx.user.count({ where: { id: account } }),
+      endedRoles: await tx.roleAssignment.count({ where: { userId: account, endedAt: { not: null } } }),
+    }));
+    expect(kept).toEqual({ employee: 1, account: 1, endedRoles: 1 });
     // OF-5: after the deactivation the exit cannot be taken back here.
     const after = await getEmployee(await sa(), employee.id);
     expect(await answer(cancelExit(await sa(), employee.id, { version: after.version }))).toBe('INVALID_STATE');

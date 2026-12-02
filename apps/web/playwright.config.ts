@@ -10,7 +10,8 @@ export default defineConfig({
   globalSetup: './e2e/global-setup.ts',
   workers: 1,
   // A stalled run must fail, not hang: five minutes for the whole suite, 30 s per test.
-  globalTimeout: 5 * 60_000,
+  // Review 06, F-26: five minutes left little margin on a loaded machine (one slow flow stopped the rest).
+  globalTimeout: 10 * 60_000,
   timeout: 30_000,
   fullyParallel: false,
   retries: 0,

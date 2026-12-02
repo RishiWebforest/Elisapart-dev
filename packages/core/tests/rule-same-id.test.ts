@@ -15,6 +15,7 @@ import {
   changeSalary,
   changeTerms,
   createPersonnelDocument,
+  fileCertificate,
   enterDataRequest,
   grantRight,
   requestPersonExport,
@@ -509,6 +510,12 @@ const rows: Row[] = [
       createPersonnelDocument(await as(admin), principals[n] ?? '', id, { documentTypeId: await ownDocument(), visibility: 'INTERNAL' }),
   },
   {
+    // Review 06, F-26: filing a certificate makes a personnel document under the page's id.
+    route: 'admin/employees/[id]/certificates/[sid]',
+    table: 'personnel_documents',
+    make: async (id, n) => fileCertificate(await as(payrollOffice), principals[n] ?? '', id),
+  },
+  {
     route: 'admin/employees/[id]/salary/[sid]',
     table: 'employee_salaries',
     make: async (id, n) =>
@@ -578,6 +585,8 @@ const dataSubjects: string[] = [];
 const grantees: string[] = [];
 const roleHolders: string[] = [];
 let locationA: string;
+/** Review 06, F-26: the payroll office of hotel A, with the payroll module live there. */
+let payrollOffice: string;
 let modelA: string;
 let annaSession: string;
 let foreignExporter: string;
@@ -598,6 +607,15 @@ beforeAll(async () => {
   berta = await createUser();
   await assignRole(berta, 'EMP', unitB);
   support = await createUser({ kind: 'SUPPORT' });
+  payrollOffice = await createUser({ kind: 'PAYROLL_OFFICE' });
+  await assignRole(payrollOffice, 'PO', unitA);
+  await system(async (tx) => {
+    const goLiveId = newId();
+    await tx.goLiveRecord.create({
+      data: { id: goLiveId, unitId: unitA, module: 'payroll', effectiveDate: new Date(), approvedById: admin, releaseVersion: 'test' },
+    });
+    await tx.unitModule.create({ data: { id: newId(), unitId: unitA, module: 'payroll', stage: 'PRODUCTION', currentGoLiveId: goLiveId } });
+  });
   for (let n = 0; n < ROUNDS; n += 1) {
     supportAccounts.push(await createUser({ kind: 'SUPPORT' }));
     const exporter = await createUser();
@@ -711,7 +729,6 @@ afterAll(async () => {
 const NOT_CREATE: Record<string, string> = {
   'admin/document-types/[id]': "a document type's rules",
   'admin/employees/[id]/onboarding/items/[key]': 'an onboarding item marked by its key',
-  'admin/employees/[id]/certificates/[sid]': 'a certificate is filed on a document that exists (personnel-file.test.ts, PF-5)',
   'admin/group-structure/group-managers/[id]': "a person's set of hotels",
   'admin/group-structure/hotel-directors/[id]': "a hotel's director",
   'admin/field-rules/[key]': "a field's replacement text by its key",

@@ -35,6 +35,8 @@ const startWorker = () => {
       ...process.env,
       ...FILES,
       WORKER_QUEUES: 'notifications.fanout,files.scan,files.process,exports.run,search.index,imports.validate,imports.execute',
+      // Review 06, F-20: the worker takes few connections, so the app server keeps its pool for the browser.
+      DATABASE_POOL_MAX: '4',
       MAIL_TRANSPORT: 'memory',
       PUSH_TRANSPORT: 'memory',
       LOG_LEVEL: 'warn',
@@ -50,14 +52,38 @@ const waitForSetup = setInterval(() => {
   }
 }, 200);
 
-const stop = () => {
-  clearInterval(waitForSetup);
+const signal = (sig) => {
   for (const child of [server, worker].filter(Boolean)) {
     try {
-      process.kill(-child.pid, 'SIGTERM');
+      process.kill(-child.pid, sig);
     } catch {
       // already gone
     }
+  }
+};
+const stop = () => {
+  clearInterval(waitForSetup);
+  signal('SIGTERM');
+};
+const alive = (child) => {
+  try {
+    process.kill(-child.pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/**
+ * Review 06 (the long wait of 1 Dec): our own server and worker must be gone before the run ends, or they
+ * hold locks on the test database while the next `pnpm check` runs. Only the processes this script started.
+ */
+const stopAndWait = async () => {
+  stop();
+  for (let i = 0; i < 40 && [server, worker].filter(Boolean).some(alive); i += 1) await new Promise((r) => setTimeout(r, 250));
+  const left = [server, worker].filter(Boolean).filter(alive);
+  if (left.length > 0) {
+    process.stderr.write(`e2e: ${left.length} process(es) of this run still running after 10 s; stopping them now\n`);
+    signal('SIGKILL');
   }
 };
 process.on('exit', stop);
@@ -84,5 +110,5 @@ const code = await new Promise((done) => {
   });
   run.on('exit', (exitCode) => done(exitCode ?? 1));
 });
-stop();
+await stopAndWait();
 process.exit(code);

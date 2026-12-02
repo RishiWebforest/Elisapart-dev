@@ -125,6 +125,8 @@ export default async function setup(): Promise<void> {
   const sarah = await staff('Sarah', 'Vertretung', 'EMP');
   const ended = core.newId();
   const inThreeWeeks = new Date(Date.now() + 21 * 86_400_000).toISOString();
+  // Review 06, F-26: a due day counted from today, not a fixed year.
+  const inSixWeeks = new Date(Date.now() + 42 * 86_400_000).toISOString().slice(0, 10);
   await core.startRepresentation(await core.buildAuthContext(admin.id), ended, {
     employeeId: paul.employeeId,
     substituteUserId: sarah.id,
@@ -136,7 +138,7 @@ export default async function setup(): Promise<void> {
     unitId: hotel,
     title: 'Lieferung prüfen',
     assigneeUserId: paul.id,
-    dueOn: '2030-01-10',
+    dueOn: inSixWeeks,
   });
   await core.takeOverTask(await core.buildAuthContext(sarah.id), ended, paulTask.id);
   const page = await core.representationOf(sa, paul.employeeId);
@@ -155,7 +157,7 @@ export default async function setup(): Promise<void> {
     unitId: hotel,
     title: 'Angebot einholen',
     assigneeUserId: olaf.id,
-    dueOn: '2030-01-10',
+    dueOn: inSixWeeks,
   });
 
   // Review 06 fixes, F-01: a hotel director who sets a department head without the right to give profiles.

@@ -4,6 +4,8 @@
 // second way (F-02, F-04, F-05, F-07, F-10, F-11, F-19); review 06 found three more (F-01, F-02, F-03).
 // A new second way adds its row here (AGENT.md §4).
 import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   announceUpload,
@@ -17,6 +19,7 @@ import {
   createDepartment,
   createEmployee,
   createMasterValue,
+  reviewMasterValue,
   createPersonnelDocument,
   createTask,
   deactivateAccount,
@@ -126,8 +129,7 @@ describe('X-21: a second way runs what the first way runs', () => {
     const warning = await documentOf(employee.id, 'abmahnung', 'EMPLOYEE_VISIBLE');
     const first = await answer(updatePersonnelDocument(await as(director), warning.id, { version: 1, visibility: 'INTERNAL' }));
     const second = await answer(removeFromRecord(await as(director), warning.fileId, warning.linkId));
-    expect(first).not.toBe('ok');
-    expect(second).not.toBe('ok');
+    expect([first, second]).toEqual(['PERMISSION_DENIED', 'PERMISSION_DENIED']);
     expect((await fileDetail(await as(superAdmin), warning.fileId)).id).toBe(warning.fileId);
     await system((tx) => tx.user.update({ where: { id: director }, data: { employeeId: null } }));
   });
@@ -153,7 +155,7 @@ describe('X-21: a second way runs what the first way runs', () => {
       setDocumentTypeRules(await as(director), types.abmahnung as string, { validity: 'NONE', sensitivity: 'NORMAL', version: 1 }),
     );
     expect(onLocal).toBe('PERMISSION_DENIED');
-    expect(onCentral).not.toBe('ok');
+    expect(onCentral).toBe('PERMISSION_DENIED');
   });
 
   /** A person with an account in the hotel and a representation by a colleague, started by the Super Admin. */
@@ -212,8 +214,8 @@ describe('X-21: a second way runs what the first way runs', () => {
     });
     const first = await answer(updateTask(await as(director), task.id, { version: task.version, assigneeUserId: substitute }));
     const second = await answer(takeOverTask(await as(substitute), representationId, task.id));
-    expect(first).not.toBe('ok');
-    expect(second).not.toBe('ok');
+    // The task answers that the reviewer cannot be responsible; taking over answers that the task is not open to it.
+    expect([first, second]).toEqual(['VALIDATION_ERROR', 'INVALID_STATE']);
   });
 
   it('the type of a personnel document: the personnel service and the file viewer refuse a warning alike (F-19)', async () => {
@@ -282,5 +284,86 @@ describe('X-21: a second way runs what the first way runs', () => {
       setExitDate(await as(director), employee.id, { version: employee.version, exitDate: dayFromToday(-1), reason: 'Gestern' }),
     );
     expect([first, second]).toEqual(['PERMISSION_DENIED', 'PERMISSION_DENIED']);
+  });
+
+  it("the protection of a document: changing a type's marks and merging the type refuse alike while documents use it (review 06, F-07)", async () => {
+    const local = await createMasterValue(await as(director), newId(), {
+      listKey: 'document-type',
+      label: `Hausabmahnung X21 ${tag}`,
+      unitId: unit,
+      centralMappingId: types['personalunterlage-sonstige'] as string,
+    });
+    const rules = (await system((tx) => tx.documentType.findUnique({ where: { valueId: local.id }, select: { version: true } }))) ?? {
+      version: 0,
+    };
+    await setDocumentTypeRules(await as(superAdmin), local.id, {
+      validity: 'NONE',
+      personnel: true,
+      sensitivity: 'DISCIPLINARY',
+      version: rules.version,
+    });
+    const employee = await createEmployee(await as(director), newId(), person());
+    await documentOf(employee.id, 'personalunterlage-sonstige', 'EMPLOYEE_VISIBLE');
+    await system((tx) => tx.personnelDocument.updateMany({ where: { employeeId: employee.id }, data: { documentTypeId: local.id } }));
+    const now = await system((tx) => tx.documentType.findUniqueOrThrow({ where: { valueId: local.id }, select: { version: true } }));
+    const first = await answer(
+      setDocumentTypeRules(await as(superAdmin), local.id, {
+        validity: 'NONE',
+        personnel: true,
+        sensitivity: 'NORMAL',
+        version: now.version,
+      }),
+    );
+    const value = await system((tx) => tx.masterValue.findUniqueOrThrow({ where: { id: local.id }, select: { version: true } }));
+    const second = await answer(
+      reviewMasterValue(await as(superAdmin), local.id, {
+        version: value.version,
+        outcome: 'MERGE',
+        mergeIntoId: types['personalunterlage-sonstige'] as string,
+        note: 'X-21',
+      }),
+    );
+    expect([first, second]).toEqual(['INVALID_STATE', 'INVALID_STATE']);
+  });
+
+  // Review 06, F-26 (entry condition 4 of review 07): the list of second ways is compared with the code. Every
+  // source file that writes role assignments, rights given by hand, department heads, a document type's marks,
+  // a personnel document, or deactivates someone must be named here with the rows that cover it. A new file
+  // that does any of these fails this test until it has its row.
+  const WRITERS: Record<string, string> = {
+    'src/modules/access/granting.service.ts':
+      'the first way for roles and rights (the rights page); every other way goes through it or has a row',
+    'src/modules/access/accounts.service.ts':
+      'deactivating an account on the Users page: rows "deactivation" and "the end of a representation"',
+    'src/modules/access/support.service.ts':
+      'support access gives and ends only its own roles and rights (P-1 to P-8, group-support-view.test.ts)',
+    'src/modules/auth/bootstrap.ts': 'the first-admin command, before any account exists',
+    'src/modules/hr/departments.service.ts':
+      'department heads, and taking a department out: rows "the profiles of a department head", "the heads of a department"',
+    'src/modules/hr/heads.ts': 'a head\'s profiles through the first way, ending heads: row "the profiles of a department head"',
+    'src/modules/hr/lifecycle.service.ts': 'the exit and "deactivate now": rows "deactivation" (two) and "the end of a representation"',
+    'src/modules/hr/personnel.service.ts':
+      'the first way for a personnel document: rows "a formal warning", "the type of a personnel document"',
+    'src/platform/files/document-types.ts':
+      'the first way for a document type\'s marks: rows "the marks of a document type", "the protection of a document"',
+    'src/platform/masterdata/masterdata.service.ts': 'a merge moves the records of a value: row "the protection of a document"',
+    'src/platform/rights/seed.ts': 'the catalogue seed at deploy (no person acts)',
+    'src/testing/factories.ts': 'test factories',
+  };
+  const WRITES =
+    /tx\.(roleAssignment|permissionOverride|departmentHead)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\b|tx\.documentType\.(create|update|upsert)\b|tx\.personnelDocument\.(create|update|updateMany)\b|status: 'DEACTIVATED'|lifecycleStatus: 'DEACTIVATED'|(UPDATE|INSERT INTO) (role_assignments|permission_overrides|department_heads|personnel_documents|document_types)\b|Prisma\.raw\(use\.table\)/;
+  it('every second way is on the list: the files that write these rows are compared with it', () => {
+    const root = resolve(import.meta.dirname, '..');
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (name === 'generated' || name === 'node_modules') continue;
+        if (statSync(path).isDirectory()) walk(path);
+        else if (path.endsWith('.ts') && WRITES.test(readFileSync(path, 'utf8'))) files.push(relative(root, path));
+      }
+    };
+    walk(join(root, 'src'));
+    expect(files.sort()).toEqual(Object.keys(WRITERS).sort());
   });
 });

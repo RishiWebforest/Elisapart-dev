@@ -13,6 +13,7 @@ export {
   dayFromToday,
   functionValue,
   functionValues,
+  readerOfTwoHotels,
   system,
 } from '../src/testing/factories';
 export { VirtualAuthenticator } from '../src/testing/virtual-authenticator';

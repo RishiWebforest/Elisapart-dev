@@ -25,7 +25,7 @@ import {
 import { FILE_REMINDERS } from '../src/platform/files/file-reminders';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { indexSearch, ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, historyOf, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, historyOf, readerOfTwoHotels, system } from './helpers';
 
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 160)}`);
 const answer = (promise: Promise<unknown>) =>
@@ -163,6 +163,16 @@ describe('review 05 fixes, the personnel file: reported points (F-20, F-34)', ()
     });
     expect((await getEmployee(await buildAuthContext(directorB), employee.id)).may.personnelFile).toBe(false);
     expect((await getEmployee(await sa(), employee.id)).may.personnelFile).toBe(true);
+    // Review 06, F-26: a reader of two hotels, director of B who also works in A (the person's home): the
+    // directorship in B gives nothing in A, and the employee profile in A does not open the file either.
+    const twoHotels = await readerOfTwoHotels(unitB, unitA);
+    clearGrantCache();
+    expect(
+      await getEmployee(await buildAuthContext(twoHotels), employee.id).then(
+        (d) => d.may.personnelFile,
+        () => 'NOT_FOUND',
+      ),
+    ).not.toBe(true);
   });
 
   it('F-20: a validity reminder of a document marked for the person goes to them and to who manages the file, with a link', async () => {

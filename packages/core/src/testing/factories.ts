@@ -91,6 +91,18 @@ export async function assignRole(userId: string, roleKey: string, unitId?: strin
   });
 }
 
+/**
+ * AGENT.md §6, review 06 F-26: "another unit's data" is tested with a reader of two hotels: the hotel
+ * director of `directs` who is also an employee of `worksIn`. A reader of one hotel proves the database
+ * scope, not the rule. Returns the account's id.
+ */
+export async function readerOfTwoHotels(directs: string, worksIn: string): Promise<string> {
+  const userId = await createUser();
+  await assignRole(userId, 'LA', directs);
+  await assignRole(userId, 'EMP', worksIn);
+  return userId;
+}
+
 /** Registers a software passkey for a user, through the real registration code. */
 export async function createPasskey(userId: string, name = 'Test passkey'): Promise<VirtualAuthenticator> {
   const authenticator = new VirtualAuthenticator();

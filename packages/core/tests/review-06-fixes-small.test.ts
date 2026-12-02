@@ -16,6 +16,8 @@ import {
   createEmployee,
   createPersonnelDocument,
   deactivateNow,
+  reactivateEmployee,
+  setFixedSubstitute,
   disconnectDb,
   exportContent,
   getEmployee,
@@ -309,5 +311,37 @@ describe('review 06 fixes, part 3: the reported points of F-16 and F-18', () => 
     const rows = await withScope(scopeOf(ctxB), (tx) => tx.employeeSalary.count({ where: { employeeId: created.id } }));
     const homeRows = await withScope(scopeOf(await laA()), (tx) => tx.employeeSalary.count({ where: { employeeId: created.id } }));
     expect({ leftLongAgo: rows, home: homeRows }).toEqual({ leftLongAgo: 0, home: 1 });
+  });
+
+  it('F-26: "Reactivate" brings a deactivated record back for who may, and refuses the rest', async () => {
+    const leaver = await createEmployee(await sa(), newId(), person());
+    const version = async () => (await getEmployee(await sa(), leaver.id)).version;
+    expect(await answer(reactivateEmployee(await sa(), leaver.id, { version: await version(), reason: 'Zurück' }))).toBe('INVALID_STATE');
+    await deactivateNow(await sa(), leaver.id, { version: await version(), reason: 'Ausgeschieden' });
+    expect(await answer(reactivateEmployee(await laA(), leaver.id, { version: await version(), reason: 'Zurück' }))).toMatch(
+      /^(PERMISSION_DENIED|NOT_FOUND)$/,
+    );
+    expect(await answer(reactivateEmployee(await sa(), leaver.id, { version: await version(), reason: ' ' }))).toBe('VALIDATION_ERROR');
+    const back = await reactivateEmployee(await sa(), leaver.id, { version: await version(), reason: 'Zurück' });
+    expect([back.status, back.exitDate]).toEqual(['ONBOARDING', null]);
+  });
+
+  it('F-26: a fixed substitute from an earlier day withdraws the one planned later (the "overlap" answer is the database\'s last line only)', async () => {
+    const principal = await withAccount([['EMP', unitA]]);
+    const [s1, s2] = [await createUser(), await createUser()];
+    await assignRole(s1, 'EMP', unitA);
+    await assignRole(s2, 'EMP', unitA);
+    clearGrantCache();
+    const input = (substituteUserId: string, from: number) => ({
+      employeeId: principal.id,
+      substituteUserId,
+      validFrom: day(from),
+      coversTasksAndApprovals: true,
+    });
+    const planned = newId();
+    await setFixedSubstitute(await sa(), planned, input(s1, 5));
+    const earlier = await answer(setFixedSubstitute(await sa(), newId(), input(s2, 3)));
+    const first = await system((tx) => tx.fixedSubstitute.findUniqueOrThrow({ where: { id: planned }, select: { withdrawnAt: true } }));
+    expect({ earlier, withdrawn: first.withdrawnAt !== null }).toEqual({ earlier: 'ok', withdrawn: true });
   });
 });

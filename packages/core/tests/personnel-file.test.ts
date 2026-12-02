@@ -161,6 +161,13 @@ describe('the personnel types', () => {
         'vertragsaenderung',
       ].sort(),
     );
+    // Review 06, F-24: "once": one central value per code, however often the seed ran.
+    const perCode = await ownerQuery<{ code: string; n: number }>(
+      pool,
+      `SELECT code, count(*)::int AS n FROM master_values WHERE list_key = 'document-type' AND unit_id IS NULL AND code = ANY($1) GROUP BY code`,
+      [Object.keys(types)],
+    );
+    expect(perCode.every((row) => row.n === 1)).toBe(true);
     const employee = await createEmployee(await laA(), newId(), person());
     const forDirector = await personnelFile(await laA(), employee.id);
     expect(forDirector.may).toEqual({ add: true, internal: false });
@@ -289,8 +296,9 @@ describe('the payroll office (PF-5)', () => {
     );
     expect(jobs[0]?.n).toBe(1);
     expect((await myDocuments(await buildAuthContext(userId))).documents.map((doc) => doc.source)).toEqual(['PAYROLL_OFFICE']);
-    // Without the right: a hotel director of another hotel, or an employee.
-    expect(await answer(fileCertificate(await buildAuthContext(userId), id, newId()))).not.toBe('ok');
+    // Without the right: a hotel director of another hotel, or an employee (review 06, F-24: both, by their answer).
+    expect(await answer(fileCertificate(await buildAuthContext(userId), id, newId()))).toBe('PERMISSION_DENIED');
+    expect(await answer(fileCertificate(await buildAuthContext(directorB), id, newId()))).toMatch(/^(PERMISSION_DENIED|NOT_FOUND)$/);
   });
 });
 

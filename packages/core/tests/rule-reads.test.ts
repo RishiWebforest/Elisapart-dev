@@ -33,6 +33,7 @@ import {
   listEmployees,
   listInterfaces,
   listMasterValues,
+  listArchive,
   listTasks,
   listTemplates,
   listUnits,
@@ -96,10 +97,11 @@ async function textOf(read: Read): Promise<string> {
   }
 }
 
-const history = (type: string, id: string): Read => ({
+// Review 06, F-24: the history is also read in the reader's own hotel (it used to be left out of that check).
+const history = (type: string, id: string, control = true): Read => ({
   name: `history of ${type}`,
   run: (ctx) => recordHistoryPage(ctx, type, id),
-  control: false,
+  control,
 });
 
 /** Per record type: a record in one hotel and the reads that could show it; or why the type has no such read. */
@@ -178,7 +180,8 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
         reads: [
           { name: 'recordFiles', run: (reading) => recordFiles(reading, 'Task', task.id) },
           { name: 'fileDetail', run: (reading) => fileDetail(reading, tile.id) },
-          history('File', tile.id),
+          // An upload writes its history to the record the file is on (LINK), not to the file: nothing to show here.
+          history('File', tile.id, false),
         ],
       };
     },
@@ -316,7 +319,8 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
           { name: 'getAccount', run: (ctx) => getAccount(ctx, id) },
           // The fixture writes the name straight into the table, so the search index does not know it: no control.
           { name: 'search', run: async (ctx) => (await search(ctx, { q: marker })).items, control: false },
-          history('User', id),
+          // A hotel director does not read accounts (admin.users_view): no history in either hotel.
+          history('User', id, false),
         ],
       };
     },
@@ -333,7 +337,8 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
           { name: 'listUnits', run: (ctx) => listUnits(ctx) },
           { name: 'getUnit', run: (ctx) => getUnit(ctx, hotel.id) },
           { name: 'groupStructure', run: (ctx) => groupStructure(ctx) },
-          history('Unit', hotel.id),
+          // A hotel director does not read the hotel's settings history: none in either hotel.
+          history('Unit', hotel.id, false),
         ],
       };
     },
@@ -486,4 +491,41 @@ describe('X-18: a read is cut by the right, not by "holds any role in the hotel"
       }
     });
   }
+
+  it("counts and archive years leave out the other hotel too, and count the reader's own (review 06, F-24)", async () => {
+    const archive = async () => listArchive(await as(reader), { limit: 50 });
+    const before = await archive();
+    // A closed task in each hotel, closed in a year nobody else's tasks were closed in.
+    const close = async (hotel: Hotel, year: number) => {
+      const task = await createTask(await as(hotel.director), newId(), {
+        unitId: hotel.id,
+        title: `Archiv ${word(hotel === a ? 'A' : 'B')}`,
+        assigneeUserId: hotel.director,
+        dueOn: dayFromToday(2),
+      });
+      await system((tx) =>
+        tx.task.update({
+          where: { id: task.id },
+          data: { status: 'COMPLETED', completedAt: new Date(Date.UTC(year, 5, 15)), archivedAt: new Date(Date.UTC(year, 5, 15)) },
+        }),
+      );
+    };
+    await close(b, 2011);
+    const afterB = await archive();
+    expect(afterB.pagination.total).toBe(before.pagination.total);
+    expect(afterB.years).not.toContain(2011);
+    await close(a, 2012);
+    const afterA = await archive();
+    expect(afterA.pagination.total).toBe(before.pagination.total + 1);
+    expect(afterA.years).toContain(2012);
+    // The task list's count, the same way.
+    const tasksBefore = (await listTasks(await as(reader), { scope: 'all', limit: 1 })).pagination.total;
+    await createTask(await as(b.director), newId(), {
+      unitId: b.id,
+      title: `Zahl ${word('B')}`,
+      assigneeUserId: b.director,
+      dueOn: dayFromToday(2),
+    });
+    expect((await listTasks(await as(reader), { scope: 'all', limit: 1 })).pagination.total).toBe(tasksBefore);
+  });
 });

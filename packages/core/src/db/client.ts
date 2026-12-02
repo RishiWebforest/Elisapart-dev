@@ -12,7 +12,14 @@ function createClient(): PrismaClient {
   // in another zone (a developer's Mac in Asia/Kolkata, say) would shift every time written by the
   // database itself (now(), defaults) by the zone's offset. Found 18 Nov 2026 when an idle session
   // did not lock; the test "database times" guards it.
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString, options: '-c TimeZone=UTC' }) });
+  // Review 06, F-20: the pool and the wait for a free connection are set, not left to the defaults (10, 2 s),
+  // which a loaded machine met ("unable to start a transaction in the given time"). Technical, per process.
+  const max = Number(process.env.DATABASE_POOL_MAX ?? 10);
+  const maxWait = Number(process.env.DATABASE_TX_WAIT_MS ?? 10_000);
+  return new PrismaClient({
+    adapter: new PrismaPg({ connectionString, options: '-c TimeZone=UTC', max }),
+    transactionOptions: { maxWait },
+  });
 }
 
 const globalForPrisma = globalThis as unknown as { elisapartPrisma?: PrismaClient };

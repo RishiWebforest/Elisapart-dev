@@ -27,7 +27,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, readerOfTwoHotels, system } from './helpers';
 
 const day = dayFromToday;
 const reason = async (promise: Promise<unknown>) => {
@@ -196,6 +196,15 @@ describe('review 05 fixes, the employee record: reported points (F-16, F-33)', (
     expect(await reason(setExitDate(await laA(), employee.id, { version: seen.version, exitDate: day(10) }))).toBe(
       'VALIDATION_ERROR:exitDate.before_assignment',
     );
+    // Review 06, F-26: a reader of two hotels, director of A who also works in B: still only A's assignment,
+    // and the same refusal.
+    const twoHotels = await readerOfTwoHotels(unitA, unitB);
+    clearGrantCache();
+    const fromBoth = await getEmployee(await buildAuthContext(twoHotels), employee.id);
+    expect(fromBoth.assignments.map((row) => row.unitId)).toEqual([unitA]);
+    expect(
+      await reason(setExitDate(await buildAuthContext(twoHotels), employee.id, { version: fromBoth.version, exitDate: day(10) })),
+    ).toBe('VALIDATION_ERROR:exitDate.before_assignment');
   });
 
   it('E-19 (decision 17): a person who also works in a hotel the director cannot see counts both hotels, naming only the own', async () => {
