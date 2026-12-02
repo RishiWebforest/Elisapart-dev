@@ -93,6 +93,20 @@ async function stopReason(tx: Tx, first: Claimed, now: Date): Promise<{ reason: 
   });
   // Signed out there: no push, but the device keeps its permission for the next sign-in.
   if (open === 0) return { reason: 'no open session on the device', revoke: false };
+  // Review 06, F-21 (PS-3): signing out and in again on more browsers than allowed leaves each address in
+  // place; only the newest ones up to the limit, on devices with an open session, are reached.
+  const limit = await getSetting(tx, NOTIFICATION_SETTINGS.pushMaxDevicesPerAccount, { at: now });
+  const reached = await tx.pushSubscription.findMany({
+    where: {
+      userId: first.userId,
+      revokedAt: null,
+      device: { revokedAt: null, sessions: { some: { userId: first.userId, endedAt: null, absoluteExpiresAt: { gt: now } } } },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: limit,
+    select: { id: true },
+  });
+  if (!reached.some((row) => row.id === subscription.id)) return { reason: 'more devices with push than allowed', revoke: false };
   return null;
 }
 
@@ -114,10 +128,22 @@ function messageOf(rows: Claimed[], locale: string): Omit<PushMessage, 'delivery
  * transaction, as every look at a person's rights (AGENT.md §4). A message that goes out at once was
  * checked a moment ago by the fan-out.
  */
-async function skipWithoutAccess(channel: 'PUSH' | 'EMAIL', now: Date, userId: string | undefined): Promise<number> {
+async function skipWithoutAccess(
+  channel: 'PUSH' | 'EMAIL',
+  now: Date,
+  userId: string | undefined,
+  /** Review 06, F-14: deliveries whose check failed in an unexpected way; this run sends none of them. */
+  unchecked: Set<string> = new Set(),
+): Promise<number> {
   const waited = await withScope(systemScope(SCOPE), (tx) =>
     tx.notificationDelivery.findMany({
-      where: { channel, state: { in: ['HELD_QUIET_HOURS', 'QUEUED_BUNDLE'] }, dueAt: { lte: now }, ...(userId ? { userId } : {}) },
+      where: {
+        channel,
+        state: { in: ['HELD_QUIET_HOURS', 'QUEUED_BUNDLE'] },
+        dueAt: { lte: now },
+        ...(userId ? { userId } : {}),
+        ...(unchecked.size > 0 ? { id: { notIn: [...unchecked] } } : {}),
+      },
       select: { id: true, userId: true, notification: { select: { entityType: true, entityId: true } } },
       orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
       take: BATCH,
@@ -157,6 +183,8 @@ async function skipWithoutAccess(channel: 'PUSH' | 'EMAIL', now: Date, userId: s
     } catch (error) {
       logger.error({ err: error, deliveries: group.ids }, 'notifications: a waiting message could not be checked');
       await captureError({ source: 'JOB', route: 'notifications.tick', error, userId: group.userId, unitId: null });
+      // Review 06, F-14 (NT-12): held back for this run, not sent unchecked; the next run asks again.
+      for (const id of group.ids) unchecked.add(id);
       continue;
     }
     if (sees) continue;
@@ -172,7 +200,11 @@ async function skipWithoutAccess(channel: 'PUSH' | 'EMAIL', now: Date, userId: s
 }
 
 /** Step 1. Returns the pushes to send. */
-async function claim(now: Date, userId: string | undefined): Promise<{ claimed: number; pushes: Prepared[] }> {
+async function claim(
+  now: Date,
+  userId: string | undefined,
+  unchecked: Set<string> = new Set(),
+): Promise<{ claimed: number; pushes: Prepared[] }> {
   // LG-7: a push is in the person's language while it is offered, else German. Read before the transaction.
   const languages = await languageRows();
   return withScope(systemScope(SCOPE), async (tx) => {
@@ -180,6 +212,7 @@ async function claim(now: Date, userId: string | undefined): Promise<{ claimed: 
       SELECT id FROM notification_deliveries
        WHERE channel = 'PUSH' AND state IN ('PENDING', 'HELD_QUIET_HOURS', 'QUEUED_BUNDLE') AND due_at <= ${now}
          ${userId ? Prisma.sql`AND user_id = ${userId}::uuid` : Prisma.empty}
+         ${unchecked.size > 0 ? Prisma.sql`AND NOT (id = ANY(${[...unchecked]}::uuid[]))` : Prisma.empty}
        ORDER BY due_at, id
        LIMIT ${BATCH}
        FOR UPDATE SKIP LOCKED`;
@@ -268,7 +301,10 @@ async function record(
 ): Promise<'sent' | 'gone' | 'retry' | 'failed'> {
   return withScope(systemScope(SCOPE), async (tx) => {
     if (result.ok) {
-      await tx.pushSubscription.update({ where: { id: push.subscriptionId }, data: { lastSuccessAt: now, failureCount: 0 } });
+      await tx.pushSubscription.update({
+        where: { id: push.subscriptionId },
+        data: { lastSuccessAt: now, failureCount: 0, firstFailureAt: null },
+      });
       return 'sent';
     }
     if (result.gone) {
@@ -290,11 +326,14 @@ async function record(
     // PS-3: an address that failed this often in a row is taken out, so it no longer costs every run a wait.
     // The device registers again when the person next opens the portal there. Review 05, F-38: only once
     // it has not worked for a day (a short outage of a push service takes nothing out), and the person is told.
+    // Review 06, F-22: "a day" counts from the first failure after the last success, not from that success:
+    // an address quiet for weeks and then down for a moment is not taken out.
+    await tx.pushSubscription.updateMany({ where: { id: push.subscriptionId, firstFailureAt: null }, data: { firstFailureAt: now } });
     const since = await tx.pushSubscription.findUniqueOrThrow({
       where: { id: push.subscriptionId },
-      select: { lastSuccessAt: true, createdAt: true, userId: true },
+      select: { firstFailureAt: true, createdAt: true, userId: true },
     });
-    const quietSince = since.lastSuccessAt ?? since.createdAt;
+    const quietSince = since.firstFailureAt ?? now;
     if (
       failing.failureCount >= (await getSetting(tx, NOTIFICATION_SETTINGS.pushRevokeAfterFailures, { at: now })) &&
       now.getTime() - quietSince.getTime() >= 86_400_000
@@ -353,9 +392,10 @@ export async function sendDuePushes(options: { userId?: string; now?: Date } = {
   const now = options.now ?? new Date();
   const transport = pushTransport();
   const result: SendResult = { pushes: 0, sent: 0, gone: 0, retry: 0, failed: 0 };
+  const unchecked = new Set<string>();
   for (;;) {
-    await skipWithoutAccess('PUSH', now, options.userId);
-    const { claimed, pushes } = await claim(now, options.userId);
+    await skipWithoutAccess('PUSH', now, options.userId, unchecked);
+    const { claimed, pushes } = await claim(now, options.userId, unchecked);
     if (claimed === 0) break;
     // PS-3: several at a time, so one address that does not answer delays only its own place in the line.
     let next = 0;
@@ -417,13 +457,15 @@ export async function sendDueEmails(
   const transport = mailTransport();
   // LG-7: an e-mail is in the person's language while it is offered, else German.
   const languages = await languageRows();
+  const unchecked = new Set<string>();
   for (;;) {
-    result.skipped += await skipWithoutAccess('EMAIL', now, options.userId);
+    result.skipped += await skipWithoutAccess('EMAIL', now, options.userId, unchecked);
     const claimed = await withScope(systemScope('notifications: send e-mails'), async (tx) => {
       const locked = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM notification_deliveries
          WHERE channel = 'EMAIL' AND state IN ('PENDING', 'HELD_QUIET_HOURS') AND due_at <= ${now}
            ${options.userId ? Prisma.sql`AND user_id = ${options.userId}::uuid` : Prisma.empty}
+           ${unchecked.size > 0 ? Prisma.sql`AND NOT (id = ANY(${[...unchecked]}::uuid[]))` : Prisma.empty}
          ORDER BY due_at, id
          LIMIT ${BATCH}
            FOR UPDATE SKIP LOCKED`;

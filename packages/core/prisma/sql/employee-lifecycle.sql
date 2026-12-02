@@ -17,7 +17,8 @@ ALTER TABLE return_summaries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE return_summaries FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS return_summaries_person ON return_summaries;
 CREATE POLICY return_summaries_person ON return_summaries USING (app.is_me(user_id)) WITH CHECK (app.is_me(user_id));
--- It is written when a representation ends, by who ends it or the hourly job: anyone may add one; only the
--- person reads and confirms it.
+-- It is written when a representation ends, by who ends it or the hourly job; only the person reads and
+-- confirms it. Review 05, F-40: only for a person who is the principal of a representation the writer sees.
 DROP POLICY IF EXISTS return_summaries_written ON return_summaries;
-CREATE POLICY return_summaries_written ON return_summaries FOR INSERT WITH CHECK (true);
+CREATE POLICY return_summaries_written ON return_summaries FOR INSERT
+  WITH CHECK (EXISTS (SELECT 1 FROM representations r WHERE r.principal_user_id = return_summaries.user_id AND app.unit_in_scope(r.unit_id)));

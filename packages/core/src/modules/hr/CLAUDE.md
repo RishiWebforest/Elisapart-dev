@@ -205,3 +205,7 @@ The planned change of home hotel (UT-1, UT-2) with the move of the personnel fil
 - F-19 (X-19): working conditions and salary under the id of another hotel's row answer `NOT_FOUND` (`sameIdAgain`), as bank details do.
 - F-18: correcting the entry date moves the first salary row only with `hr.salary_edit` in the home hotel, and the history entry names the moved rows (`termsFrom`, `salaryFrom` with the salary's sensitivity); the exit ends roles and hand-given rights only in the hotels whose assignment still ran on the exit day (or today for "deactivate now"); the job `hr.tick` runs its three parts each by itself (`runHrTick` in `tick.ts`, a failed part is kept as an error). "Reactivate" says what is left to do (account, roles, head). The person's own bank change on a deactivated record was reported as accepted; it is refused already (test kept).
 - Tests: probes E4, E5; `review-06-fixes-small.test.ts`.
+
+## Review 06 fixes, part 4 (2 Dec 2026)
+
+Migration `review_06_fixes`: working conditions, salaries and bank details are read through an assignment in a hotel of the scope that runs, is planned or is the home one (`app.employee_in_scope`), not one ended long ago (F-18); a personnel document's file linked onto another record before the review 05 round leaves that record (F-16). Tests: `review-06-fixes-small.test.ts`, `migrations-on-data.test.ts`.

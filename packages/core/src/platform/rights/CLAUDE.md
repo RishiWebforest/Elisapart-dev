@@ -70,3 +70,5 @@ These are raised by database triggers as message text; the engine maps them to `
 ## Review 06 fixes, part 2 (2 Dec 2026; F-11)
 
 `worksInUnit` counts a role until its end (`valid_to`, or `ended_at` set for a later day), not only while it has none, and roles that follow each other without a gap as one stretch over the period. The rights engine already counted planned ends this way; the two now agree.
+
+Review 06 fixes, part 4 (F-12): the apartments right carried over by the review 05 round from a module-wide technology grant that reached only some records is taken back by the migration `review_06_fixes`; a hotel's exception on the old key is moved in the system scope. Probe M2.

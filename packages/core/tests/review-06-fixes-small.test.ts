@@ -33,7 +33,9 @@ import {
 } from '../src';
 import { runLifecycleTick } from '../src/modules/hr/lifecycle.service';
 import { runHrTick } from '../src/modules/hr/tick';
+import { withScope } from '../src/db/scope';
 import { stopSenderBoss } from '../src/platform/jobs';
+import { scopeOf } from '../src/platform/rights/engine/context';
 import { seedCatalogue } from '../src/platform/rights/seed';
 import { ownerPool, ownerQuery, scanUploads } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
@@ -281,5 +283,31 @@ describe('review 06 fixes, part 3: the reported points of F-16 and F-18', () => 
     });
     expect(ran).toEqual(['representation', 'sensitiveGrants']);
     expect(summary).toMatchObject({ lifecycleFailed: 'the first part fails', representationsEnded: 0, sensitiveReminded: 0 });
+  });
+
+  it('F-18: the salary rows are read through an assignment that runs, is planned or is the home one, not one ended long ago', async () => {
+    const created = await createEmployee(await sa(), newId(), person());
+    await changeSalary(await sa(), created.id, newId(), { effectiveFrom: day(-200), monthlyGrossCents: 280_000 });
+    await system((tx) =>
+      tx.employeeUnit.create({
+        data: {
+          id: newId(),
+          employeeId: created.id,
+          unitId: unitB,
+          unitDepartmentId: depB,
+          functionValueId: functionId,
+          effectiveFrom: new Date(`${day(-190)}T00:00:00Z`),
+          effectiveTo: new Date(`${day(-150)}T00:00:00Z`),
+          isHome: false,
+        },
+      }),
+    );
+    const readerB = await createUser();
+    await assignRole(readerB, 'LA', unitB);
+    clearGrantCache();
+    const ctxB = await as(readerB);
+    const rows = await withScope(scopeOf(ctxB), (tx) => tx.employeeSalary.count({ where: { employeeId: created.id } }));
+    const homeRows = await withScope(scopeOf(await laA()), (tx) => tx.employeeSalary.count({ where: { employeeId: created.id } }));
+    expect({ leftLongAgo: rows, home: homeRows }).toEqual({ leftLongAgo: 0, home: 1 });
   });
 });

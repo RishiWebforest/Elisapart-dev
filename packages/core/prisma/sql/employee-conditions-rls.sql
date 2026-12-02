@@ -5,7 +5,9 @@
 CREATE OR REPLACE FUNCTION app.employee_in_scope(e uuid) RETURNS boolean
 LANGUAGE sql STABLE AS $$
   SELECT app.is_system()
-      OR EXISTS (SELECT 1 FROM employee_units eu WHERE eu.employee_id = e AND app.unit_in_scope(eu.unit_id))
+      OR EXISTS (SELECT 1 FROM employee_units eu
+                  WHERE eu.employee_id = e AND app.unit_in_scope(eu.unit_id)
+                    AND (eu.is_home OR eu.effective_to IS NULL OR eu.effective_to > (now() AT TIME ZONE 'Europe/Berlin')::date))
       OR EXISTS (SELECT 1 FROM users u WHERE u.employee_id = e AND u.id = app.user_id())
 $$;
 

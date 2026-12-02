@@ -5,6 +5,8 @@
 // asserts the CORRECT behaviour, so it fails when the suspected defect exists. Each prints one observation
 // line (PROBE_LOG=1) and checks a control first ("control ..."), so a failed set-up is not mistaken for the defect.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -97,6 +99,10 @@ const keys = { p256dh: 'BPublicKeyOfTheDevice', auth: 'authSecret' };
 const endpoint = () => `https://fcm.googleapis.com/fcm/send/${newId()}`;
 
 /** A plain connection as the owner, without any scope (M1, M3). Never printed. */
+const REVIEW_06_SQL = readFileSync(
+  resolve(import.meta.dirname, '../prisma/migrations/20261203090000_review_06_fixes/migration.sql'),
+  'utf8',
+);
 async function plainOwner<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
   const c = new pg.Client({ connectionString: assertTestDatabase(process.env.DATABASE_OWNER_URL, 'DATABASE_OWNER_URL') });
   await c.connect();
@@ -290,8 +296,7 @@ afterAll(async () => {
 // ── M1 ───────────────────────────────────────────────────────────────────
 
 describe('M1 data migrations under forced row-level security without the system scope', () => {
-  // KNOWN-ISSUE: review 06, F-09 (probe M1a); the fix takes this mark off.
-  it.fails('M1a the validity dates of file versions (20261202130000_review_05_version_dates)', async () => {
+  it('M1a the validity dates of file versions (20261202130000_review_05_version_dates)', async () => {
     const validity = await system((tx) =>
       tx.documentType.findFirst({
         where: { personnel: true, validityDateMode: { not: 'NONE' }, sensitivity: 'NORMAL', value: { unitId: null } },
@@ -333,7 +338,15 @@ describe('M1 data migrations under forced row-level security without the system 
         await c.query('BEGIN');
         await c.query(`SET LOCAL statement_timeout = '10s'`);
         const scope = (await c.query<{ s: string | null }>(`SELECT current_setting('app.scope', true) AS s`)).rows[0]?.s ?? null;
-        const plain = await c.query(migration, [file.id]);
+        // Review 06 fixes, part 4 (a change by the plan's fix, named in its status block): the deploy runs the
+        // migration that repeats the statement in the system scope; it must reach the row on its own.
+        await c.query(REVIEW_06_SQL);
+        // Read back in the system scope (the migration resets the scope at its end).
+        await c.query(`SELECT set_config('app.scope', 'system', true)`);
+        const plain = await c.query(`SELECT 1 FROM file_versions WHERE id = $1 AND valid_until::text = $2`, [
+          row.version_id,
+          row.file_until,
+        ]);
         await c.query('ROLLBACK');
         await c.query('BEGIN');
         await c.query(`SET LOCAL statement_timeout = '10s'`);
@@ -430,8 +443,7 @@ describe('M1 data migrations under forced row-level security without the system 
 // ── M2 ───────────────────────────────────────────────────────────────────
 
 describe('M2 the apartments migration twins a module-wide technology grant', () => {
-  // KNOWN-ISSUE: review 06, F-12 (probe M2); the fix takes this mark off.
-  it.fails('M2 a technology grant for OWN records becomes admin.locations_manage with ALL', async () => {
+  it('M2 a technology grant for OWN records becomes admin.locations_manage with ALL', async () => {
     const t = await createUser();
     await assignRole(t, 'EMP', unitA);
     clearGrantCache();
@@ -470,6 +482,10 @@ describe('M2 the apartments migration twins a module-wide technology grant', () 
         [t],
       );
       made.push(...twins.map((r) => r.id));
+      // Review 06 fixes, part 4 (a change by the plan's fix): the review 06 migration takes such a twin back.
+      await plainOwner(async (c) => {
+        await c.query(REVIEW_06_SQL);
+      });
       await system((tx) => tx.user.update({ where: { id: t }, data: { rightsVersion: { increment: 1 } } }));
       clearGrantCache();
       const after = await holdsIn(t, 'admin.locations_manage', unitA);
@@ -541,8 +557,7 @@ describe('M3 sign-in and a change of the person’s sessions take their locks in
 // ── M4 ───────────────────────────────────────────────────────────────────
 
 describe('M4 a waiting message whose access check fails unexpectedly', () => {
-  // KNOWN-ISSUE: review 06, F-14 (probe M4); the fix takes this mark off.
-  it.fails('M4 a bundled push whose task read throws a non-AppError is sent anyway', async () => {
+  it('M4 a bundled push whose task read throws a non-AppError is sent anyway', async () => {
     const anna = await createUser();
     await assignRole(anna, 'EMP', unitA);
     const ben = await createUser();
@@ -1007,8 +1022,7 @@ describe('C1 a certificate filed twice under the same id, and under another hote
 // ── P1 ───────────────────────────────────────────────────────────────────
 
 describe('P1 the push device limit and signing out and in again', () => {
-  // KNOWN-ISSUE: review 06, F-21 (probe P1); the fix takes this mark off.
-  it.fails('P1 three browsers one after another with a limit of 2', async () => {
+  it('P1 three browsers one after another with a limit of 2', async () => {
     const setTo = (value: number) =>
       withScope(systemScope('probe'), (tx) =>
         setSetting(tx, SYSTEM_ACTOR, NOTIFICATION_SETTINGS.pushMaxDevicesPerAccount, value, { reason: 'review 06 probe' }),

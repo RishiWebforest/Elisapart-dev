@@ -1949,6 +1949,8 @@ model PushSubscription {
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   lastSuccessAt DateTime? @map("last_success_at") @db.Timestamptz(6)
   failureCount  Int       @default(0) @map("failure_count")
+  /// Review 06, F-22: the first failure after the last success; "not working for a day" counts from it.
+  firstFailureAt DateTime? @map("first_failure_at") @db.Timestamptz(6)
   revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(6)
   revokeReason  String?   @map("revoke_reason")
 
@@ -2902,7 +2904,7 @@ enum RetentionCandidateState {
 /// removal, until lifted or until a date.
 model LegalHold {
   id            String    @id @db.Uuid
-  /// The hotel whose records the hold covers; null = all hotels. A reference, not ownership: the table is read at group level only (AGENT.md keeps the name `unit_id` for ownership; renaming this column needs a migration of its own).
+  /// The hotel whose records the hold covers; null = all hotels. A reference, not ownership: the table is read at group level only (AGENT.md keeps the name `unit_id` for ownership; renamed `subject_unit_id` by the review 05 fixes).
   subjectUnitId String?   @map("subject_unit_id") @db.Uuid
   categoryKeys  String[]  @map("category_keys")
   periodFrom    DateTime  @map("period_from") @db.Date
