@@ -23,9 +23,7 @@ async function openSheet(page: import('@playwright/test').Page) {
 // P-RT (review 06 F-16 R1 fix, part 3): a second save of the person's own hotel text, made before the page's
 // refresh has arrived, must not be told "someone else changed this". The refresh (an RSC request) is held
 // back 4 s to make the timing that round 3 of the baseline met by chance certain.
-// KNOWN-ISSUE: review 07, F-09 (P-RT)
 test('P-RT: a second save before the page refreshed is not a conflict', async ({ page }) => {
-  test.fail();
   const { sheet, german } = await openSheet(page);
   await page.route('**/*', async (route) => {
     if (route.request().headers()['rsc'] === '1') await new Promise((r) => setTimeout(r, 4000));
@@ -66,9 +64,7 @@ test('P-RT control: a second save after the refresh is saved', async ({ page }) 
 
 // P-RS (review 06 F-17, part 5b difference 1): with a waiting return summary, a click in the menu (a page
 // change inside the app) must not open another page. The menu link to the Info Board is a client link.
-// KNOWN-ISSUE: review 07, F-05 (P-RS)
 test('P-RS: a menu click does not pass the return summary', async ({ page }) => {
-  test.fail();
   await signIn(page, fixtures().step3.paul);
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible();
   await page

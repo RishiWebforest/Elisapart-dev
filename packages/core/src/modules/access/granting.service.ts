@@ -340,6 +340,24 @@ export async function endAssignmentTx(tx: Tx, ctx: AuthContext, userId: string, 
     .filter((d): d is Date => d !== null)
     .sort((a, b) => a.getTime() - b.getTime())[0];
   if (currentEnd && currentEnd <= endAt) return assignment;
+  // Review 07, F-11 (decision 8): an end on a later day makes a role with sensitive rights a sensitive role for
+  // a time, which needs the right to give one (as giving it with an end does, and `grantRightTx`).
+  if (endAt > ctx.now) {
+    const role = await tx.role.findUniqueOrThrow({
+      where: { id: assignment.roleId },
+      include: { permissions: { select: { permissionKey: true } } },
+    });
+    const scope = { scopeType: assignment.scopeType as GrantScopeType, scopeUnitId: assignment.scopeUnitId };
+    const sensitive = role.permissions
+      .map((p) => permissionByKey(p.permissionKey))
+      .some((p) => p !== undefined && p.sensitive && (p.scopeKind === 'UNIT' || scope.scopeType === 'GROUP_WIDE'));
+    const delegation = permissionByKey(SENSITIVE_DELEGATION);
+    if (sensitive && delegation && !holds(ctx, delegation, scope as ScopeInput)) {
+      throw new AppError('PERMISSION_DENIED', 403, 'You may not give a sensitive right for a time.', [
+        { field: 'permission', code: SENSITIVE_DELEGATION, message: 'This right is missing.' },
+      ]);
+    }
+  }
   if (await isLastSuperAdmin(tx, assignment, ctx.now)) throw lastSuperAdmin();
   const updated = await tx.roleAssignment.update({
     where: { id: assignmentId },
@@ -797,6 +815,52 @@ export async function runSensitiveGrantReminders(now: Date = new Date()): Promis
           actorUserId: null,
           params: { right: row.permissionKey ?? '', until },
           dedupeKey: `account.rights.sensitive-ending:${row.id}`,
+        })
+      )
+        sensitiveReminded += 1;
+    }
+    // Review 07, F-11 (decision 8): a role with sensitive rights given for a time, or given an end later, is
+    // reminded the same way; the message names the role.
+    const sensitiveRoles = await tx.role.findMany({
+      where: { permissions: { some: { permissionKey: { in: sensitiveKeys } } } },
+      select: { id: true, name: true },
+    });
+    const soon = new Date(now.getTime() + hours * 3_600_000);
+    const roles = await tx.roleAssignment.findMany({
+      where: {
+        roleId: { in: sensitiveRoles.map((role) => role.id) },
+        expiryReminderSentAt: null,
+        validFrom: { lte: now },
+        OR: [
+          { endedAt: null, validTo: { gt: now, lte: soon } },
+          { endedAt: { gt: now, lte: soon }, OR: [{ validTo: null }, { validTo: { gt: now } }] },
+        ],
+      },
+      select: { id: true, userId: true, roleId: true, assignedById: true, endedById: true, validTo: true, endedAt: true },
+    });
+    const names = new Map(sensitiveRoles.map((role) => [role.id, role.name as Record<string, string>]));
+    for (const row of roles) {
+      const claimed = await tx.roleAssignment.updateMany({
+        where: { id: row.id, expiryReminderSentAt: null },
+        data: { expiryReminderSentAt: now },
+      });
+      const end = [row.validTo, row.endedAt].filter((d): d is Date => d !== null).sort((a, b) => a.getTime() - b.getTime())[0];
+      if (claimed.count === 0 || !end) continue;
+      const until = berlinDate(new Date(end.getTime() - 1))
+        .split('-')
+        .reverse()
+        .join('.');
+      const name = names.get(row.roleId);
+      if (
+        await notifyOnce(tx, {
+          event: 'account.rights.sensitive-ending',
+          recordType: 'User',
+          recordId: row.userId,
+          unitId: null,
+          recipients: { users: [...new Set([row.userId, row.assignedById, ...(row.endedById ? [row.endedById] : [])])] },
+          actorUserId: null,
+          params: { right: name?.de ?? name?.en ?? '', until },
+          dedupeKey: `account.rights.sensitive-ending:role:${row.id}`,
         })
       )
         sensitiveReminded += 1;

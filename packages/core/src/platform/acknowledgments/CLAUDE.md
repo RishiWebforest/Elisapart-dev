@@ -47,3 +47,7 @@ F-38: the refusal `cannot_open` names nobody: its detail hands back the ids the 
 
 - F-06: who may be asked, and the asker's own rights on the file, are checked without opening the file (no line in the access log).
 - F-16: a new version of an internal or disciplinary personnel document asks nobody again by itself (rights of others cannot be read inside the transaction); who manages the file asks again.
+
+## Review 07 fixes, part 4 (2 Dec 2026; F-06, decision 5)
+
+A new version of an internal or disciplinary personnel document (`askAgainForVersion`) asks the person again when the document is marked for them (`EMPLOYEE_VISIBLE`, a warning included): it is open to them by that mark. The others asked about the old version are not asked again (their rights cannot be read in the transaction); whoever asked them gets `acknowledgments.version-replaced` with the link to the personnel file and asks again whom they choose. An internal document asks nobody again, and the same message goes out. Probe P-N1.

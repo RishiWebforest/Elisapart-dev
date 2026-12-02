@@ -135,3 +135,7 @@ S-7 as corrected: a sign-in ends the other accounts' open sessions in the browse
 ## Review 07 fixes, part 3 (2 Dec 2026; F-16)
 
 `signInWithPassword` and `signInWithPasskey` take the person's lock before they write the password or passkey row (the failed-attempts reset; the passkey's counter), the order of a password change and of removing a passkey. Both pairs deadlocked when they came at the same moment. Test: `review-07-fixes.test.ts`.
+
+## Review 07 fixes, part 4 (2 Dec 2026; F-20)
+
+Starting a view with a hotel turns only "this person's rights cannot be built" (an `AppError`) into "not a hotel of this person"; any other failure (the database) goes up as it is. Test: `review-07-fixes-view.test.ts` (it replaces the rights builder for one account).

@@ -763,9 +763,25 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
       const preference = await tx.notificationPreference.findUnique({ where: { userId: subject } });
       // DX-3 (review 04, F-07): the message as the person got it, with other people by role and hotel and
       // without what others wrote. Each message type says which of its values those are (`events.ts`).
+      // Review 07, F-14: a message about another person's personnel document (a request to confirm it) names
+      // no title, as in the part "files": the title is that person's data.
+      const employeeId = (await tx.user.findUniqueOrThrow({ where: { id: subject }, select: { employeeId: true } })).employeeId;
+      const othersDocuments = new Set(
+        (
+          await tx.personnelDocument.findMany({
+            where: {
+              fileId: { in: notifications.filter((row) => row.entityType === 'File').map((row) => row.entityId) },
+              ...(employeeId ? { employeeId: { not: employeeId } } : {}),
+            },
+            select: { fileId: true },
+          })
+        ).map((row) => row.fileId),
+      );
       const messageRows: string[][] = [];
       for (const row of notifications) {
-        const text = renderForExport(row.eventTypeKey, (row.params ?? {}) as Record<string, unknown>, lang, {
+        const params = { ...((row.params ?? {}) as Record<string, unknown>) };
+        if (row.entityType === 'File' && othersDocuments.has(row.entityId) && 'title' in params) params.title = OTHER_DOCUMENT[lang];
+        const text = renderForExport(row.eventTypeKey, params, lang, {
           actor: await people.label(row.actorUserId),
           anotherPerson: t.someone,
           leftOut: t.textLeftOut,

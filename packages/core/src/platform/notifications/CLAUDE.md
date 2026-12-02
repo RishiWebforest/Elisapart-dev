@@ -97,3 +97,9 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 ## Review 07 fixes, part 2 (2 Dec 2026)
 
 - F-15: `notificationHref` opens an `hr.*` message at its `href` (none: nothing). A message that waited (quiet hours, a bundle) is checked with its event and values (`canSeeRecord(ctx, { recordType, recordId, event, params })`), so an event with its own rule in `canSee` keeps it when it waited: `hr.department.head-profiles` is asked under `admin.rights_manage`, and only while its head (`params.headId`) is not withdrawn. Waiting messages are grouped by person, record and event.
+
+## Review 07 fixes, part 4 (2 Dec 2026)
+
+- Events `acknowledgments.version-replaced` (F-06: a new version of an internal or disciplinary personnel document ended the requests made for the old one; to whoever made them, with the record's link) and `hr.employee.bank-replaced` (F-20: an office bank entry replaced by another one with the same start; to whoever entered it).
+- F-19: an address taken again (`savePushSubscription`) starts without its old first failure, and one that was switched off or taken out counts as new for the limit (`created_at` is set again). A waiting message whose access check fails in an unexpected way counts a try each run and is `FAILED` after `MAX_ATTEMPTS` ("the access check failed every time") instead of waiting for ever.
+- Tests: `review-07-fixes.test.ts`.

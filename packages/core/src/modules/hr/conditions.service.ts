@@ -15,7 +15,7 @@ import { protectFields } from '../../platform/rights/engine/fields';
 import { sameIdAgain } from '../../platform/same-id';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { detailOf, forChange, loadVisible, type EmployeeDetail } from './employees.service';
-import { currentBankRow } from './record';
+import { currentBankRow, replacedByRow } from './record';
 import { invalidState, lockEmployee, notFound } from './shared';
 import { usableModel } from './working-time.service';
 
@@ -398,7 +398,23 @@ export async function changeBank(ctx: AuthContext, employeeId: string, bankId: s
     assertChangeable(employee, input.effectiveFrom ?? berlinDate(ctx.now));
     const taken = await tx.employeeBankAccount.findUnique({ where: { id: bankId }, select: { employeeId: true } });
     if (taken && taken.employeeId !== employeeId) throw notFound();
-    if (!taken) await writeBank(tx, ctx, employeeId, bankId, home.unitId, input, 'ADMIN');
+    if (!taken) {
+      await writeBank(tx, ctx, employeeId, bankId, home.unitId, input, 'ADMIN');
+      // Review 07, F-20 (review 06 decision 8): whoever entered an office entry this one replaced is told.
+      for (const row of await replacedByRow(tx, employeeId, bankId)) {
+        if (!row.createdById || row.createdById === ctx.principal.userId) continue;
+        await notify(tx, {
+          event: 'hr.employee.bank-replaced',
+          recordType: 'Employee',
+          recordId: employeeId,
+          unitId: home.unitId,
+          recipients: { users: [row.createdById] },
+          actorUserId: ctx.principal.userId,
+          params: { name: `${employee.firstName} ${employee.lastName}`, day: dayOf(row.effectiveFrom).split('-').reverse().join('.') },
+          dedupeKey: `hr.employee.bank-replaced:${row.id}`,
+        });
+      }
+    }
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
   }).catch((error: unknown) => sameIdAgain<EmployeeDetail>(error, async () => null));
 }
@@ -627,10 +643,10 @@ export async function changeOwnBank(ctx: AuthContext, bankId: string, input: Ban
         payrollRelevant: true,
       },
     });
-    // Decision 10 (F-14): the newest entry wins; an office entry planned for later is replaced, and the office is told.
-    const replaced = await tx.employeeBankAccount.count({
-      where: { employeeId: employee.id, source: { not: 'EMPLOYEE' }, effectiveFrom: { gt: new Date(`${berlinDate(ctx.now)}T00:00:00Z`) } },
-    });
+    // Decision 10 (F-14): the newest entry wins; an office entry planned for later is replaced, and the office is
+    // told. Review 07, F-20: only what this change replaced counts, not entries replaced by an earlier one.
+    const today = new Date(`${berlinDate(ctx.now)}T00:00:00Z`);
+    const replaced = (await replacedByRow(tx, employee.id, bankId)).filter((row) => row.effectiveFrom > today).length;
     await tellOwnChange(tx, ctx, employee.id, home.unitId, changeId, ['bank'], replaced > 0 ? 'replaced' : 'yes');
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employee.id), { revealSalary: false });
   }).catch((error: unknown) => sameIdAgain<EmployeeDetail>(error, async () => null));

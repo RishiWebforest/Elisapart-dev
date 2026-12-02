@@ -5,6 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   AppError,
   buildAuthContext,
+  changeBank,
+  changeOwnBank,
   clearGrantCache,
   createDepartment,
   createEmployee,
@@ -22,7 +24,7 @@ import {
   setUnitDepartment,
   type CreateEmployeeInput,
 } from '../src';
-import { endRoleAssignment, revokeRight } from '../src/modules/access/granting.service';
+import { endRoleAssignment, revokeRight, runSensitiveGrantReminders } from '../src/modules/access/granting.service';
 import { deactivateAccount } from '../src/modules/access/accounts.service';
 import { changePassword, removePasskey } from '../src/modules/auth/account.service';
 import { passkeySignInOptions, signInWithPasskey } from '../src/modules/auth/passkey.service';
@@ -37,9 +39,11 @@ import { stopSenderBoss } from '../src/platform/jobs';
 import { authTx, startSession } from '../src/modules/auth/session.service';
 import { planDeliveries } from '../src/platform/notifications/delivery.service';
 import { eventType } from '../src/platform/notifications/events';
+import { revokePushSubscription } from '../src/platform/notifications/preferences.service';
+import { sentPushes } from '../src/platform/notifications/push-transport';
+import { HR_SETTINGS, NOTIFICATION_SETTINGS } from '../src/platform/settings/catalogue';
 import { notificationHref } from '../src/platform/notifications/infoboard.service';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { HR_SETTINGS } from '../src/platform/settings/catalogue';
 import { getSetting, setSetting } from '../src/platform/settings/settings.service';
 import { assignRole, createPasskey, createUnit, createUser, createUserWithPassword, dayFromToday, functionValues, system } from './helpers';
 
@@ -213,11 +217,14 @@ async function deviceWithPush(userId: string) {
       client: { ip: '127.0.0.1', userAgent: 'vitest' },
     }),
   );
-  await savePushSubscription(await as(userId), session.sessionId, newId(), {
-    endpoint: `https://fcm.googleapis.com/fcm/send/${newId()}`,
+  const endpoint = `https://fcm.googleapis.com/fcm/send/${newId()}`;
+  const subscriptionId = newId();
+  await savePushSubscription(await as(userId), session.sessionId, subscriptionId, {
+    endpoint,
     p256dh: 'BPublicKeyOfTheDevice',
     auth: 'authSecret',
   });
+  return { sessionId: session.sessionId, endpoint, subscriptionId };
 }
 /** The head's "access still missing" message for `userId`, held for the quiet period, as the fan-out writes it. */
 async function heldHeadMessage(userId: string, account: string, headId: string) {
@@ -549,5 +556,173 @@ describe('review 07 fixes, part 3: lock orders that can meet (F-16)', () => {
     }
     show('substitutes', outcomes);
     expect(outcomes.filter(deadlocked), outcomes.join(' | ')).toEqual([]);
+  });
+});
+
+// ── Part 4: screens and smaller points ───────────────────────────────────────
+
+describe('review 07 fixes, part 4: a sensitive role for a time is reminded before it ends (F-11, decision 8)', () => {
+  it('once, to the holder and who gave it', async () => {
+    // The payroll office's profile holds sensitive rights (the payroll export, its documents); it is for
+    // outside accounts.
+    const holder = await createUser({ kind: 'PAYROLL_OFFICE' });
+    await assignRole(holder, 'PO', unitA);
+    const role = await system((tx) =>
+      tx.roleAssignment.findFirstOrThrow({ where: { userId: holder, scopeUnitId: unitA, role: { profile: 'PO' } }, select: { id: true } }),
+    );
+    const now = new Date();
+    await system((tx) => tx.roleAssignment.update({ where: { id: role.id }, data: { validTo: new Date(now.getTime() + 3_600_000) } }));
+    const sent = () =>
+      system((tx) => tx.roleAssignment.findUniqueOrThrow({ where: { id: role.id }, select: { expiryReminderSentAt: true } }));
+    expect((await sent()).expiryReminderSentAt).toBeNull();
+    await runSensitiveGrantReminders(now);
+    expect((await sent()).expiryReminderSentAt).not.toBeNull();
+    const jobs = async () =>
+      (
+        await ownerQuery<{ n: number }>(
+          pool,
+          `SELECT count(*)::int AS n FROM pgboss.job WHERE name = 'notifications.fanout' AND data->>'dedupeKey' = $1`,
+          [`account.rights.sensitive-ending:role:${role.id}`],
+        )
+      )[0]?.n ?? 0;
+    expect(await jobs()).toBe(1);
+    await runSensitiveGrantReminders(now);
+    expect(await jobs()).toBe(1);
+  });
+});
+
+/** An IBAN with correct check digits (ISO 13616). */
+function iban(n: number): string {
+  const bban = `37040044${String(n).padStart(10, '0')}`;
+  const digits = `${bban}DE00`.replace(/[A-Z]/g, (letter) => String(letter.charCodeAt(0) - 55));
+  let rest = 0;
+  for (const digit of digits) rest = (rest * 10 + Number(digit)) % 97;
+  return `DE${String(98 - rest).padStart(2, '0')}${bban}`;
+}
+const ownChangeBankValues = async (employeeId: string) =>
+  (
+    await ownerQuery<{ bank: string }>(
+      pool,
+      `SELECT data->'params'->>'bank' AS bank FROM pgboss.job WHERE name = 'notifications.fanout' AND data->>'event' = 'hr.employee.own-change' AND data->>'recordId' = $1 AND data->>'dedupeKey' LIKE '%:bank' ORDER BY created_on`,
+      [employeeId],
+    )
+  ).map((row) => row.bank);
+
+describe('review 07 fixes, part 4: bank details (F-20, the reported points)', () => {
+  it("the person's second own change does not say again that an office entry was replaced", async () => {
+    const p = await withAccount([['EMP', unitA]]);
+    await changeBank(await sa(), p.id, newId(), { effectiveFrom: day(10), accountHolder: 'Rita Sommer', iban: iban(701) });
+    await changeOwnBank(await as(p.userId), newId(), { accountHolder: 'Rita Sommer', iban: iban(702) });
+    await changeOwnBank(await as(p.userId), newId(), { accountHolder: 'Rita Sommer', iban: iban(703) });
+    expect(await ownChangeBankValues(p.id)).toEqual(['replaced', 'yes']);
+  });
+
+  it('whoever entered an office entry that another office entry replaced is told', async () => {
+    const p = await withAccount([['EMP', unitA]]);
+    const first = await createUser();
+    await assignRole(first, 'SA');
+    clearGrantCache();
+    await changeBank(await as(first), p.id, newId(), { effectiveFrom: day(10), accountHolder: 'Rita Sommer', iban: iban(711) });
+    await changeBank(await sa(), p.id, newId(), { effectiveFrom: day(10), accountHolder: 'Rita Sommer', iban: iban(712) });
+    const told = await ownerQuery<{ n: number }>(
+      pool,
+      `SELECT count(*)::int AS n FROM pgboss.job WHERE name = 'notifications.fanout' AND data->>'recordId' = $1 AND data->'recipients'->'users' ? $2`,
+      [p.id, first],
+    );
+    expect(told[0]?.n).toBe(1);
+  });
+});
+
+describe('review 07 fixes, part 4: push (F-19, the reported points)', () => {
+  const keys = { p256dh: 'BPublicKeyOfTheDevice', auth: 'authSecret' };
+  it('a waiting push whose access check keeps failing ends after the usual tries, not never', async () => {
+    const user = await createUser();
+    await assignRole(user, 'EMP', unitA);
+    await deviceWithPush(user);
+    const task = await createTask(await sa(), newId(), { unitId: unitA, title: `Prüfung ${tag}`, assigneeUserId: user, dueOn: day(3) });
+    const base = eventType('tasks.task.assigned');
+    if (!base) throw new Error('no event');
+    const notificationId = newId();
+    await ownerQuery(
+      pool,
+      `INSERT INTO notifications (id, recipient_user_id, event_type_key, entity_type, entity_id, params, mandatory, emergency, dedupe_key, created_at)
+       VALUES ($1, $2, 'tasks.task.assigned', 'Task', $3, $4::jsonb, false, false, $5, now())`,
+      [notificationId, user, task.id, JSON.stringify({ title: task.title, actor: 'Marlene' }), `test:${notificationId}`],
+    );
+    await withScope(systemScope('test'), (tx) => planDeliveries(tx, { notificationId, userId: user, event: base, now: inQuietHours() }));
+    // Reading this one task raises a plain database error (a restrictive rule, removed below), as review 06's M4.
+    const fn = `r7_check_${tag}`;
+    await pool.query(`
+      CREATE FUNCTION ${fn}(t uuid) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        IF t = '${task.id}'::uuid THEN RAISE EXCEPTION 'review 07 test: the read of this task fails'; END IF;
+        RETURN true;
+      END $$;
+      GRANT EXECUTE ON FUNCTION ${fn}(uuid) TO PUBLIC;
+      CREATE POLICY ${fn} ON tasks AS RESTRICTIVE FOR SELECT USING (${fn}(id));`);
+    try {
+      for (let run = 0; run < 5; run += 1) await sendDuePushes({ userId: user, now: new Date(Date.now() + run * 600_000) });
+    } finally {
+      await pool.query(`DROP POLICY ${fn} ON tasks; DROP FUNCTION ${fn}(uuid);`);
+    }
+    const [row] = await ownerQuery<{ state: string }>(
+      pool,
+      `SELECT state::text AS state FROM notification_deliveries WHERE notification_id = $1 AND channel = 'PUSH'`,
+      [notificationId],
+    );
+    expect(row?.state).toBe('FAILED');
+  });
+
+  it('an address taken out and registered again starts without its old first failure', async () => {
+    const user = await createUser();
+    await assignRole(user, 'EMP', unitA);
+    const device = await deviceWithPush(user);
+    await system((tx) =>
+      tx.pushSubscription.update({
+        where: { id: device.subscriptionId },
+        data: { firstFailureAt: new Date(Date.now() - 2 * 86_400_000), failureCount: 5, revokedAt: new Date(), revokeReason: 'failed' },
+      }),
+    );
+    await savePushSubscription(await as(user), device.sessionId, newId(), { endpoint: device.endpoint, ...keys });
+    const row = await system((tx) =>
+      tx.pushSubscription.findUniqueOrThrow({ where: { id: device.subscriptionId }, select: { firstFailureAt: true, revokedAt: true } }),
+    );
+    expect(row).toEqual({ firstFailureAt: null, revokedAt: null });
+  });
+
+  it('a device that switched push on again counts as the newest when the limit is lowered', async () => {
+    const limit = () => withScope(systemScope('test'), (tx) => getSetting(tx, NOTIFICATION_SETTINGS.pushMaxDevicesPerAccount));
+    const setLimit = (n: number) =>
+      withScope(systemScope('test'), (tx) => setSetting(tx, SYSTEM_ACTOR, NOTIFICATION_SETTINGS.pushMaxDevicesPerAccount, n));
+    const before = await limit();
+    await setLimit(3);
+    try {
+      const user = await createUser();
+      await assignRole(user, 'EMP', unitA);
+      const first = await deviceWithPush(user);
+      await deviceWithPush(user);
+      await deviceWithPush(user);
+      await revokePushSubscription(await as(user), first.subscriptionId);
+      await savePushSubscription(await as(user), first.sessionId, newId(), { endpoint: first.endpoint, ...keys });
+      await setLimit(2);
+      sentPushes.length = 0;
+      await withScope(systemScope('test'), async (tx) => {
+        const base = eventType('account.rights.changed');
+        if (!base) throw new Error('no event');
+        const id = newId();
+        await tx.$executeRaw`INSERT INTO notifications (id, recipient_user_id, event_type_key, entity_type, entity_id, params, mandatory, emergency, dedupe_key, created_at)
+          VALUES (${id}::uuid, ${user}::uuid, 'account.rights.changed', 'User', ${user}::uuid, '{"actor":"Marlene"}'::jsonb, false, false, ${`test:${id}`}, now())`;
+        await planDeliveries(tx, {
+          notificationId: id,
+          userId: user,
+          event: base,
+          now: new Date(new Date(Date.now() - 86_400_000).setUTCHours(12, 0, 0, 0)),
+        });
+      });
+      await sendDuePushes({ userId: user });
+      expect(sentPushes.map((push) => push.target.endpoint)).toContain(first.endpoint);
+    } finally {
+      await setLimit(before);
+    }
   });
 });

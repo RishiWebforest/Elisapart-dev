@@ -17,11 +17,17 @@ test('the return summary comes before any other page until it is confirmed', asy
   await signIn(page, fixtures().step3.paul);
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible();
   await expect(page.getByText('Lieferung prüfen')).toBeVisible();
-  // Review 06, F-17: a click in the menu (a page change inside the app, not a new load) leads back as well.
+  // Review 06, F-17 and review 07, F-05: a click in the menu (a page change inside the app, not a new load)
+  // leads back as well. The check waits for the Info Board's own request to come back, so it cannot pass on
+  // the summary still shown from before the click.
+  const answered = page.waitForResponse((response) => new URL(response.url()).pathname === '/inbox');
   await page
     .getByRole('link', { name: /ungelesene Mitteilung/ })
     .first()
     .click();
+  await answered;
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('heading', { level: 1, name: 'Info Board' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible();
   // Another page leads back to the summary while it waits.
   await page.goto('/inbox');

@@ -4,17 +4,11 @@
 import type { ReactNode } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { offeredLanguages } from '@/i18n/languages';
-import { hasPendingReturnSummary } from '@elisapart/core';
-import { redirect } from 'next/navigation';
-import { pageContext, requirePageSession } from '@/server/session';
-
-/** Pages a person with a waiting return summary may open: Home (which shows it) and the tasks it links to. */
-const OPEN_BEFORE_SUMMARY = (path: string) => path === '/' || path.startsWith('/?') || path.startsWith('/tasks/');
+import { requirePageSession } from '@/server/session';
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const { overview, session, path } = await requirePageSession({ restricted: 'allowed' });
-  // COM-33 (review 05, F-36): the return summary comes before other pages until it is confirmed.
-  if (!session.restricted && !OPEN_BEFORE_SUMMARY(path) && (await hasPendingReturnSummary(await pageContext(session)))) redirect('/');
+  // The return summary before other pages (COM-33) is asked by `requirePageSession` on every page.
+  const { overview } = await requirePageSession({ restricted: 'allowed' });
   return (
     <AppShell overview={overview} languages={await offeredLanguages()}>
       {children}

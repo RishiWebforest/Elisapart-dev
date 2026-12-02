@@ -3,6 +3,7 @@
 import {
   authenticateSession,
   contextForSession,
+  hasPendingReturnSummary,
   isAppError,
   sessionOverview,
   type AuthContext,
@@ -14,6 +15,9 @@ import { redirect } from 'next/navigation';
 import { SESSION_COOKIE } from './cookies';
 
 const SECURITY_PAGE = '/account/security';
+
+/** Pages a person with a waiting return summary may open: Home (which shows it) and the tasks it links to. */
+const OPEN_BEFORE_SUMMARY = (path: string) => path === '/' || path.startsWith('/?') || path.startsWith('/tasks/');
 
 export interface PageSession {
   session: SessionState;
@@ -45,6 +49,10 @@ export async function requirePageSession(options: { restricted?: 'allowed' } = {
   }
   if (session.locked) redirect(`/lock?next=${encodeURIComponent(path)}`);
   if (session.restricted && options.restricted !== 'allowed') redirect(SECURITY_PAGE);
+  // COM-33 (review 05, F-36; review 07, F-05): the return summary comes before other pages until it is
+  // confirmed. Asked here, on every page, because a page change inside the app renders the page again but
+  // not the shared frame around it; `x-pathname` is set by the proxy for those requests too.
+  if (!session.restricted && !OPEN_BEFORE_SUMMARY(path) && (await hasPendingReturnSummary(await contextForSession(session)))) redirect('/');
   return { session, overview: await sessionOverview(session), path };
 }
 

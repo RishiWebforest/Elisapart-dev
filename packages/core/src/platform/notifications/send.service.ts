@@ -191,7 +191,16 @@ async function skipWithoutAccess(
       logger.error({ err: error, deliveries: group.ids }, 'notifications: a waiting message could not be checked');
       await captureError({ source: 'JOB', route: 'notifications.tick', error, userId: group.userId, unitId: null });
       // Review 06, F-14 (NT-12): held back for this run, not sent unchecked; the next run asks again.
+      // Review 07, F-19: each failed check counts as a try; after the usual number of tries the message is
+      // given up (`FAILED`) instead of waiting for ever.
       for (const id of group.ids) unchecked.add(id);
+      await withScope(systemScope(SCOPE), async (tx) => {
+        await tx.notificationDelivery.updateMany({ where: { id: { in: group.ids } }, data: { attempts: { increment: 1 } } });
+        await tx.notificationDelivery.updateMany({
+          where: { id: { in: group.ids }, attempts: { gte: MAX_ATTEMPTS }, state: { in: ['HELD_QUIET_HOURS', 'QUEUED_BUNDLE'] } },
+          data: { state: 'FAILED', lastError: 'the access check failed every time' },
+        });
+      });
       continue;
     }
     if (sees) continue;

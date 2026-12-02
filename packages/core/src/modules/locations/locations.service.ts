@@ -3,7 +3,7 @@
 // internal notes (TECH-15); a responsible person and department can be set (OQ-125); later modules pick a
 // location (OPS-42). Deactivated, never deleted (PLAT-63). Apartments are entered in the portal until the
 // Clock PMS link (decision 1); once linked, the fields from Clock PMS change only through it (LC-4).
-import { openAssignment } from '../../platform/rights/visibility';
+import { openAssignment, visibleUsersWhere } from '../../platform/rights/visibility';
 import { isUniqueViolation, raisedByDatabase, violatedConstraint } from '../../db/conflicts';
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
@@ -448,9 +448,17 @@ export async function locationChoices(
             ...(text
               ? [
                   {
+                    // Review 07, F-12 (decision 9): names for everyone the picker offers; e-mail addresses only
+                    // among the accounts the reader may see on the Users page, so typing part of an address
+                    // reveals nothing about others.
                     OR: [
                       { displayName: { contains: text, mode: 'insensitive' as const } },
-                      { email: { contains: text, mode: 'insensitive' as const } },
+                      {
+                        AND: [
+                          { email: { contains: text, mode: 'insensitive' as const } },
+                          visibleUsersWhere(ctx, 'admin.users_view', ctx.now),
+                        ],
+                      },
                     ],
                   },
                 ]

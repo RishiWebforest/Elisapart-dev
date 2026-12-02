@@ -409,6 +409,15 @@ function ReplacementTextEditor({
   const [target, setTarget] = useState<string | null>(null);
   const current = field.texts.find((text) => text.unitId === target);
   const central = field.texts.find((text) => text.unitId === null);
+  // Review 07, F-09: the version each save answered with, per target. A second save before the page has
+  // refreshed sends it; the page's data alone still carried the version from before the first save.
+  const [answered, setAnswered] = useState<Record<string, number>>({});
+  const versionFor = (unitId: string | null) => {
+    const known = [answered[unitId ?? ''], field.texts.find((text) => text.unitId === unitId)?.version].filter(
+      (version): version is number => version !== undefined,
+    );
+    return known.length > 0 ? Math.max(...known) : undefined;
+  };
   const [de, setDe] = useState(current?.de ?? '');
   const [en, setEn] = useState(current?.en ?? '');
 
@@ -466,12 +475,14 @@ function ReplacementTextEditor({
           variant="outline"
           disabled={busy}
           onClick={() =>
-            void save(() =>
-              api(`/admin/field-rules/${field.key}`, {
+            void save(async () => {
+              const version = versionFor(target);
+              const saved = await api<{ version: number }>(`/admin/field-rules/${field.key}`, {
                 method: 'PUT',
-                body: { unitId: target, de, en: en.trim() ? en : null, ...(current ? { version: current.version } : {}) },
-              }),
-            )
+                body: { unitId: target, de, en: en.trim() ? en : null, ...(version !== undefined ? { version } : {}) },
+              });
+              setAnswered((known) => ({ ...known, [target ?? '']: saved.version }));
+            })
           }
         >
           {t('field-text-save')}

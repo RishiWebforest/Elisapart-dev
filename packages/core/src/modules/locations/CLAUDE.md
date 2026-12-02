@@ -45,3 +45,8 @@ The import of apartments from a file (moved out while building: the import helpe
 ## Review 06 fixes, part 5 (2 Dec 2026; F-23)
 
 `locationChoices` searches the people by name or e-mail and hands them out 30 at a time with `nextCursor` (rule PK-1); the sheet's picker asks for the next part.
+
+## Review 07 fixes (2 Dec 2026)
+
+- Part 3, F-17: the people picker counts a role that ends on a later day (`openAssignment`), as `worksInUnit` does.
+- Part 4, F-12 (decision 9): the picker searches names for everyone it offers and e-mail addresses only among the accounts the reader may see on the Users page (`visibleUsersWhere` with `admin.users_view`). Not reproduced: "paging stops early when nobody on a page matches" needs more than 1,000 non-matching accounts in one hotel. Tests: probe P-L1; `review-07-fixes.test.ts`.

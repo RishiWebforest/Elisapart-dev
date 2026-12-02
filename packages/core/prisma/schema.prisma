@@ -1124,24 +1124,26 @@ model RoleUnitPermission {
 /// A user holds a role in a scope, optionally dated. AUTH-08, AUTH-09, AUTH-15, PLAT-14, PLAT-15 · SA-05, SA-22.
 /// Active = validFrom <= now < coalesce(endedAt, validTo, ∞). Never deleted.
 model RoleAssignment {
-  id               String               @id @db.Uuid
-  userId           String               @map("user_id") @db.Uuid
-  roleId           String               @map("role_id") @db.Uuid
-  scopeType        GrantScopeType       @map("scope_type")
-  scopeUnitId      String?              @map("scope_unit_id") @db.Uuid
-  scopeUnitGroupId String?              @map("scope_unit_group_id") @db.Uuid
-  validFrom        DateTime             @default(now()) @map("valid_from") @db.Timestamptz(6)
-  validTo          DateTime?            @map("valid_to") @db.Timestamptz(6)
+  id                   String               @id @db.Uuid
+  userId               String               @map("user_id") @db.Uuid
+  roleId               String               @map("role_id") @db.Uuid
+  scopeType            GrantScopeType       @map("scope_type")
+  scopeUnitId          String?              @map("scope_unit_id") @db.Uuid
+  scopeUnitGroupId     String?              @map("scope_unit_group_id") @db.Uuid
+  validFrom            DateTime             @default(now()) @map("valid_from") @db.Timestamptz(6)
+  validTo              DateTime?            @map("valid_to") @db.Timestamptz(6)
   /// Required when the scope is not one unit.
-  reason           String?
-  assignedById     String               @map("assigned_by_id") @db.Uuid
-  source           RoleAssignmentSource @default(MANUAL)
-  sourceId         String?              @map("source_id") @db.Uuid
-  endedAt          DateTime?            @map("ended_at") @db.Timestamptz(6)
-  endedById        String?              @map("ended_by_id") @db.Uuid
-  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  reason               String?
+  assignedById         String               @map("assigned_by_id") @db.Uuid
+  source               RoleAssignmentSource @default(MANUAL)
+  sourceId             String?              @map("source_id") @db.Uuid
+  endedAt              DateTime?            @map("ended_at") @db.Timestamptz(6)
+  endedById            String?              @map("ended_by_id") @db.Uuid
+  createdAt            DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   /// Held "acting" (kommissarisch), shown on SA-22. A label: the rights are the same.
-  acting           Boolean              @default(false)
+  acting               Boolean              @default(false)
+  /// Review 07, F-11: when the reminder before a sensitive role for a time ends was sent (once).
+  expiryReminderSentAt DateTime?            @map("expiry_reminder_sent_at") @db.Timestamptz(6)
 
   user           User       @relation("RoleAssignmentUser", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_user_id_fkey")
   role           Role       @relation(fields: [roleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "role_assignments_role_id_fkey")
@@ -1939,20 +1941,20 @@ model NotificationPreference {
 
 /// A device that allows push (slice 2b, rule PS-1). PLAT-45 · COM-08. Row-level security on the person.
 model PushSubscription {
-  id            String    @id @db.Uuid
-  userId        String    @map("user_id") @db.Uuid
-  deviceId      String    @map("device_id") @db.Uuid
-  endpoint      String    @unique(map: "push_subscriptions_endpoint_key")
+  id             String    @id @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  deviceId       String    @map("device_id") @db.Uuid
+  endpoint       String    @unique(map: "push_subscriptions_endpoint_key")
   /// The device's public key and shared secret for encrypting a push. Never handed out.
-  p256dh        String
-  authSecret    String    @map("auth_secret")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  lastSuccessAt DateTime? @map("last_success_at") @db.Timestamptz(6)
-  failureCount  Int       @default(0) @map("failure_count")
+  p256dh         String
+  authSecret     String    @map("auth_secret")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSuccessAt  DateTime? @map("last_success_at") @db.Timestamptz(6)
+  failureCount   Int       @default(0) @map("failure_count")
   /// Review 06, F-22: the first failure after the last success; "not working for a day" counts from it.
   firstFailureAt DateTime? @map("first_failure_at") @db.Timestamptz(6)
-  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(6)
-  revokeReason  String?   @map("revoke_reason")
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokeReason   String?   @map("revoke_reason")
 
   user       User                   @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "push_subscriptions_user_id_fkey")
   device     Device                 @relation(fields: [deviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "push_subscriptions_device_id_fkey")

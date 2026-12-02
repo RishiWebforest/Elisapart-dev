@@ -143,3 +143,9 @@ Support access (`admin.support_access_manage`, group level):
 Review 06 fixes, part 3 (F-16, R1): a replacement text that is shown is changed only with its `version` (`VERSION_CONFLICT` without one); a hotel whose own text was taken away starts afresh.
 
 Review 06 fixes, part 5 (F-17, RE-5): a role with sensitive rights given for a time needs `admin.delegation_sensitive_grant`, as a single sensitive right for a time does (`assignRoleTx`). The pages Roles, Group structure and Support access answer "no access" (403) when the reader passes the menu's guard but lacks the page's own right (`orNoAccess`).
+
+## Review 07 fixes, part 4 (2 Dec 2026; F-11, decision 8)
+
+- An end on a later day for a role with sensitive rights (ending a role from a day, "Change profile", a hotel director changed for a later day) needs `admin.delegation_sensitive_grant` in that scope, as giving one with an end does (`endAssignmentTx`). Ending it now needs only the rights right.
+- `runSensitiveGrantReminders` also reminds a role with sensitive rights that ends within `rights.sensitiveGrant.remindHoursBefore` hours (its `valid_to`, or an `ended_at` set for later), once (`role_assignments.expiry_reminder_sent_at`, migration `review_07_fixes`), to the holder, who gave it and who set its end; event `account.rights.sensitive-ending` with the role's name. Only the Super Admin's and the payroll office's profiles hold sensitive rights today.
+- Tests: probe P-R1 (`review-07-a.test.ts`); `review-07-fixes.test.ts`.

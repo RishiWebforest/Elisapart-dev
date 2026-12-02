@@ -401,8 +401,7 @@ describe('P-N1 a new version of a warning marked for the person', () => {
       line: `asked=${asked} newVersion=${v2} file version=${fileVersion} requests=${rows.map((row) => `v${row.entityVersion}:${row.status}`).join(',')} messages after the upload=${JSON.stringify(newEvents)}`,
     };
   };
-  // KNOWN-ISSUE: review 07, F-06 (P-N1)
-  it.fails('P-N1 a DISCIPLINARY document marked EMPLOYEE_VISIBLE gets version 2', async () => {
+  it('P-N1 a DISCIPLINARY document marked EMPLOYEE_VISIBLE gets version 2', async () => {
     const c = await run(types['personalunterlage-sonstige'] as string, 'Sonstige');
     const p = await run(types.abmahnung as string, 'Abmahnung');
     const obs = `control (NORMAL, visible): ${c.line} | probe (DISCIPLINARY, visible): ${p.line}`;
@@ -415,8 +414,7 @@ describe('P-N1 a new version of a warning marked for the person', () => {
 // ── P-N2 ─────────────────────────────────────────────────────────────────
 
 describe("P-N2 the person's export, messages part", () => {
-  // KNOWN-ISSUE: review 07, F-14 (P-N2)
-  it.fails("P-N2 the export's messages do not name another person's personnel document", async () => {
+  it("P-N2 the export's messages do not name another person's personnel document", async () => {
     const employee = await createEmployee(await sa(), newId(), person());
     const docTitle = `Fremdakte-${tag}`;
     const doc = await documentFor(employee.id, types['personalunterlage-sonstige'] as string, 'EMPLOYEE_VISIBLE', `${docTitle}.pdf`);
@@ -466,8 +464,7 @@ describe("P-N2 the person's export, messages part", () => {
 // ── P-N3 ─────────────────────────────────────────────────────────────────
 
 describe('P-N3 opening an audit entry writes an "opened" line', () => {
-  // KNOWN-ISSUE: review 07, F-14 (P-N3)
-  it.fails("P-N3 auditEntry for the title change of an internal document's file", async () => {
+  it("P-N3 auditEntry for the title change of an internal document's file", async () => {
     const employee = await createEmployee(await sa(), newId(), person());
     const doc = await documentFor(employee.id, types['personalunterlage-sonstige'] as string, 'INTERNAL', `Intern-${tag}-n3.pdf`);
     const fileRow = await system((tx) => tx.file.findUniqueOrThrow({ where: { id: doc.fileId }, select: { version: true } }));

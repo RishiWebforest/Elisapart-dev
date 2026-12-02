@@ -184,11 +184,28 @@ export async function savePushSubscription(
           { field: 'endpoint', code: String(limit), message: `At most ${limit}` },
         ]);
       }
-      const fields = { deviceId, p256dh: input.p256dh, authSecret: input.auth, revokedAt: null, revokeReason: null, failureCount: 0 };
-      const existing = await tx.pushSubscription.findFirst({ where: { userId, endpoint: input.endpoint }, select: { id: true } });
+      // Review 07, F-19: an address taken again starts without its old first failure, so a short outage later
+      // does not take it out at once; one that was switched off (or taken out) counts as new for the limit
+      // (the newest addresses are reached), so the device switched on last is not the one left out.
+      const fields = {
+        deviceId,
+        p256dh: input.p256dh,
+        authSecret: input.auth,
+        revokedAt: null,
+        revokeReason: null,
+        failureCount: 0,
+        firstFailureAt: null,
+      };
+      const existing = await tx.pushSubscription.findFirst({
+        where: { userId, endpoint: input.endpoint },
+        select: { id: true, revokedAt: true },
+      });
       let result: { id: string; created: boolean };
       if (existing) {
-        await tx.pushSubscription.update({ where: { id: existing.id }, data: fields });
+        await tx.pushSubscription.update({
+          where: { id: existing.id },
+          data: { ...fields, ...(existing.revokedAt ? { createdAt: ctx.now } : {}) },
+        });
         result = { id: existing.id, created: false };
       } else {
         await tx.pushSubscription.create({ data: { id, userId, endpoint: input.endpoint, ...fields } });

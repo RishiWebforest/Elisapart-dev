@@ -111,7 +111,9 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
     case 'File': {
       const { fileDetail } = await import('../files/files.service');
       return async (ctx, id) => {
-        const file = await fileDetail(ctx, id);
+        // Review 07, F-14: a check of who may see the file (history, comments, the audit search), not an
+        // opening: nothing goes to the access log. The viewer logs its own opening.
+        const file = await fileDetail(ctx, id, { quiet: true });
         return { unitId: file.unitId, historyUnits: [file.unitId], label: file.title, href: null, manage: file.may.edit };
       };
     }

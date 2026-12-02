@@ -501,17 +501,35 @@ export async function askAgainForVersion(tx: Tx, fileId: string, versionNo: numb
     where: { fileId },
     select: { employeeId: true, visibility: true, documentType: { select: { documentType: { select: { sensitivity: true } } } } },
   });
-  // Review 06, F-16: an internal or disciplinary document asks nobody again by itself: someone asked while it
-  // was open to them may not open it any more, and their rights cannot be read inside this transaction.
-  // Who manages the file asks again whom they choose.
-  if (document && (document.visibility === 'INTERNAL' || document.documentType.documentType?.sensitivity === 'DISCIPLINARY')) return 0;
-  const hidden =
-    document && document.visibility !== 'EMPLOYEE_VISIBLE'
-      ? new Set((await tx.user.findMany({ where: { employeeId: document.employeeId }, select: { id: true } })).map((user) => user.id))
-      : new Set<string>();
+  const subjectAccounts = document
+    ? new Set((await tx.user.findMany({ where: { employeeId: document.employeeId }, select: { id: true } })).map((user) => user.id))
+    : new Set<string>();
+  // Review 06, F-16 with review 07, F-06 (decision 5): an internal or disciplinary document asks the others
+  // nobody again by itself: someone asked while it was open to them may not open it any more, and their
+  // rights cannot be read inside this transaction. The person is asked again when it is marked for them (it
+  // is open to them by that mark); whoever asked is told, and asks the others again whom they choose.
+  const restricted = document && (document.visibility === 'INTERNAL' || document.documentType.documentType?.sensitivity === 'DISCIPLINARY');
+  if (restricted) {
+    const askers = [...new Set(earlier.map((row) => row.requestedById).filter((id): id is string => id !== null))];
+    if (askers.length > 0)
+      await notify(tx, {
+        event: 'acknowledgments.version-replaced',
+        recordType: 'File',
+        recordId: fileId,
+        unitId: earlier[0]?.unitId ?? null,
+        recipients: { users: askers },
+        actorUserId,
+        params: { title: file.title, href: `/admin/employees/${document.employeeId}?tab=file` },
+        dedupeKey: `acknowledgments.version-replaced:${fileId}:${versionNo}`,
+      });
+  }
+  const askedAgain = (userId: string) =>
+    restricted
+      ? document.visibility === 'EMPLOYEE_VISIBLE' && subjectAccounts.has(userId)
+      : !(document && document.visibility !== 'EMPLOYEE_VISIBLE' && subjectAccounts.has(userId));
   let asked = 0;
   for (const row of people.values()) {
-    if (hidden.has(row.userId)) continue;
+    if (!askedAgain(row.userId)) continue;
     const exists = await tx.acknowledgment.findFirst({
       where: { entityType: 'File', entityId: fileId, entityVersion: versionNo, userId: row.userId, status: { not: 'CANCELLED' } },
       select: { id: true },

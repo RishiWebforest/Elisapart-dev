@@ -388,8 +388,7 @@ describe("P-E4 the person's own bank change on a deactivated record", () => {
 // ── P-R1 ─────────────────────────────────────────────────────────────────
 
 describe('P-R1 a timed sensitive role through "ends on"', () => {
-  // KNOWN-ISSUE: review 07, F-11 (P-R1)
-  it.fails('P-R1 a grantor without the delegation right gives PO without an end, then ends it on a later day', async (context) => {
+  it('P-R1 a grantor without the delegation right gives PO without an end, then ends it on a later day', async (context) => {
     const grantor = await createUser();
     await assignRole(grantor, 'LA', unitA);
     clearGrantCache();
@@ -433,50 +432,46 @@ describe('P-R1 a timed sensitive role through "ends on"', () => {
 // ── P-L1 ─────────────────────────────────────────────────────────────────
 
 describe("P-L1 the apartments picker's e-mail search", () => {
-  // KNOWN-ISSUE: review 07, F-12 (P-L1)
-  it.fails(
-    'P-L1 a reader of A with admin.locations_manage and without admin.users_view searches an e-mail of a group-wide account',
-    async () => {
-      const reader = await createUser();
-      await assignRole(reader, 'LA', unitA);
+  it('P-L1 a reader of A with admin.locations_manage and without admin.users_view searches an e-mail of a group-wide account', async () => {
+    const reader = await createUser();
+    await assignRole(reader, 'LA', unitA);
+    clearGrantCache();
+    let built = 'LA of A';
+    if (!(await holdsIn(reader, 'admin.locations_manage', unitA))) {
+      await grant(reader, 'admin.locations_manage', unitA);
+      built += ' + admin.locations_manage by hand';
+    }
+    if (await holdsIn(reader, 'admin.users_view', unitA)) {
+      await grantRight(await sa(), fresh, reader, newId(), {
+        permissionKey: 'admin.users_view',
+        effect: 'DENY',
+        scopeType: 'UNIT',
+        scopeUnitId: unitA,
+        validTo: day(20),
+        reason: 'Review 07 probe',
+      });
       clearGrantCache();
-      let built = 'LA of A';
-      if (!(await holdsIn(reader, 'admin.locations_manage', unitA))) {
-        await grant(reader, 'admin.locations_manage', unitA);
-        built += ' + admin.locations_manage by hand';
-      }
-      if (await holdsIn(reader, 'admin.users_view', unitA)) {
-        await grantRight(await sa(), fresh, reader, newId(), {
-          permissionKey: 'admin.users_view',
-          effect: 'DENY',
-          scopeType: 'UNIT',
-          scopeUnitId: unitA,
-          validTo: day(20),
-          reason: 'Review 07 probe',
-        });
-        clearGrantCache();
-        built += ' + DENY admin.users_view';
-      }
-      const usersView = await holdsIn(reader, 'admin.users_view', unitA);
-      const locationsManage = await holdsIn(reader, 'admin.locations_manage', unitA);
-      const secret = await createUser({ email: `zz-secret-${tag}@example.test` });
-      await assignRole(secret, 'SA');
-      const colleague = await createUser();
-      await assignRole(colleague, 'EMP', unitA);
-      await system((tx) => tx.user.update({ where: { id: colleague }, data: { displayName: `Kollegin ${tag}` } }));
-      clearGrantCache();
-      const byName = await locationChoices(await as(reader), unitA, `Kollegin ${tag}`).then(
-        (r) => r.people.map((p) => (p.userId === colleague ? 'colleague' : p.userId)).join(',') || 'none',
-        (error: unknown) => code(error),
-      );
-      const byMail = await locationChoices(await as(reader), unitA, `zz-secret-${tag}`).then(
-        (r) => r.people.map((p) => (p.userId === secret ? `secret(${p.displayName})` : p.userId)).join(',') || 'none',
-        (error: unknown) => code(error),
-      );
-      const obs = `reader=${built} holds users_view=${usersView} locations_manage=${locationsManage} | control search by name=${byName} | search q=zz-secret-${tag} (group-wide SA account's e-mail)=${byMail}`;
-      out(`P-L1 ${obs}`);
-      expect(!usersView && locationsManage && byName === 'colleague', `control ${obs}`).toBe(true);
-      expect(byMail, `P-L1 ${obs}`).toBe('none');
-    },
-  );
+      built += ' + DENY admin.users_view';
+    }
+    const usersView = await holdsIn(reader, 'admin.users_view', unitA);
+    const locationsManage = await holdsIn(reader, 'admin.locations_manage', unitA);
+    const secret = await createUser({ email: `zz-secret-${tag}@example.test` });
+    await assignRole(secret, 'SA');
+    const colleague = await createUser();
+    await assignRole(colleague, 'EMP', unitA);
+    await system((tx) => tx.user.update({ where: { id: colleague }, data: { displayName: `Kollegin ${tag}` } }));
+    clearGrantCache();
+    const byName = await locationChoices(await as(reader), unitA, `Kollegin ${tag}`).then(
+      (r) => r.people.map((p) => (p.userId === colleague ? 'colleague' : p.userId)).join(',') || 'none',
+      (error: unknown) => code(error),
+    );
+    const byMail = await locationChoices(await as(reader), unitA, `zz-secret-${tag}`).then(
+      (r) => r.people.map((p) => (p.userId === secret ? `secret(${p.displayName})` : p.userId)).join(',') || 'none',
+      (error: unknown) => code(error),
+    );
+    const obs = `reader=${built} holds users_view=${usersView} locations_manage=${locationsManage} | control search by name=${byName} | search q=zz-secret-${tag} (group-wide SA account's e-mail)=${byMail}`;
+    out(`P-L1 ${obs}`);
+    expect(!usersView && locationsManage && byName === 'colleague', `control ${obs}`).toBe(true);
+    expect(byMail, `P-L1 ${obs}`).toBe('none');
+  });
 });

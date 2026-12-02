@@ -230,7 +230,14 @@ async function startView(
 ): Promise<ViewLogEntry> {
   // Review 05 fixes: the viewed person's rights are built before the transaction (never on a second
   // connection inside it); a person who cannot be viewed is refused inside, as before.
-  const targetCtx = input.unitId ? await buildAuthContext(input.targetUserId, { now }).catch(() => null) : null;
+  // Review 07, F-20: only "this person's rights cannot be built" (an AppError: not active, a system account)
+  // means "not a hotel of this person"; any other failure (the database) goes up as what it is.
+  const targetCtx = input.unitId
+    ? await buildAuthContext(input.targetUserId, { now }).catch((error: unknown) => {
+        if (error instanceof AppError) return null;
+        throw error;
+      })
+    : null;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW_AS, { unitId: null, access: 'write' });
     const reason = input.reason.trim();

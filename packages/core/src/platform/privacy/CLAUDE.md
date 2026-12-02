@@ -44,3 +44,7 @@ HR-21, HR-22, HR-23 · COM-21 My data & privacy, SA-24 Data export for a person.
 ## Review 06 fixes, part 3 (2 Dec 2026; F-16)
 
 In the part "files", a read-and-understood request about another person's personnel document names no title ("Another person's personnel document").
+
+## Review 07 fixes, part 4 (2 Dec 2026; F-14)
+
+In the part "messages", a message about another person's personnel document (a request to confirm it) names no title either ("Another person's personnel document"), as the part "files" does. Probe P-N2.

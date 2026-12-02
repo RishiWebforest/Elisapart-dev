@@ -42,3 +42,7 @@ What later slices hang on an entry: its retention category and how it is found b
 ## Review 05 fixes (1 Dec 2026; F-40)
 
 `recordTypeSql` adds each check "not valid" and then validates it (no table held for a full check). Four more columns are in `RECORD_TYPE_COLUMNS`: `representation_items.entity_type`, `representations.source_type`, `tasks.source_entity_type`, `import_rows.target_entity_type` (migration `review_05_record_types`).
+
+## Review 07 fixes, part 4 (2 Dec 2026; F-14)
+
+The `File` access answer is a check (history, comments, the audit search's "open record"), not an opening: it calls `fileDetail` with `quiet`, so nothing goes to the access log. The viewer logs its own opening. Probe P-N3.

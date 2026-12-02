@@ -137,6 +137,16 @@ function bankRows(rows: readonly BankRow[]) {
 const loadBankRows = (tx: Tx, employeeId: string) =>
   tx.employeeBankAccount.findMany({ where: { employeeId }, orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }] });
 
+/**
+ * Review 07, F-20: the office entries a new bank row replaced by itself: not replaced before it was written,
+ * replaced after (the rule of `bankRows`). Entries replaced by an earlier change are not counted again.
+ */
+export async function replacedByRow(tx: Tx, employeeId: string, rowId: string): Promise<BankRow[]> {
+  const rows = await loadBankRows(tx, employeeId);
+  const before = new Set(bankRows(rows.filter((row) => row.id !== rowId)).live.map((row) => row.id));
+  return bankRows(rows).replaced.filter((row) => row.source !== 'EMPLOYEE' && before.has(row.id));
+}
+
 /** The bank details that count on a day (Berlin day): the latest start up to it among the entries not replaced. */
 export async function currentBankRow(tx: Tx, employeeId: string, today: string): Promise<BankRow | null> {
   const day = new Date(`${today}T00:00:00Z`);

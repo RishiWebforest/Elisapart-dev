@@ -421,6 +421,23 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     generic: both('Ein Dokument wartet auf deine Bestätigung', 'A document waits for your confirmation'),
   },
   {
+    // Review 07, F-06 (decision 5): a new version of an internal or disciplinary personnel document cancelled
+    // the requests made for the old one; whoever made them asks again whom they choose.
+    key: 'acknowledgments.version-replaced',
+    group: 'acknowledgments',
+    module: 'platform',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'File',
+    title: both('Neue Fassung: {title}', 'New version: {title}'),
+    line: both(
+      'Deine Bitten um „Gelesen und verstanden“ galten der alten Fassung und sind beendet. Bitte frage erneut, wen du möchtest.',
+      'Your requests for "read and understood" were for the old version and have ended. Ask again whom you choose.',
+    ),
+    generic: both('Eine neue Fassung ersetzt deine Bitte um Bestätigung', 'A new version replaced your request for confirmation'),
+  },
+  {
     key: 'acknowledgments.due',
     group: 'acknowledgments',
     module: 'platform',
@@ -516,6 +533,25 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     generic: both('Eine Person hat eigene Daten geändert', 'Someone changed their own data'),
     // Who changed it; which fields (phone, address, bank).
     values: { name: 'person', fields: 'record', bank: 'record' },
+  },
+  {
+    // Review 07, F-20 (review 06 decision 8): an office entry of bank details planned for a day was replaced by
+    // another office entry with the same start; whoever entered the first is told.
+    key: 'hr.employee.bank-replaced',
+    group: 'employees',
+    module: 'hr',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'Employee',
+    title: both('Bankverbindung von {name}: deine Änderung ersetzt', "{name}'s bank details: your change was replaced"),
+    line: both(
+      'Die Änderung ab {day}, die du eingetragen hast, wurde durch eine neuere mit demselben Datum ersetzt.',
+      'The change from {day} you entered was replaced by a newer one with the same day.',
+    ),
+    generic: both('Eine geplante Änderung der Bankverbindung wurde ersetzt', 'A planned bank change was replaced'),
+    // The person whose bank details they are; the day the replaced entry was to start.
+    values: { name: 'person', day: 'record' },
   },
   {
     // PF-5: the payroll office filed a certificate in a person's personnel file.
