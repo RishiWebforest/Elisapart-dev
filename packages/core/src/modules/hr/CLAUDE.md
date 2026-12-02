@@ -240,3 +240,7 @@ Migration `review_06_fixes`: working conditions, salaries and bank details are r
 ## Review 07 fixes, part 4: bank details (2 Dec 2026; F-20)
 
 `replacedByRow(tx, employeeId, rowId)` (`record.ts`) answers the office entries a new bank row replaced by itself, by the rule of `bankRows`. The person's own change says "replaced" only for what it replaced (a second own change no longer repeats it); an office entry that replaces another office entry with the same start tells whoever entered the first (`hr.employee.bank-replaced`, link to the record). Tests: `review-07-fixes.test.ts`.
+
+## Review 07 fixes, part 5 (2 Dec 2026)
+
+- F-08 (decision 7): `personnelFile` asks `hr.personnel_file_view` in the holding hotel (as `may.personnelFile` does) before it answers; it used to rely on the database scope, so a director of another hotel who also works in this one opened an empty file. Found by `tests/review-07-two-hotels.test.ts`, which asks every read and write of salary, bank details, the personnel file, onboarding, offboarding and representation with a reader of two hotels next to a reader of one.
