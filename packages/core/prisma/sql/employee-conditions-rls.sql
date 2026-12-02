@@ -1,7 +1,8 @@
 -- Row-level security of a person's working conditions, salaries and bank details (review 05 fixes,
--- decision 11). Applied by the migration 20261202090000_review_05_access; kept here as the readable copy.
--- A row is reachable when the person has an assignment in a hotel of the request's scope (the same rule
--- as the person's assignments), or the request is the person themselves.
+-- decision 11). First applied by 20261202090000_review_05_access; the rule below is the one of
+-- 20261203090000_review_06_fixes (F-18), which replaced it; kept here as the readable copy (review 07, F-18).
+-- A row is reachable when the person has an assignment in a hotel of the request's scope that runs, is
+-- planned or is the home one (not one ended long ago), or the request is the person themselves.
 CREATE OR REPLACE FUNCTION app.employee_in_scope(e uuid) RETURNS boolean
 LANGUAGE sql STABLE AS $$
   SELECT app.is_system()

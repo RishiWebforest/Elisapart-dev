@@ -230,6 +230,10 @@ export async function personnelFile(ctx: AuthContext, employeeId: string): Promi
     await loadVisible(tx, ctx, employeeId);
     const unitId = await holdingUnit(tx, employeeId, berlinDate(ctx.now));
     if (!unitId) throw notFound();
+    // Review 07, F-08 (rule X-18): the file opens by the right to view personnel files in the holding hotel,
+    // as the record's tab says (`may.personnelFile`), not by the database scope: a director of another hotel
+    // who also works in this one opened an (empty) file here. Found with a reader of two hotels.
+    if (!(await can(tx, ctx, VIEW, { unitId, access: 'read', record: { subjectEmployeeId: employeeId } }))) throw notFound();
     const rows = await tx.personnelDocument.findMany({
       where: { employeeId, removedAt: null, fileId: { not: null } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

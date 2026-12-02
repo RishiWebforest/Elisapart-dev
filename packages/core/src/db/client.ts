@@ -5,6 +5,12 @@ import { PrismaClient } from '../generated/prisma/client';
 
 export type { Prisma } from '../generated/prisma/client';
 
+/** Review 07, F-21: a whole number above 0 from the environment, else the default (an empty value is no 0). */
+export function positiveOr(value: string | undefined, fallback: number): number {
+  const parsed = Number(value?.trim());
+  return value?.trim() && Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 function createClient(): PrismaClient {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error('DATABASE_URL is not set');
@@ -14,8 +20,8 @@ function createClient(): PrismaClient {
   // did not lock; the test "database times" guards it.
   // Review 06, F-20: the pool and the wait for a free connection are set, not left to the defaults (10, 2 s),
   // which a loaded machine met ("unable to start a transaction in the given time"). Technical, per process.
-  const max = Number(process.env.DATABASE_POOL_MAX ?? 10);
-  const maxWait = Number(process.env.DATABASE_TX_WAIT_MS ?? 10_000);
+  const max = positiveOr(process.env.DATABASE_POOL_MAX, 10);
+  const maxWait = positiveOr(process.env.DATABASE_TX_WAIT_MS, 10_000);
   return new PrismaClient({
     adapter: new PrismaPg({ connectionString, options: '-c TimeZone=UTC', max }),
     transactionOptions: { maxWait },

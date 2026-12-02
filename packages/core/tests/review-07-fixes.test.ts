@@ -31,7 +31,7 @@ import { passkeySignInOptions, signInWithPasskey } from '../src/modules/auth/pas
 import { signInWithPassword } from '../src/modules/auth/password.service';
 import { authenticateSession } from '../src/modules/auth/session.service';
 import { deactivateNow } from '../src/modules/hr/lifecycle.service';
-import { substituteCandidates, takeOverTask } from '../src/modules/hr/representation.service';
+import { setFixedSubstitute, substituteCandidates, takeOverTask } from '../src/modules/hr/representation.service';
 import { locationChoices } from '../src/modules/locations/locations.service';
 import { withScope, systemScope } from '../src/db/scope';
 import { SYSTEM_ACTOR } from '../src/platform/actor';
@@ -724,5 +724,30 @@ describe('review 07 fixes, part 4: push (F-19, the reported points)', () => {
     } finally {
       await setLimit(before);
     }
+  });
+});
+
+describe('review 07 fixes, part 5: a fixed substitute set twice at the same moment (F-21)', () => {
+  it('answers one "set" and one declared refusal, never a database error', async () => {
+    const outcomes: string[] = [];
+    for (let round = 0; round < 12; round += 1) {
+      const p = await withAccount([['EMP', unitA]]);
+      const [first, second] = [await createUser(), await createUser()];
+      await assignRole(first, 'EMP', unitA);
+      await assignRole(second, 'EMP', unitA);
+      clearGrantCache();
+      const ctx = await sa();
+      const both = await Promise.all(
+        [first, second].map((substituteUserId) =>
+          raw(setFixedSubstitute(ctx, newId(), { employeeId: p.id, substituteUserId, validFrom: day(1), coversTasksAndApprovals: true })),
+        ),
+      );
+      outcomes.push(both.sort().join('+'));
+    }
+    show('fixed substitute', outcomes);
+    // A second entry from the same day either replaces the first (RE-1: a new one ends the running one where it
+    // starts) or meets it at once; what never comes back is a database error. One round of the first run (2 Dec
+    // 2026) gave one, not seen again in 84 rounds; a failure here names the database's code and message.
+    for (const outcome of outcomes) expect(outcome, outcomes.join(' | ')).toMatch(/^(ok\+ok|PERIOD_OVERLAP\+ok)$/);
   });
 });

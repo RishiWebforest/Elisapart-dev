@@ -5,10 +5,14 @@
 import { readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import {
+  addLocationNote,
   buildAuthContext,
   clearGrantCache,
   createDepartment,
   createEmployee,
+  createLocation,
+  createMasterValue,
+  createPersonnelDocument,
   disconnectDb,
   newId,
   setUnitDepartment,
@@ -86,7 +90,19 @@ async function signedIn(email: string): Promise<string> {
     .join('; ');
 }
 /** Review 06, F-26: real records of the hotel, for the requests of someone without the right. */
-const real = { adminId: '', employeeUserId: '', departmentId: '', unitDepartmentId: '', employeeId: '', typeId: '' };
+const real = {
+  adminId: '',
+  employeeUserId: '',
+  departmentId: '',
+  unitDepartmentId: '',
+  employeeId: '',
+  typeId: '',
+  // Review 07, F-21: records for the folders the refusal test still missed.
+  documentId: '',
+  noteId: '',
+  modelId: '',
+  representationId: '',
+};
 /** The address's parameters, each a new id (or a word for a key). */
 const paramsOf = (route: string) =>
   Object.fromEntries([...route.matchAll(/\[([^\]]+)\]/g)].map(([, name]) => [name as string, name === 'key' ? 'account' : newId()]));
@@ -124,6 +140,30 @@ beforeAll(async () => {
   real.typeId = (
     await system((tx) => tx.masterValue.findFirstOrThrow({ where: { listKey: 'document-type', code: 'abmahnung' }, select: { id: true } }))
   ).id;
+  real.documentId = newId();
+  await createPersonnelDocument(sa, real.employeeId, real.documentId, { documentTypeId: real.typeId, visibility: 'INTERNAL' });
+  const location = newId();
+  await createLocation(sa, location, { unitId: unit, kind: 'APARTMENT', number: `R${Date.now().toString(36).slice(-4)}` });
+  real.noteId = newId();
+  await addLocationNote(sa, location, real.noteId, { body: 'Schlüssel beim Empfang', pinned: false });
+  real.modelId = newId();
+  await createMasterValue(sa, real.modelId, { listKey: 'working-time-model', label: `Routenmodell ${Date.now().toString(36)}` });
+  real.representationId = newId();
+  const now = Date.now();
+  await system((tx) =>
+    tx.representation.create({
+      data: {
+        id: real.representationId,
+        unitId: unit,
+        principalUserId: admin.id,
+        substituteUserId: staff.id,
+        startsAt: new Date(now - 60_000),
+        endsAt: new Date(now + 3 * 86_400_000),
+        status: 'ACTIVE',
+        activatedAt: new Date(now),
+      },
+    }),
+  );
   employeeCookie = await signedIn(staff.email);
   const response = await passwordSignIn(
     new Request(`${ORIGIN}/api/v1/auth/password`, {
@@ -235,6 +275,35 @@ describe('the routes of build steps 3 and 4', () => {
         { employeeId: real.employeeId, substituteUserId: real.adminId, startsAt: new Date().toISOString(), endsAt: later },
       ],
       ['admin/locations', 'GET', `/api/v1/admin/locations?unitId=${unit}`, {}],
+      // Review 07, F-21: the folders the round of review 06 named but did not cover, and the new extend route.
+      [
+        'admin/personnel-documents/[id]',
+        'PATCH',
+        `/api/v1/admin/personnel-documents/${real.documentId}`,
+        { id: real.documentId },
+        { version: 1, visibility: 'EMPLOYEE_VISIBLE' },
+      ],
+      [
+        'admin/location-notes/[id]',
+        'PATCH',
+        `/api/v1/admin/location-notes/${real.noteId}`,
+        { id: real.noteId },
+        { version: 1, pinned: true },
+      ],
+      [
+        'admin/working-time-models/[id]',
+        'PUT',
+        `/api/v1/admin/working-time-models/${real.modelId}`,
+        { id: real.modelId },
+        { weeklyMinutes: 2400, workdaysPerWeek: 5, defaultAnnualLeaveDays: 28, version: 0 },
+      ],
+      [
+        'admin/representations/[id]/extend',
+        'POST',
+        `/api/v1/admin/representations/${real.representationId}/extend`,
+        { id: real.representationId },
+        { version: 1, endsAt: later },
+      ],
     ];
     const seen: string[] = [];
     for (const [route, method, path, given, body] of cases) {

@@ -87,7 +87,22 @@ const stopAndWait = async () => {
   }
 };
 process.on('exit', stop);
-process.on('SIGINT', () => process.exit(130));
+// Review 07, F-21: after Ctrl-C (or a stop from outside) the run also waits until its own server and worker
+// are gone, as at a normal end, so none of them holds the test database for the next command.
+let stopping = false;
+/** The Playwright run, once started: it is told to stop too (a terminal tells it anyway; a stop from outside does not). */
+let tests = null;
+for (const [sig, exitCode] of [
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+]) {
+  process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
+    tests?.kill(sig);
+    void stopAndWait().finally(() => process.exit(exitCode));
+  });
+}
 
 let ready = false;
 for (let i = 0; i < 120 && !ready; i += 1) {
@@ -108,6 +123,7 @@ const code = await new Promise((done) => {
     env: { ...process.env, E2E_BASE_URL: ORIGIN },
     stdio: 'inherit',
   });
+  tests = run;
   run.on('exit', (exitCode) => done(exitCode ?? 1));
 });
 await stopAndWait();

@@ -1,8 +1,7 @@
-// Review 06, probes of file A (docs/reviews/2026-12-02-review-06-review-05-fixes.md, appendix): each probe
-// states the correct behaviour and is marked as an expected failure until its fix (review 06 decision 7).
-// Review 06, temporary probes of file A (H1 to H5, S1, S2, A1 to A5, R1, T1, V1). Not product tests: each
-// asserts the CORRECT behaviour, so it fails when the suspected defect exists. Each prints one observation
-// line (PROBE_LOG=1) and checks a control first ("control ..."), so a failed set-up is not mistaken for the defect.
+// Review 06, probes of file A (H1 to H5, S1, S2, A1 to A5, R1, T1, V1; docs/reviews/2026-12-02-review-06-review-05-fixes.md, appendix):
+// each states the correct behaviour. They entered the portal marked as expected failures (review 06 decision 7)
+// and are plain tests since their fixes. Each prints one observation line (PROBE_LOG=1) and checks a control
+// first ("control ..."), so a failed set-up is not mistaken for the defect.
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {

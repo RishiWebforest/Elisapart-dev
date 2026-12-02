@@ -1,9 +1,8 @@
-// Review 06, probes of file B (docs/reviews/2026-12-02-review-06-review-05-fixes.md, appendix): each probe
-// states the correct behaviour and is marked as an expected failure until its fix (review 06 decision 7).
+// Review 06, probes of file B (M1 to M4, E1 to E5, W1 to W4, C1, P1; docs/reviews/2026-12-02-review-06-review-05-fixes.md, appendix):
+// each states the correct behaviour. They entered the portal marked as expected failures (review 06 decision 7)
+// and are plain tests since their fixes. Each prints one observation line (PROBE_LOG=1) and checks a control
+// first ("control ..."), so a failed set-up is not mistaken for the defect.
 // M1b cannot be built (the seed removed the old right); the migration test of the fix round covers it.
-// Review 06, temporary probes of file B (M1 to M4, E1 to E5, W1 to W4, C1, P1). Not product tests: each
-// asserts the CORRECT behaviour, so it fails when the suspected defect exists. Each prints one observation
-// line (PROBE_LOG=1) and checks a control first ("control ..."), so a failed set-up is not mistaken for the defect.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

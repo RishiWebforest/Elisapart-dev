@@ -56,6 +56,8 @@ import {
   writeComment,
   type AuthContext,
   type RecordType,
+  updateFile,
+  updateUnit,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { indexSearch, ownerPool, ownerQuery } from '../src/testing';
@@ -175,13 +177,16 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
         onDuplicate: 'new',
       });
       const tile = await uploadContent(ctx, uploadId, bytes);
+      // Review 07, F-21: an upload writes its history to the record the file is on (LINK), not to the file; a
+      // new title is the file's own entry, so the file's history has something to show.
+      const version = (await system((tx) => tx.file.findUniqueOrThrow({ where: { id: tile.id }, select: { version: true } }))).version;
+      await updateFile(ctx, tile.id, { version, title: `${marker} neu` });
       return {
         word: marker,
         reads: [
           { name: 'recordFiles', run: (reading) => recordFiles(reading, 'Task', task.id) },
           { name: 'fileDetail', run: (reading) => fileDetail(reading, tile.id) },
-          // An upload writes its history to the record the file is on (LINK), not to the file: nothing to show here.
-          history('File', tile.id, false),
+          history('File', tile.id),
         ],
       };
     },
@@ -311,6 +316,17 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
       const id = await createUser();
       await system((tx) => tx.user.update({ where: { id }, data: { firstName: 'Uwe', lastName: marker, displayName: `Uwe ${marker}` } }));
       await assignRole(id, 'EMP', hotel.id);
+      // Review 07, F-21: the account's history needs an entry to find. Its own changes are written without a
+      // hotel (an account belongs to none; only group-level readers see them); a right given in the hotel is
+      // written under the hotel, and its reason carries the word.
+      await grantRight(await as(admin), { stepUpAt: new Date() }, id, newId(), {
+        permissionKey: 'tasks.view',
+        effect: 'GRANT',
+        recordScope: 'ALL',
+        scopeType: 'UNIT',
+        scopeUnitId: hotel.id,
+        reason: `Grund ${marker}`,
+      });
       await indexSearch();
       return {
         word: marker,
@@ -319,8 +335,8 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
           { name: 'getAccount', run: (ctx) => getAccount(ctx, id) },
           // The fixture writes the name straight into the table, so the search index does not know it: no control.
           { name: 'search', run: async (ctx) => (await search(ctx, { q: marker })).items, control: false },
-          // A hotel director does not read accounts (admin.users_view): no history in either hotel.
-          history('User', id, false),
+          // The reader may view accounts in A (the right given below), so the history shows there, not in B.
+          history('User', id),
         ],
       };
     },
@@ -329,7 +345,10 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
     make: async (hotel, name) => {
       // The hotel itself: its name is the word.
       const marker = word(name);
-      await system((tx) => tx.unit.update({ where: { id: hotel.id }, data: { name: marker, shortName: marker } }));
+      // Review 07, F-21: renamed through the hotel's page, which writes its history.
+      const version = (await system((tx) => tx.unit.findUniqueOrThrow({ where: { id: hotel.id }, select: { version: true } }))).version;
+      await updateUnit(await as(admin), hotel.id, { version, name: marker });
+      await system((tx) => tx.unit.update({ where: { id: hotel.id }, data: { shortName: marker } }));
       clearGrantCache();
       return {
         word: marker,
@@ -337,8 +356,7 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
           { name: 'listUnits', run: (ctx) => listUnits(ctx) },
           { name: 'getUnit', run: (ctx) => getUnit(ctx, hotel.id) },
           { name: 'groupStructure', run: (ctx) => groupStructure(ctx) },
-          // A hotel director does not read the hotel's settings history: none in either hotel.
-          history('Unit', hotel.id, false),
+          history('Unit', hotel.id),
         ],
       };
     },
