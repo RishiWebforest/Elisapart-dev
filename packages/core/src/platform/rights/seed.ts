@@ -273,6 +273,13 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
       );
       const existing = named.rows[0];
       if (existing) {
+        // Review 06, F-16: the portal finds a personnel type by its code (the payroll office's certificate
+        // above all), so the value found by its name takes the type's code.
+        await client.query(
+          `UPDATE master_values SET code = $2 WHERE id = $1 AND NOT EXISTS (
+             SELECT 1 FROM master_values WHERE list_key = 'document-type' AND unit_id IS NULL AND code = $2)`,
+          [existing.id, type.code],
+        );
         await client.query(
           `INSERT INTO document_types (value_id, validity_date_mode, retention_category_key, personnel, sensitivity, required_at_onboarding)
            VALUES ($1, $2::validity_date_mode, 'personnel-file', true, $3::document_sensitivity, $4)

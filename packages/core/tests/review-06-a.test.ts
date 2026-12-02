@@ -628,8 +628,7 @@ describe('S2 two sign-ins of one person at the same moment', () => {
 // ── A1 ───────────────────────────────────────────────────────────────────
 
 describe("A1 the audit search and an internal warning's FILE", () => {
-  // KNOWN-ISSUE: review 06, F-05 (probe A1); the fix takes this mark off.
-  it.fails('A1 a director without the right sees the entries of the file of an internal warning', async () => {
+  it('A1 a director without the right sees the entries of the file of an internal warning', async () => {
     const uniq = `zw${tag}a1`;
     const employee = await createEmployee(await sa(), newId(), person({ unitId: unitC, unitDepartmentId: depC }));
     const doc = await documentFor(superAdmin, employee.id, types.abmahnung as string, 'INTERNAL', `Abmahnung-${uniq}.pdf`);
@@ -698,9 +697,7 @@ describe('A2 notifications write "opened" lines to the access log of an internal
     await fileDetail(await as(manager), fileId);
     controlDelta = (await accessRows(manager, docId)) - before;
   });
-
-  // KNOWN-ISSUE: review 06, F-06 (probe A2a); the fix takes this mark off.
-  it.fails('A2a the validity reminder delivered to who manages the file logs an opening', async () => {
+  it('A2a the validity reminder delivered to who manages the file logs an opening', async () => {
     const holds = `manager holds personnel_file_manage=${await holdsIn(manager, 'hr.personnel_file_manage', unitA)}`;
     const reminders = await ownerQuery<{ n: number }>(
       pool,
@@ -721,9 +718,7 @@ describe('A2 notifications write "opened" lines to the access log of an internal
     expect(controlDelta === 1 && fired.sent > 0, `control ${obs}`).toBe(true);
     expect(delta, `A2a ${obs}`).toBe(0);
   });
-
-  // KNOWN-ISSUE: review 06, F-06 (probe A2b); the fix takes this mark off.
-  it.fails('A2b asking a colleague to confirm logs an opening in the colleague name', async () => {
+  it('A2b asking a colleague to confirm logs an opening in the colleague name', async () => {
     const before = await accessRows(colleague, docId);
     const saBefore = await accessRows(superAdmin, docId);
     const asked = await answer(askToConfirm(await sa(), fileId, { userIds: [colleague] }));
@@ -739,8 +734,7 @@ describe('A2 notifications write "opened" lines to the access log of an internal
 // ── A3 ───────────────────────────────────────────────────────────────────
 
 describe("A3 a merge of a hotel's document type changes which documents are warnings", () => {
-  // KNOWN-ISSUE: review 06, F-07 (probe A3); the fix takes this mark off.
-  it.fails('A3 a disciplinary hotel type merged into a normal central type opens the warning to a reader', async () => {
+  it('A3 a disciplinary hotel type merged into a normal central type opens the warning to a reader', async () => {
     const target = types['personalunterlage-sonstige'] as string;
     const targetSensitivity = (
       await system((tx) => tx.documentType.findUnique({ where: { valueId: target }, select: { sensitivity: true } }))
@@ -790,8 +784,7 @@ describe("A3 a merge of a hotel's document type changes which documents are warn
 // ── A4 ───────────────────────────────────────────────────────────────────
 
 describe('A4 validity reminders when the planned recipient no longer matches', () => {
-  // KNOWN-ISSUE: review 06, F-08 (probe A4); the fix takes this mark off.
-  it.fails('A4 the person account is deactivated: the reminder reaches nobody', async () => {
+  it('A4 the person account is deactivated: the reminder reaches nobody', async () => {
     const validity = await validityType();
     const employee = await createEmployee(await sa(), newId(), person());
     const account = await createUser();
@@ -836,8 +829,7 @@ describe('A4 validity reminders when the planned recipient no longer matches', (
 // ── A5 ───────────────────────────────────────────────────────────────────
 
 describe('A5 the audit search counts entries it hides', () => {
-  // KNOWN-ISSUE: review 06, F-05 (probe A5); the fix takes this mark off.
-  it.fails('A5 a director searching for the reason of a removed internal warning gets a total without entries', async () => {
+  it('A5 a director searching for the reason of a removed internal warning gets a total without entries', async () => {
     const uniq = `zw${tag}a5q`;
     const employee = await createEmployee(await sa(), newId(), person({ unitId: unitC, unitDepartmentId: depC }));
     const doc = await documentFor(superAdmin, employee.id, types.abmahnung as string, 'INTERNAL', `Abmahnung-${tag}-a5.pdf`);
@@ -854,8 +846,7 @@ describe('A5 the audit search counts entries it hides', () => {
 // ── R1 ───────────────────────────────────────────────────────────────────
 
 describe('R1 the replacement text overwritten without a version', () => {
-  // KNOWN-ISSUE: review 06, F-16 (probe R1); the fix takes this mark off.
-  it.fails('R1 a change of the Central text without a version is accepted', async () => {
+  it('R1 a change of the Central text without a version is accepted', async () => {
     const key = 'hr.employee.salary';
     const original = await system((tx) =>
       tx.fieldMaskRule.findFirst({
@@ -982,8 +973,7 @@ describe("T1 the three tabs for a reader of the person's second hotel", () => {
 // ── V1 ───────────────────────────────────────────────────────────────────
 
 describe('V1 the file viewer offers "new version" where the server refuses it', () => {
-  // KNOWN-ISSUE: review 06, F-16 (probe V1); the fix takes this mark off.
-  it.fails('V1 a file on two tasks, the reader sees only one', async () => {
+  it('V1 a file on two tasks, the reader sees only one', async () => {
     const t = await createUser();
     await assignRole(t, 'EMP', unitA);
     const other = await createUser();

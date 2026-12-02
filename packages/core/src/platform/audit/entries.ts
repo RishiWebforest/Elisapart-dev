@@ -144,9 +144,22 @@ export async function presentEntries(tx: Tx, ctx: AuthContext, rows: RawEntry[],
     }
     return documents.get(id) === true;
   };
+  // Review 06, F-05: the same for the file of such a document (its titles, the note of a new version).
+  const files = new Map<string, boolean>();
+  const opensFile = async (fileId: string) => {
+    if (!files.has(fileId)) {
+      const links = await tx.fileLink.findMany({ where: { fileId, entityType: 'PersonnelDocument' }, select: { entityId: true } });
+      let ok = true;
+      for (const link of links) if (!(await opens(link.entityId))) ok = false;
+      files.set(fileId, ok);
+    }
+    return files.get(fileId) === true;
+  };
   for (const row of rows) {
     if (row.entityType === 'PersonnelDocument' && !(await opens(row.entityId))) continue;
     if (row.rootEntityType === 'PersonnelDocument' && !(await opens(row.rootEntityId))) continue;
+    if (row.entityType === 'File' && !(await opensFile(row.entityId))) continue;
+    if (row.rootEntityType === 'File' && !(await opensFile(row.rootEntityId))) continue;
     const changes: EntryChange[] = [];
     let anyHidden = false;
     for (const change of storedChanges(row.changes)) {

@@ -83,3 +83,10 @@ The upload session, then the file (a new version, a change of title or tags); a 
 - F-34: `cleanupUploads` also removes personnel documents whose file never arrived within a day; a personnel document's file is never in search.
 - F-23: a first upload into a record takes the place's lock (the one `attachFile` takes) before it looks for a file there, so two first uploads to a one-file place at the same moment end as one file with two versions.
 - F-38: the hourly look sends a waiting file to the check only when no check job of it is in the queue; content the store has lost answers `FILE_CONTENT_MISSING` (also for a logo's picture and an export file) and is not written to the access log as a download; each version keeps its validity date (`file_versions.valid_until`), and a file that goes back to an earlier version takes that version's date (migration `review_05_version_dates`); a document type's new retention category reaches the files of that type.
+
+## Review 06 fixes, part 3 (2 Dec 2026)
+
+- F-06: `mayOpenFile(ctx, fileId)` answers whether someone may open a file without opening it; the fan-out of messages and the read-and-understood requests use it (and `fileDetail(…, { quiet: true })`), so only a real opening writes an "opened" line to the access log.
+- F-08: a validity reminder planned for the person who no longer gets it (deactivated, or the document no longer marked for them) goes to who manages the file.
+- F-16 (V1): the viewer offers "new version" only by the server's rule: the right to add on every record the file is on, none hidden from the reader.
+- Tests: probes A2a, A2b, A4, V1.

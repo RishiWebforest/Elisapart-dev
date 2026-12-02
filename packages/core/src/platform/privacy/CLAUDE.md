@@ -40,3 +40,7 @@ HR-21, HR-22, HR-23 · COM-21 My data & privacy, SA-24 Data export for a person.
 - F-25 (X-19): `requestPersonExport` takes the asker's lock before it looks for the id, so the same request twice at the same moment answers the job twice; an id of another Super Admin's export answers `NOT_FOUND` (`sameIdAgain`).
 - F-32: the answer sheet of SA-24 sends only an export that can still be downloaded.
 - F-38: the export's file name names no person (`datenexport-<job>-<date>.zip`); in the part "work" a task's description is included only when the person wrote it.
+
+## Review 06 fixes, part 3 (2 Dec 2026; F-16)
+
+In the part "files", a read-and-understood request about another person's personnel document names no title ("Another person's personnel document").

@@ -385,7 +385,19 @@ async function deactivate(
   // Review 05, F-07 (decision 7): the person leaves the hotels of their assignments. Roles there end;
   // roles elsewhere (another hotel without an assignment, a group of hotels, the group) stay, and the
   // account is deactivated only when nothing remains.
-  const left = [...new Set((await tx.employeeUnit.findMany({ where: { employeeId }, select: { unitId: true } })).map((row) => row.unitId))];
+  // Review 06, F-18: the hotels left now are those whose assignment still ran on the exit day (or today, for
+  // "deactivate now"); a hotel the person left long before, and holds a role in again, is not left now.
+  const leftOn = employee.exitDate ?? new Date(`${berlinDate(now)}T00:00:00Z`);
+  const left = [
+    ...new Set(
+      (
+        await tx.employeeUnit.findMany({
+          where: { employeeId, OR: [{ effectiveTo: null }, { effectiveTo: { gte: leftOn } }] },
+          select: { unitId: true },
+        })
+      ).map((row) => row.unitId),
+    ),
+  ];
   if (user) {
     await tx.roleAssignment.updateMany({
       where: { userId: user.id, endedAt: null, scopeType: 'UNIT', scopeUnitId: { in: left } },

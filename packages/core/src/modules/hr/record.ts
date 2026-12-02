@@ -46,6 +46,8 @@ export interface BankView {
   source: 'EMPLOYEE' | 'ADMIN' | 'IMPORT';
   /** F-14: a change planned for a later day (the last four characters and the day). */
   planned: { last4: string; effectiveFrom: string } | null;
+  /** Review 06, F-13: a change that was planned for a later day and will not count (replaced by a newer entry). */
+  replaced: { last4: string; effectiveFrom: string } | null;
 }
 
 export interface OwnChangeView {
@@ -112,26 +114,43 @@ export async function termsOf(tx: Tx, employeeId: string, today: string): Promis
   }));
 }
 
+type BankRow = NonNullable<Awaited<ReturnType<Tx['employeeBankAccount']['findFirst']>>>;
+
 /**
- * The bank details that count on a day. Decision 10 (review 05, F-14): the newest entry wins. Of the rows
- * that have started by that day, the one entered last counts; an entry planned for later that a newer
- * entry (the person's own change, say) came after never counts.
+ * Review 06, F-13 (decision 8) with review 05, decision 10: an office entry is replaced when the person's own
+ * change was entered after it and starts no later (it never counts, the office was told), or when a newer
+ * entry has the same start. Of the others, the entry with the latest start up to the day counts.
  */
-export async function currentBankRow(tx: Tx, employeeId: string, today: string) {
-  return tx.employeeBankAccount.findFirst({
-    where: { employeeId, effectiveFrom: { lte: new Date(`${today}T00:00:00Z`) } },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-  });
+function bankRows(rows: readonly BankRow[]) {
+  const newer = (a: BankRow, b: BankRow) => a.createdAt > b.createdAt || (a.createdAt.getTime() === b.createdAt.getTime() && a.id > b.id);
+  const replaced = (row: BankRow) =>
+    rows.some(
+      (other) =>
+        other.id !== row.id &&
+        newer(other, row) &&
+        ((row.source !== 'EMPLOYEE' && other.source === 'EMPLOYEE' && other.effectiveFrom <= row.effectiveFrom) ||
+          other.effectiveFrom.getTime() === row.effectiveFrom.getTime()),
+    );
+  return { live: rows.filter((row) => !replaced(row)), replaced: rows.filter(replaced) };
 }
 
-/** F-14: the next bank change that will count: planned for a later day, entered after the one that counts now. */
-async function plannedBankRow(tx: Tx, employeeId: string, today: string, after: Date | null) {
-  const rows = await tx.employeeBankAccount.findMany({
-    where: { employeeId, effectiveFrom: { gt: new Date(`${today}T00:00:00Z`) }, ...(after ? { createdAt: { gt: after } } : {}) },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    take: 1,
-  });
-  return rows[0] ?? null;
+const loadBankRows = (tx: Tx, employeeId: string) =>
+  tx.employeeBankAccount.findMany({ where: { employeeId }, orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }] });
+
+/** The bank details that count on a day (Berlin day): the latest start up to it among the entries not replaced. */
+export async function currentBankRow(tx: Tx, employeeId: string, today: string): Promise<BankRow | null> {
+  const day = new Date(`${today}T00:00:00Z`);
+  return bankRows(await loadBankRows(tx, employeeId)).live.find((row) => row.effectiveFrom <= day) ?? null;
+}
+
+/** F-14: the next bank change that will count (the earliest start after today), and the newest replaced plan. */
+async function plannedBankRows(tx: Tx, employeeId: string, today: string) {
+  const day = new Date(`${today}T00:00:00Z`);
+  const { live, replaced } = bankRows(await loadBankRows(tx, employeeId));
+  const future = live.filter((row) => row.effectiveFrom > day);
+  const next = future.at(-1) ?? null;
+  const gone = replaced.filter((row) => row.effectiveFrom > day).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null;
+  return { next, gone };
 }
 
 /**
@@ -183,7 +202,7 @@ export async function conditionsOf(
   }
 
   const bankRow = await currentBankRow(tx, employeeId, today);
-  const planned = await plannedBankRow(tx, employeeId, today, bankRow?.createdAt ?? null);
+  const { next: planned, gone } = await plannedBankRows(tx, employeeId, today);
   // F-14: the holder is revealed like the IBAN, through the field rules, and the reveal is logged.
   const holder = bankRow
     ? ((
@@ -203,6 +222,7 @@ export async function conditionsOf(
           effectiveFrom: bankRow ? dayOf(bankRow.effectiveFrom) : '',
           source: bankRow?.source ?? 'ADMIN',
           planned: planned ? { last4: planned.iban.slice(-4), effectiveFrom: dayOf(planned.effectiveFrom) } : null,
+          replaced: gone ? { last4: gone.iban.slice(-4), effectiveFrom: dayOf(gone.effectiveFrom) } : null,
         }
       : null;
 

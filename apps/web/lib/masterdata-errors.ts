@@ -16,6 +16,9 @@ const FORM: Record<string, string> = {
 
 export function masterdataErrors(error: unknown, say: Say): FormErrors {
   if (!(error instanceof ApiError)) return { form: say('error'), fields: {} };
+  // Review 06, F-07: a document type is not merged into one protected differently while documents use it.
+  if (error.code === 'INVALID_STATE' && error.details[0]?.code === 'other_sensitivity')
+    return { form: say('error-merge-sensitivity', { count: error.details[0]?.message ?? '' }), fields: {} };
   const form = FORM[error.code];
   if (form) return { form: say(form), fields: {} };
   const detail = error.details[0];

@@ -298,7 +298,16 @@ describe('session administration (SA-07)', () => {
     await expect(listSecurityEvents(ctx, { cursor: 'garbage' })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
 
     const superAdmin = await passwordUser('SA');
-    const everything = await listSecurityEvents(await contextOf(superAdmin), { limit: 200 });
-    expect(everything.events.some((e) => e.emailAttempted === unknown && e.userId === null)).toBe(true);
+    // Review 06, F-26: every page of the log, not the newest 200 of the shared database.
+    const adminCtx = await contextOf(superAdmin);
+    let found = false;
+    let cursor: string | undefined;
+    for (let page = 0; page < 200 && !found; page += 1) {
+      const part = await listSecurityEvents(adminCtx, { limit: 200, ...(cursor ? { cursor } : {}) });
+      found = part.events.some((e) => e.emailAttempted === unknown && e.userId === null);
+      if (!part.nextCursor) break;
+      cursor = part.nextCursor;
+    }
+    expect(found).toBe(true);
   });
 });

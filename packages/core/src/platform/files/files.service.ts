@@ -972,20 +972,31 @@ const previewOf = (status: string): FileVersionView['preview'] =>
   status === 'READY' ? 'ready' : status === 'UNSUPPORTED' ? 'unsupported' : status === 'FAILED' ? 'failed' : 'pending';
 
 /**
+ * Review 06, F-06: whether this person may open the file, without opening it. Deciding who may receive a
+ * message about a file, or be asked to confirm it, is not an opening: nothing goes to the access log.
+ */
+export async function mayOpenFile(ctx: AuthContext, fileId: string): Promise<boolean> {
+  if (!isUuid(fileId)) return false;
+  return withScope(scopeOf(ctx), async (tx) => (await visibleLinks(tx, ctx, fileId)).length > 0);
+}
+
+/**
  * A file as the viewer shows it (FL-1): its facts, the records the reader may see, its versions, and what
  * the reader may do. `fromLinkId` names the record the viewer was opened from, for "remove from this record".
  */
 export async function fileDetail(
   ctx: AuthContext,
   fileId: string,
-  options: { versionNo?: number; fromLinkId?: string } = {},
+  /** `quiet`: a check by another feature, not an opening; nothing goes to the access log (review 06, F-06). */
+  options: { versionNo?: number; fromLinkId?: string; quiet?: boolean } = {},
 ): Promise<FileDetail> {
   if (!isUuid(fileId)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     const seen = await visibleLinks(tx, ctx, fileId);
     if (seen.length === 0) throw notFound();
+    const liveLinks = await tx.fileLink.count({ where: { fileId, unlinkedAt: null } });
     // Review 05, F-34: the viewer of an internal or disciplinary personnel document is logged as opening it.
-    for (const entry of seen.filter((item) => item.link.entityType === 'PersonnelDocument')) {
+    for (const entry of seen.filter((item) => !options.quiet && item.link.entityType === 'PersonnelDocument')) {
       const { logPersonnelDocumentOpen } = await import('../../modules/hr/personnel.service');
       await logPersonnelDocumentOpen(tx, ctx, entry.link.entityId);
     }
@@ -1079,8 +1090,10 @@ export async function fileDetail(
       shown,
       may: {
         download,
-        // FL-12: the rule `announceUpload` uses for a new version: the first record the person sees the file on.
-        newVersion: writable && download && mayAdd(ctx, seen[0]?.record, seen[0]?.place) === null,
+        // FL-12 with review 06, F-16 (V1): the rule `announceUpload` uses for a new version (F-02): the right
+        // to add on every record the file is on, none of them hidden from the person.
+        newVersion:
+          writable && download && liveLinks === seen.length && seen.every((entry) => mayAdd(ctx, entry.record, entry.place) === null),
         edit: writable && (mine || manages),
         remove:
           writable &&

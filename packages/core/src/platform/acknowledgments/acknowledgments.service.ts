@@ -12,7 +12,6 @@ import { newId } from '../ids';
 import { isUuid } from '../lists';
 import { notify } from '../notifications/notify';
 import { cancelReminders, scheduleReminders, type ReminderAnswer, type ReminderSource } from '../notifications/reminders.service';
-import { recordAccess } from '../registry/access';
 import { authorize } from '../rights/engine/authorize';
 import { actorOf, buildAuthContext, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
@@ -91,14 +90,23 @@ async function fileFacts(tx: Tx, fileId: string) {
   return { unitId: file.unitId, title: file.title, version: file.currentVersion?.versionNo ?? 1, href };
 }
 
-/** Whether another person may open the file. Outside a transaction (their rights are computed). */
+/**
+ * What the asker may do with the file: the registry's answer for files, as a check (review 06, F-06: asking
+ * for or reading confirmations is not an opening of the file and writes no line to the access log).
+ */
+async function fileAccess(ctx: AuthContext, fileId: string): Promise<{ unitId: string | null; manage: boolean }> {
+  const { fileDetail } = await import('../files/files.service');
+  const file = await fileDetail(ctx, fileId, { quiet: true });
+  return { unitId: file.unitId, manage: file.may.edit };
+}
+
+/**
+ * Whether another person may open the file. Outside a transaction (their rights are computed). Review 06,
+ * F-06: a check, not an opening, so nothing is written to the access log in their name.
+ */
 async function mayOpen(userId: string, fileId: string): Promise<boolean> {
-  try {
-    await recordAccess(await buildAuthContext(userId), 'File', fileId);
-    return true;
-  } catch {
-    return false;
-  }
+  const { mayOpenFile } = await import('../files/files.service');
+  return mayOpenFile(await buildAuthContext(userId), fileId);
 }
 
 /** AK-4: reminders by the standard template before the deadline, and one to who asked at the deadline. */
@@ -166,7 +174,7 @@ export interface AskInput {
 /** AK-1: asks people to confirm the current version of a file. Asking someone already asked does nothing. */
 export async function askToConfirm(ctx: AuthContext, fileId: string, input: AskInput): Promise<AcknowledgmentView[]> {
   if (ctx.viewAs) throw readOnly();
-  const access = await recordAccess(ctx, 'File', fileId);
+  const access = await fileAccess(ctx, fileId);
   if (!access.manage) throw new AppError('PERMISSION_DENIED', 403, 'Only who may change the file asks for read and understood.');
   // Review 05, F-19: on a personnel document only who manages personnel files there asks for confirmations.
   await withScope(scopeOf(ctx), async (tx) => {
@@ -254,7 +262,7 @@ export async function askToConfirm(ctx: AuthContext, fileId: string, input: AskI
 
 /** AK-1: up to eight people of the file's hotel whose name matches and who may open the file. */
 export async function askable(ctx: AuthContext, fileId: string, q: string | null): Promise<Array<{ userId: string; name: string }>> {
-  const access = await recordAccess(ctx, 'File', fileId);
+  const access = await fileAccess(ctx, fileId);
   if (!access.manage || !access.unitId)
     throw new AppError('PERMISSION_DENIED', 403, 'Only who may change the file asks for read and understood.');
   const text = q?.trim().slice(0, 60) || null;
@@ -297,7 +305,7 @@ export interface FileAcknowledgments {
 }
 
 export async function fileAcknowledgments(ctx: AuthContext, fileId: string): Promise<FileAcknowledgments> {
-  const access = await recordAccess(ctx, 'File', fileId);
+  const access = await fileAccess(ctx, fileId);
   return withScope(scopeOf(ctx), async (tx) => {
     const file = await fileFacts(tx, fileId);
     const rows = await tx.acknowledgment.findMany({
@@ -443,7 +451,7 @@ export async function cancelAcknowledgment(ctx: AuthContext, id: string): Promis
     tx.acknowledgment.findUnique({ where: { id }, select: { entityId: true, entityType: true, requestedById: true } }),
   );
   if (!row || row.entityType !== 'File') throw notFound();
-  const access = await recordAccess(ctx, 'File', row.entityId);
+  const access = await fileAccess(ctx, row.entityId);
   if (!access.manage && row.requestedById !== ctx.principal.userId) {
     throw new AppError('PERMISSION_DENIED', 403, 'Only who asked or who may change the file takes a request back.');
   }
@@ -489,7 +497,14 @@ export async function askAgainForVersion(tx: Tx, fileId: string, versionNo: numb
   }
   const file = await fileFacts(tx, fileId);
   // F-18: a personnel document no longer marked for its person does not ask them again.
-  const document = await tx.personnelDocument.findFirst({ where: { fileId }, select: { employeeId: true, visibility: true } });
+  const document = await tx.personnelDocument.findFirst({
+    where: { fileId },
+    select: { employeeId: true, visibility: true, documentType: { select: { documentType: { select: { sensitivity: true } } } } },
+  });
+  // Review 06, F-16: an internal or disciplinary document asks nobody again by itself: someone asked while it
+  // was open to them may not open it any more, and their rights cannot be read inside this transaction.
+  // Who manages the file asks again whom they choose.
+  if (document && (document.visibility === 'INTERNAL' || document.documentType.documentType?.sensitivity === 'DISCIPLINARY')) return 0;
   const hidden =
     document && document.visibility !== 'EMPLOYEE_VISIBLE'
       ? new Set((await tx.user.findMany({ where: { employeeId: document.employeeId }, select: { id: true } })).map((user) => user.id))

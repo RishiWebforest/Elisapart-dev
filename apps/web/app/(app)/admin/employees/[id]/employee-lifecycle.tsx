@@ -195,6 +195,8 @@ export function OffboardingTab({ data }: { data: Offboarding }) {
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [busy, setBusy] = useState(false);
+  // Review 06, F-18: after "Reactivate", what is still to do (account, roles, department heads).
+  const [reactivated, setReactivated] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -204,6 +206,7 @@ export function OffboardingTab({ data }: { data: Offboarding }) {
       await api(`/admin/employees/${data.employeeId}/${confirming === 'reactivate' ? 'reactivate' : 'deactivate-now'}`, {
         body: { version: data.version, reason: reason.trim() },
       });
+      setReactivated(confirming === 'reactivate');
       setConfirming(false);
       router.refresh();
     } catch (error) {
@@ -218,6 +221,14 @@ export function OffboardingTab({ data }: { data: Offboarding }) {
   if (data.managedElsewhere) return <Alert tone="info" title={t('managed-elsewhere')} />;
   return (
     <div className="flex flex-col gap-4" data-offboarding>
+      {reactivated ? (
+        <Alert tone="info" title={t('reactivated-title')}>
+          {t('reactivated-next')}{' '}
+          <Link href="/settings/users" className="font-medium text-fg-brand hover:underline">
+            {t('reactivated-link')}
+          </Link>
+        </Alert>
+      ) : null}
       <Panel
         title={t('offboarding')}
         actions={

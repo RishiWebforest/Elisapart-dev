@@ -801,6 +801,29 @@ export async function reviewMasterValue(ctx: AuthContext, id: string, input: Rev
     } else if (input.outcome === 'MERGE') {
       const target = await centralTarget(tx, list.key, input.mergeIntoId ?? value.centralMappingId ?? '', 'mergeIntoId');
       mergedInto = target.label;
+      // Review 06, F-07 (decision 5): a document type is not merged into one of another sensitivity or
+      // personnel mark while records use it: the merge would change which documents are warnings or
+      // internal without anyone with the warning right deciding it.
+      if (list.key === 'document-type') {
+        const own = await tx.documentType.findUnique({ where: { valueId: id }, select: { sensitivity: true, personnel: true } });
+        const theirs = await tx.documentType.findUnique({ where: { valueId: target.id }, select: { sensitivity: true, personnel: true } });
+        if (
+          (own?.sensitivity ?? 'NORMAL') !== (theirs?.sensitivity ?? 'NORMAL') ||
+          (own?.personnel ?? false) !== (theirs?.personnel ?? false)
+        ) {
+          let used = 0;
+          for (const use of list.uses) {
+            const [row] = await tx.$queryRaw<Array<{ n: number }>>(
+              Prisma.sql`SELECT count(*)::int AS n FROM ${Prisma.raw(use.table)} WHERE ${Prisma.raw(use.column)} = ${id}::uuid`,
+            );
+            used += row?.n ?? 0;
+          }
+          if (used > 0)
+            throw new AppError('INVALID_STATE', 409, 'Records use this type; the type to merge into is protected differently.', [
+              { field: 'mergeIntoId', code: 'other_sensitivity', message: String(used) },
+            ]);
+        }
+      }
       // MD-9: the records that carried the local value carry the central one from now on.
       for (const use of list.uses)
         await tx.$executeRaw(

@@ -314,6 +314,12 @@ const T = {
   },
 } as const;
 
+/** Review 06, F-16: what a request about another person's personnel document is called in the export. */
+const OTHER_DOCUMENT: Record<Lang, string> = {
+  de: 'Personalunterlage einer anderen Person',
+  en: "Another person's personnel document",
+};
+
 const HEADERS: Record<Lang, Record<string, string[]>> = {
   de: {
     Konto: ['Feld', 'Wert'],
@@ -717,10 +723,23 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
           })
         ).map((file) => [file.id, file.title]),
       );
+      // Review 06, F-16 (DX-3): a request about another person's personnel document names no title: the
+      // title is that person's data.
+      const othersDocuments = new Set(
+        (
+          await tx.personnelDocument.findMany({
+            where: {
+              fileId: { in: [...titles.keys()] },
+              ...(employeeId ? { employeeId: { not: employeeId } } : {}),
+            },
+            select: { fileId: true },
+          })
+        ).map((row) => row.fileId),
+      );
       const ackRows: string[][] = [];
       for (const row of acknowledgments)
         ackRows.push([
-          titles.get(row.entityId) ?? row.entityType,
+          othersDocuments.has(row.entityId) ? OTHER_DOCUMENT[lang] : (titles.get(row.entityId) ?? row.entityType),
           row.entityVersion === null ? '' : String(row.entityVersion),
           row.status,
           at(row.requestedAt),

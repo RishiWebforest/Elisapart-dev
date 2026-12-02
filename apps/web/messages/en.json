@@ -1753,6 +1753,7 @@
     "withdraw": "Withdraw",
     "working-time": "Working time",
     "bank-planned": "From {date}: IBAN ending {last4}",
+    "bank-replaced": "Replaced: the change planned from {date} (IBAN ending {last4}) will not count",
     "salary-reads": "Will be saved as {amount} gross a month."
   },
   "employees": {
@@ -2738,7 +2739,10 @@
     "reminders": "Reminders",
     "reminders-value": "{days} days before the exit, if something is still open",
     "reactivate": "Reactivate",
-    "reactivate-subtitle": "The person is active again, without an exit date. Their account is reactivated under \"Users & rights\".",
+    "reactivate-subtitle": "The person is active again, without an exit date. The account, roles and department headship are given again under \"Users & rights\" and on the Departments tab.",
+    "reactivated-title": "The record is active again",
+    "reactivated-next": "The account, its roles and any department headship do not come back by themselves: reactivate the account, give the roles again and set the head again if needed.",
+    "reactivated-link": "Users & rights",
     "managed-elsewhere": "Onboarding and offboarding are kept in the person's home hotel."
   },
   "livestatus": {
@@ -2850,6 +2854,7 @@
     "error-not-allowed": "You do not have the right to do this.",
     "error-read-only": "Nothing can be changed while viewing as a user.",
     "error-state": "This is not possible in this state. Please reload the page.",
+    "error-merge-sensitivity": "{count} documents use this type, and the central type is protected differently (warning or personnel mark). Merge it into a type with the same protection, or keep it local.",
     "error-synonym": "The central value \"{name}\" exists for this. Local synonyms are not allowed: use the central value.",
     "field-list": "List",
     "field-mapping": "Central mapping",

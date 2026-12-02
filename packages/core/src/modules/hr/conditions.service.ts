@@ -180,7 +180,11 @@ export async function changeTerms(ctx: AuthContext, employeeId: string, termsId:
       reason: reason ?? undefined,
     });
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
-  });
+  }).catch((error: unknown) =>
+    // Review 06, F-19 (X-19): the id of a row of another hotel's person, hidden by row-level security, meets
+    // its key on insert: "not found", as bank details answer.
+    sameIdAgain<EmployeeDetail>(error, async () => null),
+  );
 }
 
 // ── Salary (E-14) ────────────────────────────────────────────────────────────
@@ -243,7 +247,11 @@ export async function changeSalary(
       reason: reason ?? undefined,
     });
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));
-  });
+  }).catch((error: unknown) =>
+    // Review 06, F-19 (X-19): the id of a row of another hotel's person, hidden by row-level security, meets
+    // its key on insert: "not found", as bank details answer.
+    sameIdAgain<EmployeeDetail>(error, async () => null),
+  );
 }
 
 // ── Bank details (E-15) ──────────────────────────────────────────────────────

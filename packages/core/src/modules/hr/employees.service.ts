@@ -42,6 +42,7 @@ const CREATE = 'hr.employee_create';
 const EDIT = 'hr.employee_edit';
 const OFFBOARD = 'hr.offboarding_manage';
 const TRANSFER = 'hr.unit_transfer';
+const SALARY_EDIT = 'hr.salary_edit';
 const USERS_VIEW = 'admin.users_view';
 const USERS_MANAGE = 'admin.users_manage';
 
@@ -488,11 +489,19 @@ export async function detailOf(
  * stay without one, as before), and a first row that would start before the new entry, or end before it, is
  * refused: it was changed since and is corrected by hand first.
  */
-async function moveFirstRows(tx: Tx, employeeId: string, from: Date, to: Date): Promise<void> {
+async function moveFirstRows(
+  tx: Tx,
+  ctx: AuthContext,
+  homeUnitId: string,
+  employeeId: string,
+  from: Date,
+  to: Date,
+): Promise<Array<{ field: string; old: string; new: string; sensitivity?: string }>> {
   const tables = [
     { name: 'terms', first: await tx.employeeTerms.findFirst({ where: { employeeId }, orderBy: { effectiveFrom: 'asc' } }) },
     { name: 'salary', first: await tx.employeeSalary.findFirst({ where: { employeeId }, orderBy: { effectiveFrom: 'asc' } }) },
   ] as const;
+  const moved: Array<{ field: string; old: string; new: string; sensitivity?: string }> = [];
   for (const { name, first } of tables) {
     if (!first) continue;
     const startsOnEntry = first.effectiveFrom.getTime() === from.getTime();
@@ -502,9 +511,18 @@ async function moveFirstRows(tx: Tx, employeeId: string, from: Date, to: Date): 
     }
     if (first.effectiveTo && first.effectiveTo <= to)
       throw validation('entryDate', `after_${name}`, 'A dated row ends before this entry date.');
-    if (name === 'terms') await tx.employeeTerms.update({ where: { id: first.id }, data: { effectiveFrom: to } });
-    else await tx.employeeSalary.update({ where: { id: first.id }, data: { effectiveFrom: to } });
+    if (name === 'terms') {
+      await tx.employeeTerms.update({ where: { id: first.id }, data: { effectiveFrom: to } });
+      moved.push({ field: 'termsFrom', old: dayOf(from), new: dayOf(to) });
+    } else {
+      // Review 06, F-18: the salary moves only with the right that enters salaries, and its line in the
+      // history is shown only to who may see salaries.
+      await authorize(tx, ctx, SALARY_EDIT, { unitId: homeUnitId, access: 'write', record: { subjectEmployeeId: employeeId } });
+      await tx.employeeSalary.update({ where: { id: first.id }, data: { effectiveFrom: to } });
+      moved.push({ field: 'salaryFrom', old: dayOf(from), new: dayOf(to), sensitivity: 'hr.employee.salary' });
+    }
   }
+  return moved;
 }
 
 /** ADM-20: one employee with assignments, linked account and history. */
@@ -696,14 +714,17 @@ export async function updateEmployee(
         await tx.employeeUnit.update({ where: { id: only.id }, data: { effectiveFrom: data.entryDate, version: { increment: 1 } } });
       }
       // F-16: the first working conditions and the first salary move with the entry date.
-      if (data.entryDate.getTime() !== employee.entryDate.getTime()) await moveFirstRows(tx, id, employee.entryDate, data.entryDate);
+      const moved =
+        data.entryDate.getTime() !== employee.entryDate.getTime()
+          ? await moveFirstRows(tx, ctx, home.unitId, id, employee.entryDate, data.entryDate)
+          : [];
       await writeAudit(tx, actorOf(ctx, home.unitId), {
         unitId: home.unitId,
         module: 'hr',
         entityType: 'Employee',
         entityId: id,
         action: 'UPDATE',
-        changes,
+        changes: [...changes, ...moved],
       });
     }
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));

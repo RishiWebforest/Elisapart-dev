@@ -203,15 +203,27 @@ export async function readEntries(
   return { rows: entries.map(rowOf), next: raw.length > options.limit && last ? encodeCursor(last.occurredAt, last.id) : null };
 }
 
+/**
+ * Review 06, F-05: the search's conditions without the entries about personnel documents (and their files)
+ * the reader may not open, so the page, its count and an export agree with what is shown.
+ */
+export async function withoutUnopened(tx: Tx, ctx: AuthContext, where: Prisma.Sql): Promise<Prisma.Sql> {
+  const { personnelRecordsHiddenFrom } = await import('../../modules/hr/personnel.service');
+  const hidden = await personnelRecordsHiddenFrom(tx, ctx);
+  if (hidden.length === 0) return where;
+  return Prisma.sql`${where} AND NOT (entity_id = ANY(${hidden}::uuid[]) OR root_entity_id = ANY(${hidden}::uuid[]))`;
+}
+
 /** AU-1, AU-2: one page of the audit search. */
 export async function searchAudit(ctx: AuthContext, filters: AuditFilters, cursor?: string | null): Promise<AuditPage> {
   const reach = reachOrDeny(ctx);
   const period = periodOf(filters, ctx.now);
   const where = entryConditions(reach, filters, period);
   return withScope(scopeOf(ctx), async (tx) => {
-    const { rows, next } = await readEntries(tx, ctx, where, { cursor, limit: AUDIT_PAGE });
+    const shown = await withoutUnopened(tx, ctx, where);
+    const { rows, next } = await readEntries(tx, ctx, shown, { cursor, limit: AUDIT_PAGE });
     const [count] = await tx.$queryRaw<Array<{ n: number }>>`
-      SELECT count(*)::int AS n FROM (SELECT 1 FROM audit.entries WHERE ${where} LIMIT ${AUDIT_COUNT_CAP + 1}) AS capped`;
+      SELECT count(*)::int AS n FROM (SELECT 1 FROM audit.entries WHERE ${shown} LIMIT ${AUDIT_COUNT_CAP + 1}) AS capped`;
     const n = count?.n ?? 0;
     return {
       entries: rows,

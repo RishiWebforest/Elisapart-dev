@@ -42,3 +42,8 @@ A file's history is open to everyone who can open the file; the entries about co
 ## Review 05 fixes (1 Dec 2026)
 
 F-38: the refusal `cannot_open` names nobody: its detail hands back the ids the asker sent, and the screen shows the names it has (the same for `MENTION_NOT_ALLOWED` in comments). F-18: a personnel document no longer shown to its person closes that person's open requests and does not ask them again (`cancelForFile` with `userIds`, `askAgainForVersion`). F-19: on a personnel document only who manages personnel files there asks.
+
+## Review 06 fixes, part 3 (2 Dec 2026)
+
+- F-06: who may be asked, and the asker's own rights on the file, are checked without opening the file (no line in the access log).
+- F-16: a new version of an internal or disciplinary personnel document asks nobody again by itself (rights of others cannot be read inside the transaction); who manages the file asks again.

@@ -198,3 +198,10 @@ The planned change of home hotel (UT-1, UT-2) with the move of the personnel fil
 - F-11: "works in this hotel" (`platform/rights/works-in.ts`) counts a role until its end (`valid_to`, or `ended_at` set for a later day) and roles back to back as one stretch; the hourly job asks it for now, naming someone for the whole period.
 - F-10 (W2): `close` locks the substitute's account before the representation row, the order of deactivating the substitute (lock table in `AGENT.md`).
 - Tests: probes W1 to W4; `review-06-fixes-representation.test.ts` (extend, with a reader who directs another hotel and works in this one; the person stood in for); browser flow in `step-3-people.spec.ts`.
+
+## Review 06 fixes, part 3: personnel file, audit, bank details (2 Dec 2026)
+
+- F-13 (decision 8, with review 05 decision 10): the bank entry that counts on a day is the latest start up to that day among the entries not replaced; an office entry is replaced when the person's own change was entered after it and starts no later, or a newer entry has the same start (`bankRows` in `record.ts`). The record shows a replaced plan (`bank.replaced`, "Replaced: …"); the office is told on the person's own change as before.
+- F-19 (X-19): working conditions and salary under the id of another hotel's row answer `NOT_FOUND` (`sameIdAgain`), as bank details do.
+- F-18: correcting the entry date moves the first salary row only with `hr.salary_edit` in the home hotel, and the history entry names the moved rows (`termsFrom`, `salaryFrom` with the salary's sensitivity); the exit ends roles and hand-given rights only in the hotels whose assignment still ran on the exit day (or today for "deactivate now"); the job `hr.tick` runs its three parts each by itself (`runHrTick` in `tick.ts`, a failed part is kept as an error). "Reactivate" says what is left to do (account, roles, head). The person's own bank change on a deactivated record was reported as accepted; it is refused already (test kept).
+- Tests: probes E4, E5; `review-06-fixes-small.test.ts`.

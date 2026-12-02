@@ -1753,6 +1753,7 @@
     "withdraw": "Zurücknehmen",
     "working-time": "Arbeitszeit",
     "bank-planned": "Ab {date}: IBAN endet auf {last4}",
+    "bank-replaced": "Ersetzt: die für {date} geplante Änderung (IBAN endet auf {last4}) gilt nicht",
     "salary-reads": "Wird gespeichert als {amount} brutto im Monat."
   },
   "employees": {
@@ -2738,7 +2739,10 @@
     "reminders": "Hinweise",
     "reminders-value": "{days} Tage vor dem Austritt, wenn noch etwas offen ist",
     "reactivate": "Reaktivieren",
-    "reactivate-subtitle": "Die Person ist wieder aktiv, ohne Austrittsdatum. Ihr Konto wird unter „Benutzer & Rechte“ wieder freigeschaltet.",
+    "reactivate-subtitle": "Die Person ist wieder aktiv, ohne Austrittsdatum. Konto, Rollen und eine Abteilungsleitung werden unter „Benutzer & Rechte“ und im Tab Abteilungen neu vergeben.",
+    "reactivated-title": "Der Datensatz ist wieder aktiv",
+    "reactivated-next": "Konto, Rollen und eine Abteilungsleitung kommen nicht von selbst zurück: Konto wieder freischalten, Rollen neu vergeben und die Leitung bei Bedarf neu festlegen.",
+    "reactivated-link": "Benutzer & Rechte",
     "managed-elsewhere": "Ein- und Austritt werden im Stammhotel der Person gepflegt."
   },
   "livestatus": {
@@ -2850,6 +2854,7 @@
     "error-not-allowed": "Dafür fehlt Ihnen die Berechtigung.",
     "error-read-only": "In der Ansicht als Benutzer kann nichts geändert werden.",
     "error-state": "Das ist in diesem Zustand nicht möglich. Bitte laden Sie die Seite neu.",
+    "error-merge-sensitivity": "{count} Dokumente nutzen diesen Typ, und der zentrale Typ ist anders geschützt (Abmahnung oder Personalakte). Führen Sie ihn mit einem gleich geschützten Typ zusammen oder behalten Sie ihn lokal.",
     "error-synonym": "Dafür gibt es den zentralen Wert „{name}“. Lokale Synonyme sind nicht erlaubt: Verwenden Sie den zentralen Wert.",
     "field-list": "Liste",
     "field-mapping": "Zentrale Zuordnung",

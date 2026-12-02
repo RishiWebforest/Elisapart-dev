@@ -21,7 +21,7 @@ export interface ReplacementTextInput {
   /** German; required for the central text; empty for a hotel takes the hotel's own text away. */
   de: string;
   en?: string | null;
-  /** The version the screen read; left out for a hotel that had no text of its own. */
+  /** The version the screen read; required once the text is shown, left out for a hotel without a text of its own. */
   version?: number;
 }
 
@@ -56,6 +56,11 @@ export async function setReplacementText(ctx: AuthContext, fieldKey: string, inp
       SELECT id, replacement_text, active, version FROM field_mask_rules
       WHERE field_key = ${fieldKey} AND unit_id IS NOT DISTINCT FROM ${input.unitId}::uuid
       FOR UPDATE`;
+    // Review 06, F-16 (R1): a text that is shown is changed only with the version the screen read; without
+    // one, a change made meanwhile would be overwritten. A hotel whose own text was taken away starts afresh.
+    if (existing?.active && input.version === undefined) {
+      throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this text meanwhile.');
+    }
     if (existing && input.version !== undefined && existing.version !== input.version) {
       throw new AppError('VERSION_CONFLICT', 409, 'Someone else changed this text meanwhile.');
     }

@@ -113,3 +113,4 @@ export type {
   RepresentationView,
   ReturnSummaryView,
 } from './representation.service';
+export { runHrTick } from './tick';

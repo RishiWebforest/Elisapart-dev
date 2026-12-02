@@ -14,6 +14,7 @@ import {
   periodOf,
   readAccess,
   readEntries,
+  withoutUnopened,
   type AccessFilters,
   type AuditFilters,
   type AuditRow,
@@ -125,7 +126,8 @@ export async function requestExport(ctx: AuthContext, id: string, input: ExportR
         { field: 'id', code: 'running', message: running.id },
       ]);
     const max = await getSetting(tx, EXPORT_SETTINGS.maxRows);
-    const total = await countRows(tx, table, where, max);
+    // Review 06, F-05: the same rows the search shows.
+    const total = await countRows(tx, table, table === 'audit.entries' ? await withoutUnopened(tx, ctx, where) : where, max);
     if (total > max) {
       throw new AppError('EXPORT_TOO_LARGE', 422, `More than ${max} rows: narrow the filters.`, [
         { field: 'filters', code: 'too_large', message: String(max) },
@@ -389,7 +391,11 @@ export async function runExport({ jobId }: { jobId: string }): Promise<{ rows: n
     for (;;) {
       const page: { lines: string[][]; next: string | null; count: number } = await withScope(scopeOf(ctx), async (tx) => {
         if (kind === 'audit') {
-          const { rows: found, next } = await readEntries(tx, ctx, where, { cursor, limit: BATCH, log: false });
+          const { rows: found, next } = await readEntries(tx, ctx, await withoutUnopened(tx, ctx, where), {
+            cursor,
+            limit: BATCH,
+            log: false,
+          });
           return { lines: auditLines(found, units, locale), next, count: found.length };
         }
         const { rows: found, next } = await readAccess(tx, ctx, where, { cursor, limit: BATCH });

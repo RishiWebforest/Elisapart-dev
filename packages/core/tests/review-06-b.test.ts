@@ -698,8 +698,7 @@ describe('E3 a director reaches "deactivate now" by setting the exit a day short
 // ── E4 ───────────────────────────────────────────────────────────────────
 
 describe('E4 working conditions or a salary under the id of another hotel’s row', () => {
-  // KNOWN-ISSUE: review 06, F-19 (probe E4); the fix takes this mark off.
-  it.fails('E4 changeTerms and changeSalary with the ids of rows of an employee of B', async () => {
+  it('E4 changeTerms and changeSalary with the ids of rows of an employee of B', async () => {
     for (const key of ['hr.salary_view', 'hr.salary_edit', 'hr.bank_view', 'hr.bank_edit']) await grant(directorA, key, unitA);
     const inB = await createEmployee(await sa(), newId(), person({ unitId: unitB, unitDepartmentId: depB }));
     const inA = await createEmployee(await sa(), newId(), person());
@@ -726,8 +725,7 @@ describe('E4 working conditions or a salary under the id of another hotel’s ro
 // ── E5 ───────────────────────────────────────────────────────────────────
 
 describe('E5 bank details: an office row entered earlier for a later day', () => {
-  // KNOWN-ISSUE: review 06, F-13 (probe E5); the fix takes this mark off.
-  it.fails('E5 Y from +20 entered first, X from +10 entered second', async () => {
+  it('E5 Y from +20 entered first, X from +10 entered second', async () => {
     const shown = async (employeeId: string, offset: number) => {
       const at = offset === 0 ? new Date() : noonOf(day(offset));
       const bank = (await getEmployee(await sa(at), employeeId)).bank;

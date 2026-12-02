@@ -358,6 +358,11 @@ export function EmployeeConditions({ employee, homeUnitId }: { employee: Employe
                       {t('bank-planned', { last4: employee.bank.planned.last4, date: formatDay(employee.bank.planned.effectiveFrom) })}
                     </span>
                   ) : null}
+                  {employee.bank.replaced ? (
+                    <span className="block text-xs text-fg-muted" data-bank-replaced>
+                      {t('bank-replaced', { last4: employee.bank.replaced.last4, date: formatDay(employee.bank.replaced.effectiveFrom) })}
+                    </span>
+                  ) : null}
                 </>
               ) : (
                 t('not-entered')

@@ -46,10 +46,10 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       return true;
     }
     if (job.recordType === 'File') {
-      // Imported here: the file service notifies through this service too.
-      const { fileDetail } = await import('../files/files.service');
-      await fileDetail(ctx, job.recordId);
-      return true;
+      // Imported here: the file service notifies through this service too. Review 06, F-06: a check, not
+      // an opening (no line in the access log).
+      const { mayOpenFile } = await import('../files/files.service');
+      return mayOpenFile(ctx, job.recordId);
     }
     if (job.recordType === 'Acknowledgment') {
       // A reminder about a request: whoever may open the file it is about (the person, who asked).
@@ -57,9 +57,8 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
         tx.acknowledgment.findUnique({ where: { id: job.recordId }, select: { entityType: true, entityId: true } }),
       );
       if (!row || row.entityType !== 'File') return false;
-      const { fileDetail } = await import('../files/files.service');
-      await fileDetail(ctx, row.entityId);
-      return true;
+      const { mayOpenFile } = await import('../files/files.service');
+      return mayOpenFile(ctx, row.entityId);
     }
     if (job.recordType === 'ApprovalRequest') {
       // AP-2: whoever may decide it (the request still waits or not: the page says which).

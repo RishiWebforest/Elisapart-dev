@@ -82,3 +82,7 @@ Which hotels' own values a reader gets is `reachOf(ctx)`: every hotel for who ke
 
 - F-13: "used by" of the working-time models counts through the person's assignments (`hotelThroughEmployee`). F-34: merging a document type moves the personnel documents too (`uses`).
 - F-38: a hotel's value that is out of use (not merged) can get a new central value (`updateMasterValue` with `centralMappingId` only) when the one it counted as was switched off, and then be brought back.
+
+## Review 06 fixes, part 3 (2 Dec 2026; F-07, decision 5)
+
+A document type is not merged into a central type of another sensitivity or personnel mark while records use it (`INVALID_STATE`, detail `mergeIntoId.other_sensitivity` with the number of records). Probe A3.

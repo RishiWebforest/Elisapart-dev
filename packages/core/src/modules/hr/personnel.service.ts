@@ -633,6 +633,23 @@ export async function readsPersonnelDocument(tx: Tx, ctx: AuthContext, id: strin
   return Boolean(row && (await accessTo(tx, ctx, row)));
 }
 
+/**
+ * Review 06, F-05: the personnel documents of the reader's hotels (row-level security) that the reader may
+ * not open, with the files they hold or held. The audit search and its export leave out every entry about
+ * them, so the count says what the list shows.
+ */
+export async function personnelRecordsHiddenFrom(tx: Tx, ctx: AuthContext): Promise<string[]> {
+  const rows = await tx.personnelDocument.findMany({ select: docSelect });
+  const hidden: string[] = [];
+  for (const row of rows) if (!(await accessTo(tx, ctx, row))) hidden.push(row.id);
+  if (hidden.length === 0) return hidden;
+  const files = await tx.fileLink.findMany({
+    where: { entityType: 'PersonnelDocument', entityId: { in: hidden } },
+    select: { fileId: true },
+  });
+  return [...new Set([...hidden, ...files.map((f) => f.fileId)])];
+}
+
 export async function personnelDocumentForFiles(tx: Tx, ctx: AuthContext, id: string): Promise<PlaceRecord> {
   const row = await loadRow(tx, id);
   const access = row && (await accessTo(tx, ctx, row));

@@ -394,7 +394,12 @@ describe('B5 a planned bank row and the person own later change', () => {
     await changeBank(await sa(), plain.id, newId(), { effectiveFrom: day(10), accountHolder: 'Admin Plan', iban: IBAN_X });
     const todayJson = JSON.stringify({ bank: (await getEmployee(await sa(), plain.id)).bank });
     const plannedShown = todayJson.includes('3000');
-    const replacedShown = (state.todayJson ?? '').includes('3000');
+    // Review 06 fixes, decision 8: the replaced plan is shown as replaced, never as the planned change.
+    const shownBank = (
+      JSON.parse(state.todayJson ?? '{}') as { bank?: { planned?: { last4: string } | null; replaced?: { last4: string } | null } }
+    ).bank;
+    const replacedShown = shownBank?.planned?.last4 === '3000';
+    expect(shownBank?.replaced?.last4).toBe('3000');
     const obs = `today's record bank part=${todayJson} plannedShown=${plannedShown} | replaced plan shown in the set-up above=${replacedShown}`;
     out(`B5b ${obs}`);
     expect(state.todayBank, `control ${obs}`).toBe('2051');

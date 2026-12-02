@@ -107,6 +107,17 @@ afterAll(async () => {
   await disconnectDb();
 });
 
+/** Every account of a query, page by page: the shared test database holds the accounts of every test file. */
+async function allAccounts(ctx: Awaited<ReturnType<typeof buildAuthContext>>, query: Parameters<typeof listAccounts>[1] = {}) {
+  const ids: string[] = [];
+  for (let page = 1; page < 100; page += 1) {
+    const result = await listAccounts(ctx, { ...query, limit: 100, page });
+    ids.push(...result.accounts.map((a) => a.id));
+    if (ids.length >= result.pagination.total || result.accounts.length === 0) break;
+  }
+  return ids;
+}
+
 describe('permission levels (D-7)', () => {
   it('every key named as read or approve is in the catalogue, and none is in both', () => {
     const keys = new Set<string>(CATALOGUE.map((p) => p.key));
@@ -133,11 +144,11 @@ describe('permission levels (D-7)', () => {
 describe('accounts (SA-04)', () => {
   it('a Super Admin lists accounts and filters them; a hotel director has no user list', async () => {
     const sa = await ctx(superAdmin);
-    const inA = await listAccounts(sa, { unitId: unitA, limit: 100 });
-    const ids = inA.accounts.map((a) => a.id);
+    // Review 06, F-26: every page, not the first 100 of the shared database.
+    const ids = await allAccounts(sa, { unitId: unitA });
     expect(ids).toEqual(expect.arrayContaining([employee, director, superAdmin]));
     expect(ids).not.toContain(employeeB);
-    expect(inA.may.create).toBe(true);
+    expect((await listAccounts(sa, { unitId: unitA, limit: 1 })).may.create).toBe(true);
 
     // Group-wide accounts of other test files count for every hotel; this hotel's own director is one person.
     const directors = (await listAccounts(sa, { roleId: role('LA'), unitId: unitA, limit: 100 })).accounts.filter((a) =>
@@ -271,7 +282,7 @@ describe('accounts (SA-04)', () => {
     expect(await system((tx) => tx.session.count({ where: { userId: person, endedAt: null } }))).toBe(0);
     expect(await fails(ctx(person))).toBe('ACCOUNT_DEACTIVATED');
     expect(await fails(deactivateAccount(sa, person, { reason: 'again' }))).toBe('INVALID_STATE');
-    expect((await listAccounts(sa, { filter: 'DEACTIVATED', limit: 100 })).accounts.map((a) => a.id)).toContain(person);
+    expect(await allAccounts(sa, { filter: 'DEACTIVATED' })).toContain(person);
 
     // No password or passkey yet: the account is invited again.
     expect(await fails(reactivateAccount(sa, person, { reason: '' }))).toBe('REASON_REQUIRED');

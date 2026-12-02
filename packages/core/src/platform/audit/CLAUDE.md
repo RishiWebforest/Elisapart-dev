@@ -38,3 +38,7 @@ Written since step 1 (`../../../../../../docs/plans/foundation.md` X-1 to X-5); 
 
 - `presentEntries` leaves out entries about a personnel document (as the record or the root) that the reader may not open, asked once per document (`readsPersonnelDocument` in `modules/hr`). Pages can be shorter than 50 then; the cursor stays on the raw rows.
 - The reason of an entry with a hidden value is hidden with it; the text search does not read the reason of an entry that carries a protected value.
+
+## Review 06 fixes, part 3 (2 Dec 2026; F-05)
+
+The audit search, its count and its export leave out every entry about a personnel document the reader may not open and about its files (`withoutUnopened` with `personnelRecordsHiddenFrom`); `presentEntries` also leaves out a file's entries when the file is on such a document, so a single entry asked for by its id answers "not found". Probes A1, A5.

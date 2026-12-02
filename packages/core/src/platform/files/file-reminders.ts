@@ -95,10 +95,9 @@ export const FILE_REMINDERS: ReminderSource = {
       const managers = { holders: { right: 'hr.personnel_file_manage', unitId: personnel.unitId } };
       const forManagers = { ...values, href: `/admin/employees/${personnel.employeeId}?tab=file` };
       const event = reminder.purpose === 'expired' ? 'files.validity.expired' : 'files.validity.expiring';
-      if (personnel.personUserId !== reminder.recipientUserId)
-        return reminder.recipientUserId === SYSTEM_USER_ID
-          ? { event, params: forManagers, recipients: managers }
-          : { skip: 'no longer shown to this person' };
+      // Review 06, F-08: a series planned for the person who no longer gets it (their account was deactivated,
+      // or the document is no longer marked for them) still reaches who manages the file.
+      if (personnel.personUserId !== reminder.recipientUserId) return { event, params: forManagers, recipients: managers };
       return { event, params: { ...values, href: '/documents' }, also: managers, alsoParams: forManagers };
     }
     if (file.currentVersion?.uploadedById !== reminder.recipientUserId) return { skip: 'a newer version by someone else' };
