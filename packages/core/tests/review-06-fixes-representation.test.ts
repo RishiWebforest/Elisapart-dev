@@ -17,11 +17,13 @@ import {
   representationOf,
   setUnitDepartment,
   startRepresentation,
+  createTask,
+  takeOverTask,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { HR_SETTINGS } from '../src/platform/settings/catalogue';
 import { getSetting } from '../src/platform/settings/settings.service';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+import { assignRole, atTheSameMoment, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
 
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 160)}`);
 const reason = (error: unknown) =>
@@ -40,6 +42,7 @@ let unitDepartmentId: string;
 let functionId: string;
 let maxDays: number;
 const as = (userId: string) => buildAuthContext(userId);
+const director_ = () => director;
 let counter = 0;
 
 async function personWithAccount(role: 'EMP' | 'LA' | null = 'EMP') {
@@ -183,5 +186,38 @@ describe('review 06 fixes, part 2: the person stood in for (F-17, W4)', () => {
     const invited = await personWithAccount();
     await system((tx) => tx.user.update({ where: { id: invited.userId }, data: { status: 'INVITED' } }));
     expect(await startAs(invited.employeeId)).toBe('VALIDATION_ERROR:principalUserId.not_in_hotel');
+  });
+});
+
+describe('review 06 fixes, part 5: the reported points of F-17', () => {
+  it('a task taken over at the moment the representation ends is in the return summary, or not taken over at all', async () => {
+    const outcomes: string[] = [];
+    for (let round = 0; round < 6; round += 1) {
+      const r = await running(10);
+      const task = await createTask(await as(superAdmin), newId(), {
+        unitId: unitA,
+        title: `Moment ${tag} ${round}`,
+        assigneeUserId: r.principal.userId,
+        dueOn: new Date(Date.now() + 3 * DAY).toISOString().slice(0, 10),
+      });
+      clearGrantCache();
+      const ctx = await as(r.substitute);
+      const director = await as(director_());
+      const [ended, taken] = await atTheSameMoment(
+        (tx) => tx.$queryRaw`SELECT id FROM representations WHERE id = ${r.id}::uuid FOR UPDATE`,
+        [() => answer(endRepresentation(director, r.id, { version: r.version })), () => answer(takeOverTask(ctx, r.id, task.id))],
+      );
+      const summary = await system((tx) =>
+        tx.returnSummary.findFirst({ where: { userId: r.principal.userId }, select: { content: true } }),
+      );
+      const inSummary = JSON.stringify(summary?.content ?? {}).includes(task.id);
+      const assignee = (await system((tx) => tx.task.findUniqueOrThrow({ where: { id: task.id }, select: { assigneeUserId: true } })))
+        .assigneeUserId;
+      outcomes.push(`${ended}/${taken}/${inSummary}/${assignee === r.substitute ? 'S' : 'P'}`);
+      // Either it was taken over before the end (with the substitute, and named in the summary), or refused.
+      if (taken === 'ok')
+        expect({ inSummary, assignee: assignee === r.substitute }, outcomes.join(' ')).toEqual({ inSummary: true, assignee: true });
+      else expect(assignee === r.principal.userId, outcomes.join(' ')).toBe(true);
+    }
   });
 });

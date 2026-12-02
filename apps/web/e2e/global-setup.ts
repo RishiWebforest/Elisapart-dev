@@ -162,6 +162,15 @@ export default async function setup(): Promise<void> {
 
   // Review 06 fixes, F-01: a hotel director who sets a department head without the right to give profiles.
   const hanna = await staff('Hanna', 'Leitung', 'LA');
+  // Review 06 fixes, F-20: someone who may see the user list of the hotel, not support access.
+  const uwe = await staff('Uwe', 'Benutzer', 'EMP');
+  await core.grantRight(sa, { stepUpAt: new Date() }, uwe.id, core.newId(), {
+    permissionKey: 'admin.users_view',
+    effect: 'GRANT',
+    scopeType: 'UNIT',
+    scopeUnitId: hotel,
+  });
+  core.clearGrantCache();
   await staff('Henrik', 'Kopf', 'EMP');
 
   writeFileSync(
@@ -172,7 +181,7 @@ export default async function setup(): Promise<void> {
       employee: { ...employee, name: employeeName },
       support,
       invitationLink: invited.admin?.invitationLink,
-      step3: { laura: laura.email, paul: paul.email, nina: nina.email, hanna: hanna.email, olafEmployee: olaf.employeeId },
+      step3: { laura: laura.email, paul: paul.email, nina: nina.email, hanna: hanna.email, olafEmployee: olaf.employeeId, uwe: uwe.email },
     }),
   );
   // scripts/e2e.mjs starts the notification worker once this file exists: the database is ready.

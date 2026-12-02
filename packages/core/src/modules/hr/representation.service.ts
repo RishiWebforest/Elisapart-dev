@@ -726,6 +726,9 @@ export async function takeOverTask(ctx: AuthContext, representationId: string, t
   if (!isUuid(representationId) || !isUuid(taskId)) throw notFound();
   await withScope(scopeOf(ctx), async (tx) => {
     await tx.$queryRaw`SELECT 1 AS locked FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE`;
+    // Review 06, F-17: the representation is read under a share lock, so its end (`close`, which takes the
+    // row for update) waits for this take-over and names it in the summary, or this one sees it ended.
+    await tx.$queryRaw`SELECT 1 AS locked FROM representations WHERE id = ${representationId}::uuid FOR SHARE`;
     const representation = await tx.representation.findUnique({
       where: { id: representationId },
       include: { fixedSubstitute: { select: { coversTasksAndApprovals: true } }, principal: people },

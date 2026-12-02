@@ -141,3 +141,5 @@ Support access (`admin.support_access_manage`, group level):
 `assignRoleTx` takes `options.source` (`DEPARTMENT_HEAD` with the head row as `sourceId`): setting a department head gives its profiles through this function, with every granting rule (review 06, F-01; `hr/heads.ts`). A refusal there leaves the head set and the profile waiting. The fan-out lets `hr.department.head-profiles` (record type User) reach who may manage that account's rights.
 
 Review 06 fixes, part 3 (F-16, R1): a replacement text that is shown is changed only with its `version` (`VERSION_CONFLICT` without one); a hotel whose own text was taken away starts afresh.
+
+Review 06 fixes, part 5 (F-17, RE-5): a role with sensitive rights given for a time needs `admin.delegation_sensitive_grant`, as a single sensitive right for a time does (`assignRoleTx`). The pages Roles, Group structure and Support access answer "no access" (403) when the reader passes the menu's guard but lacks the page's own right (`orNoAccess`).

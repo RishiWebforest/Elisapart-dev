@@ -89,7 +89,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
   | `setGroupManager` | The person | `review-03-fixes.test.ts` |
   | `changeHotelDirector` | The hotel, then the person (through `assignRoleTx`) | `review-02.test.ts`, `review-03-fixes.test.ts` |
   | `deactivateRole`, `reactivateRole`, `setRolePermissions` | The role, exclusive | `review-03-fixes.test.ts`, `lock-sweep.test.ts` |
-  | `createRole`, `createAccount`, `createHotel` | None: an id or a unique index decides, and the refusal is turned into the declared answer | `review-02.test.ts`, `review-units-races.test.ts` |
+  | `createRole`, `createAccount`; `createHotel` | A transaction lock for making roles, and one on the address, before "is this id there?" (review 05, F-39); for hotels an id or a unique index decides, and the refusal is turned into the declared answer | `review-02.test.ts`, `review-units-races.test.ts`, `rule-same-id.test.ts` |
   | `grantSupportAccess`, `endSupportAccess`, the expiry job | The support account (a person) | `lock-sweep.test.ts` |
   | `changePassword` | The person, then the session | `review-03-fixes.test.ts` |
   | `endOtherSessions`, `adminEndAllSessions`, `completePasswordReset`, deactivating an account, ending a support access (all through `endSessionsOf`); `removeOwnDevice`, `adminRevokeDevice` | The person | `review-03-fixes.test.ts` |
@@ -117,7 +117,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
   | `updateTemplate`, `setTemplateActive` | The template row | `templates.test.ts` |
   | `closeApproval`, `cancelApproval`, deciding an approval | The approval request, after the record it is about | `approvals.test.ts` |
   | `attachFile` (every way a file comes onto a record) | An advisory lock per record and purpose (the place's limit, "one file here") | `rule-file-paths.test.ts` |
-  | `uploadContent`, `updateFile`; `removeFromRecord` | The upload, then the file; the link row | `files.test.ts` |
+  | `uploadContent`, `updateFile`; `removeFromRecord` | The upload, then the file; the task row (a task's file), then the link row | `files.test.ts` |
   | `requestPersonExport`; `cancelExport` | The asker's advisory lock, the same as `requestExport`; the export row | `privacy.test.ts`, `rule-same-id.test.ts` |
   | `requestMyData`, `enterDataRequest`; `withdrawMyRequest`, `answerDataRequest`; `setPrivacyContact` | The person asked about; the request row; an advisory lock on the setting | `privacy.test.ts`, `rule-same-id.test.ts` |
   | `saveView` (a personal view); `changeView`, `deleteView` | An advisory lock per person (the limit of views, V-12), and the unique rules decide names and the start view; the view row | `views.test.ts` |
@@ -129,7 +129,7 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
   | `setWorkingTimeModelValues` | The list of working-time models, shared, then the model's values row | `employees-record.test.ts` |
   | Build step 3, part 2: `createPersonnelDocument`, `createOwnDocument`, `fileCertificate`; `updatePersonnelDocument` | The employee (the id is read again after it); the employee, then the document row | `personnel-file.test.ts` (the same id at the same moment), `rule-same-id.test.ts` |
   | Build step 3, part 3: `finishOnboarding`, `markOnboardingItem`, `deactivateNow` and the job's deactivation | The employee, then the person (`endSessionsOf`) | `lifecycle.test.ts`; at the same moment: `review-05-fixes-same-moment.test.ts` ("deactivate now" twice) |
-  | `setFixedSubstitute`, `startRepresentation`; `endFixedSubstitute`; `endRepresentation` and the job's closing; `takeOverTask` | The exclusions `fixed_substitutes_one` and `representations_one` decide, the id is read again (X-19); the row; the representation row; the task row | `representation.test.ts`, `rule-same-id.test.ts`; at the same moment: `review-05-fixes-same-moment.test.ts` (two representations of one person, "take over" twice) |
+  | `setFixedSubstitute`, `startRepresentation`; `endFixedSubstitute`; `endRepresentation` and the job's closing; `takeOverTask` (the task row, then the representation shared, review 06 F-17) | The exclusions `fixed_substitutes_one` and `representations_one` decide, the id is read again (X-19); the row; the representation row; the task row | `representation.test.ts`, `rule-same-id.test.ts`; at the same moment: `review-05-fixes-same-moment.test.ts` (two representations of one person, "take over" twice) |
   | Closing a representation (`close`: by hand, the job, offboarding, the Users page, ending a role); `extendRepresentation` | The substitute's account (`lockPerson`), then the representation row (review 06, F-10: deactivating the substitute locks the account first) | probe W2 in `review-06-b.test.ts`; `review-06-fixes-representation.test.ts` |
   | Build step 4: `updateLocation`, `setLocationActive`; `updateLocationNote`; `createLocation`, `addLocationNote` | The location row; the note row; the unique indexes and the id decide (X-19) | `locations.test.ts` (one number at the same moment), `rule-same-id.test.ts` |
   | `reportProblem`; `changeProblemReport`, `replyToProblemReport` | An advisory lock per reporter (the limit per day, RP-7), and the id decides; the report row | `imports-problems.test.ts`, `rule-same-id.test.ts` |

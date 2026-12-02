@@ -83,7 +83,7 @@ The personnel types are seeded by their codes (`STARTER_PERSONNEL_TYPES` in `pla
 | OF-5: "Cancel exit" returns to active, or to onboarding when it was never finished; after the deactivation it is refused | `cancelExit` | `INVALID_STATE` |
 | RE-1: a fixed substitute per person (account) and hotel, from today on, by `admin.substitutes_manage`; the substitute works in that hotel; a new one ends the running one where it starts | `setFixedSubstitute`, `endFixedSubstitute` | `SUBSTITUTE_NOT_IN_HOTEL` 422, `PERIOD_OVERLAP` 409 |
 | RE-2: a representation by hand for a period (the fixed substitute or another person of the hotel); a start within a minute is now; it starts and ends at its times (hourly job), is ended early, or is extended (review 06) | `startRepresentation`, `endRepresentation`, `extendRepresentation`, `runRepresentationTick` | `PERIOD_OVERLAP`, `INVALID_STATE` |
-| RE-3: while it runs, the engine gives the substitute the person's rights in that hotel marked `actingFor`, except sensitive ones and every `hr.*`, `payroll.*`, `admin.*` right (`delegable` in `engine/load.ts`); starting and ending raise the substitute's rights version | `representationSources` | – |
+| RE-3: while it runs, the engine gives the substitute the person's rights in that hotel from a fixed list, marked `actingFor` (`DELEGABLE_RIGHTS` in `engine/load.ts`, review 05 fixes, decision 5b: an allow-list, a right a later module adds passes only when added there); starting and ending raise the substitute's rights version | `representationSources` | – |
 | RE-4: the person's open tasks are listed on the substitute's Home; "Take over" makes the substitute responsible (it stays after the return) and is noted as an item | `myRepresentations`, `takeOverTask` | `NOT_FOUND`, `INVALID_STATE` |
 | RS-1, RS-2: when a representation that ran ends with something taken over, the person gets a return summary, shown before Home until confirmed; one reminder `returnSummary.remindAfterHours` after it was first shown | `close`, `myReturnSummary`, `acknowledgeReturnSummary`, `runRepresentationTick` | – |
 
@@ -209,3 +209,8 @@ The planned change of home hotel (UT-1, UT-2) with the move of the personnel fil
 ## Review 06 fixes, part 4 (2 Dec 2026)
 
 Migration `review_06_fixes`: working conditions, salaries and bank details are read through an assignment in a hotel of the scope that runs, is planned or is the home one (`app.employee_in_scope`), not one ended long ago (F-18); a personnel document's file linked onto another record before the review 05 round leaves that record (F-16). Tests: `review-06-fixes-small.test.ts`, `migrations-on-data.test.ts`.
+
+## Review 06 fixes, part 5 (2 Dec 2026)
+
+- F-17: taking over a task reads the representation under a share lock, so ending it at the same moment waits and names the task in the return summary, or the take-over sees it ended (`review-06-fixes-representation.test.ts`).
+- F-20: "in n hotels" for a page of the list is one query (`hotelsNowOf`, the same approved read across hotels as `assignmentSpan`, a count only).

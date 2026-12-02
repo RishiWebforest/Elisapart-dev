@@ -12,7 +12,7 @@ export interface Fixtures {
   support: { id: string; email: string };
   invitationLink: string;
   /** Review 05 fixes, F-41: the people of the step 3 flows (`e2e/step-3-people.spec.ts`). */
-  step3: { laura: string; paul: string; nina: string; hanna: string; olafEmployee: string };
+  step3: { laura: string; paul: string; nina: string; hanna: string; olafEmployee: string; uwe: string };
 }
 
 export const fixtures = (): Fixtures => JSON.parse(readFileSync(resolve(import.meta.dirname, '.fixtures.json'), 'utf8')) as Fixtures;

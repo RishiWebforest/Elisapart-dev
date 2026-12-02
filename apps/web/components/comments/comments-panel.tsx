@@ -460,7 +460,12 @@ function useComposer(type: string, recordId: string, maxLength: number) {
       return failed.length > 0 ? { ok: true, problem: t('attach-failed', { name: failed.join(', ') }) } : { ok: true };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'MENTION_NOT_ALLOWED') {
-        return { ok: false, problem: t('mention-refused', { names: error.details[0]?.message ?? '' }) };
+        // Review 06, F-23: the answer names the people by the ids the panel sent; the panel shows their names.
+        const refused = (error.details[0]?.message ?? '').split(',').filter(Boolean);
+        const names = refused
+          .map((id) => chosen.find((person) => person.userId === id)?.name)
+          .filter((name): name is string => Boolean(name));
+        return { ok: false, problem: t('mention-refused', { names: names.join(', ') }) };
       }
       if (error instanceof ApiError && error.code === 'NETWORK') return { ok: false, problem: t('no-connection') };
       return { ok: false, problem: t('failed') };

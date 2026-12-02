@@ -7,7 +7,19 @@ import { isUniqueViolation, raisedByDatabase, violatedConstraint } from '../../d
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
-import { decodeNameCursor, encodeNameCursor, isUuid, likeText, pickLimit, type PickPage, type PickQuery } from '../../platform/lists';
+import {
+  afterName,
+  decodeNameCursor,
+  encodeNameCursor,
+  isUuid,
+  likeText,
+  pickLimit,
+  type PickPage,
+  type PickQuery,
+} from '../../platform/lists';
+
+/** Review 06, F-23: people offered in the sheet's picker at a time. */
+const PEOPLE_PAGE = 30;
 import { assertValueUsable } from '../../platform/masterdata/masterdata.service';
 import { sameIdAgain } from '../../platform/same-id';
 import { worksInUnit } from '../../platform/rights/works-in';
@@ -392,6 +404,8 @@ export async function setLocationActive(ctx: AuthContext, id: string, input: { v
 
 export interface LocationChoices {
   people: Array<{ userId: string; displayName: string }>;
+  /** Review 06, F-23: more people after these (rule PK-1); asked with `cursor`. */
+  nextCursor: string | null;
   departments: Array<{ id: string; name: string }>;
 }
 
@@ -399,38 +413,72 @@ export interface LocationChoices {
  * F-37: what the sheet of ADM-59 offers, read with the page's own right (`admin.locations_manage`): the people
  * who work in the hotel (LC-6, the one shared check), searched by name, and the departments switched on there.
  */
-export async function locationChoices(ctx: AuthContext, unitId: string, q: string | null = null): Promise<LocationChoices> {
+export async function locationChoices(
+  ctx: AuthContext,
+  unitId: string,
+  q: string | null = null,
+  cursor: string | null = null,
+): Promise<LocationChoices> {
   if (!isUuid(unitId)) throw notFound();
+  const after = cursor ? decodeNameCursor(cursor) : null;
+  const text = q?.trim() ? likeText(q.trim()) : null;
   return withScope(scopeOf(ctx), async (tx) => {
     await manageIn(tx, ctx, unitId, 'read');
-    const rows = await tx.user.findMany({
-      where: {
-        kind: 'INTERNAL',
-        status: 'ACTIVE',
-        // A first cut by a role that can reach the hotel; `worksInUnit` decides.
-        roleAssignments: {
-          some: {
-            endedAt: null,
-            OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE', 'UNIT_GROUP'] } }],
-          },
-        },
-        ...(q?.trim() ? { displayName: { contains: likeText(q.trim()), mode: 'insensitive' as const } } : {}),
-      },
-      orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
-      take: 200,
-      select: { id: true, displayName: true },
-    });
+    // Review 06, F-23: searched by name or e-mail, as the picker says, and a part at a time (PK-1).
     const people: LocationChoices['people'] = [];
-    for (const row of rows) {
-      if (people.length >= 30) break;
-      if (await worksInUnit(tx, row.id, unitId, ctx.now)) people.push({ userId: row.id, displayName: row.displayName });
+    let marker = after;
+    let more = false;
+    for (let round = 0; round < 10 && people.length < PEOPLE_PAGE; round += 1) {
+      const rows = await tx.user.findMany({
+        where: {
+          AND: [
+            {
+              kind: 'INTERNAL',
+              status: 'ACTIVE',
+              // A first cut by a role that can reach the hotel; `worksInUnit` decides.
+              roleAssignments: {
+                some: { endedAt: null, OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE', 'UNIT_GROUP'] } }] },
+              },
+            },
+            ...(text
+              ? [
+                  {
+                    OR: [
+                      { displayName: { contains: text, mode: 'insensitive' as const } },
+                      { email: { contains: text, mode: 'insensitive' as const } },
+                    ],
+                  },
+                ]
+              : []),
+            ...(marker ? [afterName('displayName', marker)] : []),
+          ],
+        },
+        orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
+        take: 100,
+        select: { id: true, displayName: true },
+      });
+      for (const row of rows) {
+        marker = { name: row.displayName, id: row.id };
+        if (people.length >= PEOPLE_PAGE) {
+          more = true;
+          break;
+        }
+        if (await worksInUnit(tx, row.id, unitId, ctx.now)) people.push({ userId: row.id, displayName: row.displayName });
+      }
+      if (more || rows.length < 100) break;
+      more = true;
     }
+    const last = people.at(-1);
     const departments = await tx.unitDepartment.findMany({
       where: { unitId, active: true },
       orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
       select: { departmentId: true, department: { select: { name: true } } },
     });
-    return { people, departments: departments.map((row) => ({ id: row.departmentId, name: row.department.name })) };
+    return {
+      people,
+      nextCursor: more && last ? encodeNameCursor(last.displayName, last.userId) : null,
+      departments: departments.map((row) => ({ id: row.departmentId, name: row.department.name })),
+    };
   });
 }
 

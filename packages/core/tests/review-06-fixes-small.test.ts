@@ -16,12 +16,15 @@ import {
   createEmployee,
   createPersonnelDocument,
   deactivateNow,
+  grantRight,
+  assignRole as assignRoleWith,
   reactivateEmployee,
   setFixedSubstitute,
   disconnectDb,
   exportContent,
   getEmployee,
   linkAccount,
+  locationChoices,
   newId,
   requestPersonExport,
   runExport,
@@ -35,6 +38,7 @@ import {
 } from '../src';
 import { runLifecycleTick } from '../src/modules/hr/lifecycle.service';
 import { runHrTick } from '../src/modules/hr/tick';
+import { renderNotification } from '../src/platform/notifications/events';
 import { withScope } from '../src/db/scope';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { scopeOf } from '../src/platform/rights/engine/context';
@@ -343,5 +347,70 @@ describe('review 06 fixes, part 3: the reported points of F-16 and F-18', () => 
     const earlier = await answer(setFixedSubstitute(await sa(), newId(), input(s2, 3)));
     const first = await system((tx) => tx.fixedSubstitute.findUniqueOrThrow({ where: { id: planned }, select: { withdrawnAt: true } }));
     expect({ earlier, withdrawn: first.withdrawnAt !== null }).toEqual({ earlier: 'ok', withdrawn: true });
+  });
+
+  it('F-17: a role with sensitive rights for a time needs the right to give a sensitive right for a time, as a single right does', async () => {
+    const fresh = { stepUpAt: new Date() };
+    const grantor = await createUser();
+    await assignRole(grantor, 'LA', unitA);
+    clearGrantCache();
+    for (const key of ['admin.rights_manage', 'payroll.export_download', 'payroll.documents_upload'])
+      await grantRight(await sa(), fresh, grantor, newId(), {
+        permissionKey: key,
+        effect: 'GRANT',
+        scopeType: 'UNIT',
+        scopeUnitId: unitA,
+        validTo: day(60),
+        reason: 'Vertretung Lohnbüro',
+      });
+    clearGrantCache();
+    // The office account holds the role in this hotel until the day after tomorrow, so it is in the grantor's area.
+    const office = await createUser({ kind: 'PAYROLL_OFFICE' });
+    await assignRole(office, 'PO', unitA);
+    await system((tx) => tx.roleAssignment.updateMany({ where: { userId: office }, data: { validTo: new Date(`${day(2)}T22:00:00Z`) } }));
+    clearGrantCache();
+    const po = (await system((tx) => tx.role.findUniqueOrThrow({ where: { key: 'PO' }, select: { id: true } }))).id;
+    const timed = await answer(
+      assignRoleWith(await as(grantor), fresh, office, newId(), {
+        roleId: po,
+        scopeType: 'UNIT',
+        scopeUnitId: unitA,
+        validFrom: day(4),
+        validTo: day(10),
+      }),
+    );
+    expect(timed).toBe('PERMISSION_DENIED');
+  });
+
+  it('F-17: a message about a right names it by its name, not its key', () => {
+    const de = renderNotification('account.rights.sensitive-ending', { right: 'hr.salary_view', until: '31.12.2026' }, 'de');
+    expect(de.line).not.toContain('hr.salary_view');
+    expect(de.line).toContain('31.12.2026');
+  });
+
+  it("F-23: the apartments sheet's person picker searches by e-mail too and hands out a part at a time", async () => {
+    const hotel = await createUnit('XQN');
+    const people: string[] = [];
+    for (let n = 0; n < 35; n += 1) {
+      const id = await createUser({ email: `picker-${tag}-${n}@example.test` });
+      await assignRole(id, 'EMP', hotel);
+      people.push(id);
+    }
+    clearGrantCache();
+    const first = await locationChoices(await sa(), hotel);
+    // Group-wide accounts of other test files work in every hotel too: page to the end.
+    const shown = first.people.map((p) => p.userId);
+    for (let cursor = first.nextCursor, n = 0; cursor && n < 100; n += 1) {
+      const next = await locationChoices(await sa(), hotel, null, cursor);
+      shown.push(...next.people.map((p) => p.userId));
+      cursor = next.nextCursor;
+    }
+    expect({ first: first.people.length, more: first.nextCursor !== null, all: people.every((id) => shown.includes(id)) }).toEqual({
+      first: 30,
+      more: true,
+      all: true,
+    });
+    const byMail = await locationChoices(await sa(), hotel, `picker-${tag}-7@`);
+    expect(byMail.people.map((p) => p.userId)).toEqual([people[7]]);
   });
 });

@@ -33,7 +33,7 @@ import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { assertUserVisible, visibleUsersWhere } from '../../platform/rights/visibility';
 import { conditionsOf, type EmployeeConditions } from './record';
-import { assignmentSpan, invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
+import { assignmentSpan, hotelsNowOf, invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
 
 /** E-10: the list an employee's function is a value of. */
 const FUNCTION_LIST = 'employee-function';
@@ -380,7 +380,12 @@ export async function listEmployees(ctx: AuthContext, query: EmployeeQuery = {})
       // Decision 17: the count of hotels through the one approved read across hotels (a number, never a row).
       items: await (async () => {
         const rows = employees.map((employee) => rowOf(employee, today));
-        for (const row of rows) row.hotelCount = Math.max(row.hotels.length, (await assignmentSpan(tx, row.id)).hotelsNow);
+        // Review 06, F-20: one query for the page, not one per row.
+        const now = await hotelsNowOf(
+          tx,
+          rows.map((row) => row.id),
+        );
+        for (const row of rows) row.hotelCount = Math.max(row.hotels.length, now.get(row.id) ?? 0);
         return rows;
       })(),
       pagination: { page, limit, total },

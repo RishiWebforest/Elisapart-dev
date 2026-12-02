@@ -233,6 +233,14 @@ export async function assignRoleTx(
 
   const validFrom = options.from ?? startOf(input.validFrom, ctx.now, 'validFrom');
   const validTo = options.until !== undefined ? options.until : endOf(input.validTo, validFrom, 'validTo');
+  // Review 06, F-17 (RE-5): a role with sensitive rights given for a time is a sensitive right for a time:
+  // it needs the right to give one, as a single right does (`grantRightTx`).
+  const delegation = permissionByKey(SENSITIVE_DELEGATION);
+  if (sensitive.length > 0 && validTo && delegation && !holds(ctx, delegation, scope)) {
+    throw new AppError('PERMISSION_DENIED', 403, 'You may not give a sensitive right for a time.', [
+      { field: 'permission', code: SENSITIVE_DELEGATION, message: 'This right is missing.' },
+    ]);
+  }
   const duplicate = await tx.roleAssignment.findFirst({
     where: {
       userId: target.id,

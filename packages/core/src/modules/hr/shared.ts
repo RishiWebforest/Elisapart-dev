@@ -21,6 +21,29 @@ export async function lockUnit(tx: Tx, unitId: string): Promise<void> {
 // The history of a record is read from the audit trail by the platform; kept here for the module's callers.
 
 /**
+ * Review 06, F-20: "in n hotels" for a page of the list at once: the same approved read across hotels as
+ * `assignmentSpan` (decision 17), one query for all rows, a count per person and nothing else.
+ */
+export async function hotelsNowOf(tx: Tx, employeeIds: readonly string[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (employeeIds.length === 0) return counts;
+  const [before] = await tx.$queryRaw<{ scope: string; unit_ids: string; group_level: string }[]>`
+    SELECT current_setting('app.scope') AS scope, current_setting('app.unit_ids') AS unit_ids, current_setting('app.group_level') AS group_level`;
+  if (!before) throw new Error('the transaction has no scope');
+  await tx.$executeRaw`SELECT set_config('app.scope', 'system', true)`;
+  const rows = await tx.$queryRaw<{ employee_id: string; hotels_now: number }[]>`
+    SELECT employee_id, count(DISTINCT unit_id)::int AS hotels_now
+      FROM employee_units
+     WHERE employee_id = ANY(${[...employeeIds]}::uuid[])
+       AND effective_from <= (now() AT TIME ZONE 'Europe/Berlin')::date
+       AND (effective_to IS NULL OR effective_to > (now() AT TIME ZONE 'Europe/Berlin')::date)
+     GROUP BY employee_id`;
+  await tx.$executeRaw`SELECT set_config('app.scope', ${before.scope}, true), set_config('app.unit_ids', ${before.unit_ids}, true), set_config('app.group_level', ${before.group_level}, true)`;
+  for (const row of rows) counts.set(row.employee_id, row.hotels_now);
+  return counts;
+}
+
+/**
  * E-9: how many assignments one employee has in all hotels, and the earliest start among them. The one
  * read of this module that looks past the reader's hotels: a home hotel that corrects the entry date
  * does not see the other hotels' rows, and the rule must hold for them too. It runs inside the

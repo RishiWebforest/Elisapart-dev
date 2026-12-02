@@ -61,7 +61,8 @@ export function SignInForm({ next, unsaved = false }: { next?: string; unsaved?:
       }
       case 'LOGIN_TEMPORARILY_LOCKED': {
         const until = new Date(error.detail('lockedUntil') ?? Date.now() + Number(error.detail('retryAfter') ?? 0) * 1000);
-        const minutes = Number(error.detail('lockMinutes') ?? Math.ceil(Number(error.detail('retryAfter') ?? 0) / 60));
+        // Review 06, F-20: at the last moment of the block the wait rounds to 0; the text says at least 1 minute.
+        const minutes = Math.max(1, Number(error.detail('lockMinutes') ?? Math.ceil(Number(error.detail('retryAfter') ?? 0) / 60)));
         return {
           tone: 'warning',
           title: t('too-many-failed-attempts'),

@@ -347,11 +347,12 @@ export function ApartmentsPage({
               title={tPick('choose-person')}
               searchLabel={tPick('search-name-email')}
               clearable
-              load={async (q) => {
+              load={async (q, cursor) => {
                 const params = new URLSearchParams({ unitId: hotel.id });
                 if (q) params.set('q', q);
+                if (cursor) params.set('cursor', cursor);
                 const choices = await api<LocationChoices>(`/admin/locations/choices?${params.toString()}`);
-                return { items: choices.people.map((row) => ({ id: row.userId, label: row.displayName })), nextCursor: null };
+                return { items: choices.people.map((row) => ({ id: row.userId, label: row.displayName })), nextCursor: choices.nextCursor };
               }}
               onChange={(item) => setForm({ ...form, responsible: item ? { id: item.id, label: item.label } : null })}
             />

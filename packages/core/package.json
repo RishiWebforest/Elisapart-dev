@@ -6,7 +6,8 @@
     ".": "./src/index.ts",
     "./jobs": "./src/platform/jobs.ts",
     "./files-process": "./src/platform/files/process.ts",
-    "./testing": "./src/testing/index.ts"
+    "./testing": "./src/testing/index.ts",
+    "./permission-names": "./src/platform/rights/catalogue/permission-names.ts"
   },
   "scripts": {
     "postinstall": "prisma generate",
@@ -24,7 +25,8 @@
     "demo:setup": "dotenv run -q -f ../../.env.development -- tsx scripts/demo-setup.ts",
     "push:keys": "tsx scripts/push-keys.ts",
     "search:reindex": "dotenv run -q -f ../../.env.development -- tsx scripts/search-reindex.ts",
-    "retention:scan": "dotenv run -q -f ../../.env.development -- tsx scripts/retention-scan.ts"
+    "retention:scan": "dotenv run -q -f ../../.env.development -- tsx scripts/retention-scan.ts",
+    "gen:permission-names": "node scripts/gen-permission-names.mjs && prettier --write src/platform/rights/catalogue/permission-names.ts"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",

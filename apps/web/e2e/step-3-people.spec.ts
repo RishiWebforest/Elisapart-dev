@@ -17,6 +17,12 @@ test('the return summary comes before any other page until it is confirmed', asy
   await signIn(page, fixtures().step3.paul);
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible();
   await expect(page.getByText('Lieferung prüfen')).toBeVisible();
+  // Review 06, F-17: a click in the menu (a page change inside the app, not a new load) leads back as well.
+  await page
+    .getByRole('link', { name: /ungelesene Mitteilung/ })
+    .first()
+    .click();
+  await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible();
   // Another page leads back to the summary while it waits.
   await page.goto('/inbox');
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible();
@@ -70,4 +76,14 @@ test('a running representation is extended within the set days, not beyond (revi
   await expect(sheet).toBeHidden();
   // The row shows the moment it ends: the start of the day after the last day.
   await expect(row).toContainText(typedDay(dayFromToday(41)));
+});
+
+test('someone with the user list but not support access gets "no access" on Support access (review 06, F-20)', async ({ page }) => {
+  await signIn(page, fixtures().step3.uwe);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  const response = await page.goto('/settings/support');
+  expect(response?.status()).toBe(403);
+  await expect(page.getByRole('heading', { name: 'Kein Zugriff' })).toBeVisible();
+  // The other pages under Users & Rights answer by the same rule: shown, or "no access"; never "not found".
+  for (const path of ['/settings/roles', '/settings/group']) expect((await page.goto(path))?.status(), path).not.toBe(404);
 });

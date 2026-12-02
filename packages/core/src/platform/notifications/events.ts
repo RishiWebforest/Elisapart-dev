@@ -6,6 +6,7 @@
 // Texts are rendered in the recipient's language when they are read (Info Board) or sent (push,
 // e-mail), from the values stored with the message. A value the recipient may not see is never stored
 // (X-12): the module puts in only what the text needs.
+import { PERMISSION_NAMES, permissionTextKey } from '../rights/catalogue/permission-names';
 import type { RecordType } from '../registry/record-types';
 import { languageIn } from '../languages/text';
 
@@ -974,10 +975,14 @@ export function renderNotification(key: string, params: Record<string, unknown>,
   const event = eventType(key);
   if (!event) return { title: key, line: '', push: key };
   const lang: Locale = languageIn(event.title, locale);
-  const title = fill(event.title[lang], params);
+  // Review 06, F-17: a value `right` that is a key of the catalogue is shown by its name in the language.
+  const right =
+    typeof params.right === 'string' ? PERMISSION_NAMES[lang === 'en' ? 'en' : 'de'][permissionTextKey(params.right)] : undefined;
+  const shown = right ? { ...params, right } : params;
+  const title = fill(event.title[lang], shown);
   return {
     title,
-    line: fill(event.line[lang], params),
+    line: fill(event.line[lang], shown),
     push: event.pushKind === 'GENERIC' ? (event.generic?.[lang] ?? title) : title,
   };
 }
