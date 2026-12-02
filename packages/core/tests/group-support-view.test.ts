@@ -97,6 +97,12 @@ beforeAll(async () => {
   director = await createUser();
   await assignRole(director, 'LA', unitA);
   employee = await createUser();
+  // Review 07 round: the dialogs' list of people stops at 500 by name (known issue of 2 Dec 2026); on the
+  // shared test database a "Test User" can fall behind it. A name that sorts first keeps this test about the
+  // rule, not about how many accounts other test files made.
+  await system((tx) =>
+    tx.user.update({ where: { id: employee }, data: { firstName: 'Aaron', lastName: 'Aalbers', displayName: 'Aaron Aalbers' } }),
+  );
   await assignRole(employee, 'EMP', unitA);
   // Roster and time are live in both hotels, so a missing right is the only reason for a refusal.
   await system(async (tx) => {
