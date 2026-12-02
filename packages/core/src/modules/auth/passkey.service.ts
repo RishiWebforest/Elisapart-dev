@@ -174,6 +174,9 @@ export async function signInWithPasskey(input: PasskeySignInInput): Promise<Sign
     if (!challenge) return { error: expired() };
     const passkey = await activePasskey(tx, input.response.id);
     if (!passkey) return { error: failed() };
+    // Review 07, F-16: the person before the passkey's row (its counter is written when it is verified), the
+    // order of removing a passkey: the two met in a deadlock when they came at once.
+    await lockPerson(tx, passkey.userId);
     if (!(await verifyAssertion(tx, passkey, input.response, challenge.challenge, input.client, now))) {
       await writeSecurityEvent(tx, {
         type: 'LOGIN_FAILED',

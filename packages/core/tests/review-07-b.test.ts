@@ -283,33 +283,28 @@ describe('P-W1 the hourly job closing a representation against an end by hand', 
     }
     return { lines, dbRounds, bad, helper, n };
   };
-  // KNOWN-ISSUE: review 07, F-04 (P-W1)
-  it.fails(
-    'P-W1 runRepresentationTick(after the end) and endRepresentation, up to 12 rounds; also deactivateAccount(substitute)',
-    async () => {
-      const control = await round('end', false);
-      const byHand = await rounds('end');
-      const byDeactivation = await rounds('deactivate');
-      const obs = `control (end in the future, the job leaves it): ${control.line} | job + end by hand: rounds=${byHand.n} roundsWithDbError=${byHand.dbRounds} notEndedOrTwoSummaries=${byHand.bad} outcomes=${JSON.stringify([...new Set(byHand.lines)])} | job + deactivateAccount(substitute): rounds=${byDeactivation.n} roundsWithDbError=${byDeactivation.dbRounds} notEndedOrTwoSummaries=${byDeactivation.bad} outcomes=${JSON.stringify([...new Set(byDeactivation.lines)])}`;
-      out(`P-W1 ${obs}`);
-      expect(
-        !control.db && control.row?.status === 'ENDED' && control.summaries === 1 && byHand.helper === 0 && byDeactivation.helper === 0,
-        `control ${obs}`,
-      ).toBe(true);
-      expect({ hand: byHand.dbRounds, deactivate: byDeactivation.dbRounds, bad: byHand.bad + byDeactivation.bad }, `P-W1 ${obs}`).toEqual({
-        hand: 0,
-        deactivate: 0,
-        bad: 0,
-      });
-    },
-  );
+  it('P-W1 runRepresentationTick(after the end) and endRepresentation, up to 12 rounds; also deactivateAccount(substitute)', async () => {
+    const control = await round('end', false);
+    const byHand = await rounds('end');
+    const byDeactivation = await rounds('deactivate');
+    const obs = `control (end in the future, the job leaves it): ${control.line} | job + end by hand: rounds=${byHand.n} roundsWithDbError=${byHand.dbRounds} notEndedOrTwoSummaries=${byHand.bad} outcomes=${JSON.stringify([...new Set(byHand.lines)])} | job + deactivateAccount(substitute): rounds=${byDeactivation.n} roundsWithDbError=${byDeactivation.dbRounds} notEndedOrTwoSummaries=${byDeactivation.bad} outcomes=${JSON.stringify([...new Set(byDeactivation.lines)])}`;
+    out(`P-W1 ${obs}`);
+    expect(
+      !control.db && control.row?.status === 'ENDED' && control.summaries === 1 && byHand.helper === 0 && byDeactivation.helper === 0,
+      `control ${obs}`,
+    ).toBe(true);
+    expect({ hand: byHand.dbRounds, deactivate: byDeactivation.dbRounds, bad: byHand.bad + byDeactivation.bad }, `P-W1 ${obs}`).toEqual({
+      hand: 0,
+      deactivate: 0,
+      bad: 0,
+    });
+  });
 });
 
 // ── P-W2 ─────────────────────────────────────────────────────────────────
 
 describe('P-W2 "End" checks the version before it locks', () => {
-  // KNOWN-ISSUE: review 07, F-10 (P-W2)
-  it.fails('P-W2 extendRepresentation(v) and endRepresentation(v) wait on the substitute; the end comes second', async () => {
+  it('P-W2 extendRepresentation(v) and endRepresentation(v) wait on the substitute; the end comes second', async () => {
     await endAllRunning();
     // Control: extend, then end with the old version, one after the other.
     const pc = await employeeWithAccount([['EMP', unitA]]);

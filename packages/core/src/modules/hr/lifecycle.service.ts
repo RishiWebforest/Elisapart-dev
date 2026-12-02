@@ -383,6 +383,10 @@ async function deactivate(
     return false;
   const unitId = employee.assignments[0]?.unitId ?? null;
   const user = employee.user;
+  // F-12: a deactivated person heads no department any more. Review 07, F-16: first, before the roles, in the
+  // order of switching a department off (the head row, then the person and the roles its profiles are): the
+  // two met in a deadlock when the heads ended last.
+  await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated', now);
   // Review 05, F-07 (decision 7): the person leaves the hotels of their assignments. Roles there end;
   // roles elsewhere (another hotel without an assignment, a group of hotels, the group) stay, and the
   // account is deactivated only when nothing remains.
@@ -434,8 +438,6 @@ async function deactivate(
     // Decision 5e (F-10): representations and fixed-substitute entries end through the one way they end.
     await endRepresentationsWhereGone(tx, user.id, now, by.actor);
   }
-  // F-12: a deactivated person heads no department any more.
-  await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated', now);
   await tx.employee.update({
     where: { id: employeeId },
     data: { lifecycleStatus: 'DEACTIVATED', deactivatedAt: now, deactivationNote: note, version: { increment: 1 } },

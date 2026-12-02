@@ -131,3 +131,7 @@ S-7 as corrected: a sign-in ends the other accounts' open sessions in the browse
 - Decision 4: only an **open** session of **another** account on that device proves a shared browser. `endReplacedSessions` ends the other accounts' sessions only with such a session cookie, and `browserShown` keeps the device cookie for the next person only then (one ended by this very sign-in counts). One's own session, or an ended one, proves nothing: the device cookie of a colleague copied once no longer lets a person sign that colleague out, and after a sign-out the next person gets a new cookie.
 - `startSession` takes `lockPerson` first (the order of a password change, "end all sessions" and removing a device), so a sign-in that meets one of them waits instead of ending in a deadlock, and two sign-ins of one person run one after the other.
 - Tests: probes S1a, S1b, S2a, S2b, M3.
+
+## Review 07 fixes, part 3 (2 Dec 2026; F-16)
+
+`signInWithPassword` and `signInWithPasskey` take the person's lock before they write the password or passkey row (the failed-attempts reset; the passkey's counter), the order of a password change and of removing a passkey. Both pairs deadlocked when they came at the same moment. Test: `review-07-fixes.test.ts`.

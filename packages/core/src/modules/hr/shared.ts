@@ -10,7 +10,11 @@ export const validation = (field: string, code: string, message: string) =>
 
 /** Changes to one employee happen one after the other ("lock, then read"). Held until the transaction ends. */
 export async function lockEmployee(tx: Tx, employeeId: string): Promise<void> {
-  await tx.$queryRaw`SELECT 1 AS locked FROM employees WHERE id = ${employeeId}::uuid FOR UPDATE`;
+  // Review 07, F-16: NO KEY, as `lockUnit`: changes to one employee still wait for each other, but a row that
+  // refers to the employee (an account's `employee_id`, checked again by the database when that account row
+  // was already changed in the same transaction) stays writable. With a full lock, deactivating a head and
+  // switching off the head's department met in a deadlock.
+  await tx.$queryRaw`SELECT 1 AS locked FROM employees WHERE id = ${employeeId}::uuid FOR NO KEY UPDATE`;
 }
 
 /** Changes to one hotel's departments happen one after the other. NO KEY: rows referring to the unit stay writable. */

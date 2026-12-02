@@ -8,6 +8,7 @@ import {
   clearGrantCache,
   createDepartment,
   createEmployee,
+  createTask,
   disconnectDb,
   endDepartmentHead,
   getEmployee,
@@ -21,6 +22,15 @@ import {
   setUnitDepartment,
   type CreateEmployeeInput,
 } from '../src';
+import { endRoleAssignment, revokeRight } from '../src/modules/access/granting.service';
+import { deactivateAccount } from '../src/modules/access/accounts.service';
+import { changePassword, removePasskey } from '../src/modules/auth/account.service';
+import { passkeySignInOptions, signInWithPasskey } from '../src/modules/auth/passkey.service';
+import { signInWithPassword } from '../src/modules/auth/password.service';
+import { authenticateSession } from '../src/modules/auth/session.service';
+import { deactivateNow } from '../src/modules/hr/lifecycle.service';
+import { substituteCandidates, takeOverTask } from '../src/modules/hr/representation.service';
+import { locationChoices } from '../src/modules/locations/locations.service';
 import { withScope, systemScope } from '../src/db/scope';
 import { SYSTEM_ACTOR } from '../src/platform/actor';
 import { stopSenderBoss } from '../src/platform/jobs';
@@ -31,7 +41,7 @@ import { notificationHref } from '../src/platform/notifications/infoboard.servic
 import { ownerPool, ownerQuery } from '../src/testing';
 import { HR_SETTINGS } from '../src/platform/settings/catalogue';
 import { getSetting, setSetting } from '../src/platform/settings/settings.service';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+import { assignRole, createPasskey, createUnit, createUser, createUserWithPassword, dayFromToday, functionValues, system } from './helpers';
 
 const day = dayFromToday;
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 160)}`);
@@ -47,7 +57,7 @@ let directorA: string;
 let counter = 0;
 let depCounter = 0;
 const pool = ownerPool();
-const as = (userId: string) => buildAuthContext(userId);
+const as = (userId: string, now?: Date) => buildAuthContext(userId, now ? { now } : {});
 const sa = () => as(superAdmin);
 const person = (overrides: Partial<CreateEmployeeInput> = {}): CreateEmployeeInput => ({
   employeeNumber: `R7-${tag}-${(counter += 1)}`,
@@ -293,5 +303,251 @@ describe('review 07 fixes, part 2: department heads (F-03 and the reported point
     await endDepartmentHead(await sa(), headId, { version: (await headRow(unitDepartmentId)).version, effectiveTo: day(0) });
     clearGrantCache();
     expect(await sendDuePushes({ userId: admin })).toMatchObject({ sent: 0 });
+  });
+});
+
+// ── Part 3: representation, pickers and lock orders ─────────────────────────────
+
+describe('review 07 fixes, part 3: the reported points of F-17', () => {
+  it('the substitute and apartments pickers offer a person whose role in the hotel ends on a later day', async () => {
+    const p = await withAccount([['EMP', unitA]]);
+    const colleague = await createUser();
+    await assignRole(colleague, 'EMP', unitA);
+    const role = await system((tx) =>
+      tx.roleAssignment.findFirstOrThrow({ where: { userId: colleague, scopeUnitId: unitA }, select: { id: true } }),
+    );
+    await endRoleAssignment(await sa(), colleague, role.id, { endOn: day(30) });
+    clearGrantCache();
+    expect((await substituteCandidates(await sa(), p.id, null)).map((row) => row.userId)).toContain(colleague);
+    expect((await locationChoices(await sa(), unitA, null)).people.map((row) => row.userId)).toContain(colleague);
+  });
+});
+
+describe('review 07 fixes, part 3: the grant cache and a representation (F-20)', () => {
+  it("a substitute's rights from a representation are not used past its end, even from the cache", async () => {
+    const principal = await createUser();
+    await assignRole(principal, 'LA', unitA);
+    const substitute = await createUser();
+    await assignRole(substitute, 'EMP', unitA);
+    clearGrantCache();
+    const start = new Date();
+    const end = new Date(start.getTime() + 20_000);
+    await system((tx) =>
+      tx.representation.create({
+        data: {
+          id: newId(),
+          unitId: unitA,
+          principalUserId: principal,
+          substituteUserId: substitute,
+          startsAt: new Date(start.getTime() - 60_000),
+          endsAt: end,
+          status: 'ACTIVE',
+          activatedAt: start,
+        },
+      }),
+    );
+    const holds = (ctx: Awaited<ReturnType<typeof as>>) => Boolean(ctx.grants.units.get(unitA)?.get('tasks.manage'));
+    // Control: while it runs, the substitute holds the person's right to manage tasks.
+    expect(holds(await as(substitute, start))).toBe(true);
+    // Five seconds after its end, within the cache's minute.
+    expect(holds(await as(substitute, new Date(end.getTime() + 5_000)))).toBe(false);
+  });
+});
+
+// F-16 (R): pairs of changes said to take their locks in opposite orders. Each pair runs at the same moment for
+// several rounds; a database deadlock in any round shows the point. The orders: see the plan's part 3 block.
+const show = (name: string, outcomes: string[]) => {
+  if (process.env.PROBE_LOG)
+    process.stderr.write(
+      `[F-16] ${name}: ${process.env.PROBE_LOG === 'full' ? JSON.stringify(outcomes) : outcomes.map((o) => o.slice(0, 40)).join(' | ')}\n`,
+    );
+};
+const deadlocked = (outcome: string) => /deadlock|40P01|P2034/i.test(outcome);
+const raw = (promise: Promise<unknown>) =>
+  promise.then(
+    () => 'ok',
+    (error: unknown) =>
+      error instanceof AppError
+        ? error.code
+        : `non-app-error: ${process.env.PROBE_LOG === 'full' ? String(error) : `${String(error).slice(0, 120)} … ${String(error).slice(-240)}`}`,
+  );
+
+describe('review 07 fixes, part 3: lock orders that can meet (F-16)', () => {
+  it('a password sign-in and a password change of the same person at the same moment', async () => {
+    const client = { ip: '127.0.0.1', userAgent: 'vitest' };
+    const outcomes: string[] = [];
+    for (let round = 0; round < 6; round += 1) {
+      const user = await createUserWithPassword('Kennwort-sicher-1');
+      const signedIn = await signInWithPassword({ email: user.email, password: 'Kennwort-sicher-1', client });
+      const session = await authenticateSession(signedIn.sessionToken);
+      const both = await Promise.all([
+        raw(signInWithPassword({ email: user.email, password: 'Kennwort-sicher-1', client })),
+        raw(
+          changePassword(
+            session,
+            {
+              currentPassword: 'Kennwort-sicher-1',
+              password: 'Neues-Kennwort-22',
+              passwordRepeat: 'Neues-Kennwort-22',
+              endOtherSessions: false,
+            },
+            client,
+          ),
+        ),
+      ]);
+      outcomes.push(...both);
+    }
+    show('password', outcomes);
+    expect(outcomes.filter(deadlocked), outcomes.join(' | ')).toEqual([]);
+  });
+
+  it('a passkey sign-in and removing that passkey at the same moment', async () => {
+    const client = { ip: '127.0.0.1', userAgent: 'vitest' };
+    const outcomes: string[] = [];
+    for (let round = 0; round < 6; round += 1) {
+      const userId = await createUser();
+      const other = await createPasskey(userId, 'Laptop');
+      const phone = await createPasskey(userId, 'Telefon');
+      const passkeyOf = async (name: string) =>
+        (await system((tx) => tx.passkeyCredential.findFirstOrThrow({ where: { userId, name }, select: { id: true } }))).id;
+      const first = await passkeySignInOptions();
+      const signedIn = await signInWithPasskey({ challengeId: first.challengeId, response: other.get(first.options), client });
+      const session = await authenticateSession(signedIn.sessionToken);
+      const next = await passkeySignInOptions();
+      const both = await Promise.all([
+        raw(signInWithPasskey({ challengeId: next.challengeId, response: phone.get(next.options), client })),
+        raw(removePasskey(session, await passkeyOf('Telefon'), client)),
+      ]);
+      outcomes.push(...both);
+    }
+    show('passkey', outcomes);
+    expect(outcomes.filter(deadlocked), outcomes.join(' | ')).toEqual([]);
+  });
+
+  it('the exit ending a right given by hand and revoking that right at the same moment', async () => {
+    const outcomes: string[] = [];
+    for (let round = 0; round < 8; round += 1) {
+      const p = await withAccount([['EMP', unitA]]);
+      await grant(p.userId, 'tasks.manage', unitA);
+      const override = await system((tx) => tx.permissionOverride.findFirstOrThrow({ where: { userId: p.userId }, select: { id: true } }));
+      const version = await versionOf(p.id);
+      const ctx = await sa();
+      const both = await Promise.all([
+        raw(deactivateNow(ctx, p.id, { version, reason: 'Ausgeschieden' })),
+        raw(revokeRight(ctx, p.userId, override.id, { reason: 'Nicht mehr nötig' })),
+      ]);
+      outcomes.push(...both);
+    }
+    show('exit-revoke', outcomes);
+    expect(outcomes.filter(deadlocked), outcomes.join(' | ')).toEqual([]);
+  });
+
+  it('switching a department off and deactivating its head (from today) at the same moment', async () => {
+    const outcomes: string[] = [];
+    for (let round = 0; round < 8; round += 1) {
+      const p = await withAccount([['EMP', unitA]]);
+      const made = await createDepartment(await sa(), newId(), {
+        code: `L${round}${tag}${counter}`.toUpperCase().slice(0, 10),
+        name: `Lock ${round} ${tag}`,
+      });
+      const unitDepartmentId = (await setUnitDepartment(await sa(), unitA, made.id, true)).inUnit?.unitDepartmentId as string;
+      await setDepartmentHead(await sa(), newId(), { unitDepartmentId, employeeId: p.id, effectiveFrom: day(0) });
+      const version = await versionOf(p.id);
+      const ctx = await sa();
+      const both = await Promise.all([
+        raw(setUnitDepartment(ctx, unitA, made.id, false)),
+        raw(deactivateNow(ctx, p.id, { version, reason: 'Ausgeschieden' })),
+      ]);
+      outcomes.push(...both);
+    }
+    show('department-off', outcomes);
+    expect(outcomes.filter(deadlocked), outcomes.join(' | ')).toEqual([]);
+  });
+
+  it("a repeated take-over and ending the substitute's role (which hands the tasks back) at the same moment", async () => {
+    const outcomes: string[] = [];
+    for (let round = 0; round < 8; round += 1) {
+      const [principal, substitute] = [await createUser(), await createUser()];
+      await assignRole(principal, 'EMP', unitA);
+      await assignRole(substitute, 'EMP', unitA);
+      clearGrantCache();
+      const now = new Date();
+      const representationId = newId();
+      await system((tx) =>
+        tx.representation.create({
+          data: {
+            id: representationId,
+            unitId: unitA,
+            principalUserId: principal,
+            substituteUserId: substitute,
+            startsAt: new Date(now.getTime() - 60_000),
+            endsAt: new Date(now.getTime() + 86_400_000),
+            status: 'ACTIVE',
+            activatedAt: now,
+          },
+        }),
+      );
+      const task = await createTask(await sa(), newId(), {
+        unitId: unitA,
+        title: `Sperre ${tag} ${round}`,
+        assigneeUserId: principal,
+        dueOn: day(3),
+      });
+      await takeOverTask(await as(substitute), representationId, task.id);
+      const role = await system((tx) =>
+        tx.roleAssignment.findFirstOrThrow({ where: { userId: substitute, scopeUnitId: unitA }, select: { id: true } }),
+      );
+      const [admin, again] = [await sa(), await as(substitute)];
+      const both = await Promise.all([
+        raw(endRoleAssignment(admin, substitute, role.id)),
+        raw(takeOverTask(again, representationId, task.id)),
+      ]);
+      outcomes.push(...both);
+    }
+    show('take-over', outcomes);
+    expect(outcomes.filter(deadlocked), outcomes.join(' | ')).toEqual([]);
+  });
+
+  it('two people deactivated at the same moment who have the same substitutes, in opposite order', async () => {
+    const outcomes: string[] = [];
+    for (let round = 0; round < 8; round += 1) {
+      const [p1, p2, s1, s2] = [await createUser(), await createUser(), await createUser(), await createUser()];
+      for (const user of [p1, p2, s1, s2]) {
+        await assignRole(user, 'EMP', unitA);
+        await assignRole(user, 'EMP', unitB);
+      }
+      clearGrantCache();
+      const now = new Date();
+      // Ids follow the order of creation: p1 closes s1 then s2, p2 closes s2 then s1.
+      for (const [principal, substitute, unitId] of [
+        [p1, s1, unitA],
+        [p1, s2, unitB],
+        [p2, s2, unitA],
+        [p2, s1, unitB],
+      ] as const) {
+        await system((tx) =>
+          tx.representation.create({
+            data: {
+              id: newId(),
+              unitId,
+              principalUserId: principal,
+              substituteUserId: substitute,
+              startsAt: new Date(now.getTime() - 60_000),
+              endsAt: new Date(now.getTime() + 86_400_000),
+              status: 'ACTIVE',
+              activatedAt: now,
+            },
+          }),
+        );
+      }
+      const ctx = await sa();
+      const both = await Promise.all([
+        raw(deactivateAccount(ctx, p1, { reason: 'Ausgeschieden' })),
+        raw(deactivateAccount(ctx, p2, { reason: 'Ausgeschieden' })),
+      ]);
+      outcomes.push(...both);
+    }
+    show('substitutes', outcomes);
+    expect(outcomes.filter(deadlocked), outcomes.join(' | ')).toEqual([]);
   });
 });

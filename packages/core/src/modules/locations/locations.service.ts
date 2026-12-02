@@ -3,6 +3,7 @@
 // internal notes (TECH-15); a responsible person and department can be set (OQ-125); later modules pick a
 // location (OPS-42). Deactivated, never deleted (PLAT-63). Apartments are entered in the portal until the
 // Clock PMS link (decision 1); once linked, the fields from Clock PMS change only through it (LC-4).
+import { openAssignment } from '../../platform/rights/visibility';
 import { isUniqueViolation, raisedByDatabase, violatedConstraint } from '../../db/conflicts';
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
@@ -437,7 +438,11 @@ export async function locationChoices(
               status: 'ACTIVE',
               // A first cut by a role that can reach the hotel; `worksInUnit` decides.
               roleAssignments: {
-                some: { endedAt: null, OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE', 'UNIT_GROUP'] } }] },
+                // Review 07, F-17: a role that ends on a later day counts, as in `worksInUnit`.
+                some: {
+                  ...openAssignment(ctx.now),
+                  OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE', 'UNIT_GROUP'] } }],
+                },
               },
             },
             ...(text

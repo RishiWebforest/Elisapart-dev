@@ -1,6 +1,7 @@
 // Password sign-in, unlock and step-up (AUTH-01, AUTH-04; foundation plan A-2…A-5, A-10, A-12, A-21).
 // A wrong address and a wrong password get the same answer and take the same time. Attempts are
 // counted per address entered, so the counter says nothing about which accounts exist.
+import { lockPerson } from '../../platform/locks';
 import type { Tx } from '../../db/scope';
 import { AppError } from '../../platform/errors';
 import { computeEffectiveGrants } from '../../platform/rights/engine/compute';
@@ -147,6 +148,9 @@ export async function signInWithPassword(input: PasswordSignInInput): Promise<Si
       throw error;
     }
 
+    // Review 07, F-16: the person before the password row, the order of a password change (`changePassword`
+    // locks the person, then writes the password): the two met in a deadlock when they came at once.
+    await lockPerson(tx, user.id);
     await tx.passwordCredential.update({ where: { userId: user.id }, data: { failedAttempts: 0 } });
     const session = await startSession(tx, {
       user,

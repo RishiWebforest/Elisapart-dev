@@ -72,3 +72,7 @@ These are raised by database triggers as message text; the engine maps them to `
 `worksInUnit` counts a role until its end (`valid_to`, or `ended_at` set for a later day), not only while it has none, and roles that follow each other without a gap as one stretch over the period. The rights engine already counted planned ends this way; the two now agree.
 
 Review 06 fixes, part 4 (F-12): the apartments right carried over by the review 05 round from a module-wide technology grant that reached only some records is taken back by the migration `review_06_fixes`; a hotel's exception on the old key is moved in the system scope. Probe M2.
+
+## Review 07 fixes, part 3 (2 Dec 2026; F-20)
+
+R-18 holds for rights passed on in a representation too: `loadEffectiveGrants` counts the end of each running representation, and the end of the represented person's own rights, among the ends a cached result may not outlive (`representationSources` answers them as `until`). Before, a substitute kept the rights up to a minute after the end. Test: `review-07-fixes.test.ts`.

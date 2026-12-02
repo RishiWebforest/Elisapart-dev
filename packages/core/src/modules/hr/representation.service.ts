@@ -4,6 +4,7 @@
 // delegable rights in that hotel (RE-3, `engine/load.ts`); the person's open tasks are listed for the
 // substitute, who takes them over one by one (RE-4). When it ends, the person gets a return summary when
 // something happened (RS-1), shown before Home until confirmed (RS-2).
+import { openAssignment } from '../../platform/rights/visibility';
 import { withScope, systemScope, type Tx } from '../../db/scope';
 import { SYSTEM_ACTOR, type Actor } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
@@ -213,7 +214,13 @@ export async function substituteCandidates(ctx: AuthContext, employeeId: string,
         status: 'ACTIVE',
         kind: 'INTERNAL',
         id: { notIn: [ctx.principal.userId, ...(user ? [user.id] : [])] },
-        roleAssignments: { some: { endedAt: null, OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE'] } }] } },
+        // Review 07, F-17: a role that ends on a later day counts, as in `worksIn` (`openAssignment`).
+        roleAssignments: {
+          some: {
+            ...openAssignment(ctx.now),
+            OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE', 'UNIT_GROUP'] } }],
+          },
+        },
         ...(q ? { displayName: { contains: q, mode: 'insensitive' as const } } : {}),
       },
       orderBy: { displayName: 'asc' },
@@ -515,12 +522,17 @@ export async function endRepresentation(ctx: AuthContext, id: string, input: { v
   if (ctx.viewAs) throw readOnly();
   if (!isUuid(id)) throw notFound();
   await withScope(scopeOf(ctx), async (tx) => {
-    const row = await tx.representation.findUnique({ where: { id }, select: { unitId: true, version: true, status: true } });
-    if (!row) throw notFound();
-    await authorize(tx, ctx, MANAGE, { unitId: row.unitId, access: 'write' });
+    const seen = await tx.representation.findUnique({ where: { id }, select: { unitId: true, substituteUserId: true } });
+    if (!seen) throw notFound();
+    await authorize(tx, ctx, MANAGE, { unitId: seen.unitId, access: 'write' });
+    // Review 07, F-10: the version is compared under the locks (`close`'s order), so an "Extend" saved
+    // meanwhile makes this end answer "changed meanwhile" instead of undoing it.
+    await lockPerson(tx, seen.substituteUserId);
+    await tx.$queryRaw`SELECT 1 AS locked FROM representations WHERE id = ${id}::uuid FOR UPDATE`;
+    const row = await tx.representation.findUniqueOrThrow({ where: { id }, select: { version: true, status: true } });
     if (row.version !== input.version) throw versionConflict();
     if (row.status !== 'ACTIVE' && row.status !== 'SCHEDULED') throw invalidState('This representation is over.');
-    await close(tx, id, ctx.now, 'ended by hand', actorOf(ctx, row.unitId));
+    await close(tx, id, ctx.now, 'ended by hand', actorOf(ctx, seen.unitId));
   });
 }
 
@@ -582,7 +594,9 @@ export async function endRepresentationsWhereGone(tx: Tx, userId: string, now: D
   const running = await tx.representation.findMany({
     where: { status: { in: ['ACTIVE', 'SCHEDULED'] }, OR: [{ principalUserId: userId }, { substituteUserId: userId }] },
     select: { id: true, unitId: true, principalUserId: true, substituteUserId: true },
-    orderBy: { id: 'asc' },
+    // Review 07, F-16: by substitute, so two of these at once lock the substitutes in one order (`close` locks
+    // the substitute first); a representation id alone gave two people's substitutes opposite orders.
+    orderBy: [{ substituteUserId: 'asc' }, { id: 'asc' }],
   });
   let ended = 0;
   for (const row of running) {
@@ -921,6 +935,11 @@ export async function runRepresentationTick(now: Date = new Date()): Promise<Rep
   for (const { id } of due) {
     try {
       await withScope(systemScope('hr: tick, representations'), async (tx) => {
+        // Review 07, F-04: the order of the lock table, as `close`, "End" and "Extend": the substitute's account
+        // first (who stands in never changes, so it is read unlocked), then the representation row.
+        const standing = await tx.representation.findUnique({ where: { id }, select: { substituteUserId: true } });
+        if (!standing) return;
+        await lockPerson(tx, standing.substituteUserId);
         await tx.$queryRaw`SELECT 1 AS locked FROM representations WHERE id = ${id}::uuid FOR UPDATE`;
         const row = await tx.representation.findUnique({
           where: { id },
