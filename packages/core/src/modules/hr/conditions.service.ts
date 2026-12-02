@@ -481,6 +481,9 @@ async function forOwnChange(tx: Tx, ctx: AuthContext) {
   if (!employeeId) throw notFound();
   await lockEmployee(tx, employeeId);
   const employee = await loadVisible(tx, ctx, employeeId);
+  // Review 07, F-13: a deactivated record takes no own change, also when the account stays active through a
+  // role elsewhere (the record belongs to the hotel the person left).
+  if (employee.lifecycleStatus === 'DEACTIVATED') throw invalidState('This record is no longer active.');
   const home = employee.assignments.find((row) => row.isHome && (row.effectiveTo === null || dayOf(row.effectiveTo) > berlinDate(ctx.now)));
   if (!home) throw notFound();
   await authorize(tx, ctx, OWN_EDIT, {

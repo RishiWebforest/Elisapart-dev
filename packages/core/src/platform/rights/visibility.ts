@@ -48,18 +48,35 @@ export function withinUnits(unitIds: readonly string[]): Record<string, unknown>
 
 const outsideUnits = (unitIds: readonly string[]) => ({ OR: [{ scopeType: { not: 'UNIT' } }, { scopeUnitId: { notIn: [...unitIds] } }] });
 
+/** Prisma filters on User, one per kind: holds a role or a granted right, running or planned, outside `unitIds`. */
+const holdsOutside = (unitIds: readonly string[], now: Date) => {
+  const outside = outsideUnits(unitIds);
+  return [
+    { roleAssignments: { some: { AND: [openAssignment(now), outside] } } },
+    { permissionOverrides: { some: { AND: [openGrant(now), outside] } } },
+  ];
+};
+
 /** The accounts the actor may see through `key`, as a Prisma filter on User. */
 export function visibleUsersWhere(ctx: AuthContext, key: string, now: Date): Record<string, unknown> {
   const managed = managedUnits(ctx, key);
   if (managed.all) return {};
-  const outside = outsideUnits(managed.unitIds);
   return {
     roleAssignments: { some: { ...openAssignment(now), ...withinUnits(managed.unitIds) } },
-    NOT: [
-      { roleAssignments: { some: { AND: [openAssignment(now), outside] } } },
-      { permissionOverrides: { some: { AND: [openGrant(now), outside] } } },
-    ],
+    NOT: holdsOutside(managed.unitIds, now),
   };
+}
+
+/**
+ * Review 07, F-01 (decision 3): whether the account holds anything (a role or a granted right, running or
+ * planned) beyond the hotels where the actor holds `key`: the same rule the Users page applies, not a copy.
+ */
+export async function holdsBeyond(tx: Tx, ctx: AuthContext, key: string, userId: string): Promise<boolean> {
+  // Held everywhere, the hotels are all inside; a group-wide or group-of-hotels grant still lies beyond.
+  const managed = managedUnits(ctx, key);
+  return (
+    (await tx.user.count({ where: { id: userId, ...({ OR: holdsOutside(managed.unitIds, ctx.now) } as Record<string, unknown>) } })) > 0
+  );
 }
 
 /** Refuses with 403 when the actor lacks `key` anywhere, and with 404 when the account is outside their area. */

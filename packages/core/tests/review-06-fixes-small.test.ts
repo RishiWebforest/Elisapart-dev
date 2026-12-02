@@ -180,7 +180,9 @@ describe('review 06 fixes, part 3: the reported points of F-16 and F-18', () => 
     expect(all).not.toContain(title);
   });
 
-  it("F-18: the person's own bank change is refused on a deactivated record (did not reproduce: refused already)", async () => {
+  // Review 07, F-13: this leaver loses every right to see the record, so the refusal is "not found". A leaver
+  // who keeps the right through a wider role is refused as `INVALID_STATE`: probe P-E4 in review-07-a.test.ts.
+  it("F-18: the person's own bank change is refused on a deactivated record they no longer see", async () => {
     const leaver = await withAccount([
       ['EMP', unitA],
       ['EMP', unitB],
@@ -189,10 +191,9 @@ describe('review 06 fixes, part 3: the reported points of F-16 and F-18', () => 
     const status = (await system((tx) => tx.user.findUniqueOrThrow({ where: { id: leaver.userId }, select: { status: true } }))).status;
     expect(status).toBe('ACTIVE');
     clearGrantCache();
-    // Reported by review 06 as accepted; it is refused already (the record is no longer the person's to see).
     expect(
       await answer(changeOwnBank(await as(leaver.userId), newId(), { accountHolder: 'Selbst', iban: 'DE89 3704 0044 0532 0130 00' })),
-    ).not.toBe('ok');
+    ).toBe('NOT_FOUND');
   });
 
   it('F-18: the exit ends no role in a hotel the person left long before', async () => {

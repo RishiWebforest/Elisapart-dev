@@ -15,6 +15,7 @@ import { isUuid } from '../../platform/lists';
 import { notifyOnce } from '../../platform/notifications/notify';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
+import { openAssignment, openGrant } from '../../platform/rights/visibility';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { HR_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
@@ -385,40 +386,34 @@ async function deactivate(
   // Review 05, F-07 (decision 7): the person leaves the hotels of their assignments. Roles there end;
   // roles elsewhere (another hotel without an assignment, a group of hotels, the group) stay, and the
   // account is deactivated only when nothing remains.
-  // Review 06, F-18: the hotels left now are those whose assignment still ran on the exit day (or today, for
-  // "deactivate now"); a hotel the person left long before, and holds a role in again, is not left now.
-  const leftOn = employee.exitDate ?? new Date(`${berlinDate(now)}T00:00:00Z`);
-  const left = [
-    ...new Set(
-      (
-        await tx.employeeUnit.findMany({
-          where: { employeeId, OR: [{ effectiveTo: null }, { effectiveTo: { gte: leftOn } }] },
-          select: { unitId: true },
-        })
-      ).map((row) => row.unitId),
-    ),
-  ];
-  if (user) {
+  // Review 07, F-02 (decision 2): "deactivate now" counts from today, never from a later exit date; the job
+  // from the exit day. A hotel whose assignment runs on that day is left with everything held there. A
+  // hotel whose assignments all ended before it is left too, but a role or right given there after the
+  // last of them ended stays: it was given again on purpose. Roles and rights with a planned end count.
+  const leftOn = due && employee.exitDate ? employee.exitDate : new Date(`${berlinDate(now)}T00:00:00Z`);
+  const lastEnd = new Map<string, Date | null>();
+  for (const row of await tx.employeeUnit.findMany({ where: { employeeId }, select: { unitId: true, effectiveTo: true } })) {
+    const before = lastEnd.get(row.unitId);
+    if (row.effectiveTo === null || row.effectiveTo >= leftOn || before === null) lastEnd.set(row.unitId, null);
+    else if (!before || row.effectiveTo > before) lastEnd.set(row.unitId, row.effectiveTo);
+  }
+  // Per hotel: everything held there, or only what was given before its last assignment ended (the end day
+  // is the first day without it).
+  const leftWhere = [...lastEnd].map(([unitId, end]) => ({ scopeUnitId: unitId, ...(end ? { createdAt: { lt: end } } : {}) }));
+  if (user && leftWhere.length > 0) {
     await tx.roleAssignment.updateMany({
-      where: { userId: user.id, endedAt: null, scopeType: 'UNIT', scopeUnitId: { in: left } },
+      where: { userId: user.id, scopeType: 'UNIT', AND: [openAssignment(now), { OR: leftWhere }] },
       data: { endedAt: now },
     });
     // Review 06, F-02 (decision 3): rights given by hand in those hotels end with the roles there; a deny
     // stays (it gives nothing), and so do rights elsewhere.
     await tx.permissionOverride.updateMany({
-      where: {
-        userId: user.id,
-        effect: 'GRANT',
-        revokedAt: null,
-        scopeType: 'UNIT',
-        scopeUnitId: { in: left },
-        OR: [{ validTo: null }, { validTo: { gt: now } }],
-      },
+      where: { userId: user.id, scopeType: 'UNIT', AND: [openGrant(now), { OR: leftWhere }] },
       data: { revokedAt: now, revokedById: by.userId === SYSTEM_USER_ID ? null : by.userId, revokeReason: 'OFFBOARDING' },
     });
-    const remaining = await tx.roleAssignment.count({
-      where: { userId: user.id, endedAt: null, OR: [{ validTo: null }, { validTo: { gt: now } }] },
-    });
+  }
+  if (user) {
+    const remaining = await tx.roleAssignment.count({ where: { userId: user.id, ...openAssignment(now) } });
     if (remaining === 0 && user.status !== 'DEACTIVATED') {
       await tx.user.update({
         where: { id: user.id },

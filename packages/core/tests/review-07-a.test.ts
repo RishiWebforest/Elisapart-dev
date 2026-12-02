@@ -248,8 +248,7 @@ describe('P-H1 two heads of one person, one withdrawn', () => {
 // ── P-E1 ─────────────────────────────────────────────────────────────────
 
 describe('P-E1 an exit beyond the area through a role with a planned end', () => {
-  // KNOWN-ISSUE: review 07, F-01 (P-E1)
-  it.fails('P-E1 a director of A sets the exit of P, whose EMP role in B ends in 60 days', async () => {
+  it('P-E1 a director of A sets the exit of P, whose EMP role in B ends in 60 days', async () => {
     const director = await createUser();
     await assignRole(director, 'LA', unitA);
     clearGrantCache();
@@ -289,8 +288,7 @@ describe('P-E2 "deactivate now" when an exit date is set for later', () => {
     await assignmentInB(p.id, day(-50), day(10));
     return p;
   };
-  // KNOWN-ISSUE: review 07, F-02 (P-E2)
-  it.fails('P-E2 assignment in B to +10, exit +30, deactivateNow', async () => {
+  it('P-E2 assignment in B to +10, exit +30, deactivateNow', async () => {
     // Control: no exit date.
     const c = await setUp();
     const cNow = await answer(deactivateNow(await sa(), c.id, { version: await employeeVersion(c.id), reason: 'Review 07 probe' }));
@@ -318,12 +316,21 @@ describe('P-E2 "deactivate now" when an exit date is set for later', () => {
 // ── P-E3 ─────────────────────────────────────────────────────────────────
 
 describe('P-E3 a hotel left shortly before the exit', () => {
-  const run = async (bTo: string) => {
+  // Review 07 fixes, decision 2: a role given in a hotel after the person's assignment there ended stays (it
+  // was given again on purpose). The probe's role in B is therefore dated from the start of the assignment
+  // there, as it would be when given with it; `givenAfterEnd` keeps today's date for the second control.
+  const run = async (bTo: string, givenAfterEnd = false) => {
     const p = await employeeWithAccount({}, [
       ['EMP', unitA],
       ['EMP', unitB],
     ]);
     await assignmentInB(p.id, day(-100), bTo);
+    if (!givenAfterEnd) {
+      const given = new Date(`${day(-100)}T08:00:00Z`);
+      await system((tx) =>
+        tx.roleAssignment.updateMany({ where: { userId: p.userId, scopeUnitId: unitB }, data: { createdAt: given, validFrom: given } }),
+      );
+    }
     const exit = await answer(
       setExitDate(await sa(), p.id, { version: await employeeVersion(p.id), exitDate: day(-20), reason: 'Review 07 probe' }),
     );
@@ -338,14 +345,20 @@ describe('P-E3 a hotel left shortly before the exit', () => {
       inB: roles.filter((r) => r.unit === 'B' && r.running).length,
     };
   };
-  // KNOWN-ISSUE: review 07, F-02 (P-E3)
-  it.fails('P-E3 assignment in B from -100 to -27, exit -20, the lifecycle tick', async () => {
+  it('P-E3 assignment in B from -100 to -27, exit -20, the lifecycle tick', async () => {
     const c = await run(day(-20));
     const p = await run(day(-27));
-    const obs = `control (B to -20): exit=${c.exit} tick=${c.tick} employee=${c.status} roles=${roleLine(c.roles)} account=${c.account} | probe (B to -27): exit=${p.exit} tick=${p.tick} employee=${p.status} roles=${roleLine(p.roles)} account=${p.account}`;
+    const again = await run(day(-27), true);
+    const obs = `control (B to -20): exit=${c.exit} tick=${c.tick} employee=${c.status} roles=${roleLine(c.roles)} account=${c.account} | control (B role given after B ended): inB=${again.inB} account=${again.account} | probe (B to -27): exit=${p.exit} tick=${p.tick} employee=${p.status} roles=${roleLine(p.roles)} account=${p.account}`;
     out(`P-E3 ${obs}`);
     expect(
-      c.exit === 'ok' && c.inB === 0 && c.status === 'DEACTIVATED' && p.exit === 'ok' && p.status === 'DEACTIVATED',
+      c.exit === 'ok' &&
+        c.inB === 0 &&
+        c.status === 'DEACTIVATED' &&
+        p.exit === 'ok' &&
+        p.status === 'DEACTIVATED' &&
+        again.inB === 1 &&
+        again.account === 'ACTIVE',
       `control ${obs}`,
     ).toBe(true);
     expect({ inB: p.inB, account: p.account }, `P-E3 ${obs}`).toEqual({ inB: 0, account: 'DEACTIVATED' });
@@ -355,8 +368,7 @@ describe('P-E3 a hotel left shortly before the exit', () => {
 // ── P-E4 ─────────────────────────────────────────────────────────────────
 
 describe("P-E4 the person's own bank change on a deactivated record", () => {
-  // KNOWN-ISSUE: review 07, F-13 (P-E4)
-  it.fails('P-E4 a Super Admin linked to P changes their own bank after P is deactivated', async () => {
+  it('P-E4 a Super Admin linked to P changes their own bank after P is deactivated', async () => {
     const p = await employeeWithAccount({}, [
       ['EMP', unitA],
       ['SA', undefined],

@@ -31,7 +31,9 @@ import {
 import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
-import { assertUserVisible, visibleUsersWhere } from '../../platform/rights/visibility';
+import { assertUserVisible, holdsBeyond, visibleUsersWhere } from '../../platform/rights/visibility';
+import { HR_SETTINGS } from '../../platform/settings/catalogue';
+import { getSetting } from '../../platform/settings/settings.service';
 import { conditionsOf, type EmployeeConditions } from './record';
 import { assignmentSpan, hotelsNowOf, invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
 
@@ -759,35 +761,30 @@ export async function setExitDate(
     const span = await assignmentSpan(tx, id);
     if (span.latest && span.latest > exitDate)
       throw validation('exitDate', 'before_assignment', 'An assignment starts after this exit date.');
-    // Review 05, F-07 (decision 7) with review 06, F-02 (decision 3): a person whose account holds a role
-    // or a right given by hand beyond the actor's area (another hotel, a group of hotels, the group, Super
-    // Admin) is let go only by who manages that account, as on the Users page.
+    // Review 05, F-07 (decision 7), review 06, F-02 (decision 3) and review 07, F-01 (decision 3): a person
+    // whose account holds a role or a right given by hand, running or planned, beyond where the actor manages
+    // offboarding (another hotel, a group of hotels, the group, Super Admin) is let go only by who manages
+    // that account on the Users page. Both checks are the Users page's own rule (`visibility.ts`).
     const linked = await tx.user.findFirst({ where: { employeeId: id }, select: { id: true } });
-    if (linked) {
-      const running = { OR: [{ validTo: null }, { validTo: { gt: ctx.now } }] };
-      const held = [
-        ...(await tx.roleAssignment.findMany({
-          where: { userId: linked.id, endedAt: null, ...running },
-          select: { scopeType: true, scopeUnitId: true },
-        })),
-        // A deny takes nothing away from the actor's reach; only what the account holds counts.
-        ...(await tx.permissionOverride.findMany({
-          where: { userId: linked.id, effect: 'GRANT', revokedAt: null, ...running },
-          select: { scopeType: true, scopeUnitId: true },
-        })),
-      ];
-      let beyond = false;
-      for (const grant of held) {
-        if (grant.scopeType !== 'UNIT' || !grant.scopeUnitId) beyond = true;
-        else if (!(await can(tx, ctx, OFFBOARD, { unitId: grant.scopeUnitId, access: 'write' }))) beyond = true;
-        if (beyond) break;
-      }
-      if (beyond) await assertUserVisible(tx, ctx, USERS_MANAGE, linked.id, 'write');
-    }
+    if (linked && (await holdsBeyond(tx, ctx, OFFBOARD, linked.id))) await assertUserVisible(tx, ctx, USERS_MANAGE, linked.id, 'write');
+    // Review 07, F-15: a department head planned to start after this exit would run past it; the twin, a head
+    // set after the exit, is refused by `setDepartmentHead`.
+    // A withdrawn head (an empty period) does not count.
+    const laterHeads = await tx.departmentHead.findMany({
+      where: { employeeId: id, effectiveFrom: { gt: exitDate } },
+      select: { effectiveFrom: true, effectiveTo: true },
+    });
+    if (laterHeads.some((head) => head.effectiveTo === null || head.effectiveTo > head.effectiveFrom))
+      throw invalidState('This person is department head from a day after this exit date.');
     // Review 06, F-02 (decision 3): any exit date before today is "deactivate now" within the delay, and
     // needs its right (offboarding and accounts in the home hotel), not only one whose deactivation day
-    // has passed.
-    if (input.exitDate < berlinDate(ctx.now)) await authorize(tx, ctx, USERS_MANAGE, { unitId: home.unitId, access: 'write' });
+    // has passed. Review 07, F-15: so is an exit whose deactivation day is today (a delay of 0 days), and
+    // nobody sets such an exit for themselves, as nobody deactivates themselves.
+    const delay = await getSetting(tx, HR_SETTINGS.deactivationDelayDays);
+    const today = new Date(`${berlinDate(ctx.now)}T00:00:00Z`);
+    const immediate = exitDate < today || exitDate.getTime() + delay * 86_400_000 <= today.getTime();
+    if (immediate && linked?.id === ctx.principal.userId) throw invalidState('You cannot set your own exit date for now or the past.');
+    if (immediate) await authorize(tx, ctx, USERS_MANAGE, { unitId: home.unitId, access: 'write' });
     await tx.employee.update({
       where: { id },
       data: { exitDate, lifecycleStatus: 'EXIT_SCHEDULED', version: { increment: 1 }, updatedById: ctx.principal.userId },
