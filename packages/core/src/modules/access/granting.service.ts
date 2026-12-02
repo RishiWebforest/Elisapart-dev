@@ -182,8 +182,12 @@ export async function assignRoleTx(
   target: TargetUser,
   id: string,
   input: AssignRoleInput,
-  /** `from` and `until` are exact instants (change profile carries them over); else the input's days count. */
-  options: { from?: Date; until?: Date | null } = {},
+  /**
+   * `from` and `until` are exact instants (change profile carries them over); else the input's days count.
+   * `source`: the assignment comes with a record of another module (review 06, F-01: a department head's
+   * profiles), with every granting rule all the same.
+   */
+  options: { from?: Date; until?: Date | null; source?: { source: 'DEPARTMENT_HEAD'; sourceId: string } } = {},
 ): Promise<AssignmentResult> {
   // C-4: the person first, also before "was this request sent already?", so the same request sent twice
   // at the same moment finds the first one's row. Then the role (the order of platform/locks.ts), locked
@@ -252,7 +256,8 @@ export async function assignRoleTx(
       validTo,
       reason: input.reason?.trim() || null,
       assignedById: ctx.principal.userId,
-      source: 'MANUAL',
+      source: options.source?.source ?? 'MANUAL',
+      sourceId: options.source?.sourceId ?? null,
       acting: input.acting ?? false,
     },
   });

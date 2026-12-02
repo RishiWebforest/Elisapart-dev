@@ -283,7 +283,7 @@ afterAll(async () => {
 // ── H1 ───────────────────────────────────────────────────────────────────
 
 describe('H1 setting a department head and the rules for giving rights', () => {
-  it.fails('H1a an employee with the local master-data right makes itself head and gains the DH profile', async () => {
+  it('H1a an employee with the local master-data right makes itself head and gains the DH profile', async () => {
     const d = await department(unitA);
     const member = await createEmployee(await sa(), newId(), person({ unitDepartmentId: d.unitDepartmentId }));
     const u = await employeeWithAccount({}, [['EMP', unitA]]);
@@ -307,7 +307,7 @@ describe('H1 setting a department head and the rules for giving rights', () => {
     expect(result !== 'ok' || (fromHead.length === 0 && after === 'NOT_FOUND'), `H1a ${obs}`).toBe(true);
   });
 
-  it.fails('H1b a hotel director without the rights right gives an employee the DH profile through setting a head', async () => {
+  it('H1b a hotel director without the rights right gives an employee the DH profile through setting a head', async () => {
     const d = await department(unitA);
     const x = await employeeWithAccount({}, [['EMP', unitA]]);
     const laHolds = `LA holds master_data_local=${await holdsIn(directorA, 'admin.master_data_local', unitA)} rights_manage=${await holdsIn(directorA, 'admin.rights_manage', unitA)}`;
@@ -353,7 +353,7 @@ describe('H2 a head planned for a later day that is withdrawn before its first d
     };
   };
 
-  it.fails('H2a withdrawn by hand on its first day (today+7)', async () => {
+  it('H2a withdrawn by hand on its first day (today+7)', async () => {
     const control = await controlWithdrawnToday();
     const d = await department(unitA);
     const p = await createEmployee(await sa(), newId(), person());
@@ -368,7 +368,7 @@ describe('H2 a head planned for a later day that is withdrawn before its first d
     expect(after, `H2a ${obs}`).toBeNull();
   });
 
-  it.fails('H2b withdrawn by deactivateNow before its first day', async () => {
+  it('H2b withdrawn by deactivateNow before its first day', async () => {
     const control = await controlWithdrawnToday();
     const d = await department(unitA);
     const p = await createEmployee(await sa(), newId(), person());
@@ -383,7 +383,7 @@ describe('H2 a head planned for a later day that is withdrawn before its first d
     expect(after, `H2b ${obs}`).toBeNull();
   });
 
-  it.fails('H2c withdrawn by switching the department off in the hotel and on again', async () => {
+  it('H2c withdrawn by switching the department off in the hotel and on again', async () => {
     const control = await controlWithdrawnToday();
     const d = await department(unitA);
     const p = await createEmployee(await sa(), newId(), person());
@@ -402,7 +402,7 @@ describe('H2 a head planned for a later day that is withdrawn before its first d
 // ── H3 ───────────────────────────────────────────────────────────────────
 
 describe('H3 a department taken out of the central list and put back', () => {
-  it.fails('H3 the old head comes back after out of the list, back in, switched on again', async () => {
+  it('H3 the old head comes back after out of the list, back in, switched on again', async () => {
     // Control: switched off and on in the hotel itself.
     const c = await department(unitA);
     const hc = await employeeWithAccount({}, [['EMP', unitA]]);
@@ -438,7 +438,7 @@ describe('H3 a department taken out of the central list and put back', () => {
 // ── H4 ───────────────────────────────────────────────────────────────────
 
 describe('H4 a deactivated employee made department head', () => {
-  it.fails('H4a deactivated employee whose account stays active (a role in another hotel)', async () => {
+  it('H4a deactivated employee whose account stays active (a role in another hotel)', async () => {
     const d = await department(unitA);
     const e = await employeeWithAccount({}, [
       ['EMP', unitA],
@@ -469,7 +469,7 @@ describe('H4 a deactivated employee made department head', () => {
     expect(result, `H4a ${obs}`).not.toBe('ok');
   });
 
-  it.fails('H4b deactivated employee whose account is deactivated too', async () => {
+  it('H4b deactivated employee whose account is deactivated too', async () => {
     const d = await department(unitA);
     const e = await employeeWithAccount({}, [['EMP', unitA]]);
     const detail = await getEmployee(await sa(), e.id);
@@ -499,7 +499,7 @@ describe('H4 a deactivated employee made department head', () => {
 // ── H5 ───────────────────────────────────────────────────────────────────
 
 describe('H5 withdrawing a head set by mistake', () => {
-  it.fails('H5 the two profiles the head gave stay after a withdrawal on the first day (observation)', async () => {
+  it('H5 the two profiles the head gave stay after a withdrawal on the first day (observation)', async () => {
     const d = await department(unitA);
     const made = await createEmployee(await sa(), newId(), person({ unitId: unitB, unitDepartmentId: depB }));
     await addAssignment(await sa(), made.id, newId(), {

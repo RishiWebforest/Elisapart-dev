@@ -158,6 +158,10 @@ export default async function setup(): Promise<void> {
     dueOn: '2030-01-10',
   });
 
+  // Review 06 fixes, F-01: a hotel director who sets a department head without the right to give profiles.
+  const hanna = await staff('Hanna', 'Leitung', 'LA');
+  await staff('Henrik', 'Kopf', 'EMP');
+
   writeFileSync(
     FIXTURES,
     JSON.stringify({
@@ -166,7 +170,7 @@ export default async function setup(): Promise<void> {
       employee: { ...employee, name: employeeName },
       support,
       invitationLink: invited.admin?.invitationLink,
-      step3: { laura: laura.email, paul: paul.email, nina: nina.email },
+      step3: { laura: laura.email, paul: paul.email, nina: nina.email, hanna: hanna.email },
     }),
   );
   // scripts/e2e.mjs starts the notification worker once this file exists: the database is ready.

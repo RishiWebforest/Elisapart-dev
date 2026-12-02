@@ -588,7 +588,11 @@ describe('review 03, employees: versions, states and day borders', () => {
     ).toBe('VALIDATION_ERROR');
     // E-18 (step 3): a day in the past needs a reason.
     expect(await answer(setExitDate(await laA(), created.id, { version: created.version, exitDate: day(-10) }))).toBe('VALIDATION_ERROR');
-    const first = await setExitDate(await laA(), created.id, { version: created.version, exitDate: day(-10), reason: 'Nachgetragen' });
+    // Review 06 fixes, decision 3: any day in the past is "deactivate now" within the delay and needs its right.
+    expect(
+      await answer(setExitDate(await laA(), created.id, { version: created.version, exitDate: day(-10), reason: 'Nachgetragen' })),
+    ).toBe('PERMISSION_DENIED');
+    const first = await setExitDate(await sa(), created.id, { version: created.version, exitDate: day(-10), reason: 'Nachgetragen' });
     expect([first.status, first.exitDate]).toEqual(['EXIT_SCHEDULED', day(-10)]);
     const second = await setExitDate(await laA(), created.id, { version: first.version, exitDate: day(40) });
     expect([second.status, second.exitDate]).toEqual(['EXIT_SCHEDULED', day(40)]);

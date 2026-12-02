@@ -87,3 +87,7 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 - Events `account.rights.sensitive-ending` (RE-5, from the job `hr.tick`) and the value `bank: replaced` of `hr.employee.own-change` (decision 10).
 - F-31: the device limit for push counts only devices where the account still has an open session; an address left in a shared browser after someone else signed in there receives nothing (PS-1) and takes no place.
 - F-38: sending checks the push host against `notifications.push.allowedHosts` again (an address of a host taken off the list is taken out); an address is taken out after `revokeAfterFailures` failures only once it has not worked for a day, and the person is told (`account.push.device-removed`); a waiting message whose check fails in an unexpected way is kept as an error and held back, the others go on.
+
+## Review 06 fixes (2 Dec 2026)
+
+- Event `hr.department.head-profiles` (part 1, F-01): a department head was set by someone who may not give the head's profiles; it goes to the holders of `admin.rights_manage` in the hotel, record type User (the head's account), with `href` to the person's rights page. The fan-out lets it reach who may manage that account's rights (`assertUserVisible` with `admin.rights_manage`), not only who manages its sessions.

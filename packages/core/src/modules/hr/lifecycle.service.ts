@@ -391,6 +391,19 @@ async function deactivate(
       where: { userId: user.id, endedAt: null, scopeType: 'UNIT', scopeUnitId: { in: left } },
       data: { endedAt: now },
     });
+    // Review 06, F-02 (decision 3): rights given by hand in those hotels end with the roles there; a deny
+    // stays (it gives nothing), and so do rights elsewhere.
+    await tx.permissionOverride.updateMany({
+      where: {
+        userId: user.id,
+        effect: 'GRANT',
+        revokedAt: null,
+        scopeType: 'UNIT',
+        scopeUnitId: { in: left },
+        OR: [{ validTo: null }, { validTo: { gt: now } }],
+      },
+      data: { revokedAt: now, revokedById: by.userId === SYSTEM_USER_ID ? null : by.userId, revokeReason: 'OFFBOARDING' },
+    });
     const remaining = await tx.roleAssignment.count({
       where: { userId: user.id, endedAt: null, OR: [{ validTo: null }, { validTo: { gt: now } }] },
     });
@@ -415,7 +428,7 @@ async function deactivate(
     await endRepresentationsWhereGone(tx, user.id, now, by.actor);
   }
   // F-12: a deactivated person heads no department any more.
-  await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated');
+  await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated', now);
   await tx.employee.update({
     where: { id: employeeId },
     data: { lifecycleStatus: 'DEACTIVATED', deactivatedAt: now, deactivationNote: note, version: { increment: 1 } },

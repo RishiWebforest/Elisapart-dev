@@ -532,6 +532,25 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     values: { name: 'person' },
   },
   {
+    // Review 06, F-01 (decision 2; fixes decision 3): a department head was set by someone who may not give
+    // the head's profiles; the hotel's rights admins give them on the rights page.
+    key: 'hr.department.head-profiles',
+    group: 'employees',
+    module: 'hr',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'User',
+    title: both('Abteilungsleitung: Rechte fehlen noch', 'Department head: access still missing'),
+    line: both(
+      '{name} leitet jetzt eine Abteilung. Die Profile Abteilungsleitung und Mitarbeitende warten auf die Rechteverwaltung.',
+      '{name} now heads a department. The department head and employee profiles wait for rights management.',
+    ),
+    generic: both('Eine Abteilungsleitung wartet auf ihre Rechte', 'A department head is waiting for access'),
+    // The new head.
+    values: { name: 'person' },
+  },
+  {
     // ON-3: a person's onboarding waits only for the salary, which Central enters.
     key: 'hr.onboarding.salary-missing',
     group: 'employees',

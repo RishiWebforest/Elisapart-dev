@@ -599,7 +599,7 @@ describe('M4 a waiting message whose access check fails unexpectedly', () => {
 // ── E1 ───────────────────────────────────────────────────────────────────
 
 describe('E1 the exit date and hand-given rights beyond the director’s hotel', () => {
-  it.fails('E1 a director of A sets a future exit for a person who holds a right given by hand in B', async () => {
+  it('E1 a director of A sets a future exit for a person who holds a right given by hand in B', async () => {
     const director = await createUser();
     await assignRole(director, 'LA', unitA);
     clearGrantCache();
@@ -632,7 +632,7 @@ describe('E1 the exit date and hand-given rights beyond the director’s hotel',
 // ── E2 ───────────────────────────────────────────────────────────────────
 
 describe('E2 a leaver whose account stays active keeps rights given by hand in the hotel left', () => {
-  it.fails('E2 hr.employee_view given by hand in A survives the exit from A', async () => {
+  it('E2 hr.employee_view given by hand in A survives the exit from A', async () => {
     const p = await employeeWithAccount({}, [
       ['EMP', unitA],
       ['EMP', unitC],
@@ -660,7 +660,7 @@ describe('E2 a leaver whose account stays active keeps rights given by hand in t
 // ── E3 ───────────────────────────────────────────────────────────────────
 
 describe('E3 a director reaches "deactivate now" by setting the exit a day short of the delay', () => {
-  it.fails('E3 D1 sets D2’s exit to today minus delay plus one', async () => {
+  it('E3 D1 sets D2’s exit to today minus delay plus one', async () => {
     const d1 = await employeeWithAccount({}, [['LA', unitA]]);
     const d2 = await employeeWithAccount({}, [['LA', unitA]]);
     const delay = await deactivationDelay();

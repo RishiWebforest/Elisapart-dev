@@ -3,7 +3,7 @@
 // representation reads the return summary before any other page; a substitute finds the person's open task
 // on Home and takes it over. The people are made by `global-setup.ts` (`step3`).
 import { expect, test } from '@playwright/test';
-import { fixtures, signIn } from './helpers';
+import { fixtures, pick, signIn } from './helpers';
 
 test('My documents: the document marked for the person, not the internal one', async ({ page }) => {
   await signIn(page, fixtures().step3.laura);
@@ -35,4 +35,19 @@ test("the substitute's Home: the person's open task, taken over", async ({ page 
   // Now the substitute's own task (due later: under "upcoming").
   await page.goto('/tasks?tab=upcoming');
   await expect(page.getByText('Angebot einholen')).toBeVisible();
+});
+
+test('a hotel director sets a department head; the access rights wait for rights management (review 06, F-01)', async ({ page }) => {
+  await signIn(page, fixtures().step3.hanna);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  await page.goto('/admin/employees?tab=departments');
+  const row = page.getByRole('listitem').filter({ hasText: 'Empfang' });
+  await row.getByRole('button', { name: 'Leitung festlegen' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Leitung festlegen' });
+  await pick(page, sheet.getByLabel('Person *'), 'Henrik Kopf');
+  await sheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Henrik Kopf leitet jetzt die Abteilung' })).toContainText(
+    'Wer in diesem Hotel die Rechte verwaltet, wurde gebeten',
+  );
+  await expect(row.locator('[data-department-head]')).toContainText('Henrik Kopf');
 });

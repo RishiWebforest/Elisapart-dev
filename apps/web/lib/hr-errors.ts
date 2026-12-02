@@ -25,6 +25,8 @@ const DETAIL: Record<string, string> = {
   first_from_entry: 'error-first-from-entry',
   no_values: 'error-no-values',
   not_personnel: 'error-not-personnel',
+  // Review 05 F-09, review 06 F-01: nobody names themselves substitute or makes themselves head.
+  self_named: 'error-self-named',
 };
 
 /** Step 3: reasons whose text depends on the field. */

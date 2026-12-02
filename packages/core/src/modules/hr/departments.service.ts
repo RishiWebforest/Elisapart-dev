@@ -13,7 +13,7 @@ import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { managedUnits } from '../../platform/rights/visibility';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
-import { endHeads, giveHeadProfiles } from './heads';
+import { endHeads, giveHeadProfiles, takeHeadProfilesBack } from './heads';
 import { raisedByDatabase } from '../../db/conflicts';
 import { isUuid } from '../../platform/lists';
 
@@ -48,6 +48,11 @@ export interface DepartmentList {
   items: DepartmentRow[];
   /** `takeOut`: who may take a department out of the central list (E-11): who keeps it and sees the employees of every hotel. */
   may: { manageCentral: boolean; manageLocal: boolean; takeOut: boolean };
+  /**
+   * Review 06, F-01: only in the answer to setting a head. True when the setter may not give the head's
+   * profiles on the rights page: the head is set, the profiles wait, and the hotel's rights admins are asked.
+   */
+  profilesPending?: boolean;
 }
 
 /** Rows of employee_units that count today or later. */
@@ -66,10 +71,10 @@ async function departmentRows(tx: Tx, ctx: AuthContext, unitId: string | null, i
           id: true,
           active: true,
           _count: { select: { employees: { where: { effectiveFrom: { lte: dateOnly(today) }, ...currentOrFuture(today) } } } },
+          // Review 06, F-03 (H2): a withdrawn head (an empty period) is not shown; the first real one is.
           heads: {
             where: currentOrFuture(today),
             orderBy: { effectiveFrom: 'asc' },
-            take: 1,
             include: { employee: { select: { firstName: true, lastName: true } } },
           },
         },
@@ -78,6 +83,7 @@ async function departmentRows(tx: Tx, ctx: AuthContext, unitId: string | null, i
   });
   return departments.map((department) => {
     const [row] = department.units;
+    const head = row?.heads.find((h) => !h.effectiveTo || h.effectiveTo > h.effectiveFrom);
     return {
       id: department.id,
       code: department.code,
@@ -89,14 +95,14 @@ async function departmentRows(tx: Tx, ctx: AuthContext, unitId: string | null, i
             unitDepartmentId: row.id,
             active: row.active,
             employees: row._count.employees,
-            head: row.heads[0]
+            head: head
               ? {
-                  id: row.heads[0].id,
-                  employeeId: row.heads[0].employeeId,
-                  name: `${row.heads[0].employee.firstName} ${row.heads[0].employee.lastName}`,
-                  effectiveFrom: dayOf(row.heads[0].effectiveFrom),
-                  effectiveTo: row.heads[0].effectiveTo ? dayOf(row.heads[0].effectiveTo) : null,
-                  version: row.heads[0].version,
+                  id: head.id,
+                  employeeId: head.employeeId,
+                  name: `${head.employee.firstName} ${head.employee.lastName}`,
+                  effectiveFrom: dayOf(head.effectiveFrom),
+                  effectiveTo: head.effectiveTo ? dayOf(head.effectiveTo) : null,
+                  version: head.version,
                 }
               : null,
           }
@@ -264,6 +270,11 @@ export async function setDepartmentActive(
         data: { active: false, version: { increment: 1 }, updatedById: by },
       });
       switchedOff = off.count;
+      // Review 06, F-03 (H3): out of the central list, the department loses its heads in every hotel, as
+      // when a hotel switches it off; put back and switched on again, it starts without one.
+      for (const row of rows) {
+        await endHeads(tx, { unitDepartmentId: row.id }, today, actorOf(ctx, row.unitId), 'department taken out of the list', ctx.now);
+      }
     }
     await tx.department.update({ where: { id }, data: { active: input.active, version: { increment: 1 }, updatedById: by } });
     await writeAudit(tx, actorOf(ctx), {
@@ -303,7 +314,8 @@ async function switchInUnit(tx: Tx, ctx: AuthContext, unitId: string, department
   if (row) {
     await tx.unitDepartment.update({ where: { id: row.id }, data: { active, version: { increment: 1 }, updatedById: by } });
     // F-12: switched off, the department loses its head; switched on again it starts without one.
-    if (!active) await endHeads(tx, { unitDepartmentId: row.id }, berlinDate(ctx.now), actorOf(ctx, unitId), 'department switched off');
+    if (!active)
+      await endHeads(tx, { unitDepartmentId: row.id }, berlinDate(ctx.now), actorOf(ctx, unitId), 'department switched off', ctx.now);
   } else {
     const last = await tx.unitDepartment.aggregate({ where: { unitId }, _max: { sortOrder: true } });
     await tx.unitDepartment.create({
@@ -363,6 +375,7 @@ export async function setDepartmentHead(
   if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
   if (!isUuid(id) || !isUuid(input.unitDepartmentId) || !isUuid(input.employeeId)) throw notFound();
   if (!isCalendarDay(input.effectiveFrom)) throw validation('effectiveFrom', 'invalid', 'A day');
+  let profilesPending = false;
   const unitId = await withScope(scopeOf(ctx), async (tx) => {
     const unitDepartment = await tx.unitDepartment.findUnique({ where: { id: input.unitDepartmentId }, select: { unitId: true } });
     if (!unitDepartment) throw notFound();
@@ -385,6 +398,16 @@ export async function setDepartmentHead(
       select: { id: true },
     });
     if (!works) throw validation('employeeId', 'not_in_hotel', 'The person does not work in this hotel on that day.');
+    // Review 06, F-01 (decision 2): nobody makes themselves head, as nobody names themselves substitute.
+    const person = await tx.employee.findUniqueOrThrow({
+      where: { id: input.employeeId },
+      select: { firstName: true, lastName: true, lifecycleStatus: true, exitDate: true, user: { select: { id: true } } },
+    });
+    if (input.employeeId === ctx.principal.employeeId || person.user?.id === ctx.principal.userId)
+      throw validation('employeeId', 'self_named', 'You cannot make yourself head of a department.');
+    // F-03 (H4): a deactivated person, or one who has left by the head's first day, heads nothing.
+    if (person.lifecycleStatus === 'DEACTIVATED') throw invalidState('This employee is deactivated.');
+    if (person.exitDate && person.exitDate < day) throw invalidState('This employee has left by that day.');
     const active = await tx.unitDepartment.findFirst({ where: { id: input.unitDepartmentId, active: true }, select: { id: true } });
     if (!active) throw invalidState('This department is not switched on in the hotel.');
     await tx.departmentHead.create({
@@ -398,12 +421,16 @@ export async function setDepartmentHead(
       },
     });
     await touchRights(tx, input.employeeId);
-    // Decision 15: a department head is also an employee; the two profiles come with the head.
-    await giveHeadProfiles(
-      tx,
-      { id, employeeId: input.employeeId, unitId: unitDepartment.unitId, effectiveFrom: input.effectiveFrom },
-      { userId: ctx.principal.userId, actor: actorOf(ctx, unitDepartment.unitId) },
-    );
+    // Decision 15: a department head is also an employee; the two profiles come with the head, through
+    // the rules of the rights page (review 06, F-01).
+    const given = await giveHeadProfiles(tx, ctx, {
+      id,
+      employeeId: input.employeeId,
+      unitId: unitDepartment.unitId,
+      effectiveFrom: input.effectiveFrom,
+      name: `${person.firstName} ${person.lastName}`,
+    });
+    profilesPending = given.pending;
     await writeAudit(tx, actorOf(ctx, unitDepartment.unitId), {
       unitId: unitDepartment.unitId,
       module: 'hr',
@@ -426,7 +453,7 @@ export async function setDepartmentHead(
       ),
     );
   });
-  return listDepartments(ctx, unitId);
+  return { ...(await listDepartments(ctx, unitId)), ...(profilesPending ? { profilesPending } : {}) };
 }
 
 /** E-17: the head ends from a day (today or later); the rights follow. */
@@ -452,6 +479,9 @@ export async function endDepartmentHead(
     if (end < row.effectiveFrom) throw validation('effectiveTo', 'before_start', 'Not before the first day.');
     if (row.effectiveTo && row.effectiveTo <= end) throw invalidState('This head ends earlier already.');
     await tx.departmentHead.update({ where: { id }, data: { effectiveTo: end, version: { increment: 1 } } });
+    // Review 06 fixes, decision 6: withdrawn on its first day, the head takes the profiles it gave back.
+    if (end.getTime() === row.effectiveFrom.getTime())
+      await takeHeadProfilesBack(tx, id, row.unitId, { actor: actorOf(ctx, row.unitId), now: ctx.now });
     await touchRights(tx, row.employeeId);
     await writeAudit(tx, actorOf(ctx, row.unitId), {
       unitId: row.unitId,

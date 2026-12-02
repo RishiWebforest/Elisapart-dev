@@ -1,12 +1,17 @@
 // Rule X-21 (review 05 fixes, docs/plans/review-05-fixes.md): a change that has a proper way (a service
 // with its rules) and a second way to the same rows runs the same checks on both. Each row below names a
 // change, its ways, and what must hold after each. Review 05 found that most of its findings were such a
-// second way (F-02, F-04, F-05, F-07, F-10, F-11, F-19). A new second way adds its row here (AGENT.md §4).
+// second way (F-02, F-04, F-05, F-07, F-10, F-11, F-19); review 06 found three more (F-01, F-02, F-03).
+// A new second way adds its row here (AGENT.md §4).
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   announceUpload,
   AppError,
+  assignRole as giveRole,
+  listDepartments,
+  setDepartmentActive,
+  setDepartmentHead,
   buildAuthContext,
   clearGrantCache,
   createDepartment,
@@ -220,6 +225,62 @@ describe('X-21: a second way runs what the first way runs', () => {
       updatePersonnelDocument(await as(director), doc.id, { version: row.version, documentTypeId: types.abmahnung }),
     );
     const second = await answer(updateFile(await as(director), doc.fileId, { version: file.version, documentTypeId: types.abmahnung }));
+    expect([first, second]).toEqual(['PERMISSION_DENIED', 'PERMISSION_DENIED']);
+  });
+
+  it('the profiles of a department head: the rights page and setting a head give them by the same rules (review 06, F-01)', async () => {
+    const employee = await createEmployee(await as(superAdmin), newId(), person());
+    const account = await createUser();
+    await assignRole(account, 'EMP', unit);
+    await linkAccount(await as(superAdmin), employee.id, { version: employee.version, userId: account });
+    clearGrantCache();
+    const dh = await system((tx) => tx.role.findUniqueOrThrow({ where: { key: 'DH' }, select: { id: true } }));
+    const first = await answer(
+      giveRole(await as(director), { stepUpAt: null }, account, newId(), { roleId: dh.id, scopeType: 'UNIT', scopeUnitId: unit }),
+    );
+    const set = await setDepartmentHead(await as(director), newId(), {
+      unitDepartmentId: departmentId,
+      employeeId: employee.id,
+      effectiveFrom: dayFromToday(0),
+    });
+    const given = await system((tx) => tx.roleAssignment.count({ where: { userId: account, source: 'DEPARTMENT_HEAD', endedAt: null } }));
+    expect(first).toBe('PERMISSION_DENIED');
+    // The second way sets the head and leaves the profile to who may give it.
+    expect({ pending: set.profilesPending, given }).toEqual({ pending: true, given: 0 });
+  });
+
+  it('the heads of a department: switching it off in the hotel and taking it out of the central list end them alike (review 06, F-03)', async () => {
+    const headOf = async (id: string) =>
+      (await listDepartments(await as(superAdmin), unit)).items.find((item) => item.id === id)?.inUnit?.head ?? null;
+    const ways = [] as (string | null)[];
+    for (const way of ['hotel', 'central'] as const) {
+      const department = await createDepartment(await as(superAdmin), newId(), {
+        code: `Y${way[0]}${tag}`.toUpperCase().slice(0, 10),
+        name: `Weg ${way} ${tag}`,
+      });
+      const row = await setUnitDepartment(await as(superAdmin), unit, department.id, true);
+      const head = await createEmployee(await as(superAdmin), newId(), person());
+      // The head works in another department of the hotel, so the one headed stays empty and can be switched off.
+      await setDepartmentHead(await as(superAdmin), newId(), {
+        unitDepartmentId: row.inUnit?.unitDepartmentId as string,
+        employeeId: head.id,
+        effectiveFrom: dayFromToday(0),
+      });
+      if (way === 'hotel') await setUnitDepartment(await as(superAdmin), unit, department.id, false);
+      else await setDepartmentActive(await as(superAdmin), department.id, { version: row.version, active: false });
+      if (way === 'central') await setDepartmentActive(await as(superAdmin), department.id, { version: row.version + 1, active: true });
+      await setUnitDepartment(await as(superAdmin), unit, department.id, true);
+      ways.push((await headOf(department.id))?.name ?? null);
+    }
+    expect(ways).toEqual([null, null]);
+  });
+
+  it('deactivation: "deactivate now" and any exit date in the past need the same right (review 06, F-02)', async () => {
+    const employee = await createEmployee(await as(director), newId(), person());
+    const first = await answer(deactivateNow(await as(director), employee.id, { version: employee.version, reason: 'Sofort' }));
+    const second = await answer(
+      setExitDate(await as(director), employee.id, { version: employee.version, exitDate: dayFromToday(-1), reason: 'Gestern' }),
+    );
     expect([first, second]).toEqual(['PERMISSION_DENIED', 'PERMISSION_DENIED']);
   });
 });

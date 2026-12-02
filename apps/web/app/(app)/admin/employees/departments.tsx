@@ -41,6 +41,8 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
   const [form, setForm] = useState({ code: '', name: '', here: true });
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [problem, setProblem] = useState<string | null>(null);
+  // Review 06, F-01: the head is set, but its profiles wait for whoever manages rights in the hotel.
+  const [pendingFor, setPendingFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [taking, setTaking] = useState<DepartmentRow | null>(null);
   // E-17: the department whose head is set or ended, the person and the day.
@@ -67,12 +69,14 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
     setBusy(true);
     try {
       const current = heading.row.inUnit.head;
-      if (heading.kind === 'set')
-        await api(`/admin/department-heads/${heading.id}`, {
+      setPendingFor(null);
+      if (heading.kind === 'set') {
+        const answer = await api<{ profilesPending?: boolean }>(`/admin/department-heads/${heading.id}`, {
           method: 'PUT',
           body: { unitDepartmentId: heading.row.inUnit.unitDepartmentId, employeeId: head?.id, effectiveFrom: headDay },
         });
-      else if (current)
+        if (answer.profilesPending) setPendingFor(head?.label ?? '');
+      } else if (current)
         await api(`/admin/department-heads/${current.id}/end`, { body: { version: current.version, effectiveTo: headDay } });
       setHeading(null);
       setBusy(false);
@@ -162,6 +166,11 @@ export function Departments({ list, hotel }: { list: DepartmentList; hotel: { id
       <EmployeesTabs current="departments" />
       <p className="text-sm text-fg-muted">{t('departments-intro')}</p>
       {problem ? <Alert tone="danger" title={problem} /> : null}
+      {pendingFor !== null ? (
+        <Alert tone="info" title={t('head-profiles-pending-title', { name: pendingFor })}>
+          {t('head-profiles-pending')}
+        </Alert>
+      ) : null}
 
       <Panel>
         {list.items.length === 0 ? <ListEmpty icon={Network} title={t('no-departments')} /> : null}

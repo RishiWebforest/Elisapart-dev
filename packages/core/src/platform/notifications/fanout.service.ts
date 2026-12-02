@@ -130,6 +130,11 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
     }
     if (job.recordType === 'User') {
       if (job.recordId === ctx.principal.userId) return true;
+      // Review 06, F-01: a department head's waiting profiles go to who may give them (rights management).
+      if (job.event === 'hr.department.head-profiles') {
+        await withScope(scopeOf(ctx), (tx) => assertUserVisible(tx, ctx, 'admin.rights_manage', job.recordId, 'write'));
+        return true;
+      }
       // Someone else's account: only who manages its sessions and may see it (security alerts).
       await withScope(scopeOf(ctx), (tx) => assertUserVisible(tx, ctx, SESSIONS, job.recordId, 'read'));
       return true;

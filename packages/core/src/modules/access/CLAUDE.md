@@ -135,3 +135,7 @@ Support access (`admin.support_access_manage`, group level):
 - Bank details: the field row says "only the last 4 digits" (`FieldRight.lastFourShown`, from `shownWhenHidden: 'LAST_FOUR'` in the catalogue; rule E-15).
 - The text instead of a hidden field (G-14): `setReplacementText` (`field-rules.service.ts`, route `PUT /admin/field-rules/:key`) with `admin.field_rules_manage` (group level): the central text (German required) or a hotel's own; an empty German text for a hotel takes its own away, so the central one shows. The row is locked; an old `version` or two first texts for one hotel at once answer `VERSION_CONFLICT`. Written to the history as a change of a setting (`Setting`, `CONFIG_CHANGE`). Edited in the sheet "Edit field right" on SA-05 (`may.fieldRules`, `FieldRight.texts`). Errors: `NOT_FOUND` (a field without a replacement text, an unknown hotel), `VALIDATION_ERROR` (`de.required`, `too_long`), `PERMISSION_DENIED`, `VERSION_CONFLICT`.
 - Tests: `review-05-fixes-rights-page.test.ts`; browser flow in `users.spec.ts`.
+
+## Review 06 fixes, part 1 (2 Dec 2026)
+
+`assignRoleTx` takes `options.source` (`DEPARTMENT_HEAD` with the head row as `sourceId`): setting a department head gives its profiles through this function, with every granting rule (review 06, F-01; `hr/heads.ts`). A refusal there leaves the head set and the profile waiting. The fan-out lets `hr.department.head-profiles` (record type User) reach who may manage that account's rights.

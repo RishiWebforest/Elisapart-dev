@@ -398,22 +398,45 @@ describe('department heads (E-17)', () => {
 
   it('a head set by mistake is withdrawn on its first day and gets nothing; setting one gives the two profiles (F-35, decision 15)', async () => {
     const head = await employeeWithAccount({ unitDepartmentId: housekeepingA });
-    const id = newId();
-    const list = await setDepartmentHead(await laA(), id, { unitDepartmentId: housekeepingA, employeeId: head.id, effectiveFrom: today() });
+    const profilesOf = async () =>
+      (
+        await system((tx) =>
+          tx.roleAssignment.findMany({
+            where: { userId: head.userId, scopeUnitId: unitA, endedAt: null },
+            select: { source: true, role: { select: { profile: true } } },
+          }),
+        )
+      )
+        .map((row) => `${row.role.profile}:${row.source}`)
+        .sort();
+    // Review 06 fixes, decision 2: the hotel director may not give profiles on the rights page, so the head
+    // is set and the head profile waits for an admin.
+    const byDirector = newId();
+    const list = await setDepartmentHead(await laA(), byDirector, {
+      unitDepartmentId: housekeepingA,
+      employeeId: head.id,
+      effectiveFrom: today(),
+    });
     const set = list.items.find((item) => item.inUnit?.unitDepartmentId === housekeepingA)?.inUnit?.head;
-    expect(set?.id).toBe(id);
-    // The account held the employee profile already; the head profile is added, marked as coming with the head.
-    const profiles = await system((tx) =>
-      tx.roleAssignment.findMany({
-        where: { userId: head.userId, scopeUnitId: unitA, endedAt: null },
-        select: { source: true, role: { select: { profile: true } } },
-      }),
-    );
-    expect(profiles.map((row) => `${row.role.profile}:${row.source}`).sort()).toEqual(['DH:DEPARTMENT_HEAD', 'EMP:MANUAL']);
-    const after = await endDepartmentHead(await laA(), id, { version: set?.version ?? 0, effectiveTo: today() });
+    expect([set?.id, list.profilesPending]).toEqual([byDirector, true]);
+    expect(await profilesOf()).toEqual(['EMP:MANUAL']);
+    const after = await endDepartmentHead(await laA(), byDirector, { version: set?.version ?? 0, effectiveTo: today() });
     expect(after.items.find((item) => item.inUnit?.unitDepartmentId === housekeepingA)?.inUnit?.head ?? null).toBeNull();
     clearGrantCache();
     expect((await buildAuthContext(head.userId)).headedDepartments.get(unitA) ?? []).toEqual([]);
+    // Set by the Super Admin: the account held the employee profile already; the head profile is added,
+    // marked as coming with the head. Withdrawn on its first day, it goes again (decision 6).
+    const bySuperAdmin = newId();
+    const again = await setDepartmentHead(await sa(), bySuperAdmin, {
+      unitDepartmentId: housekeepingA,
+      employeeId: head.id,
+      effectiveFrom: today(),
+    });
+    expect(again.profilesPending).toBeUndefined();
+    expect(await profilesOf()).toEqual(['DH:DEPARTMENT_HEAD', 'EMP:MANUAL']);
+    const head2 = again.items.find((item) => item.inUnit?.unitDepartmentId === housekeepingA)?.inUnit?.head;
+    await endDepartmentHead(await sa(), bySuperAdmin, { version: head2?.version ?? 0, effectiveTo: today() });
+    expect(await profilesOf()).toEqual(['EMP:MANUAL']);
   });
 
   it('the person must work in the hotel on that day', async () => {
