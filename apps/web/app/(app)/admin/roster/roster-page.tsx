@@ -3,9 +3,10 @@
 // The week runs Monday to Sunday; each person of the hotel has a row under their department, each day a
 // cell with the person's draft shifts. A day the person does not work in this hotel cannot take a shift
 // (R-3). Several shifts a day and overlaps are allowed (TIME-08). A past week is read only (R-6).
-// Publication, the confirmation of changes and the tools (copy, apply a model, undo) come with parts 2 and 3.
-import type { RosterPerson, RosterShift, RosterWeekView, ShiftModelOption } from '@elisapart/core';
-import { CalendarDays, ChevronLeft, ChevronRight, House, MapPin, Plus, Trash2, Users } from 'lucide-react';
+// Part 2: "Publish" (ADM-04); a published shift is drawn solid, a new or changed one dashed, one the draft deleted
+// struck through, and an open confirmation with a warning sign. The tools (copy, apply a model, undo) come with part 3.
+import type { PublishedWeek, RosterPerson, RosterShift, RosterWeekView, ShiftModelOption } from '@elisapart/core';
+import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, House, MapPin, Plus, Send, Trash2, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -16,6 +17,7 @@ import { ListEmpty } from '@/components/admin/list-empty';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
+import { PublishDialog } from '@/components/roster/publish-dialog';
 import { RosterTabs } from '@/components/roster/roster-tabs';
 import { SHIFT_COLOUR_HEX } from '@/components/roster/shift-colour';
 import { Alert } from '@/components/ui/alert';
@@ -74,6 +76,9 @@ export function RosterPage({
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [busy, setBusy] = useState(false);
   const [requestId, setRequestId] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishedNow, setPublishedNow] = useState<PublishedWeek[] | null>(null);
 
   const dayHead = new Intl.DateTimeFormat(locale, { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
   const dayLong = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -120,6 +125,7 @@ export function RosterPage({
             internalNote: '',
           },
     );
+    setConfirmDelete(false);
     setDrawer({ person, day, shift });
   }
 
@@ -199,6 +205,11 @@ export function RosterPage({
 
   async function remove() {
     if (!drawer?.shift) return;
+    // A published shift: the first press asks, the second deletes (ADM-03 "delete published").
+    if (drawer.shift.state !== 'NEW' && view?.published && !confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
     setBusy(true);
     setErrors(noErrors);
     try {
@@ -216,6 +227,14 @@ export function RosterPage({
     <PageHeader
       title={tNav('roster-admin')}
       subtitle={view && hotel ? t('subtitle', { week: view.isoWeek, year: view.isoYear, hotel: hotel.shortName }) : t('choose-hotel')}
+      actions={
+        view?.may.publish && !view.past ? (
+          <Button onClick={() => setPublishing(true)} data-open-publish>
+            <Send aria-hidden />
+            {view.published ? t('publish-changes') : t('publish')}
+          </Button>
+        ) : null
+      }
     />
   );
   if (!hotel || !view) {
@@ -271,11 +290,19 @@ export function RosterPage({
         </p>
         {view.past ? (
           <Badge tone="neutral">{t('past-week-read-only')}</Badge>
-        ) : view.shifts.length === 0 && !view.week?.latestVersionNo ? (
+        ) : view.shifts.length === 0 && !view.published ? (
           <Badge tone="neutral">{t('no-shifts-yet')}</Badge>
-        ) : !view.week?.latestVersionNo || view.week.hasUnpublishedChanges ? (
-          // Never published, or changed since (part 2 shows the published version beside it).
+        ) : !view.published ? (
           <Badge tone="warning">{t('draft')}</Badge>
+        ) : view.week?.hasUnpublishedChanges ? (
+          <Badge tone="warning">{t('published-changes-open', { version: view.published.versionNo })}</Badge>
+        ) : (
+          <Badge tone="success">{t('published-version', { version: view.published.versionNo })}</Badge>
+        )}
+        {view.openConfirmations > 0 ? (
+          <Link href={`/admin/roster/acknowledgments?week=${view.weekStart}`} className="text-sm text-fg-brand underline">
+            {t('open-confirmations', { count: view.openConfirmations })}
+          </Link>
         ) : null}
         <div className="ms-auto w-full sm:w-56">
           <label htmlFor="roster-department" className="sr-only">
@@ -296,6 +323,12 @@ export function RosterPage({
           </select>
         </div>
       </div>
+      {publishedNow ? (
+        <Alert
+          tone="success"
+          title={t('published-now', { count: publishedNow.length, versions: publishedNow.map((w) => w.versionNo).join(', ') })}
+        />
+      ) : null}
       {view.models.length === 0 && editable ? (
         <Alert tone="info" title={t('no-models')}>
           <Link href="/admin/roster/shift-models" className="text-fg-brand underline">
@@ -343,6 +376,7 @@ export function RosterPage({
                       </th>
                       {view.days.map((day, index) => {
                         const shifts = (byPerson.get(person.employeeId) ?? []).filter((shift) => shift.shiftDate === day);
+                        const gone = view.removed.filter((shift) => shift.employeeId === person.employeeId && shift.shiftDate === day);
                         const here = person.inHotel[index] ?? false;
                         return (
                           <td
@@ -357,9 +391,10 @@ export function RosterPage({
                                   key={shift.id}
                                   type="button"
                                   onClick={() => open(person, day, shift)}
-                                  className="flex w-full flex-col rounded-sm border border-dashed border-border-control bg-muted px-2 py-1 text-start hover:bg-surface focus-visible:outline-2 focus-visible:outline-secondary"
+                                  className={`flex w-full flex-col rounded-sm border px-2 py-1 text-start hover:bg-surface focus-visible:outline-2 focus-visible:outline-secondary ${shift.state === 'PUBLISHED' ? 'border-border bg-surface' : 'border-dashed border-border-control bg-muted'}`}
                                   style={{ borderInlineStart: `4px solid ${SHIFT_COLOUR_HEX[shift.colour]}` }}
                                   data-shift={`${shift.startTime}-${shift.endTime}`}
+                                  data-state={shift.state}
                                   aria-label={t('shift-label', {
                                     name: person.name,
                                     day: dayLong.format(asDate(day)),
@@ -367,9 +402,17 @@ export function RosterPage({
                                     to: shift.endTime,
                                   })}
                                 >
-                                  <span className="font-medium tabular-nums">
-                                    {shift.startTime}–{shift.endTime}
-                                    {shift.endsNextDay ? <sup className="ms-0.5">+1</sup> : null}
+                                  <span className="flex items-center justify-between gap-1 font-medium tabular-nums">
+                                    <span>
+                                      {shift.startTime}–{shift.endTime}
+                                      {shift.endsNextDay ? <sup className="ms-0.5">+1</sup> : null}
+                                    </span>
+                                    {shift.openConfirmation ? (
+                                      <AlertTriangle
+                                        className="size-3.5 shrink-0 text-status-warning-fg"
+                                        aria-label={t('confirmation-open')}
+                                      />
+                                    ) : null}
                                   </span>
                                   {shift.shiftModelName ? (
                                     <span className="truncate text-xs text-fg-muted">{shift.shiftModelName}</span>
@@ -384,6 +427,18 @@ export function RosterPage({
                                     </span>
                                   ) : null}
                                 </button>
+                              ))}
+                              {gone.map((shift) => (
+                                <span
+                                  key={shift.key}
+                                  className="flex flex-col rounded-sm border border-dashed border-border px-2 py-1 text-xs text-fg-muted"
+                                  data-removed-shift={`${shift.startTime}-${shift.endTime}`}
+                                >
+                                  <span className="tabular-nums line-through">
+                                    {shift.startTime}–{shift.endTime}
+                                  </span>
+                                  <span>{t('removed-until-published')}</span>
+                                </span>
                               ))}
                               {editable && here ? (
                                 <button
@@ -409,6 +464,18 @@ export function RosterPage({
         )}
       </Panel>
       <p className="text-xs text-fg-muted">{t('draft-legend')}</p>
+      {publishing ? (
+        <PublishDialog
+          unitId={view.unitId}
+          weekStart={view.weekStart}
+          onClose={() => setPublishing(false)}
+          onDone={(result) => {
+            setPublishing(false);
+            setPublishedNow(result);
+            router.refresh();
+          }}
+        />
+      ) : null}
 
       {drawer && form ? (
         <Sheet
@@ -424,7 +491,7 @@ export function RosterPage({
                 {drawer.shift ? (
                   <Button variant="ghost" className="sm:me-auto" disabled={busy} onClick={() => void remove()} data-delete-shift>
                     <Trash2 aria-hidden />
-                    {t('delete-shift')}
+                    {confirmDelete ? t('delete-now') : t('delete-shift')}
                   </Button>
                 ) : null}
                 <Button variant="outline" onClick={() => setDrawer(null)}>
@@ -438,6 +505,15 @@ export function RosterPage({
           }
         >
           {errors.form ? <Alert tone="danger" title={errors.form} /> : null}
+          {confirmDelete ? (
+            <Alert tone="warning" title={t('delete-published-shift')}>
+              {t('the-deletion-takes-effect-with')}
+            </Alert>
+          ) : drawer.shift && drawer.shift.state !== 'NEW' && view.published ? (
+            <Alert tone="info" title={t('published-shift')}>
+              {t('published-shift-hint')}
+            </Alert>
+          ) : null}
           <fieldset disabled={!editable} className="flex flex-col gap-4">
             <Field label={tModels('model')} htmlFor="shift-model" error={errors.fields.modelId}>
               <select

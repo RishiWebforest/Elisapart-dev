@@ -18,14 +18,19 @@ export function WorkingTimeValues({ valueId, editable }: { valueId: string; edit
   const t = useTranslations('workingtime');
   const tCommon = useTranslations('common');
   const [view, setView] = useState<WorkingTimeModelView | null>(null);
-  const [form, setForm] = useState({ hours: '', days: '', leave: '' });
+  const [form, setForm] = useState({ hours: '', days: '', leave: '', budget: '' });
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const fill = (next: WorkingTimeModelView) => {
     setView(next);
-    setForm({ hours: shown(next.weeklyMinutes / 60), days: shown(next.workdaysPerWeek), leave: shown(next.defaultAnnualLeaveDays) });
+    setForm({
+      hours: shown(next.weeklyMinutes / 60),
+      days: shown(next.workdaysPerWeek),
+      leave: shown(next.defaultAnnualLeaveDays),
+      budget: next.developmentBudgetMinutes === null ? '' : shown(next.developmentBudgetMinutes / 60),
+    });
   };
 
   useEffect(() => {
@@ -57,6 +62,8 @@ export function WorkingTimeValues({ valueId, editable }: { valueId: string; edit
             weeklyMinutes: Math.round(decimal(form.hours) * 60),
             workdaysPerWeek: decimal(form.days),
             defaultAnnualLeaveDays: decimal(form.leave),
+            // Build step 5 (TIME-55): empty means no budget shown on the roster.
+            developmentBudgetMinutes: form.budget.trim() ? Math.round(decimal(form.budget) * 60) : null,
             version: view.version,
           },
         }),
@@ -103,6 +110,15 @@ export function WorkingTimeValues({ valueId, editable }: { valueId: string; edit
           />
         </Field>
       </div>
+      <Field label={t('development-budget')} htmlFor="wtm-budget" hint={t('development-budget-hint')}>
+        <Input
+          id="wtm-budget"
+          inputMode="decimal"
+          value={form.budget}
+          disabled={!editable}
+          onChange={(e) => setForm({ ...form, budget: e.target.value })}
+        />
+      </Field>
       <p className="text-xs text-fg-muted">{t('note')}</p>
       {problem ? <Alert tone="danger" title={problem} /> : null}
       {saved ? <Alert tone="success" title={t('saved')} /> : null}

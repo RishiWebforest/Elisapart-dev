@@ -35,7 +35,7 @@ function routeFiles(dir: string, found: string[] = []): string[] {
   }
   return found;
 }
-const files = ['admin/roster', 'admin/shift-models'].flatMap((dir) => routeFiles(join(API, dir))).sort();
+const files = ['admin/roster', 'admin/shift-models', 'roster', 'me/shift-changes'].flatMap((dir) => routeFiles(join(API, dir))).sort();
 
 let director = '';
 let employee = '';
@@ -109,11 +109,18 @@ afterAll(async () => {
 describe('the roster routes', () => {
   it('are found', () => {
     expect(files.map((file) => relative(API, file))).toEqual([
+      'admin/roster/acknowledgments/route.ts',
+      'admin/roster/publication/route.ts',
+      'admin/roster/publications/[id]/route.ts',
       'admin/roster/shifts/[id]/remove/route.ts',
       'admin/roster/shifts/[id]/route.ts',
       'admin/roster/weeks/route.ts',
       'admin/shift-models/[id]/route.ts',
       'admin/shift-models/route.ts',
+      'me/shift-changes/route.ts',
+      'roster/changes/[id]/acknowledge/route.ts',
+      'roster/route.ts',
+      'roster/shifts/[key]/route.ts',
     ]);
   });
 
@@ -123,9 +130,11 @@ describe('the roster routes', () => {
       const routeModule = (await import(file)) as Partial<Record<string, Handler>>;
       for (const method of (['GET', 'PUT', 'POST'] as const).filter((m) => typeof routeModule[m] === 'function')) {
         const handler = routeModule[method] as Handler;
-        const path = `/api/v1/${route.replace('[id]', newId())}`;
+        const path = `/api/v1/${route.replace('[id]', newId()).replace('[key]', newId())}`;
         const answers = [
-          await handler(request(method, path, method === 'GET' ? undefined : {}, director), params(newId())),
+          await handler(request(method, path, method === 'GET' ? undefined : {}, director), {
+            params: Promise.resolve({ id: newId(), key: newId() }),
+          }),
           await handler(
             request(
               method,
@@ -133,12 +142,13 @@ describe('the roster routes', () => {
               method === 'GET' ? undefined : { version: 'eins' },
               director,
             ),
-            params(newId()),
+            { params: Promise.resolve({ id: newId(), key: newId() }) },
           ),
         ];
         for (const response of answers) {
           expect(response.status, `${method} ${route}`).toBeLessThan(500);
-          expect([400, 403, 404, 409, 422], `${method} ${route}`).toContain(response.status);
+          // The person's own lists (me/shift-changes) answer an empty list to anyone signed in.
+          if (route !== 'me/shift-changes') expect([400, 403, 404, 409, 422], `${method} ${route}`).toContain(response.status);
         }
       }
     });
@@ -225,5 +235,48 @@ describe('the roster routes', () => {
       params(central?.id ?? ''),
     );
     expect(wrongColour.status).toBe(400);
+  });
+});
+
+describe('publication and confirmation through the routes (part 2)', () => {
+  it('the director publishes under the page id (twice is one); the employee is refused the preview and confirms nothing of others', async () => {
+    const { POST: publish } = await import('../app/api/v1/admin/roster/publications/[id]/route');
+    const { GET: preview } = await import('../app/api/v1/admin/roster/publication/route');
+    const { POST: acknowledge } = await import('../app/api/v1/roster/changes/[id]/acknowledge/route');
+    const { GET: mine } = await import('../app/api/v1/roster/route');
+    const day = new Date(Date.parse(`${monday}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
+    const id = newId();
+    const made = await putShift(
+      request(
+        'PUT',
+        `/api/v1/admin/roster/shifts/${id}`,
+        { unitId: unit, employeeId, shiftDate: day, startTime: '07:00', endTime: '15:00', endsNextDay: false },
+        director,
+      ),
+      params(id),
+    );
+    expect(made.status).toBe(200);
+    const asked = `/api/v1/admin/roster/publication?unitId=${unit}&weeks=${day}`;
+    expect((await preview(request('GET', asked, undefined, employee), none)).status).toBe(403);
+    const shown = (await (await preview(request('GET', asked, undefined, director), none)).json()) as {
+      data: { weeks: { weekId: string; version: number; nextVersionNo: number }[] };
+    };
+    const week = shown.data.weeks[0];
+    expect(week?.nextVersionNo).toBe(1);
+    const publication = newId();
+    const body = { unitId: unit, weeks: [{ weekId: week?.weekId, version: week?.version }] };
+    const first = await publish(request('POST', `/api/v1/admin/roster/publications/${publication}`, body, director), params(publication));
+    const again = await publish(request('POST', `/api/v1/admin/roster/publications/${publication}`, body, director), params(publication));
+    expect([first.status, again.status]).toEqual([200, 200]);
+    expect(await again.json()).toEqual(await first.json());
+    const other = newId();
+    const refused = await publish(request('POST', `/api/v1/admin/roster/publications/${other}`, body, employee), params(other));
+    expect(refused.status).toBe(403);
+    // The employee reads the published week; there is no change to confirm, and another id is not theirs.
+    expect((await mine(request('GET', `/api/v1/roster?weekStart=${day}&unitId=${unit}`, undefined, employee), none)).status).toBe(200);
+    const nobody = newId();
+    expect((await acknowledge(request('POST', `/api/v1/roster/changes/${nobody}/acknowledge`, {}, employee), params(nobody))).status).toBe(
+      404,
+    );
   });
 });

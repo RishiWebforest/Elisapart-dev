@@ -55,6 +55,8 @@ describe('N-1: the menu of each profile', () => {
       menu: [
         'home',
         'tasks',
+        // Step 5, part 2: the published roster (the Super Admin manages modules, so a hotel's stage does not hide it).
+        'roster-time',
         'archive',
         // Step 3, part 2: "My documents" for who may view personnel files (EMP-21).
         'documents',

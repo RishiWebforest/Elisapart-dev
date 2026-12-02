@@ -78,6 +78,9 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
       return '/settings/system';
     case 'processors':
       return `/settings/processors?open=${row.entityId}`;
+    case 'roster':
+      // Step 5, part 2: the week, the person's shift or the confirmations page, as the message names it.
+      return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : null;
     case 'hr':
       // Review 07, F-15: an employees message names its page (a department head's waiting access: the person's
       // rights page); one without opens nothing.

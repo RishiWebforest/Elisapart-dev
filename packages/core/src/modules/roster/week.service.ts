@@ -27,6 +27,7 @@ const invalid = (field: string, code: string, message: string) =>
   new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
 const conflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this in the meantime. Please reload.');
 const weekOver = () => new AppError('INVALID_STATE', 409, 'This week is over; its roster stays as it was planned.');
+const dayOver = () => new AppError('INVALID_STATE', 409, 'This day has passed; its published shifts stay as they were published.');
 
 const addDays = (day: string, days: number) => dayOf(new Date(dateOnly(day).getTime() + days * DAY));
 /** The Monday of the week a day lies in (OQ-12). */
@@ -62,6 +63,27 @@ export interface RosterShift {
   isHomeOffice: boolean;
   internalNote: string | null;
   version: number;
+  /**
+   * Part 2: against the latest published version. NEW: not published yet; CHANGED: differs from what was published;
+   * PUBLISHED: as published. In a week never published, every shift is NEW.
+   */
+  state: 'NEW' | 'CHANGED' | 'PUBLISHED';
+  /** Publishing it as it is would ask the person to confirm (a new or moved day, a new start or end, R-9). */
+  needsConfirmation: boolean;
+  /** A change of this shift that the person has not confirmed yet (published earlier). */
+  openConfirmation: boolean;
+}
+
+/** Part 2: a published shift that the draft no longer has (it goes with the next publication). */
+export interface RemovedShift {
+  key: string;
+  employeeId: string;
+  shiftDate: string;
+  startTime: string;
+  endTime: string;
+  endsNextDay: boolean;
+  shiftModelName: string | null;
+  colour: ShiftColour;
 }
 
 export interface RosterPerson {
@@ -92,6 +114,12 @@ export interface RosterWeekView {
   models: ShiftModelOption[];
   /** The hotel's active areas (step 4), for a shift's place. */
   locations: { id: string; name: string }[];
+  /** Part 2: the latest published version; null before the first publication. */
+  published: { versionNo: number; publishedAt: string } | null;
+  /** Part 2: published shifts the draft deleted. */
+  removed: RemovedShift[];
+  /** Part 2: confirmations still open in this week (any version). */
+  openConfirmations: number;
   may: { edit: boolean; publish: boolean };
 }
 
@@ -155,7 +183,45 @@ const shiftOf = (row: ShiftRow): RosterShift => ({
   isHomeOffice: row.isHomeOffice,
   internalNote: row.internalNote,
   version: row.version,
+  state: 'NEW',
+  needsConfirmation: false,
+  openConfirmation: false,
 });
+
+type PublishedRow = {
+  shiftKey: string;
+  employeeId: string;
+  shiftDate: Date;
+  startTime: string;
+  endTime: string;
+  endsNextDay: boolean;
+  shiftModelName: string | null;
+  colour: string | null;
+  unitDepartmentId: string;
+  locationId: string | null;
+  locationText: string | null;
+  isHomeOffice: boolean;
+  internalNote: string | null;
+};
+
+/** Part 2: a draft shift against its published side (R-9): its state and whether publishing asks for confirmation. */
+function againstPublished(shift: RosterShift, published: PublishedRow | undefined, weekPublished: boolean): RosterShift {
+  if (!weekPublished) return { ...shift, state: 'NEW' };
+  if (!published || published.employeeId !== shift.employeeId) return { ...shift, state: 'NEW', needsConfirmation: true };
+  const timing =
+    dayOf(published.shiftDate) !== shift.shiftDate ||
+    published.startTime !== shift.startTime ||
+    published.endTime !== shift.endTime ||
+    published.endsNextDay !== shift.endsNextDay;
+  const other =
+    published.shiftModelName !== shift.shiftModelName ||
+    published.unitDepartmentId !== shift.unitDepartmentId ||
+    published.locationId !== shift.locationId ||
+    published.locationText !== shift.locationText ||
+    published.isHomeOffice !== shift.isHomeOffice ||
+    published.internalNote !== shift.internalNote;
+  return { ...shift, state: timing || other ? 'CHANGED' : 'PUBLISHED', needsConfirmation: timing };
+}
 
 function checkWeekStart(weekStart: string): string {
   if (!isCalendarDay(weekStart)) throw invalid('weekStart', 'invalid', 'A day');
@@ -237,6 +303,9 @@ export async function rosterWeek(
       (departmentScope === null || departmentScope.includes(unitDepartmentId)) &&
       (!options.departmentId || options.departmentId === unitDepartmentId);
     const people = (await peopleOf(tx, unitId, weekStart)).filter((person) => shown(person.unitDepartmentId));
+    const shownPeople = new Set(people.map((person) => person.employeeId));
+    const shownPerson = (employeeId: string) => shownPeople.has(employeeId);
+    const shownDepartment = shown;
     const shifts = weekRow
       ? (
           await tx.shift.findMany({
@@ -255,6 +324,43 @@ export async function rosterWeek(
     });
     const iso = isoWeekOf(weekStart);
     const past = isPast(weekStart, ctx.now);
+    // Part 2: the latest published version beside the draft.
+    const version =
+      weekRow && weekRow.latestVersionNo > 0
+        ? await tx.rosterVersion.findUnique({
+            where: { rosterWeekId_versionNo: { rosterWeekId: weekRow.id, versionNo: weekRow.latestVersionNo } },
+            select: { id: true, versionNo: true, publishedAt: true },
+          })
+        : null;
+    const publishedRows: PublishedRow[] = version
+      ? await tx.publishedShift.findMany({
+          where: { rosterVersionId: version.id },
+          select: {
+            shiftKey: true,
+            employeeId: true,
+            shiftDate: true,
+            startTime: true,
+            endTime: true,
+            endsNextDay: true,
+            shiftModelName: true,
+            colour: true,
+            unitDepartmentId: true,
+            locationId: true,
+            locationText: true,
+            isHomeOffice: true,
+            internalNote: true,
+          },
+        })
+      : [];
+    const byKey = new Map(publishedRows.map((row) => [row.shiftKey, row]));
+    const open = weekRow
+      ? await tx.shiftChange.findMany({
+          where: { rosterWeekId: weekRow.id, requiresAcknowledgment: true, acknowledgedAt: null, supersededById: null },
+          select: { shiftKey: true, employeeId: true },
+        })
+      : [];
+    const openKeys = new Set(open.filter((row) => shownPerson(row.employeeId)).map((row) => row.shiftKey));
+    const draftKeys = new Set(shifts.map((shift) => shift.shiftKey));
     return {
       unitId,
       weekStart,
@@ -272,9 +378,26 @@ export async function rosterWeek(
       past,
       departments,
       people,
-      shifts,
+      shifts: shifts.map((shift) => ({
+        ...againstPublished(shift, byKey.get(shift.shiftKey), Boolean(version)),
+        openConfirmation: openKeys.has(shift.shiftKey),
+      })),
       models: await shiftModelsFor(tx, unitId, { usable: true }),
       locations,
+      published: version ? { versionNo: version.versionNo, publishedAt: version.publishedAt.toISOString() } : null,
+      removed: publishedRows
+        .filter((row) => !draftKeys.has(row.shiftKey) && shownDepartment(row.unitDepartmentId))
+        .map((row) => ({
+          key: row.shiftKey,
+          employeeId: row.employeeId,
+          shiftDate: dayOf(row.shiftDate),
+          startTime: row.startTime,
+          endTime: row.endTime,
+          endsNextDay: row.endsNextDay,
+          shiftModelName: row.shiftModelName,
+          colour: (row.colour ?? 'grey') as ShiftColour,
+        })),
+      openConfirmations: open.filter((row) => shownPerson(row.employeeId)).length,
       may: {
         edit: !past && !ctx.viewAs && (await can(tx, ctx, EDIT, { unitId, access: 'write' })),
         publish: !past && !ctx.viewAs && (await can(tx, ctx, PUBLISH, { unitId, access: 'write' })),
@@ -384,6 +507,13 @@ export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput)
     if (isPast(weekStart, ctx.now)) throw weekOver();
     if (existing && isPast(mondayOf(dayOf(existing.shiftDate)), ctx.now)) throw weekOver();
     const week = await lockedWeek(tx, input.unitId, weekStart, ctx.principal.userId);
+    // R-6 (part 2): in a published week, a day before today keeps its published shifts.
+    const today = berlinDate(ctx.now);
+    if (week.latestVersionNo > 0 && input.shiftDate < today) throw dayOver();
+    if (existing && dayOf(existing.shiftDate) < today) {
+      const oldWeek = await tx.rosterWeek.findUniqueOrThrow({ where: { id: existing.rosterWeekId }, select: { latestVersionNo: true } });
+      if (oldWeek.latestVersionNo > 0) throw dayOver();
+    }
     if (existing) {
       // Moved to another week: that week is locked too (lowest id first is not needed: one is new to this change).
       await tx.$queryRaw`SELECT 1 AS locked FROM shifts WHERE id = ${id}::uuid FOR UPDATE`;
@@ -494,6 +624,7 @@ export async function removeShift(ctx: AuthContext, id: string, input: { version
     if (!row) throw notFound();
     if (row.version !== input.version) throw conflict();
     const week = await tx.rosterWeek.findUniqueOrThrow({ where: { id: seen.rosterWeekId } });
+    if (week.latestVersionNo > 0 && dayOf(row.shiftDate) < berlinDate(ctx.now)) throw dayOver();
     const before = await summaryOf(tx, shiftOf(row));
     await tx.shift.delete({ where: { id } });
     await touchWeek(tx, week);

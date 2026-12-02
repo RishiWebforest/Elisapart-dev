@@ -1,7 +1,9 @@
-// Build step 5, part 1 in a real browser (ADM-05, ADM-02, ADM-03): a hotel's own shift model with its times,
-// then a draft shift from it in next week's grid, changed and removed. An employee gets no roster editor.
+// Build step 5 in a real browser. Part 1 (ADM-05, ADM-02, ADM-03): a hotel's own shift model with its times, then a
+// draft shift from it in next week's grid, changed and removed; an employee gets no roster editor. Part 2 (ADM-04,
+// EMP-02, EMP-03, ADM-06): a week published, a shift changed and published again, the employee confirms on the
+// phone, and the confirmations page shows it.
 import { expect, test } from '@playwright/test';
-import { fixtures, shot, signIn, systemQuery, systemRows } from './helpers';
+import { dayFromToday, fixtures, shot, signIn, systemQuery, systemRows } from './helpers';
 
 // The roster is switched on in the hotel for these flows only: other flows switch the module in the same hotel.
 let switchedOn = false;
@@ -107,4 +109,75 @@ test('an employee gets no roster editor', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Dienstplan', exact: true })).toHaveCount(0);
   const response = await page.goto('/admin/roster');
   expect(response?.status()).toBe(403);
+});
+
+test('publish, change, publish again; the employee confirms on the phone; the confirmations page shows it', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 1024 });
+  const { admin, hotel, step3 } = fixtures();
+  // A Monday three weeks ahead: a week of its own for this flow.
+  const day = new Date(`${dayFromToday(21)}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  const monday = day.toISOString().slice(0, 10);
+  await signIn(page, admin.email);
+  await expect(page.getByRole('heading', { name: /Willkommen/ })).toBeVisible();
+  const switcher = page.getByLabel('Hotel wechseln');
+  if (await switcher.count()) {
+    const switched = page.waitForResponse((r) => r.url().includes('/session/active-unit') && r.ok());
+    await switcher.selectOption(hotel);
+    await switched;
+  }
+  await page.goto(`/admin/roster?week=${monday}`);
+  const laura = page.locator('[data-roster-person="Laura Akte"]');
+  await laura.locator('[data-add-shift]').nth(2).click();
+  const sheet = page.getByRole('dialog', { name: 'Schicht anlegen' });
+  await sheet.getByLabel('Modell').selectOption({ label: 'Früh (06:30–14:30)' });
+  await sheet.getByRole('button', { name: 'Speichern' }).click();
+  await expect(laura.locator('[data-shift="06:30-14:30"]')).toHaveAttribute('data-state', 'NEW');
+
+  // ADM-04: the first publication.
+  await page.locator('[data-open-publish]').click();
+  const dialog = page.getByRole('dialog', { name: 'Dienstplan veröffentlichen' });
+  await expect(dialog.getByText(/erste Veröffentlichung/)).toBeVisible();
+  await dialog.locator('[data-publish]').click();
+  await expect(page.getByText('Veröffentlicht: Version 1.')).toBeVisible();
+  await expect(laura.locator('[data-shift="06:30-14:30"]')).toHaveAttribute('data-state', 'PUBLISHED');
+
+  // A later end, published again: Laura has to confirm.
+  await laura.locator('[data-shift="06:30-14:30"]').click();
+  const change = page.getByRole('dialog', { name: 'Schicht ändern' });
+  await expect(change.getByText('Veröffentlichte Schicht')).toBeVisible();
+  await change.getByLabel('Ende *').fill('15:30');
+  await change.getByLabel('Ende *').blur();
+  await change.getByRole('button', { name: 'Speichern' }).click();
+  await expect(laura.locator('[data-shift="06:30-15:30"]')).toHaveAttribute('data-state', 'CHANGED');
+  await page.locator('[data-open-publish]').click();
+  const again = page.getByRole('dialog', { name: 'Dienstplan erneut veröffentlichen' });
+  await expect(again.getByText(/Laura Akte/)).toBeVisible();
+  await expect(again.getByText(/Bestätigung nötig/)).toBeVisible();
+  await shot(page, 'adm04');
+  await again.getByRole('button', { name: 'Version 2 veröffentlichen' }).click();
+  await expect(page.getByText('Veröffentlicht: Version 2.')).toBeVisible();
+  await expect(page.getByText('1 Bestätigung offen')).toBeVisible();
+
+  // EMP-02, EMP-03 on the phone: Home shows the change; Laura opens it and confirms.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
+  const employee = await phone.newPage();
+  await signIn(employee, step3.laura);
+  await expect(employee.locator('[data-shift-change-actions]')).toBeVisible();
+  await employee.locator('[data-shift-change-actions] a').first().click();
+  await expect(employee.locator('[data-confirm-box]')).toBeVisible();
+  await shot(employee, 'emp03');
+  await employee.locator('[data-confirm-box]').getByRole('button', { name: 'Bestätigen' }).click();
+  await expect(employee.locator('[data-confirmed]')).toBeVisible();
+  await employee.getByRole('link', { name: 'Zurück zum Dienstplan' }).last().click();
+  await expect(
+    employee.locator(`[data-my-shift^="${new Date(Date.parse(`${monday}T00:00:00Z`) + 2 * 86_400_000).toISOString().slice(0, 10)}"]`),
+  ).toBeVisible();
+  await shot(employee, 'emp02');
+  await phone.close();
+
+  // ADM-06: confirmed.
+  await page.goto(`/admin/roster/acknowledgments?week=${monday}`);
+  await expect(page.locator('[data-ack-row="Laura Akte"]').getByText(/Bestätigt/)).toBeVisible();
+  await shot(page, 'adm06');
 });

@@ -153,6 +153,14 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
         return { unitId: week.unitId, historyUnits: [week.unitId], label: week.label, href: week.href, manage: week.manage };
       };
     }
+    case 'ShiftChange': {
+      // Step 5, part 2: the person it is about, or who follows confirmations in the hotel.
+      const { shiftChangeAccess } = await import('../../modules/roster/confirmation.service');
+      return async (ctx, id) => {
+        const change = await shiftChangeAccess(ctx, id);
+        return { unitId: change.unitId, historyUnits: [change.unitId], label: change.label, href: change.href, manage: false };
+      };
+    }
     case 'Template': {
       const { getTemplate } = await import('../templates/templates.service');
       return async (ctx, id) => {

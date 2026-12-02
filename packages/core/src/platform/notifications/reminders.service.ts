@@ -107,6 +107,7 @@ async function sourceFor(entityType: string): Promise<ReminderSource | null> {
   if (entityType === 'Task') return (await import('../../modules/tasks/task-reminders')).TASK_REMINDERS;
   if (entityType === 'File') return (await import('../files/file-reminders')).FILE_REMINDERS;
   if (entityType === 'Acknowledgment') return (await import('../acknowledgments/acknowledgments.service')).ACKNOWLEDGMENT_REMINDERS;
+  if (entityType === 'ShiftChange') return (await import('../../modules/roster/confirmation.service')).SHIFT_CHANGE_REMINDERS;
   return null;
 }
 

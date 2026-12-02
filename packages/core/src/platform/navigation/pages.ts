@@ -36,6 +36,8 @@ export interface PageDef {
 export const PAGES: readonly PageDef[] = [
   { key: 'home', href: '/', section: 'areas', module: 'platform' },
   { key: 'tasks', href: '/tasks', section: 'areas', module: 'tasks', right: 'tasks.view' },
+  // EMP-02, EMP-03 (step 5, part 2): the person's published roster and their shifts.
+  { key: 'roster-time', href: '/roster', section: 'areas', module: 'roster', right: 'roster.view_published' },
   // COM-24 (slice 2f, AR-3): closed records, findable.
   { key: 'archive', href: '/archive', section: 'areas', module: 'platform', right: 'platform.archive_view' },
   // EMP-21 (step 3, part 2): the person's own documents; payroll documents join with step 9.
@@ -53,6 +55,16 @@ export const PAGES: readonly PageDef[] = [
   { key: 'employees', href: '/admin/employees', section: 'administration', module: 'hr', right: 'hr.employee_view', beyondOwn: true },
   // ADM-59, ADM-60 (step 4): the hotel's apartments and areas.
   { key: 'apartments', href: '/admin/apartments', section: 'administration', module: 'admin', right: 'admin.locations_manage' },
+  // ADM-06 (step 5, part 2): the confirmations of shift changes, a tab of the roster.
+  {
+    key: 'roster-acknowledgments',
+    href: '/admin/roster/acknowledgments',
+    section: 'administration',
+    module: 'roster',
+    right: 'roster.acknowledgments_view',
+    hidden: true,
+    entry: 'roster-admin',
+  },
   // ADM-05 (step 5): the shift models, a tab of the roster; who keeps them or plans the roster there.
   {
     key: 'shift-models',

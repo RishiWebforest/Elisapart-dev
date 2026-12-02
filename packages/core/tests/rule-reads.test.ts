@@ -43,6 +43,8 @@ import {
   createLocation,
   getLocation,
   listLocations,
+  publishWeeks,
+  rosterAcknowledgments,
   rosterWeek,
   saveShift,
   personnelDocument,
@@ -477,9 +479,53 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
       ).weekStart
         .toISOString()
         .slice(0, 10);
+      // Part 2: published too. The published week is read by the hotel's staff with names (R-2), so it is no read of
+      // this table; its notes stay with the planners and the person (R-20, roster-publication.test.ts).
+      const week = await system((tx) => tx.rosterWeek.findUniqueOrThrow({ where: { id: weekId }, select: { version: true } }));
+      await publishWeeks(await as(hotel.director), newId(), { unitId: hotel.id, weeks: [{ weekId, version: week.version }] });
       return {
         word: marker,
         reads: [{ name: 'rosterWeek', run: (reading) => rosterWeek(reading, hotel.id, monday) }, history('RosterWeek', weekId)],
+      };
+    },
+  },
+  ShiftChange: {
+    make: async (hotel, name) => {
+      // The word is the person's name: who follows confirmations reads it; nobody else of another hotel.
+      const marker = word(name);
+      const employeeId = newId();
+      await createEmployee(await as(hotel.director), employeeId, {
+        employeeNumber: `SC-${tag}-${(counter += 1)}`,
+        firstName: 'Sina',
+        lastName: marker,
+        email: `${marker.toLowerCase()}.sc@example.test`,
+        phone: '+49 331 555 0103',
+        entryDate: dayFromToday(-30),
+        unitId: hotel.id,
+        unitDepartmentId: hotel.unitDepartmentId,
+        functionValueId: functionId,
+      });
+      const shift = { unitId: hotel.id, employeeId, shiftDate: dayFromToday(9), startTime: '08:00', endTime: '16:00', endsNextDay: false };
+      const saved = await saveShift(await as(hotel.director), newId(), shift);
+      const row = await system((tx) => tx.shift.findUniqueOrThrow({ where: { id: saved.shift.id }, select: { rosterWeekId: true } }));
+      const publish = async () => {
+        const week = await system((tx) => tx.rosterWeek.findUniqueOrThrow({ where: { id: row.rosterWeekId }, select: { version: true } }));
+        await publishWeeks(await as(hotel.director), newId(), {
+          unitId: hotel.id,
+          weeks: [{ weekId: row.rosterWeekId, version: week.version }],
+        });
+      };
+      await publish();
+      await saveShift(await as(hotel.director), saved.shift.id, { ...shift, startTime: '09:00', version: saved.shift.version });
+      await publish();
+      const monday = (
+        await system((tx) => tx.rosterWeek.findUniqueOrThrow({ where: { id: row.rosterWeekId }, select: { weekStart: true } }))
+      ).weekStart
+        .toISOString()
+        .slice(0, 10);
+      return {
+        word: marker,
+        reads: [{ name: 'rosterAcknowledgments', run: (reading) => rosterAcknowledgments(reading, hotel.id, monday) }],
       };
     },
   },

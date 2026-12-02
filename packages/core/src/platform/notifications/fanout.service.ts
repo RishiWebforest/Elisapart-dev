@@ -35,6 +35,18 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       await getSeries(ctx, job.recordId);
       return true;
     }
+    if (job.recordType === 'RosterWeek') {
+      // Step 5, part 2: a week's publication, for who reads its published roster (or its draft).
+      const { publishedWeekAccess } = await import('../../modules/roster/confirmation.service');
+      await publishedWeekAccess(ctx, job.recordId);
+      return true;
+    }
+    if (job.recordType === 'ShiftChange') {
+      // The person the change is about, or who follows confirmations in its hotel.
+      const { shiftChangeAccess } = await import('../../modules/roster/confirmation.service');
+      await shiftChangeAccess(ctx, job.recordId);
+      return true;
+    }
     if (job.recordType === 'Employee') {
       // Step 3: whoever may open the employee record.
       const { getEmployee } = await import('../../modules/hr/employees.service');

@@ -20,6 +20,8 @@ export const NOTIFICATION_GROUPS = {
   files: { mandatory: false },
   comments: { mandatory: false },
   acknowledgments: { mandatory: true },
+  // Build step 5, part 2: the roster's information (publications, adjusted shifts, the admins' alerts).
+  roster: { mandatory: false },
   approvals: { mandatory: true },
   system: { mandatory: true },
 } as const;
@@ -31,7 +33,7 @@ type Text = Record<Locale, string>;
 export interface EventTypeDef {
   key: string;
   group: NotificationGroup;
-  module: 'platform' | 'admin' | 'tasks' | 'hr';
+  module: 'platform' | 'admin' | 'tasks' | 'hr' | 'roster';
   /** Breaks the quiet period (NT-5, decision D-1): emergencies only, none in 2b. Fixed in code. */
   breaksQuietHours: boolean;
   /**
@@ -847,6 +849,96 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
       'The next review of this service was set for {date}. Look at the agreement and the privacy information, then set the next day.',
     ),
     values: { name: 'record' },
+  },
+  // ── Roster (build step 5, part 2; flow 01, R-11 to R-13): publication and confirmation ──
+  {
+    key: 'roster.week.published',
+    group: 'roster',
+    module: 'roster',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'RosterWeek',
+    title: both('Dienstplan KW {week} veröffentlicht', 'Roster for week {week} published'),
+    line: both('{from} bis {to}. Deine Schichten stehen unter „Dienstplan“.', '{from} to {to}. Your shifts are under "Roster".'),
+    values: { week: 'record', from: 'record', to: 'record' },
+  },
+  {
+    // A change of day, start or end, an added or a removed shift: confirm by the deadline (R-9, R-10).
+    key: 'roster.shift.changed',
+    group: 'acknowledgments',
+    module: 'roster',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'ShiftChange',
+    title: both(
+      '{kind, select, removed {Deine Schicht am {day} entfällt} added {Neue Schicht am {day}: {times}} other {Deine Schicht am {day} wurde geändert: {times}}}',
+      '{kind, select, removed {Your shift on {day} is cancelled} added {New shift on {day}: {times}} other {Your shift on {day} changed: {times}}}',
+    ),
+    line: both('Bitte bestätige bis {deadline}.', 'Please confirm by {deadline}.'),
+    generic: both('Eine Schichtänderung wartet auf deine Bestätigung', 'A shift change waits for your confirmation'),
+    values: { day: 'record', kind: 'record', times: 'record', deadline: 'record' },
+  },
+  {
+    // Place, model, department, home office or note alone: information, no confirmation (R-9).
+    key: 'roster.shift.changed-info',
+    group: 'roster',
+    module: 'roster',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'ShiftChange',
+    title: both('Deine Schicht am {day} wurde angepasst', 'Your shift on {day} was adjusted'),
+    line: both(
+      'Ort oder Angaben geändert; Zeiten unverändert. Keine Bestätigung nötig.',
+      'Place or details changed; times unchanged. No confirmation needed.',
+    ),
+    values: { day: 'record' },
+  },
+  {
+    key: 'roster.ack.reminder',
+    group: 'acknowledgments',
+    module: 'roster',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'ShiftChange',
+    title: both('Erinnerung: Schichtänderung am {day} bestätigen', 'Reminder: confirm your shift change on {day}'),
+    line: both('Frist {deadline}.', 'Deadline {deadline}.'),
+    generic: both('Eine Schichtänderung wartet auf deine Bestätigung', 'A shift change waits for your confirmation'),
+    values: { day: 'record', deadline: 'record' },
+  },
+  {
+    // To the roster admins (R-11, ADM-06).
+    key: 'roster.ack.expired',
+    group: 'roster',
+    module: 'roster',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'ShiftChange',
+    title: both('Nicht bestätigt: Schicht am {day}', 'Not confirmed: shift on {day}'),
+    line: both(
+      '{person} hat die Änderung bis zur Frist am {deadline} nicht bestätigt.',
+      '{person} did not confirm the change by the deadline of {deadline}.',
+    ),
+    generic: both('Eine Schichtänderung ist nicht bestätigt', 'A shift change is not confirmed'),
+    values: { day: 'record', deadline: 'record' },
+  },
+  {
+    // To the roster admins, after the deadline (R-12).
+    key: 'roster.ack.late',
+    group: 'roster',
+    module: 'roster',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'ShiftChange',
+    title: both('Nach Frist bestätigt: Schicht am {day}', 'Confirmed after the deadline: shift on {day}'),
+    line: both('{person} hat die Änderung nach der Frist bestätigt.', '{person} confirmed the change after the deadline.'),
+    generic: both('Eine Schichtänderung wurde nach der Frist bestätigt', 'A shift change was confirmed after the deadline'),
+    values: { day: 'record' },
   },
   // ── System ────────────────────────────────────────────────────────────────
   {

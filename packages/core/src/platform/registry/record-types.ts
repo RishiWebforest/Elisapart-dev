@@ -83,6 +83,8 @@ export const RECORD_TYPES = {
   LocationNote: { module: 'admin', owner: 'unit' },
   // Build step 5: one hotel's roster week (its draft, its publications, its mass changes), for its history
   RosterWeek: { module: 'roster', owner: 'unit' },
+  // Step 5, part 2: a person's shift change and its confirmation (messages, reminders).
+  ShiftChange: { module: 'roster', owner: 'unit' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

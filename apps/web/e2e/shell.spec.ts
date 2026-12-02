@@ -70,8 +70,9 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
   const menu = bar(page);
   for (const section of ['BEREICHE', 'ADMINISTRATION', 'SYSTEM']) await expect(menu.getByText(section, { exact: true })).toBeVisible();
   const names = await menu.getByRole('link').allInnerTexts();
-  // Step 5: "Dienstplan" shows once the roster is switched on in the hotel, which another flow does (hotels.spec).
-  const optional = (name: string) => name !== 'Dienstplan';
+  // Step 5: "Dienstplan" and "Dienstplan & Zeit" show once the roster is switched on in the hotel, which another
+  // flow does (hotels.spec).
+  const optional = (name: string) => name !== 'Dienstplan' && name !== 'Dienstplan & Zeit';
   expect(names.map((name) => name.split('\n')[0] as string).filter(optional)).toEqual([
     'Home',
     'Aufgaben',
@@ -108,12 +109,14 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
       page.waitForResponse((response) => response.url().endsWith('/api/v1/account/preferences') && response.ok()),
       page.locator('#account-menu').getByRole('button', { name: 'Persönlich' }).click(),
     ]);
-    // Home, Tasks, the Archive (2f), My documents (step 3) and My approvals (2e) are the person's own areas.
-    await expect(menu.getByRole('link')).toHaveCount(5);
+    // Home, Tasks, the Archive (2f), My documents (step 3) and My approvals (2e) are the person's own areas, and
+    // the roster (step 5) when it is switched on.
+    const own = 5 + (names.some((name) => name.startsWith('Dienstplan & Zeit')) ? 1 : 0);
+    await expect(menu.getByRole('link')).toHaveCount(own);
     await shot(page, 'com05-filter-personal');
     expect((await page.goto('/settings/users'))?.status()).toBe(200);
     await expect(page.getByRole('heading', { level: 1, name: 'Benutzer & Konten' })).toBeVisible();
-    await expect(bar(page).getByRole('link')).toHaveCount(5);
+    await expect(bar(page).getByRole('link')).toHaveCount(own);
     await page.getByRole('button', { name: 'Konto-Menü' }).click();
     await page.locator('#account-menu').getByRole('button', { name: 'Admin', exact: true }).click();
     await expect(bar(page).getByRole('link')).toHaveCount(names.length);

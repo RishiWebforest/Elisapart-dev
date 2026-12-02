@@ -1,6 +1,6 @@
 # Module: roster (shift models and the roster week)
 
-Build step 5, plan `../../../../../../docs/plans/roster.md` (approved 2 Dec 2026), flow `../../../../../../docs/flows/` (flow 01 once part 2 is built). Three parts: **part 1 built** (shift models, the draft week, ADM-05, ADM-02 draft, ADM-03); part 2 (publication and confirmation) and part 3 (tools and department heads) to come.
+Build step 5, plan `../../../../../../docs/plans/roster.md` (approved 2 Dec 2026), flow `../../../../../../docs/flows/` (flow 01 once part 2 is built). Three parts: **part 1 built** (shift models, the draft week, ADM-05, ADM-02 draft, ADM-03); **part 2 built** (publication and confirmation, ADM-04, ADM-06, EMP-02, EMP-03, Home); part 3 (tools and department heads) to come.
 
 The module is switchable: a hotel uses it once its stage is pilot or live (`moduleAvailability`); tests switch it on with `moduleLive(unitId, ['roster', 'time'], by)`.
 
@@ -48,4 +48,33 @@ Every draft change writes one line to the week's history (record type `RosterWee
 - `has_unpublished_changes` is set only once a version exists; before the first publication the whole week is the draft (the screen shows "Entwurf" from the shift count).
 - The shift's version, not the week's, guards a change (the plan named the week's); the week's version still counts every change for part 2.
 - The home-office check reads the person's rights before the transaction (`grantsOfAccount`), as rights are read everywhere.
-- Not built in part 1: publication, the employee's week, confirmations (part 2); copy, apply a model, undo, draft against published, print, department heads' screens (part 3).
+- Not built yet: copy, apply a model, undo, draft against published, print, department heads' screens (part 3); the demo's published week.
+
+## Part 2: publication and confirmation (2 Dec 2026)
+
+| Table | Belongs to | Notes |
+|---|---|---|
+| `roster_versions` | A hotel (row-level security) | One published version of a week: number (the week's latest + 1, trigger `app.roster_version_next`), the publication it belongs to (unique with the week: X-19), time, publisher, the deadline rule used, counts. No update or delete for the app role |
+| `published_shifts` | A hotel | The whole week as published in that version (days before today copied from the previous version, R-6), with `planned_start_at` / `planned_end_at` (Berlin) for steps 6 and 7. No update or delete |
+| `shift_changes` | A hotel | One person's change against the previous version: `ADDED`, `CHANGED` (with `changed_fields`), `REMOVED`; whether it needs confirmation, its deadline and reminder; afterwards only the confirmation, the expiry mark and the replacement change, each once (trigger `app.shift_change_update`). Record type `ShiftChange` |
+
+`working_time_models.development_budget_minutes` (TIME-55, decision 4): set on Master data with the model's values.
+
+- `publication.service.ts`: `diffWeek`, `fieldsChanged`, `deadlineOf`, `plannedTimes` (pure); `publicationPreview` (ADM-04), `publishWeeks` (R-8 to R-13). The week rows are locked in id order; the publication id is looked for again under the locks.
+- `confirmation.service.ts`: `myRoster` (EMP-02), `myShift` (EMP-03), `acknowledgeShiftChange`, `myOpenShiftChanges` (Home), `rosterAcknowledgments` (ADM-06), `SHIFT_CHANGE_REMINDERS` (the reminder source), `shiftChangeAccess` and `publishedWeekAccess` (messages, registry).
+- `rosterWeek` now answers what is published beside the draft: each shift's `state` (`NEW`, `CHANGED`, `PUBLISHED`), `needsConfirmation`, `openConfirmation`, the published shifts the draft deleted (`removed`), `openConfirmations`.
+- Settings `ROSTER_SETTINGS`: `roster.ack.deadlineMode` (`BEFORE_SHIFT_START`), `roster.ack.deadlineHours` (24), both a hotel may set; `roster.ack.reminderMinWindowHours` (2, central). The dialog may choose hours for one publication.
+- Messages (group `roster`, or `acknowledgments` where the person must act): `roster.week.published` (first publication, everyone with a shift), `roster.shift.changed` (confirm by …), `roster.shift.changed-info`, `roster.ack.reminder`, `roster.ack.expired` and `roster.ack.late` (to who holds `roster.acknowledgments_view`).
+- Routes: `admin/roster/publication` (GET preview), `admin/roster/publications/:id` (POST), `admin/roster/acknowledgments` (GET), `roster` (GET), `roster/shifts/:key` (GET), `roster/changes/:id/acknowledge` (POST), `me/shift-changes` (GET). Screens: `/roster`, `/roster/shift/[key]`, `/admin/roster/acknowledgments`, the publish dialog `components/roster/publish-dialog.tsx`, Home's `components/roster/shift-change-actions.tsx`. Menu entry "Dienstplan & Zeit" (`roster-time`, `roster.view_published`).
+- The person export's part "work" has the sheets "Dienstplan" (the latest version of each week) and "Schichtänderungen".
+
+| Rule | Where | Error |
+|---|---|---|
+| R-6 (part 2): in a published week a day before today keeps its published shifts | `saveShift`, `removeShift`, `publishOne` | `INVALID_STATE` 409 |
+| R-8: one publication, one or several weeks of one hotel, all or nothing; a week without anything new is left out; nothing at all is refused; each week names the version read; the same publication id answers what it made | `publishWeeks` | `NOTHING_TO_PUBLISH` 409, `VERSION_CONFLICT` 409, `PERMISSION_DENIED` 403 |
+| R-9: day, start, end, added, removed need confirmation; model, department, place, home office, note are information. A shift given to another person is removed for one and added for the other. The first publication asks nobody | `diffWeek` | – |
+| R-10, R-11: the deadline and its reminder (see the flow's "As built") | `deadlineOf` | – |
+| R-12: only the person confirms, twice answers the same; after the deadline it is late and the admins are told; a change replaced by a later publication of the same shift cannot be confirmed; information needs no confirmation | `acknowledgeShiftChange` | `NOT_FOUND` 404, `INVALID_STATE` 409 |
+| R-2, R-20: the staff read the latest version of a hotel where they hold `roster.view_published`; their own notes only | `myRoster`, `myShift` | `NOT_FOUND` 404 |
+
+Tests: `tests/roster-publication.test.ts` (11), a `ShiftChange` row in `rule-reads.test.ts`, `apps/web/tests/roster-routes.test.ts` (17), the browser flow `roster.spec.ts` (publish, change, publish again, confirm on the phone, ADM-06).

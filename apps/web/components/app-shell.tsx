@@ -9,6 +9,7 @@ import {
   Bell,
   Building2,
   Cable,
+  CalendarCog,
   CalendarDays,
   Check,
   Contact,
@@ -84,6 +85,8 @@ const SECTIONS: readonly Section[] = ['areas', 'administration', 'system', 'grou
 const ENTRIES: Record<string, { href: string; section: Section; label: string; Icon: LucideIcon; also?: readonly string[] }> = {
   home: { href: '/', section: 'areas', label: 'home', Icon: House },
   tasks: { href: '/tasks', section: 'areas', label: 'tasks', Icon: Check },
+  // EMP-02 (step 5, part 2): the person's roster.
+  'roster-time': { href: '/roster', section: 'areas', label: 'roster-time', Icon: CalendarDays },
   // COM-24 (slice 2f): closed records.
   archive: { href: '/archive', section: 'areas', label: 'archive', Icon: Archive },
   // EMP-21 (step 3, part 2): my documents.
@@ -94,7 +97,7 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
   // ADM-59 (step 4): apartments and areas of the hotel.
   apartments: { href: '/admin/apartments', section: 'administration', label: 'apartments', Icon: DoorOpen },
   // ADM-02, ADM-05 (step 5): the roster of the hotel and its shift models.
-  'roster-admin': { href: '/admin/roster', section: 'administration', label: 'roster-admin', Icon: CalendarDays },
+  'roster-admin': { href: '/admin/roster', section: 'administration', label: 'roster-admin', Icon: CalendarCog },
   'hotel-settings': {
     href: '/admin/master-data',
     section: 'administration',

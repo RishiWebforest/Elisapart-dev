@@ -37,29 +37,32 @@ enum UnitStatus {
 model Unit {
   rosterWeeks     RosterWeek[]
   shifts          Shift[]
-  id              String       @id @db.Uuid
+  rosterVersions  RosterVersion[]
+  publishedShifts PublishedShift[]
+  shiftChanges    ShiftChange[]
+  id              String           @id @db.Uuid
   type            UnitType
   /// 2–5 upper-case letters, used in every process number. Fixed for ever once codeFixedAt is set (trigger).
-  code            String       @unique(map: "units_code_key")
-  codeFixedAt     DateTime?    @map("code_fixed_at") @db.Timestamptz(6)
+  code            String           @unique(map: "units_code_key")
+  codeFixedAt     DateTime?        @map("code_fixed_at") @db.Timestamptz(6)
   name            String
-  shortName       String       @map("short_name")
-  legalEntityName String?      @map("legal_entity_name")
+  shortName       String           @map("short_name")
+  legalEntityName String?          @map("legal_entity_name")
   street          String?
-  postalCode      String?      @map("postal_code")
+  postalCode      String?          @map("postal_code")
   city            String?
-  country         String       @default("DE")
+  country         String           @default("DE")
   /// ISO 3166-2 subdivision, e.g. DE-BB; drives the public-holiday list.
-  federalState    String?      @map("federal_state")
-  timezone        String       @default("Europe/Berlin")
-  status          UnitStatus   @default(SETUP)
-  sortOrder       Int          @default(0) @map("sort_order")
-  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdById     String?      @map("created_by_id") @db.Uuid
-  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedById     String?      @map("updated_by_id") @db.Uuid
-  version         Int          @default(1)
-  archivedAt      DateTime?    @map("archived_at") @db.Timestamptz(6)
+  federalState    String?          @map("federal_state")
+  timezone        String           @default("Europe/Berlin")
+  status          UnitStatus       @default(SETUP)
+  sortOrder       Int              @default(0) @map("sort_order")
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById     String?          @map("created_by_id") @db.Uuid
+  updatedAt       DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById     String?          @map("updated_by_id") @db.Uuid
+  version         Int              @default(1)
+  archivedAt      DateTime?        @map("archived_at") @db.Timestamptz(6)
 
   jobRunLogs               JobRunLog[]
   createdBy                User?                   @relation("UnitCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "units_created_by_id_fkey")
@@ -205,6 +208,7 @@ model User {
   rosterWeeksCreated      RosterWeek[]        @relation("RosterWeekCreatedBy")
   shiftsCreated           Shift[]             @relation("ShiftCreatedBy")
   shiftsUpdated           Shift[]             @relation("ShiftUpdatedBy")
+  rosterVersionsPublished RosterVersion[]     @relation("RosterVersionPublishedBy")
   id                      String              @id @db.Uuid
   kind                    UserKind
   /// The person's employee record; the rights engine reads it for "own" records.
@@ -1569,16 +1573,17 @@ model Department {
 model UnitDepartment {
   shiftModelsDefault ShiftModel[]
   shifts             Shift[]
-  id                 String       @id @db.Uuid
-  unitId             String       @map("unit_id") @db.Uuid
-  departmentId       String       @map("department_id") @db.Uuid
-  active             Boolean      @default(true)
-  sortOrder          Int          @default(0) @map("sort_order")
-  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdById        String?      @map("created_by_id") @db.Uuid
-  updatedAt          DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedById        String?      @map("updated_by_id") @db.Uuid
-  version            Int          @default(1)
+  publishedShifts    PublishedShift[]
+  id                 String           @id @db.Uuid
+  unitId             String           @map("unit_id") @db.Uuid
+  departmentId       String           @map("department_id") @db.Uuid
+  active             Boolean          @default(true)
+  sortOrder          Int              @default(0) @map("sort_order")
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById        String?          @map("created_by_id") @db.Uuid
+  updatedAt          DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById        String?          @map("updated_by_id") @db.Uuid
+  version            Int              @default(1)
 
   unit       Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_departments_unit_id_fkey")
   department Department     @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_departments_department_id_fkey")
@@ -1599,6 +1604,8 @@ model UnitDepartment {
 /// Never deleted. Salary, bank details and working conditions are separate tables of build step 3.
 model Employee {
   shifts                  Shift[]
+  publishedShifts         PublishedShift[]
+  shiftChanges            ShiftChange[]
   id                      String                  @id @db.Uuid
   employeeNumber          String                  @unique(map: "employees_employee_number_key") @map("employee_number")
   firstName               String                  @map("first_name")
@@ -1811,6 +1818,7 @@ model MasterList {
 model MasterValue {
   shiftModel       ShiftModel?        @relation("ShiftModelValue")
   shiftsOfModel    Shift[]            @relation("ShiftShiftModel")
+  publishedOfModel PublishedShift[]   @relation("PublishedShiftModel")
   id               String             @id @db.Uuid
   listKey          String             @map("list_key")
   unitId           String?            @map("unit_id") @db.Uuid
@@ -3400,13 +3408,15 @@ model RestoreTest {
 
 /// Build step 3, part 1: the values of a working-time model (a value of the master list `working-time-model`).
 model WorkingTimeModel {
-  valueId                String   @id @map("value_id") @db.Uuid
-  weeklyMinutes          Int      @map("weekly_minutes")
-  workdaysPerWeek        Decimal  @map("workdays_per_week") @db.Decimal(3, 1)
-  defaultAnnualLeaveDays Decimal  @map("default_annual_leave_days") @db.Decimal(5, 2)
-  updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedById            String?  @map("updated_by_id") @db.Uuid
-  version                Int      @default(1)
+  valueId                  String   @id @map("value_id") @db.Uuid
+  weeklyMinutes            Int      @map("weekly_minutes")
+  workdaysPerWeek          Decimal  @map("workdays_per_week") @db.Decimal(3, 1)
+  defaultAnnualLeaveDays   Decimal  @map("default_annual_leave_days") @db.Decimal(5, 2)
+  /// Build step 5, part 2 (TIME-55, decision 4): the weekly Organisation & Development Budget in minutes.
+  developmentBudgetMinutes Int?     @map("development_budget_minutes")
+  updatedAt                DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById              String?  @map("updated_by_id") @db.Uuid
+  version                  Int      @default(1)
 
   value     MasterValue @relation("WorkingTimeModelValue", fields: [valueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "working_time_models_value_id_fkey")
   updatedBy User?       @relation("WorkingTimeModelUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "working_time_models_updated_by_id_fkey")
@@ -3761,27 +3771,28 @@ enum LocationSource {
 /// Deactivated, never deleted (PLAT-63); hotels only (trigger).
 model Location {
   shifts                  Shift[]
-  id                      String         @id @db.Uuid
-  unitId                  String         @map("unit_id") @db.Uuid
+  publishedShifts         PublishedShift[]
+  id                      String           @id @db.Uuid
+  unitId                  String           @map("unit_id") @db.Uuid
   kind                    LocationKind
   number                  String?
   name                    String
-  floorLabel              String?        @map("floor_label")
-  floorOrder              Int?           @map("floor_order")
-  apartmentCategory       String?        @map("apartment_category")
-  areaTypeId              String?        @map("area_type_id") @db.Uuid
-  source                  LocationSource @default(PORTAL)
-  pmsRoomId               String?        @map("pms_room_id")
-  pmsStatus               String?        @map("pms_status")
-  pmsStatusSyncedAt       DateTime?      @map("pms_status_synced_at") @db.Timestamptz(6)
-  responsibleUserId       String?        @map("responsible_user_id") @db.Uuid
-  responsibleDepartmentId String?        @map("responsible_department_id") @db.Uuid
-  active                  Boolean        @default(true)
-  sortOrder               Int            @default(0) @map("sort_order")
-  createdById             String?        @map("created_by_id") @db.Uuid
-  createdAt               DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt               DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  version                 Int            @default(1)
+  floorLabel              String?          @map("floor_label")
+  floorOrder              Int?             @map("floor_order")
+  apartmentCategory       String?          @map("apartment_category")
+  areaTypeId              String?          @map("area_type_id") @db.Uuid
+  source                  LocationSource   @default(PORTAL)
+  pmsRoomId               String?          @map("pms_room_id")
+  pmsStatus               String?          @map("pms_status")
+  pmsStatusSyncedAt       DateTime?        @map("pms_status_synced_at") @db.Timestamptz(6)
+  responsibleUserId       String?          @map("responsible_user_id") @db.Uuid
+  responsibleDepartmentId String?          @map("responsible_department_id") @db.Uuid
+  active                  Boolean          @default(true)
+  sortOrder               Int              @default(0) @map("sort_order")
+  createdById             String?          @map("created_by_id") @db.Uuid
+  createdAt               DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version                 Int              @default(1)
 
   unit                  Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "locations_unit_id_fkey")
   areaType              MasterValue?   @relation("LocationAreaType", fields: [areaTypeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "locations_area_type_id_fkey")
@@ -3852,9 +3863,11 @@ model RosterWeek {
   createdById           String?  @map("created_by_id") @db.Uuid
   version               Int      @default(1)
 
-  unit      Unit    @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_weeks_unit_id_fkey")
-  createdBy User?   @relation("RosterWeekCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_weeks_created_by_id_fkey")
+  unit      Unit            @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_weeks_unit_id_fkey")
+  createdBy User?           @relation("RosterWeekCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_weeks_created_by_id_fkey")
   shifts    Shift[]
+  versions  RosterVersion[]
+  changes   ShiftChange[]
 
   @@unique([unitId, weekStart], map: "roster_weeks_unit_week_key")
   @@map("roster_weeks")
@@ -3900,5 +3913,108 @@ model Shift {
   @@index([unitId, shiftDate], map: "shifts_unit_date_idx")
   @@index([employeeId, shiftDate], map: "shifts_employee_date_idx")
   @@map("shifts")
+  @@schema("public")
+}
+
+/// Build step 5, part 2 (TIME-03): one published version of a week; append-only.
+model RosterVersion {
+  id               String   @id @db.Uuid
+  unitId           String   @map("unit_id") @db.Uuid
+  rosterWeekId     String   @map("roster_week_id") @db.Uuid
+  versionNo        Int      @map("version_no")
+  publicationId    String   @map("publication_id") @db.Uuid
+  publishedAt      DateTime @default(now()) @map("published_at") @db.Timestamptz(6)
+  publishedById    String   @map("published_by_id") @db.Uuid
+  deadlineMode     String   @map("deadline_mode")
+  deadlineHours    Int?     @map("deadline_hours")
+  shiftCount       Int      @default(0) @map("shift_count")
+  changeCount      Int      @default(0) @map("change_count")
+  ackRequiredCount Int      @default(0) @map("ack_required_count")
+
+  unit        Unit             @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_versions_unit_id_fkey")
+  rosterWeek  RosterWeek       @relation(fields: [rosterWeekId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_versions_roster_week_id_fkey")
+  publishedBy User             @relation("RosterVersionPublishedBy", fields: [publishedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_versions_published_by_id_fkey")
+  shifts      PublishedShift[]
+  changes     ShiftChange[]
+
+  @@unique([rosterWeekId, versionNo], map: "roster_versions_week_no_key")
+  @@unique([publicationId, rosterWeekId], map: "roster_versions_publication_week_key")
+  @@index([unitId, publishedAt], map: "roster_versions_unit_idx")
+  @@map("roster_versions")
+  @@schema("public")
+}
+
+/// Build step 5, part 2 (TIME-02, TIME-03): the whole week as published in a version; append-only.
+model PublishedShift {
+  id                String   @id @db.Uuid
+  unitId            String   @map("unit_id") @db.Uuid
+  rosterVersionId   String   @map("roster_version_id") @db.Uuid
+  shiftKey          String   @map("shift_key") @db.Uuid
+  employeeId        String   @map("employee_id") @db.Uuid
+  shiftDate         DateTime @map("shift_date") @db.Date
+  startTime         String   @map("start_time")
+  endTime           String   @map("end_time")
+  endsNextDay       Boolean  @default(false) @map("ends_next_day")
+  plannedMinutes    Int      @map("planned_minutes")
+  plannedStartAt    DateTime @map("planned_start_at") @db.Timestamptz(6)
+  plannedEndAt      DateTime @map("planned_end_at") @db.Timestamptz(6)
+  shiftModelValueId String?  @map("shift_model_value_id") @db.Uuid
+  shiftModelName    String?  @map("shift_model_name")
+  colour            String?
+  unitDepartmentId  String   @map("unit_department_id") @db.Uuid
+  locationId        String?  @map("location_id") @db.Uuid
+  locationText      String?  @map("location_text")
+  isHomeOffice      Boolean  @default(false) @map("is_home_office")
+  internalNote      String?  @map("internal_note")
+
+  unit           Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "published_shifts_unit_id_fkey")
+  rosterVersion  RosterVersion  @relation(fields: [rosterVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "published_shifts_roster_version_id_fkey")
+  employee       Employee       @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "published_shifts_employee_id_fkey")
+  shiftModel     MasterValue?   @relation("PublishedShiftModel", fields: [shiftModelValueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "published_shifts_shift_model_value_id_fkey")
+  unitDepartment UnitDepartment @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "published_shifts_unit_department_id_fkey")
+  location       Location?      @relation(fields: [locationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "published_shifts_location_id_fkey")
+  changesBefore  ShiftChange[]  @relation("ShiftChangePrevious")
+  changesAfter   ShiftChange[]  @relation("ShiftChangeNew")
+
+  @@unique([rosterVersionId, shiftKey], map: "published_shifts_version_key_key")
+  @@index([employeeId, shiftDate], map: "published_shifts_employee_date_idx")
+  @@map("published_shifts")
+  @@schema("public")
+}
+
+/// Build step 5, part 2 (TIME-06, TIME-07): a person's change against the previous version, with its confirmation.
+model ShiftChange {
+  id                        String    @id @db.Uuid
+  unitId                    String    @map("unit_id") @db.Uuid
+  rosterWeekId              String    @map("roster_week_id") @db.Uuid
+  rosterVersionId           String    @map("roster_version_id") @db.Uuid
+  shiftKey                  String    @map("shift_key") @db.Uuid
+  employeeId                String    @map("employee_id") @db.Uuid
+  kind                      String
+  previousPublishedShiftId  String?   @map("previous_published_shift_id") @db.Uuid
+  newPublishedShiftId       String?   @map("new_published_shift_id") @db.Uuid
+  changedFields             String[]  @default([]) @map("changed_fields")
+  requiresAcknowledgment    Boolean   @map("requires_acknowledgment")
+  deadlineAt                DateTime? @map("deadline_at") @db.Timestamptz(6)
+  reminderAt                DateTime? @map("reminder_at") @db.Timestamptz(6)
+  acknowledgedAt            DateTime? @map("acknowledged_at") @db.Timestamptz(6)
+  acknowledgedAfterDeadline Boolean   @default(false) @map("acknowledged_after_deadline")
+  deadlineExpiredAt         DateTime? @map("deadline_expired_at") @db.Timestamptz(6)
+  supersededById            String?   @map("superseded_by_id") @db.Uuid
+  createdAt                 DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  version                   Int       @default(1)
+
+  unit                   Unit            @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_changes_unit_id_fkey")
+  rosterWeek             RosterWeek      @relation(fields: [rosterWeekId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_changes_roster_week_id_fkey")
+  rosterVersion          RosterVersion   @relation(fields: [rosterVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_changes_roster_version_id_fkey")
+  employee               Employee        @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_changes_employee_id_fkey")
+  previousPublishedShift PublishedShift? @relation("ShiftChangePrevious", fields: [previousPublishedShiftId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_changes_previous_published_shift_id_fkey")
+  newPublishedShift      PublishedShift? @relation("ShiftChangeNew", fields: [newPublishedShiftId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_changes_new_published_shift_id_fkey")
+  supersededBy           ShiftChange?    @relation("ShiftChangeSuperseded", fields: [supersededById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_changes_superseded_by_id_fkey")
+  supersedes             ShiftChange[]   @relation("ShiftChangeSuperseded")
+
+  @@index([employeeId, createdAt], map: "shift_changes_employee_idx")
+  @@index([rosterWeekId, shiftKey], map: "shift_changes_week_idx")
+  @@map("shift_changes")
   @@schema("public")
 }

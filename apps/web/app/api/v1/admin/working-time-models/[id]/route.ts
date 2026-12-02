@@ -12,6 +12,8 @@ const body = z.object({
   weeklyMinutes: z.number().int().min(60).max(3600),
   workdaysPerWeek: z.number().min(0.5).max(7),
   defaultAnnualLeaveDays: z.number().min(0).max(60),
+  // Build step 5 (TIME-55): the weekly development budget in minutes; null: none.
+  developmentBudgetMinutes: z.number().int().min(0).max(1200).nullable().optional(),
   version: z.number().int().min(0),
 });
 

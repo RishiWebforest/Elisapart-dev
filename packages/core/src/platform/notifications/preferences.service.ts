@@ -25,6 +25,8 @@ function groupsFor(ctx: AuthContext): NotificationGroup[] {
   if (holdsAnywhere(ctx, 'platform.files_upload')) groups.push('files');
   if (holdsAnywhere(ctx, 'platform.comments_view_internal')) groups.push('comments');
   groups.push('acknowledgments');
+  // Step 5, part 2: the roster's information, for who reads the roster or follows its confirmations.
+  if (holdsAnywhere(ctx, 'roster.view_published') || holdsAnywhere(ctx, 'roster.acknowledgments_view')) groups.push('roster');
   return groups;
 }
 

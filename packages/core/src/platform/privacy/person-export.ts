@@ -264,7 +264,7 @@ const T = {
     parts: {
       account: 'Konto und Stammdaten',
       security: 'Anmeldungen und Geräte',
-      work: 'Aufgaben, Freigaben und Kommentare',
+      work: 'Aufgaben, Freigaben, Kommentare und Dienstplan',
       files: 'Dateien und Lesebestätigungen',
       messages: 'Nachrichten',
       views: 'Gespeicherte Ansichten',
@@ -295,7 +295,7 @@ const T = {
     parts: {
       account: 'Account and master data',
       security: 'Sign-ins and devices',
-      work: 'Tasks, approvals and comments',
+      work: 'Tasks, approvals, comments and roster',
       files: 'Files and acknowledgments',
       messages: 'Messages',
       views: 'Saved views',
@@ -330,6 +330,8 @@ const HEADERS: Record<Lang, Record<string, string[]>> = {
     Passkeys: ['Angelegt', 'Zuletzt benutzt', 'Entfernt'],
     Sicherheit: ['Zeitpunkt', 'Ereignis', 'Auffällig', 'IP'],
     Aufgaben: ['Hotel', 'Titel', 'Beschreibung', 'Status', 'Fällig', 'Angelegt', 'Von', 'Rolle der Person'],
+    Dienstplan: ['Hotel', 'Datum', 'Beginn', 'Ende', 'Modell', 'Ort', 'Home-Office', 'Notiz', 'Version', 'Veröffentlicht'],
+    Schichtänderungen: ['Hotel', 'Datum', 'Art', 'Bestätigung nötig', 'Frist', 'Bestätigt', 'Nach Frist', 'Ersetzt'],
     Checklisten: ['Aufgabe', 'Punkt', 'Ergebnis', 'Wert', 'Erledigt'],
     Freigaben: ['Art', 'Status', 'Angefragt', 'Entschieden', 'Rolle der Person'],
     Kommentare: ['Zu', 'Text', 'Geschrieben', 'Zurückgezogen'],
@@ -350,6 +352,8 @@ const HEADERS: Record<Lang, Record<string, string[]>> = {
     Passkeys: ['Created', 'Last used', 'Removed'],
     Sicherheit: ['When', 'Event', 'Suspicious', 'IP'],
     Aufgaben: ['Hotel', 'Title', 'Description', 'Status', 'Due', 'Created', 'By', 'The person’s role'],
+    Dienstplan: ['Hotel', 'Date', 'Start', 'End', 'Model', 'Place', 'Home office', 'Note', 'Version', 'Published'],
+    Schichtänderungen: ['Hotel', 'Date', 'Kind', 'Confirmation needed', 'Deadline', 'Confirmed', 'After the deadline', 'Replaced'],
     Checklisten: ['Task', 'Item', 'Result', 'Value', 'Done'],
     Freigaben: ['Kind', 'Status', 'Requested', 'Decided', 'The person’s role'],
     Kommentare: ['On', 'Text', 'Written', 'Withdrawn'],
@@ -372,6 +376,8 @@ const SHEET_EN: Record<string, string> = {
   Passkeys: 'Passkeys',
   Sicherheit: 'Security',
   Aufgaben: 'Tasks',
+  Dienstplan: 'Roster',
+  Schichtänderungen: 'Shift changes',
   Checklisten: 'Checklists',
   Freigaben: 'Approvals',
   Kommentare: 'Comments',
@@ -619,6 +625,47 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
         orderBy: { requestedAt: 'asc' },
       });
       const comments = await tx.comment.findMany({ where: { authorUserId: subject }, orderBy: { createdAt: 'asc' } });
+      // Build step 5, part 2 (DX): the person's published shifts (the latest version of each week) and their changes.
+      const employeeId = (await tx.user.findUniqueOrThrow({ where: { id: subject }, select: { employeeId: true } })).employeeId;
+      const published = employeeId
+        ? (
+            await tx.publishedShift.findMany({
+              where: { employeeId },
+              orderBy: [{ shiftDate: 'asc' }, { startTime: 'asc' }],
+              take: 20_000,
+              select: {
+                unitId: true,
+                shiftDate: true,
+                startTime: true,
+                endTime: true,
+                shiftModelName: true,
+                locationText: true,
+                isHomeOffice: true,
+                internalNote: true,
+                location: { select: { name: true } },
+                rosterVersion: { select: { versionNo: true, publishedAt: true, rosterWeek: { select: { latestVersionNo: true } } } },
+              },
+            })
+          ).filter((row) => row.rosterVersion.versionNo === row.rosterVersion.rosterWeek.latestVersionNo)
+        : [];
+      const shiftChanges = employeeId
+        ? await tx.shiftChange.findMany({
+            where: { employeeId },
+            orderBy: { createdAt: 'asc' },
+            take: 20_000,
+            select: {
+              unitId: true,
+              kind: true,
+              requiresAcknowledgment: true,
+              deadlineAt: true,
+              acknowledgedAt: true,
+              acknowledgedAfterDeadline: true,
+              supersededById: true,
+              newPublishedShift: { select: { shiftDate: true } },
+              previousPublishedShift: { select: { shiftDate: true } },
+            },
+          })
+        : [];
       return {
         tables: [
           { sheet: 'Aufgaben', header: HEADERS[lang].Aufgaben as string[], rows: taskRows },
@@ -648,6 +695,36 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
             sheet: 'Kommentare',
             header: HEADERS[lang].Kommentare as string[],
             rows: comments.map((row) => [row.entityType, row.body, at(row.createdAt), at(row.withdrawnAt)]),
+          },
+          {
+            sheet: 'Dienstplan',
+            header: HEADERS[lang].Dienstplan as string[],
+            rows: published.map((row) => [
+              hotel(row.unitId),
+              row.shiftDate.toISOString().slice(0, 10),
+              row.startTime,
+              row.endTime,
+              row.shiftModelName ?? '',
+              row.location?.name ?? row.locationText ?? '',
+              row.isHomeOffice ? 'yes' : '',
+              row.internalNote ?? '',
+              String(row.rosterVersion.versionNo),
+              at(row.rosterVersion.publishedAt),
+            ]),
+          },
+          {
+            sheet: 'Schichtänderungen',
+            header: HEADERS[lang].Schichtänderungen as string[],
+            rows: shiftChanges.map((row) => [
+              hotel(row.unitId),
+              ((row.newPublishedShift ?? row.previousPublishedShift)?.shiftDate ?? new Date(0)).toISOString().slice(0, 10),
+              row.kind,
+              row.requiresAcknowledgment ? 'yes' : '',
+              at(row.deadlineAt),
+              at(row.acknowledgedAt),
+              row.acknowledgedAfterDeadline ? 'yes' : '',
+              row.supersededById ? 'yes' : '',
+            ]),
           },
         ],
         files: [],

@@ -9,6 +9,7 @@ import {
   listTasks,
   listUnits,
   myOpenActions,
+  myOpenShiftChanges,
   myRepresentations,
   myReturnSummary,
 } from '@elisapart/core';
@@ -21,6 +22,7 @@ import { OpenActions } from '@/components/acknowledgments/open-actions';
 import { InstallHint } from '@/components/app/install-hint';
 import { MyRepresentations } from '@/components/representation/my-representations';
 import { ReturnSummary } from '@/components/representation/return-summary';
+import { ShiftChangeActions } from '@/components/roster/shift-change-actions';
 import { buttonVariants } from '@/components/ui/button';
 import { pageContext, requirePageSession } from '@/server/session';
 import { DuePill } from './tasks/task-bits';
@@ -67,8 +69,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   if (summary) return <ReturnSummary summary={JSON.parse(JSON.stringify(summary))} />;
   const representing = await optional(true, () => myRepresentations(ctx));
 
-  const [actions, today, overdue, employees, accounts, hotels] = await Promise.all([
+  const [actions, shiftChanges, today, overdue, employees, accounts, hotels] = await Promise.all([
     optional(true, () => myOpenActions(ctx)),
+    // Step 5, part 2 (decision 8): shift changes waiting for the person's confirmation.
+    optional(holds('roster.acknowledge_own'), () => myOpenShiftChanges(ctx)),
     optional(holds('tasks.view'), () => listTasks(ctx, { tab: 'today', unitId, limit: 5 })),
     optional(holds('tasks.view'), () => listTasks(ctx, { tab: 'overdue', unitId, limit: 5 })),
     optional(administers('hr.employee_edit'), () => listEmployees(ctx, { unitId, limit: 1 })),
@@ -90,6 +94,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
         initial={JSON.parse(JSON.stringify(actions ?? []))}
         openId={typeof confirm === 'string' && isUuid(confirm) ? confirm : null}
       />
+      <ShiftChangeActions changes={JSON.parse(JSON.stringify(shiftChanges ?? []))} />
       {/* RE-4 (step 3, part 3): who the person stands in for now, with that person's open tasks. */}
       {representing && representing.length > 0 ? <MyRepresentations rows={JSON.parse(JSON.stringify(representing))} /> : null}
 

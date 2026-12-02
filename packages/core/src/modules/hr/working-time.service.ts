@@ -73,6 +73,8 @@ export async function usableModel(tx: Tx, unitId: string, valueId: string, field
 
 export interface WorkingTimeModelView extends WorkingTimeValues {
   valueId: string;
+  /** Build step 5 (TIME-55, decision 4): the weekly development budget in minutes; null: not shown. */
+  developmentBudgetMinutes: number | null;
   /** 0 while no values were entered for this value. */
   version: number;
 }
@@ -92,6 +94,7 @@ export async function workingTimeModelValues(ctx: AuthContext, valueId: string):
       weeklyMinutes: row?.weeklyMinutes ?? 0,
       workdaysPerWeek: Number(row?.workdaysPerWeek ?? 0),
       defaultAnnualLeaveDays: Number(row?.defaultAnnualLeaveDays ?? 0),
+      developmentBudgetMinutes: row?.developmentBudgetMinutes ?? null,
       version: row?.version ?? 0,
     };
   });
@@ -105,7 +108,7 @@ export async function workingTimeModelValues(ctx: AuthContext, valueId: string):
 export async function setWorkingTimeModelValues(
   ctx: AuthContext,
   valueId: string,
-  input: WorkingTimeValues & { version: number },
+  input: WorkingTimeValues & { version: number; developmentBudgetMinutes?: number | null },
 ): Promise<WorkingTimeModelView> {
   if (ctx.viewAs) throw new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
   if (!isUuid(valueId)) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
@@ -118,6 +121,9 @@ export async function setWorkingTimeModelValues(
     throw invalid('workdaysPerWeek', 'range', '0.5 to 7 days');
   if (!(input.defaultAnnualLeaveDays >= 0 && input.defaultAnnualLeaveDays <= 60))
     throw invalid('defaultAnnualLeaveDays', 'range', '0 to 60 days');
+  const budget = input.developmentBudgetMinutes;
+  if (budget !== undefined && budget !== null && (!Number.isInteger(budget) || budget < 0 || budget > 1200))
+    throw invalid('developmentBudgetMinutes', 'range', '0 to 20 hours');
   await withScope(scopeOf(ctx), async (tx) => {
     await lockMasterList(tx, WORKING_TIME_LIST, 'shared');
     const value = await tx.masterValue.findUnique({ where: { id: valueId }, select: { listKey: true, unitId: true } });
@@ -136,6 +142,7 @@ export async function setWorkingTimeModelValues(
       weeklyMinutes: input.weeklyMinutes,
       workdaysPerWeek: input.workdaysPerWeek,
       defaultAnnualLeaveDays: input.defaultAnnualLeaveDays,
+      ...(budget !== undefined ? { developmentBudgetMinutes: budget } : {}),
       updatedById: ctx.principal.userId,
     };
     if (before) await tx.workingTimeModel.update({ where: { valueId }, data: { ...data, version: { increment: 1 } } });
@@ -144,16 +151,18 @@ export async function setWorkingTimeModelValues(
       weeklyMinutes: before?.weeklyMinutes ?? null,
       workdaysPerWeek: before ? Number(before.workdaysPerWeek) : null,
       defaultAnnualLeaveDays: before ? Number(before.defaultAnnualLeaveDays) : null,
+      developmentBudgetMinutes: before?.developmentBudgetMinutes ?? null,
     };
+    const next = { ...input, developmentBudgetMinutes: budget === undefined ? old.developmentBudgetMinutes : budget };
     await writeAudit(tx, actorOf(ctx, value.unitId), {
       unitId: value.unitId,
       module: 'admin',
       entityType: 'MasterValue',
       entityId: valueId,
       action: 'UPDATE',
-      changes: (['weeklyMinutes', 'workdaysPerWeek', 'defaultAnnualLeaveDays'] as const)
-        .filter((field) => old[field] !== input[field])
-        .map((field) => ({ field, old: old[field], new: input[field] })),
+      changes: (['weeklyMinutes', 'workdaysPerWeek', 'defaultAnnualLeaveDays', 'developmentBudgetMinutes'] as const)
+        .filter((field) => old[field] !== next[field])
+        .map((field) => ({ field, old: old[field], new: next[field] })),
     });
   });
   return workingTimeModelValues(ctx, valueId);

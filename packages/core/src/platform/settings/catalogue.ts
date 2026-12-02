@@ -565,12 +565,41 @@ export const HR_SETTINGS = {
   }),
 } as const;
 
+/**
+ * Build step 5, part 2 (R-10, R-11; OQ-22, OQ-47, decision 3): the confirmation deadline of shift changes. Central
+ * defaults; a hotel sets its own on ADM-18 (step 6). The publish dialog may choose hours for one publication.
+ */
+export const ROSTER_SETTINGS = {
+  deadlineMode: defineSetting({
+    key: 'roster.ack.deadlineMode',
+    schema: z.enum(['BEFORE_SHIFT_START', 'HOURS_BEFORE_SHIFT']),
+    default: 'BEFORE_SHIFT_START' as 'BEFORE_SHIFT_START' | 'HOURS_BEFORE_SHIFT',
+    overridePolicy: 'UNIT_ANY',
+    source: 'OQ-22 proposed default: the change is confirmed before the shift starts',
+  }),
+  deadlineHours: defineSetting({
+    key: 'roster.ack.deadlineHours',
+    schema: z.number().int().min(1).max(336),
+    default: 24,
+    overridePolicy: 'UNIT_ANY',
+    source: 'OQ-47: Potsdam confirms 24 hours before the shift (used with HOURS_BEFORE_SHIFT)',
+  }),
+  reminderMinWindowHours: defineSetting({
+    key: 'roster.ack.reminderMinWindowHours',
+    schema: z.number().int().min(1).max(48),
+    default: 2,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec TIME-07: a window of at least 2 hours gets one reminder halfway',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
     ...Object.values(AUTH_SETTINGS),
     ...Object.values(ADMIN_SETTINGS),
     ...Object.values(HR_SETTINGS),
+    ...Object.values(ROSTER_SETTINGS),
     ...Object.values(RIGHTS_SETTINGS),
     ...Object.values(ABSENCE_SETTINGS),
     ...Object.values(NOTIFICATION_SETTINGS),
