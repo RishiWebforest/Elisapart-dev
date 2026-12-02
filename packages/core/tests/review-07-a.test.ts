@@ -198,8 +198,7 @@ describe('P-H1 two heads of one person, one withdrawn', () => {
     await setDepartmentHead(await sa(), headA, { unitDepartmentId: x.unitDepartmentId, employeeId: p.id, effectiveFrom: today() });
     return { p, x, headA };
   };
-  // KNOWN-ISSUE: review 07, F-03 (P-H1)
-  it.fails('P-H1 head A of X and head B of Y from today; head A withdrawn on its first day', async () => {
+  it('P-H1 head A of X and head B of Y from today; head A withdrawn on its first day', async () => {
     // Control: one head only; its withdrawal takes the two profiles back.
     const c = await setUp();
     const cGiven = (await rolesOf(c.p.userId, unitA)).filter((r) => r.source === 'DEPARTMENT_HEAD' && r.running);

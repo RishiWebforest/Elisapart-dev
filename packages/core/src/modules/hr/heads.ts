@@ -7,7 +7,7 @@
 import type { Tx } from '../../db/scope';
 import { type Actor } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
-import { berlinDayStart, dateOnly, dayOf } from '../../platform/dates';
+import { berlinDate, berlinDayStart, dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { newId } from '../../platform/ids';
 import { lockPerson } from '../../platform/locks';
@@ -77,15 +77,26 @@ export async function giveHeadProfiles(
         roleId: role.id,
         scopeType: 'UNIT',
         scopeUnitId: head.unitId,
-        endedAt: null,
-        OR: [{ validTo: null }, { validTo: { gt: from } }],
+        AND: [{ OR: [{ endedAt: null }, { endedAt: { gt: from } }] }, { OR: [{ validTo: null }, { validTo: { gt: from } }] }],
       },
-      select: { id: true },
+      orderBy: { validFrom: 'asc' },
+      select: { id: true, validFrom: true, source: true },
     });
-    if (held) continue;
+    const start = from > ctx.now ? from : ctx.now;
+    // Review 07, F-03 (decision 4): held from this head's first day, nothing to give. A profile another head
+    // gave for a later day is given again from this head's first day, through the same rules (the later one is
+    // withdrawn in the same step). A profile given by hand for a later day is the rights page's: it waits.
+    if (held && held.validFrom <= start) continue;
+    const later = held && held.source === 'DEPARTMENT_HEAD' ? held : null;
+    if (held && !later) {
+      pending = true;
+      continue;
+    }
     // A refusal of the granting rules leaves the transaction as it was: the head is set, the profile waits.
     await tx.$executeRaw`SAVEPOINT head_profile`;
     try {
+      // Withdrawn before it began (ended at the new start, so the duplicate check of the rights page sees it gone).
+      if (later) await tx.roleAssignment.update({ where: { id: later.id }, data: { endedAt: start, endedById: ctx.principal.userId } });
       await assignRoleTx(
         tx,
         ctx,
@@ -94,7 +105,7 @@ export async function giveHeadProfiles(
         await loadTarget(tx, ctx, account.id),
         newId(),
         { roleId: role.id, scopeType: 'UNIT', scopeUnitId: head.unitId, reason: 'Abteilungsleitung' },
-        { from: from > ctx.now ? from : ctx.now, source: { source: 'DEPARTMENT_HEAD', sourceId: head.id } },
+        { from: start, source: { source: 'DEPARTMENT_HEAD', sourceId: head.id } },
       );
       await tx.$executeRaw`RELEASE SAVEPOINT head_profile`;
     } catch (error) {
@@ -111,7 +122,8 @@ export async function giveHeadProfiles(
       unitId: head.unitId,
       recipients: { holders: { right: 'admin.rights_manage', unitId: head.unitId } },
       actorUserId: ctx.principal.userId,
-      params: { name: head.name, href: `/settings/users/${account.id}/rights` },
+      // `headId`: the fan-out sends nothing once this head is withdrawn (review 07, F-15).
+      params: { name: head.name, href: `/settings/users/${account.id}/rights`, headId: head.id },
       dedupeKey: `hr.department.head-profiles:${head.id}`,
     });
   }
@@ -128,6 +140,34 @@ export async function takeHeadProfilesBack(tx: Tx, headId: string, unitId: strin
     where: { source: 'DEPARTMENT_HEAD', sourceId: headId, endedAt: null },
     select: { id: true, userId: true },
   });
+  if (given.length === 0) return 0;
+  // Review 07, F-03 (decision 4): the profiles belong to "head of a department in this hotel". While another
+  // head of the same person there runs or is planned, they stay and are tied to it instead.
+  const withdrawn = await tx.departmentHead.findUniqueOrThrow({ where: { id: headId }, select: { employeeId: true } });
+  const today = dateOnly(berlinDate(by.now));
+  const other = (
+    await tx.departmentHead.findMany({
+      where: { employeeId: withdrawn.employeeId, unitId, id: { not: headId }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }] },
+      orderBy: [{ effectiveFrom: 'asc' }, { id: 'asc' }],
+      select: { id: true, unitDepartmentId: true, effectiveFrom: true, effectiveTo: true },
+    })
+  ).find((head) => head.effectiveTo === null || head.effectiveTo > head.effectiveFrom);
+  if (other) {
+    for (const row of given) {
+      await tx.roleAssignment.update({ where: { id: row.id }, data: { sourceId: other.id } });
+      await writeAudit(tx, by.actor, {
+        unitId,
+        module: 'admin',
+        entityType: 'RoleAssignment',
+        entityId: row.id,
+        root: { entityType: 'User', entityId: row.userId },
+        action: 'UPDATE',
+        changes: [{ field: 'sourceId', old: headId, new: other.id }],
+        reason: 'department head withdrawn; tied to the head of another department',
+      });
+    }
+    return 0;
+  }
   for (const row of given) {
     await lockPerson(tx, row.userId);
     await tx.roleAssignment.update({ where: { id: row.id }, data: { endedAt: by.now, endedById: by.actor.userId } });
@@ -155,4 +195,37 @@ export async function takeHeadProfilesBack(tx: Tx, headId: string, unitId: strin
     });
   }
   return given.length;
+}
+
+/**
+ * Review 07, F-15: whether a head's profiles still wait: its person's active account lacks the employee or the
+ * department-head profile in the hotel from the head's first day (or from now, for a head that began). The
+ * same request sent again answers what the first one did.
+ */
+export async function headProfilesWaiting(tx: Tx, headId: string, now: Date): Promise<boolean> {
+  const head = await tx.departmentHead.findUnique({
+    where: { id: headId },
+    select: { employeeId: true, unitId: true, effectiveFrom: true },
+  });
+  if (!head) return false;
+  const account = await tx.user.findFirst({
+    where: { employeeId: head.employeeId, kind: 'INTERNAL', status: { not: 'DEACTIVATED' } },
+    select: { id: true },
+  });
+  if (!account) return false;
+  const from = berlinDayStart(dayOf(head.effectiveFrom));
+  const at = from > now ? from : now;
+  const held = await tx.roleAssignment.findMany({
+    where: {
+      userId: account.id,
+      scopeType: 'UNIT',
+      scopeUnitId: head.unitId,
+      validFrom: { lte: at },
+      role: { profile: { in: ['EMP', 'DH'] } },
+      AND: [{ OR: [{ endedAt: null }, { endedAt: { gt: at } }] }, { OR: [{ validTo: null }, { validTo: { gt: at } }] }],
+    },
+    select: { role: { select: { profile: true } } },
+  });
+  const profiles = new Set(held.map((row) => row.role.profile));
+  return !profiles.has('EMP') || !profiles.has('DH');
 }

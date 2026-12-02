@@ -144,18 +144,25 @@ async function skipWithoutAccess(
         ...(userId ? { userId } : {}),
         ...(unchecked.size > 0 ? { id: { notIn: [...unchecked] } } : {}),
       },
-      select: { id: true, userId: true, notification: { select: { entityType: true, entityId: true } } },
+      select: { id: true, userId: true, notification: { select: { entityType: true, entityId: true, eventTypeKey: true, params: true } } },
       orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
       take: BATCH,
     }),
   );
-  const groups = new Map<string, { userId: string; recordType: string; recordId: string; ids: string[] }>();
+  // Review 07, F-15: the check is the fan-out's for this event (a department head's waiting access is asked
+  // under the rights right, and only while the head stands), so the event and its values go with the record.
+  const groups = new Map<
+    string,
+    { userId: string; recordType: string; recordId: string; event: string; params: Record<string, string | number | null>; ids: string[] }
+  >();
   for (const row of waited) {
-    const key = `${row.userId}:${row.notification.entityType}:${row.notification.entityId}`;
+    const key = `${row.userId}:${row.notification.entityType}:${row.notification.entityId}:${row.notification.eventTypeKey}`;
     const group = groups.get(key) ?? {
       userId: row.userId,
       recordType: row.notification.entityType,
       recordId: row.notification.entityId,
+      event: row.notification.eventTypeKey,
+      params: (row.notification.params ?? {}) as Record<string, string | number | null>,
       ids: [],
     };
     group.ids.push(row.id);

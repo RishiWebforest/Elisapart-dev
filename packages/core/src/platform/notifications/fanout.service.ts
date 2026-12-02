@@ -131,8 +131,14 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       if (job.recordId === ctx.principal.userId) return true;
       // Review 06, F-01: a department head's waiting profiles go to who may give them (rights management).
       if (job.event === 'hr.department.head-profiles') {
-        await withScope(scopeOf(ctx), (tx) => assertUserVisible(tx, ctx, 'admin.rights_manage', job.recordId, 'write'));
-        return true;
+        return await withScope(scopeOf(ctx), async (tx) => {
+          await assertUserVisible(tx, ctx, 'admin.rights_manage', job.recordId, 'write');
+          // Review 07, F-15: a head withdrawn meanwhile asks for nothing any more.
+          const headId = typeof job.params?.headId === 'string' ? job.params.headId : null;
+          if (!headId) return true;
+          const head = await tx.departmentHead.findUnique({ where: { id: headId }, select: { effectiveFrom: true, effectiveTo: true } });
+          return head !== null && (head.effectiveTo === null || head.effectiveTo > head.effectiveFrom);
+        });
       }
       // Someone else's account: only who manages its sessions and may see it (security alerts).
       await withScope(scopeOf(ctx), (tx) => assertUserVisible(tx, ctx, SESSIONS, job.recordId, 'read'));
@@ -145,9 +151,11 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
   }
 }
 
-/** NT-12: the same question for a message that waited (quiet hours, a bundle) before it is sent. */
-export const canSeeRecord = (ctx: AuthContext, record: { recordType: string; recordId: string }): Promise<boolean> =>
-  canSee(ctx, record as FanoutJob);
+/** NT-12: the same question for a message that waited (quiet hours, a bundle) before it is sent; asked for its event. */
+export const canSeeRecord = (
+  ctx: AuthContext,
+  record: { recordType: string; recordId: string; event: string; params: Record<string, string | number | null> },
+): Promise<boolean> => canSee(ctx, record as FanoutJob);
 
 const holdsIn = (ctx: AuthContext, right: string, unitId: string) => {
   const info = ctx.grants.units.get(unitId)?.get(right);

@@ -13,7 +13,7 @@ import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { managedUnits } from '../../platform/rights/visibility';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
-import { endHeads, giveHeadProfiles, takeHeadProfilesBack } from './heads';
+import { endHeads, giveHeadProfiles, headProfilesWaiting, takeHeadProfilesBack } from './heads';
 import { raisedByDatabase } from '../../db/conflicts';
 import { isUuid } from '../../platform/lists';
 
@@ -380,13 +380,20 @@ export async function setDepartmentHead(
     const unitDepartment = await tx.unitDepartment.findUnique({ where: { id: input.unitDepartmentId }, select: { unitId: true } });
     if (!unitDepartment) throw notFound();
     await authorize(tx, ctx, LOCAL, { unitId: unitDepartment.unitId, access: 'write' });
-    if (await tx.departmentHead.findUnique({ where: { id }, select: { id: true } })) return unitDepartment.unitId;
+    // X-19 with review 07, F-15: the same request again answers what the first did, "access waits" included.
+    if (await tx.departmentHead.findUnique({ where: { id }, select: { id: true } })) {
+      profilesPending = await headProfilesWaiting(tx, id, ctx.now);
+      return unitDepartment.unitId;
+    }
     if (input.effectiveFrom < berlinDate(ctx.now)) throw validation('effectiveFrom', 'past', 'Today or later.');
     // The lock order: the employee, then the hotel.
     await lockEmployee(tx, input.employeeId);
     await lockUnit(tx, unitDepartment.unitId);
     // X-19: a second request with the same id waited for the locks and finds the first.
-    if (await tx.departmentHead.findUnique({ where: { id }, select: { id: true } })) return unitDepartment.unitId;
+    if (await tx.departmentHead.findUnique({ where: { id }, select: { id: true } })) {
+      profilesPending = await headProfilesWaiting(tx, id, ctx.now);
+      return unitDepartment.unitId;
+    }
     const day = dateOnly(input.effectiveFrom);
     const works = await tx.employeeUnit.findFirst({
       where: {
