@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "dotenv run -q -f ../../.env.test -- vitest run",
-    "demo": "dotenv run -q -f ../../.env.demo -- tsx src/main.ts"
+    "demo": "dotenv run -q -f ../../.env.demo -- tsx src/main.ts",
+    "demo:client": "dotenv run -q -f ../../.env.demo-client -- tsx src/main.ts"
   },
   "dependencies": {
     "@elisapart/core": "workspace:*",

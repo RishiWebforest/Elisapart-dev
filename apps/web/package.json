@@ -12,7 +12,9 @@
     "i18n:check": "node scripts/i18n/check.ts",
     "e2e": "next build && node scripts/e2e.mjs",
     "demo": "NEXT_DIST_DIR=.next-demo next build && NEXT_DIST_DIR=.next-demo dotenv run -q -f ../../.env.demo -- next start -p 3200",
-    "demo:dev": "NEXT_DIST_DIR=.next-demo dotenv run -q -f ../../.env.demo -- next dev -p 3200"
+    "demo:dev": "NEXT_DIST_DIR=.next-demo dotenv run -q -f ../../.env.demo -- next dev -p 3200",
+    "demo:client": "NEXT_DIST_DIR=.next-demo-client next build && NEXT_DIST_DIR=.next-demo-client dotenv run -q -f ../../.env.demo-client -- next start -p 3300",
+    "demo:client:dev": "NEXT_DIST_DIR=.next-demo-client dotenv run -q -f ../../.env.demo-client -- next dev -p 3300"
   },
   "dependencies": {
     "@elisapart/core": "workspace:*",

@@ -27,6 +27,10 @@
     "demo": "pnpm --filter @elisapart/web demo",
     "demo:dev": "pnpm --filter @elisapart/web demo:dev",
     "demo:worker": "pnpm --filter @elisapart/worker demo",
+    "demo:client-setup": "pnpm --filter @elisapart/core demo:client-setup",
+    "demo:client": "pnpm --filter @elisapart/web demo:client",
+    "demo:client:dev": "pnpm --filter @elisapart/web demo:client:dev",
+    "demo:client:worker": "pnpm --filter @elisapart/worker demo:client",
     "push:keys": "pnpm --filter @elisapart/core push:keys",
     "search:reindex": "pnpm --filter @elisapart/core search:reindex",
     "retention:scan": "pnpm --filter @elisapart/core retention:scan"

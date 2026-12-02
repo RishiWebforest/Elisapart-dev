@@ -1,0 +1,79 @@
+// The client demo (docs/plans/gastromatic-demo.md): its invented people have the shape of the client's
+// GastroMatic export (counts only), and the hotel's part runs through the real services. The test reads no
+// export either; the counts below are the ones written in docs/gastromatic-data-takeover.md.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { clearGrantCache, disconnectDb, normalIban } from '../src';
+import { stopSenderBoss } from '../src/platform/jobs';
+import { CLIENT_MODELS, CLIENT_PEOPLE, clientIban, seedClientHotel } from '../scripts/demo-client-data';
+import { assignRole, createUnit, createUser, system } from './helpers';
+
+const count = <T>(items: readonly T[], key: (item: T) => string) =>
+  items.reduce<Record<string, number>>((all, item) => ({ ...all, [key(item)]: (all[key(item)] ?? 0) + 1 }), {});
+
+afterAll(async () => {
+  await stopSenderBoss();
+  await disconnectDb();
+});
+
+describe('the client demo: invented people shaped like the export', () => {
+  it('has the export counts: 16 current people, the roles, the hour patterns, the leave, salaries and bank details', () => {
+    expect(CLIENT_PEOPLE).toHaveLength(16);
+    expect(count(CLIENT_PEOPLE, (p) => (p.as === 'HEAD' ? 'EMP' : p.as))).toEqual({ OWNER: 1, LA: 1, EMP: 14 });
+    expect(count(CLIENT_PEOPLE, (p) => p.model ?? 'none')).toEqual({ '40/5': 12, '36/6': 1, '48/6': 1, '48/5': 1, none: 1 });
+    expect(
+      count(
+        CLIENT_PEOPLE.filter((p) => p.model === '40/5'),
+        (p) => String(p.leave),
+      ),
+    ).toEqual({ 25: 7, 28: 3, 30: 2 });
+    expect(CLIENT_PEOPLE.filter((p) => p.salaryEuros !== null)).toHaveLength(14);
+    expect(CLIENT_PEOPLE.filter((p) => p.model !== null)).toHaveLength(15);
+    for (const [key, model] of Object.entries(CLIENT_MODELS)) {
+      const [hours, days] = key.split('/').map(Number);
+      expect(model.weeklyMinutes / 60, key).toBe(hours);
+      expect(model.workdaysPerWeek, key).toBe(days);
+    }
+    for (let n = 4001; n <= 4016; n += 1) expect(normalIban(clientIban(n))).toBe(clientIban(n));
+  });
+
+  describe('the hotel part through the services', () => {
+    let hotel: string;
+    let admin: { userId: string; email: string };
+    beforeAll(async () => {
+      hotel = await createUnit('RDC');
+      const id = await createUser();
+      await assignRole(id, 'SA');
+      clearGrantCache();
+      admin = { userId: id, email: (await system((tx) => tx.user.findUniqueOrThrow({ where: { id }, select: { email: true } }))).email };
+    });
+
+    it('makes every person with a department and a function, the newcomer still in onboarding, heads and a representation', async () => {
+      const suffix = `T${Date.now().toString(36).slice(-4)}`.toUpperCase();
+      const result = await seedClientHotel(admin, hotel, { suffix });
+      expect(result.employees).toBe(16);
+      const rows = await system((tx) =>
+        tx.employee.findMany({
+          where: { assignments: { some: { unitId: hotel } } },
+          select: {
+            lifecycleStatus: true,
+            assignments: { select: { unitDepartmentId: true, functionValueId: true } },
+            terms: { select: { id: true } },
+            salaries: { select: { id: true } },
+            bankAccounts: { select: { id: true } },
+          },
+        }),
+      );
+      expect(rows).toHaveLength(16);
+      expect(rows.every((row) => row.assignments.every((a) => a.unitDepartmentId && a.functionValueId))).toBe(true);
+      expect(rows.filter((row) => row.terms.length > 0)).toHaveLength(15);
+      expect(rows.filter((row) => row.salaries.length > 0)).toHaveLength(14);
+      expect(rows.filter((row) => row.bankAccounts.length > 0)).toHaveLength(15);
+      expect(rows.filter((row) => row.lifecycleStatus === 'ONBOARDING')).toHaveLength(1);
+      const heads = await system((tx) => tx.departmentHead.count({ where: { unitId: hotel } }));
+      expect(heads).toBe(4);
+      const representations = await system((tx) => tx.representation.count({ where: { unitId: hotel, status: 'ACTIVE' } }));
+      expect(representations).toBe(1);
+      expect(result.tasks).toBe(6);
+    });
+  });
+});

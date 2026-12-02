@@ -1,4 +1,4 @@
-// Builds the demo database from scratch and fills it (pnpm demo:setup). The demo has its own
+// Builds the demo database from scratch and fills it (pnpm demo:setup; with --client the client demo). The demo has its own
 // database (elisapart_demo), so the dev database is never touched. Its settings are written to
 // ../../.env.demo (git-ignored) from .env.development: same roles and passwords, other database.
 // Destroys what the demo database held; refuses any database whose name does not contain "demo".
@@ -9,10 +9,13 @@ import { resolve } from 'node:path';
 import { parse } from 'dotenv';
 import pg from 'pg';
 
-const DATABASE = 'elisapart_demo';
-const ORIGIN = 'http://localhost:3200';
+// `--client` (pnpm demo:client-setup, docs/plans/gastromatic-demo.md): the client demo, invented people shaped
+// like the client's staff, in a database of its own; the demo above stays as it is.
+const CLIENT = process.argv.includes('--client');
+const DATABASE = CLIENT ? 'elisapart_demo_client' : 'elisapart_demo';
+const ORIGIN = CLIENT ? 'http://localhost:3300' : 'http://localhost:3200';
 const root = resolve(import.meta.dirname, '../../..');
-const envFile = resolve(root, '.env.demo');
+const envFile = resolve(root, CLIENT ? '.env.demo-client' : '.env.demo');
 
 const dev = parse(readFileSync(resolve(root, '.env.development')));
 const withDatabase = (url: string | undefined) => {
@@ -28,7 +31,9 @@ const ownerUrl = withDatabase(dev.DATABASE_OWNER_URL);
   writeFileSync(
     envFile,
     [
-      '# The demo database (pnpm demo:setup rebuilds it, pnpm demo starts the portal on it).',
+      CLIENT
+        ? '# The client demo database (pnpm demo:client-setup rebuilds it, pnpm demo:client starts the portal on it).'
+        : '# The demo database (pnpm demo:setup rebuilds it, pnpm demo starts the portal on it).',
       `DATABASE_URL=${appUrl}`,
       `DATABASE_OWNER_URL=${ownerUrl}`,
       `APP_ORIGIN=${ORIGIN}`,
@@ -87,8 +92,23 @@ const { seedCatalogue } = await import('../src/platform/rights/seed');
 await setupJobs(ownerUrl);
 await seedCatalogue(ownerUrl);
 
-const { seedDemo, DEMO_PASSWORD } = await import('./demo-data');
-const summary = await seedDemo();
+const summary = CLIENT
+  ? await (async () => {
+      const { seedClientDemo, CLIENT_DEMO_PASSWORD } = await import('./demo-client-data');
+      const made = await seedClientDemo();
+      return {
+        hotels: 1,
+        accounts: made.accounts,
+        employees: made.employees,
+        tasks: made.tasks,
+        people: made.people,
+        password: CLIENT_DEMO_PASSWORD,
+      };
+    })()
+  : await (async () => {
+      const { seedDemo, DEMO_PASSWORD } = await import('./demo-data');
+      return { ...(await seedDemo()), password: DEMO_PASSWORD };
+    })();
 // Slice 2f: the demo's records in the search (the seed writes no search jobs of its own to wait for).
 const { reindexSearch } = await import('../src/platform/search/index.service');
 await reindexSearch();
@@ -100,8 +120,10 @@ process.stdout.write(
   [
     '',
     `Demo database ${DATABASE} is ready: ${summary.hotels} hotels, ${summary.accounts} accounts, ${summary.employees} employees, ${summary.tasks} tasks.`,
-    `Start the portal on it with: pnpm demo   (${ORIGIN}; pnpm demo:worker for the background jobs)`,
-    `Every account signs in with the password: ${DEMO_PASSWORD}`,
+    CLIENT
+      ? `Start the portal on it with: pnpm demo:client   (${ORIGIN}; pnpm demo:client:worker for the background jobs)`
+      : `Start the portal on it with: pnpm demo   (${ORIGIN}; pnpm demo:worker for the background jobs)`,
+    `Every account signs in with the password: ${summary.password}`,
     ...summary.people.map((p) => `  ${p.email.padEnd(38)} ${p.what}`),
     '',
   ].join('\n'),

@@ -23,6 +23,7 @@
     "cli": "dotenv run -q -f ../../.env.development -- tsx scripts/cli.ts",
     "cli:env": "tsx scripts/cli.ts",
     "demo:setup": "dotenv run -q -f ../../.env.development -- tsx scripts/demo-setup.ts",
+    "demo:client-setup": "dotenv run -q -f ../../.env.development -- tsx scripts/demo-setup.ts --client",
     "push:keys": "tsx scripts/push-keys.ts",
     "search:reindex": "dotenv run -q -f ../../.env.development -- tsx scripts/search-reindex.ts",
     "retention:scan": "dotenv run -q -f ../../.env.development -- tsx scripts/retention-scan.ts",
