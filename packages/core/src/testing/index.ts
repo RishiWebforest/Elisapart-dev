@@ -76,6 +76,7 @@ export {
   dayFromToday,
   functionValue,
   functionValues,
+  moduleLive,
   system,
 } from './factories';
 export { VirtualAuthenticator } from './virtual-authenticator';

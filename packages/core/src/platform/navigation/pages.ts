@@ -53,6 +53,22 @@ export const PAGES: readonly PageDef[] = [
   { key: 'employees', href: '/admin/employees', section: 'administration', module: 'hr', right: 'hr.employee_view', beyondOwn: true },
   // ADM-59, ADM-60 (step 4): the hotel's apartments and areas.
   { key: 'apartments', href: '/admin/apartments', section: 'administration', module: 'admin', right: 'admin.locations_manage' },
+  // ADM-05 (step 5): the shift models, a tab of the roster; who keeps them or plans the roster there.
+  {
+    key: 'shift-models',
+    href: '/admin/roster/shift-models',
+    section: 'administration',
+    module: 'roster',
+    anyOf: [
+      { module: 'roster', right: 'roster.shift_models_manage' },
+      { module: 'roster', right: 'roster.edit' },
+    ],
+    hidden: true,
+    entry: 'roster-admin',
+  },
+  // ADM-02 (step 5): the roster of the active hotel; its tabs are the shift models and (part 2) the
+  // confirmations. It stands after its tabs: the first page whose address fits wins.
+  { key: 'roster-admin', href: '/admin/roster', section: 'administration', module: 'roster', right: 'roster.edit' },
   // ADM-79: a hotel's own settings; in slice 2a its local master data.
   { key: 'hotel-settings', href: '/admin/master-data', section: 'administration', module: 'admin', right: 'admin.master_data_local' },
   {

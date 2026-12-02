@@ -62,6 +62,8 @@ describe('N-1: the menu of each profile', () => {
         'employees',
         // Step 4: apartments and areas of the hotel.
         'apartments',
+        // Step 5: the roster; the Super Admin manages modules, so a hotel's stage does not hide it.
+        'roster-admin',
         'hotel-settings',
         'hotels',
         'users',
@@ -167,6 +169,9 @@ describe('N-1: the guard', () => {
     expect(pageForPath('/tasks/new')?.key).toBe('task');
     expect(pageForPath('/settings/rollout')?.key).toBe('hotels');
     expect(pageForPath('/settings/usersx')).toBeNull();
+    // Step 5: the shift models are a tab of the roster, found before the roster's own address.
+    expect(pageForPath('/admin/roster/shift-models')?.key).toBe('shift-models');
+    expect(pageForPath('/admin/roster')?.key).toBe('roster-admin');
   });
 
   it('a support account sees in its menu exactly what its access lets it open', async () => {

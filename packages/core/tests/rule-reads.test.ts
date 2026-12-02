@@ -43,6 +43,8 @@ import {
   createLocation,
   getLocation,
   listLocations,
+  rosterWeek,
+  saveShift,
   personnelDocument,
   personnelFile,
   recordComments,
@@ -61,7 +63,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { indexSearch, ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const pool = ownerPool();
 const as = (userId: string) => buildAuthContext(userId);
@@ -441,6 +443,46 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
     },
   },
   LocationNote: { none: 'read through its location (getLocation)' },
+  // Build step 5: a week's draft is read with roster.view_draft in its hotel; the reader's employee role in B
+  // gives the published week only (part 2), never the draft.
+  RosterWeek: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const employeeId = newId();
+      await createEmployee(await as(hotel.director), employeeId, {
+        employeeNumber: `RW-${tag}-${(counter += 1)}`,
+        firstName: 'Rosa',
+        lastName: marker,
+        email: `${marker.toLowerCase()}.rw@example.test`,
+        phone: '+49 331 555 0102',
+        entryDate: dayFromToday(-30),
+        unitId: hotel.id,
+        unitDepartmentId: hotel.unitDepartmentId,
+        functionValueId: functionId,
+      });
+      const shiftDate = dayFromToday(7);
+      const saved = await saveShift(await as(hotel.director), newId(), {
+        unitId: hotel.id,
+        employeeId,
+        shiftDate,
+        startTime: '08:00',
+        endTime: '16:00',
+        endsNextDay: false,
+        internalNote: marker,
+      });
+      const weekId = (await system((tx) => tx.shift.findUniqueOrThrow({ where: { id: saved.shift.id }, select: { rosterWeekId: true } })))
+        .rosterWeekId;
+      const monday = (
+        await system((tx) => tx.rosterWeek.findUniqueOrThrow({ where: { id: weekId }, select: { weekStart: true } }))
+      ).weekStart
+        .toISOString()
+        .slice(0, 10);
+      return {
+        word: marker,
+        reads: [{ name: 'rosterWeek', run: (reading) => rosterWeek(reading, hotel.id, monday) }, history('RosterWeek', weekId)],
+      };
+    },
+  },
 };
 
 async function hotel(code: string, departmentId: string): Promise<Hotel> {
@@ -450,6 +492,8 @@ async function hotel(code: string, departmentId: string): Promise<Hotel> {
   const employee = await createUser();
   await assignRole(employee, 'EMP', id);
   const unitDepartmentId = (await setUnitDepartment(await as(director), id, departmentId, true)).inUnit?.unitDepartmentId as string;
+  // Build step 5: the roster is a module of its own, switched on per hotel.
+  await moduleLive(id, ['roster', 'time'], director);
   return { id, director, employee, unitDepartmentId };
 }
 

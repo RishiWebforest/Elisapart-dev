@@ -87,6 +87,17 @@ export const MASTER_LISTS: readonly MasterListDef[] = [
     reviewLocal: true,
     uses: [{ table: 'locations', column: 'area_type_id', noun: 'locations' }],
   },
+  {
+    // Build step 5 (TIME-08, PLAT-64): shift models, central or a hotel's own; their times in `shift_models`.
+    // A hotel's own model is not reviewed by Central (hotel-specific templates are expected, PLAT-64).
+    key: 'shift-model',
+    label: { de: 'Schichtmodelle', en: 'Shift models' },
+    module: 'roster',
+    storage: 'GENERIC',
+    allowsLocal: true,
+    reviewLocal: false,
+    uses: [{ table: 'shifts', column: 'shift_model_value_id', noun: 'shifts' }],
+  },
 ];
 
 export const masterList = (key: string): MasterListDef | undefined => MASTER_LISTS.find((list) => list.key === key);

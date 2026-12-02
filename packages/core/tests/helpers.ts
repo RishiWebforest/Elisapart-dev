@@ -13,6 +13,7 @@ export {
   dayFromToday,
   functionValue,
   functionValues,
+  moduleLive,
   readerOfTwoHotels,
   system,
 } from '../src/testing/factories';

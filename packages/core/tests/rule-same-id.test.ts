@@ -47,6 +47,7 @@ import {
   requestExport,
   requestMyData,
   saveProcessor,
+  saveShift,
   savePushSubscription,
   saveView,
   setDepartmentHead,
@@ -59,7 +60,7 @@ import { berlinDate } from '../src/platform/dates';
 import { authTx, startSession } from '../src/modules/auth/session.service';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const pool = ownerPool();
 const as = (userId: string) => buildAuthContext(userId);
@@ -123,6 +124,26 @@ const ownDocument = async () =>
   ).id;
 
 const rows: Row[] = [
+  {
+    // Step 5, part 1 (R-7): a draft shift of hotel A; the week is made by the first one.
+    route: 'admin/roster/shifts/[id]',
+    table: 'shifts',
+    make: async (id) =>
+      saveShift(await as(directorA), id, {
+        unitId: unitA,
+        employeeId: annaEmployee,
+        shiftDate: dayFromToday(8),
+        startTime: '06:30',
+        endTime: '14:30',
+        endsNextDay: false,
+      }),
+    foreign: async () => {
+      const id = newId();
+      const shift = { shiftDate: dayFromToday(8), startTime: '06:30', endTime: '14:30', endsNextDay: false };
+      await saveShift(await as(directorB), id, { unitId: unitB, employeeId: bertaEmployee, ...shift });
+      return { id, again: async (same) => saveShift(await as(directorA), same, { unitId: unitA, employeeId: annaEmployee, ...shift }) };
+    },
+  },
   {
     // Step 4 (LC-2): an apartment of hotel A, its number new in every round.
     route: 'admin/locations/[id]',
@@ -674,6 +695,7 @@ beforeAll(async () => {
     principals.push(await employeeOf(directorA, account, unitA, departmentA, `p${n}`));
   }
   bertaEmployee = await employeeOf(directorB, berta, unitB, departmentB, 'b');
+  for (const unit of [unitA, unitB]) await moduleLive(unit, ['roster', 'time'], admin);
   locationA = (await createLocation(await as(directorA), newId(), { unitId: unitA, kind: 'APARTMENT', number: `SI-${tag}` })).id;
   modelA = (await createMasterValue(await as(admin), newId(), { listKey: 'working-time-model', label: `Modell ${tag}` })).id;
   await setWorkingTimeModelValues(await as(admin), modelA, {
@@ -736,6 +758,8 @@ const NOT_CREATE: Record<string, string> = {
   'admin/units/[id]/departments/[did]': 'a department switched on or off',
   'admin/users/[id]/field-visibility/[fieldKey]': 'a field by its key',
   'admin/working-time-models/[id]': "a model's values",
+  // Step 5: the times of a shift model (its master value is made through master-values/:id).
+  'admin/shift-models/[id]': "a shift model's values",
   'languages/[code]': 'a language by its code',
   'retention/periods/[category]': 'a period by its category',
 };

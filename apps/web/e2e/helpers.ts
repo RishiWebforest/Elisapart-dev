@@ -35,6 +35,26 @@ export async function ownerQuery(sql: string, params: unknown[] = []): Promise<v
   }
 }
 
+/** One statement in the system scope (row-level security as the services' own setup has it), as the owner. */
+export async function systemQuery(sql: string, params: unknown[] = []): Promise<void> {
+  await systemRows(sql, params);
+}
+
+/** The same, answering the rows. */
+export async function systemRows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const client = new pg.Client({ connectionString: process.env.DATABASE_OWNER_URL });
+  await client.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.scope', 'system', true)`);
+    const result = await client.query(sql, params);
+    await client.query('COMMIT');
+    return result.rows as T[];
+  } finally {
+    await client.end();
+  }
+}
+
 /**
  * With E2E_SHOTS set to a folder, saves the page at phone width and at desktop width, for comparing a
  * screen with its design. Does nothing otherwise.

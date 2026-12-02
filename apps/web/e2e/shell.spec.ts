@@ -70,7 +70,9 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
   const menu = bar(page);
   for (const section of ['BEREICHE', 'ADMINISTRATION', 'SYSTEM']) await expect(menu.getByText(section, { exact: true })).toBeVisible();
   const names = await menu.getByRole('link').allInnerTexts();
-  expect(names.map((name) => name.split('\n')[0])).toEqual([
+  // Step 5: "Dienstplan" shows once the roster is switched on in the hotel, which another flow does (hotels.spec).
+  const optional = (name: string) => name !== 'Dienstplan';
+  expect(names.map((name) => name.split('\n')[0] as string).filter(optional)).toEqual([
     'Home',
     'Aufgaben',
     'Archiv',
@@ -114,7 +116,7 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
     await expect(bar(page).getByRole('link')).toHaveCount(5);
     await page.getByRole('button', { name: 'Konto-Menü' }).click();
     await page.locator('#account-menu').getByRole('button', { name: 'Admin', exact: true }).click();
-    await expect(bar(page).getByRole('link')).toHaveCount(14);
+    await expect(bar(page).getByRole('link')).toHaveCount(names.length);
   } finally {
     await asOwner(`UPDATE user_preferences SET display_filter = 'ADMIN' WHERE user_id = $1`, [admin.id]);
   }
@@ -122,11 +124,13 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(bar(page).getByRole('link')).toHaveText(['Home', 'Aufgaben']);
   const more = await openMore(page);
-  await expect(more.getByRole('link')).toHaveText([
+  await expect(more.getByRole('link').first()).toBeVisible();
+  const inMore = (await more.getByRole('link').allInnerTexts()).map((name) => name.split('\n')[0] as string).filter(optional);
+  expect(inMore).toEqual([
     // With what waits for the Super Admin's decision, if anything.
     'Archiv',
     'Meine Dokumente',
-    /^Meine Freigaben/,
+    expect.stringMatching(/^Meine Freigaben/),
     'Mitarbeiter',
     'Apartments & Bereiche',
     'Hotel-Einstellungen',

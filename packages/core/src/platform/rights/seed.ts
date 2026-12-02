@@ -14,6 +14,7 @@ import {
   STARTER_AREA_TYPES,
   STARTER_DOCUMENT_TYPES,
   STARTER_PERSONNEL_TYPES,
+  STARTER_SHIFT_MODELS,
   STARTER_WORKING_TIME_MODELS,
 } from '../files/catalogue';
 import { EVENT_TYPES, NOTIFICATION_GROUPS } from '../notifications/events';
@@ -328,6 +329,25 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
           `INSERT INTO working_time_models (value_id, weekly_minutes, workdays_per_week, default_annual_leave_days) VALUES ($1, $2, $3, $4)`,
           [id, model.weeklyMinutes, model.workdays, model.leaveDays],
         );
+      }
+    }
+
+    // Build step 5: the starter shift models, written once (decision 9); hotels adapt them on ADM-05.
+    const shiftModels = await client.query(`SELECT count(*)::int AS n FROM master_values WHERE list_key = 'shift-model'`);
+    if ((shiftModels.rows[0] as { n: number } | undefined)?.n === 0) {
+      for (const [index, model] of STARTER_SHIFT_MODELS.entries()) {
+        const id = newId();
+        await client.query(
+          `INSERT INTO master_values (id, list_key, unit_id, code, label, labels, is_local, review_status, sort_order, created_by_id, updated_by_id)
+           VALUES ($1, 'shift-model', NULL, $2, $3, $4::jsonb, false, 'NOT_REQUIRED', $5, $6, $6)`,
+          [id, model.code, model.de, JSON.stringify({ en: model.en }), (index + 1) * 10, SYSTEM_USER_ID],
+        );
+        await client.query(`INSERT INTO shift_models (value_id, start_time, end_time, colour) VALUES ($1, $2, $3, $4)`, [
+          id,
+          model.startTime,
+          model.endTime,
+          model.colour,
+        ]);
       }
     }
 

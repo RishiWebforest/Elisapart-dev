@@ -145,6 +145,14 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
         };
       };
     }
+    case 'RosterWeek': {
+      // Step 5: who reads the hotel's roster drafts (roster.view_draft); a week's history names its shifts.
+      const { rosterWeekAccess } = await import('../../modules/roster/week.service');
+      return async (ctx, id) => {
+        const week = await rosterWeekAccess(ctx, id);
+        return { unitId: week.unitId, historyUnits: [week.unitId], label: week.label, href: week.href, manage: week.manage };
+      };
+    }
     case 'Template': {
       const { getTemplate } = await import('../templates/templates.service');
       return async (ctx, id) => {

@@ -85,6 +85,8 @@ describe('master data: the lists', () => {
       'document-type',
       'working-time-model',
       'area-type',
+      // Step 5: shift models.
+      'shift-model',
     ]);
     expect(view.lists[0]).toMatchObject({ storage: 'OWN_TABLE', screen: '/admin/employees?tab=departments', counts: null });
     expect(view.lists[1]).toMatchObject({ storage: 'GENERIC', allowsLocal: true, reviewLocal: true, screen: null });

@@ -1,0 +1,528 @@
+// The roster week and its draft (build step 5, part 1; docs/plans/roster.md, rules R-1 to R-7; TIME-01, TIME-02,
+// TIME-08, TIME-17, OQ-11, OQ-12). One hotel's week runs Monday to Sunday; its draft shifts are read and changed by
+// the roster admins only (employees see published versions, part 2). Several shifts a day and overlaps are
+// allowed and never warned about (TIME-08). A shift copies its model's times and name when it is made.
+import { withScope, type Tx } from '../../db/scope';
+import { writeAudit } from '../../platform/audit/audit.service';
+import { berlinDate, dateOnly, dayOf, isCalendarDay } from '../../platform/dates';
+import { AppError } from '../../platform/errors';
+import { isUuid } from '../../platform/lists';
+import { assertValueUsable } from '../../platform/masterdata/masterdata.service';
+import { sameIdAgain } from '../../platform/same-id';
+import { authorize, can } from '../../platform/rights/engine/authorize';
+import { actorOf, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
+import type { AuthContext } from '../../platform/rights/engine/types';
+import { checkTimes, minutesOf, SHIFT_MODEL_LIST, shiftModelsFor, type ShiftColour, type ShiftModelOption } from './shift-models.service';
+
+const VIEW_DRAFT = 'roster.view_draft';
+const EDIT = 'roster.edit';
+const PUBLISH = 'roster.publish';
+/** Decision 6 (TIME-17): who may be planned for a home-office day holds this right in the hotel. */
+const HOME_OFFICE = 'time.clock_home_office';
+const DAY = 86_400_000;
+
+const notFound = () => new AppError('NOT_FOUND', 404, 'This record does not exist.');
+const readOnly = () => new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can be changed while viewing as another person.');
+const invalid = (field: string, code: string, message: string) =>
+  new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
+const conflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this in the meantime. Please reload.');
+const weekOver = () => new AppError('INVALID_STATE', 409, 'This week is over; its roster stays as it was planned.');
+
+const addDays = (day: string, days: number) => dayOf(new Date(dateOnly(day).getTime() + days * DAY));
+/** The Monday of the week a day lies in (OQ-12). */
+export const mondayOf = (day: string) => {
+  const weekday = (dateOnly(day).getUTCDay() + 6) % 7;
+  return addDays(day, -weekday);
+};
+/** The ISO week number and year of a Monday. */
+export function isoWeekOf(monday: string): { year: number; week: number } {
+  const thursday = dateOnly(addDays(monday, 3));
+  const year = thursday.getUTCFullYear();
+  const firstThursday = dateOnly(mondayOf(`${year}-01-04`));
+  return { year, week: Math.round((thursday.getTime() - firstThursday.getTime()) / (7 * DAY)) + 1 };
+}
+const dayLabel = (day: string) => day.split('-').reverse().join('.');
+
+export interface RosterShift {
+  id: string;
+  shiftKey: string;
+  employeeId: string;
+  shiftDate: string;
+  startTime: string;
+  endTime: string;
+  endsNextDay: boolean;
+  plannedMinutes: number;
+  shiftModelValueId: string | null;
+  shiftModelName: string | null;
+  colour: ShiftColour;
+  unitDepartmentId: string;
+  locationId: string | null;
+  locationName: string | null;
+  locationText: string | null;
+  isHomeOffice: boolean;
+  internalNote: string | null;
+  version: number;
+}
+
+export interface RosterPerson {
+  employeeId: string;
+  name: string;
+  unitDepartmentId: string;
+  departmentName: string;
+  functionTitle: string | null;
+  /** Per day of the week (Monday first): whether the person works in the hotel that day (R-3). */
+  inHotel: boolean[];
+}
+
+export interface RosterWeekView {
+  unitId: string;
+  weekStart: string;
+  isoYear: number;
+  isoWeek: number;
+  /** The seven days, Monday first. */
+  days: string[];
+  /** Null while the week has no draft yet. */
+  week: { id: string; version: number; latestVersionNo: number; hasUnpublishedChanges: boolean } | null;
+  /** The week has ended: read-only (R-6, TIME-13). */
+  past: boolean;
+  departments: { id: string; name: string }[];
+  people: RosterPerson[];
+  shifts: RosterShift[];
+  /** The models a shift can be made from. */
+  models: ShiftModelOption[];
+  /** The hotel's active areas (step 4), for a shift's place. */
+  locations: { id: string; name: string }[];
+  may: { edit: boolean; publish: boolean };
+}
+
+type ShiftRow = {
+  id: string;
+  shiftKey: string;
+  employeeId: string;
+  shiftDate: Date;
+  startTime: string;
+  endTime: string;
+  endsNextDay: boolean;
+  plannedMinutes: number;
+  shiftModelValueId: string | null;
+  shiftModelName: string | null;
+  unitDepartmentId: string;
+  locationId: string | null;
+  locationText: string | null;
+  isHomeOffice: boolean;
+  internalNote: string | null;
+  version: number;
+  location: { name: string } | null;
+  shiftModel: { shiftModel: { colour: string } | null } | null;
+};
+const shiftSelect = {
+  id: true,
+  shiftKey: true,
+  employeeId: true,
+  shiftDate: true,
+  startTime: true,
+  endTime: true,
+  endsNextDay: true,
+  plannedMinutes: true,
+  shiftModelValueId: true,
+  shiftModelName: true,
+  unitDepartmentId: true,
+  locationId: true,
+  locationText: true,
+  isHomeOffice: true,
+  internalNote: true,
+  version: true,
+  location: { select: { name: true } },
+  shiftModel: { select: { shiftModel: { select: { colour: true } } } },
+} as const;
+
+const shiftOf = (row: ShiftRow): RosterShift => ({
+  id: row.id,
+  shiftKey: row.shiftKey,
+  employeeId: row.employeeId,
+  shiftDate: dayOf(row.shiftDate),
+  startTime: row.startTime,
+  endTime: row.endTime,
+  endsNextDay: row.endsNextDay,
+  plannedMinutes: row.plannedMinutes,
+  shiftModelValueId: row.shiftModelValueId,
+  shiftModelName: row.shiftModelName,
+  colour: (row.shiftModel?.shiftModel?.colour ?? 'grey') as ShiftColour,
+  unitDepartmentId: row.unitDepartmentId,
+  locationId: row.locationId,
+  locationName: row.location?.name ?? null,
+  locationText: row.locationText,
+  isHomeOffice: row.isHomeOffice,
+  internalNote: row.internalNote,
+  version: row.version,
+});
+
+function checkWeekStart(weekStart: string): string {
+  if (!isCalendarDay(weekStart)) throw invalid('weekStart', 'invalid', 'A day');
+  if (mondayOf(weekStart) !== weekStart) throw invalid('weekStart', 'not_monday', 'A Monday');
+  return weekStart;
+}
+
+/** R-6: a week whose Sunday lies before today is over. */
+const isPast = (weekStart: string, now: Date) => addDays(weekStart, 7) <= berlinDate(now);
+
+/** The people who work in the hotel during the week, with their department and function on the week's first such day. */
+async function peopleOf(tx: Tx, unitId: string, weekStart: string): Promise<RosterPerson[]> {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+  const rows = await tx.employeeUnit.findMany({
+    where: {
+      unitId,
+      effectiveFrom: { lte: dateOnly(days[6] as string) },
+      OR: [{ effectiveTo: null }, { effectiveTo: { gt: dateOnly(weekStart) } }],
+    },
+    orderBy: [{ effectiveFrom: 'asc' }, { id: 'asc' }],
+    select: {
+      employeeId: true,
+      effectiveFrom: true,
+      effectiveTo: true,
+      unitDepartmentId: true,
+      unitDepartment: { select: { department: { select: { name: true } } } },
+      functionValue: { select: { label: true } },
+      employee: { select: { firstName: true, lastName: true } },
+    },
+  });
+  const people = new Map<string, RosterPerson>();
+  for (const row of rows) {
+    const person = people.get(row.employeeId) ?? {
+      employeeId: row.employeeId,
+      name: `${row.employee.firstName} ${row.employee.lastName}`,
+      unitDepartmentId: row.unitDepartmentId,
+      departmentName: row.unitDepartment.department.name,
+      functionTitle: row.functionValue?.label ?? null,
+      inHotel: days.map(() => false),
+    };
+    days.forEach((day, i) => {
+      if (row.effectiveFrom <= dateOnly(day) && (row.effectiveTo === null || row.effectiveTo > dateOnly(day))) person.inHotel[i] = true;
+    });
+    people.set(row.employeeId, person);
+  }
+  return [...people.values()].sort((a, b) => a.departmentName.localeCompare(b.departmentName, 'de') || a.name.localeCompare(b.name, 'de'));
+}
+
+/**
+ * ADM-02: one hotel's week with its draft (R-2): for who may read drafts there (`roster.view_draft`; with the
+ * department scope only the departments the reader heads). Another hotel's week answers "not found".
+ */
+export async function rosterWeek(
+  ctx: AuthContext,
+  unitId: string,
+  weekStart: string,
+  options: { departmentId?: string | null } = {},
+): Promise<RosterWeekView> {
+  if (!isUuid(unitId) || (options.departmentId && !isUuid(options.departmentId))) throw notFound();
+  checkWeekStart(weekStart);
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, VIEW_DRAFT, { unitId, access: 'read' });
+    const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { id: true } });
+    if (!unit) throw notFound();
+    // The department scope (DH): only the departments the reader heads in this hotel (part 3 builds DH-02 on it).
+    const all = ctx.grants.units.get(unitId)?.get(VIEW_DRAFT)?.scopes.includes('ALL') ?? false;
+    const departmentScope = all ? null : (ctx.headedDepartments?.get(unitId) ?? []);
+    const weekRow = await tx.rosterWeek.findUnique({ where: { unitId_weekStart: { unitId, weekStart: dateOnly(weekStart) } } });
+    const departments = (
+      await tx.unitDepartment.findMany({
+        where: { unitId, active: true },
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+        select: { id: true, department: { select: { name: true } } },
+      })
+    )
+      .map((row) => ({ id: row.id, name: row.department.name }))
+      .filter((row) => departmentScope === null || departmentScope.includes(row.id));
+    const shown = (unitDepartmentId: string) =>
+      (departmentScope === null || departmentScope.includes(unitDepartmentId)) &&
+      (!options.departmentId || options.departmentId === unitDepartmentId);
+    const people = (await peopleOf(tx, unitId, weekStart)).filter((person) => shown(person.unitDepartmentId));
+    const shifts = weekRow
+      ? (
+          await tx.shift.findMany({
+            where: { rosterWeekId: weekRow.id },
+            orderBy: [{ shiftDate: 'asc' }, { startTime: 'asc' }, { id: 'asc' }],
+            select: shiftSelect,
+          })
+        )
+          .filter((row) => shown(row.unitDepartmentId))
+          .map(shiftOf)
+      : [];
+    const locations = await tx.location.findMany({
+      where: { unitId, active: true, kind: 'AREA' },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      select: { id: true, name: true },
+    });
+    const iso = isoWeekOf(weekStart);
+    const past = isPast(weekStart, ctx.now);
+    return {
+      unitId,
+      weekStart,
+      isoYear: iso.year,
+      isoWeek: iso.week,
+      days: Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)),
+      week: weekRow
+        ? {
+            id: weekRow.id,
+            version: weekRow.version,
+            latestVersionNo: weekRow.latestVersionNo,
+            hasUnpublishedChanges: weekRow.hasUnpublishedChanges,
+          }
+        : null,
+      past,
+      departments,
+      people,
+      shifts,
+      models: await shiftModelsFor(tx, unitId, { usable: true }),
+      locations,
+      may: {
+        edit: !past && !ctx.viewAs && (await can(tx, ctx, EDIT, { unitId, access: 'write' })),
+        publish: !past && !ctx.viewAs && (await can(tx, ctx, PUBLISH, { unitId, access: 'write' })),
+      },
+    };
+  });
+}
+
+export interface ShiftInput {
+  unitId: string;
+  employeeId: string;
+  shiftDate: string;
+  startTime: string;
+  endTime: string;
+  endsNextDay: boolean;
+  shiftModelValueId?: string | null;
+  unitDepartmentId?: string | null;
+  locationId?: string | null;
+  locationText?: string | null;
+  isHomeOffice?: boolean;
+  internalNote?: string | null;
+  /** Absent: a new shift (the same id again answers it). Present: a change of the shift read with this version. */
+  version?: number;
+}
+
+/** The week of a hotel, made on its first shift; locked for the change (R-7). */
+async function lockedWeek(tx: Tx, unitId: string, weekStart: string, by: string) {
+  await tx.$executeRaw`
+    INSERT INTO roster_weeks (id, unit_id, week_start, created_by_id)
+    VALUES (gen_random_uuid(), ${unitId}::uuid, ${weekStart}::date, ${by}::uuid)
+    ON CONFLICT (unit_id, week_start) DO NOTHING`;
+  const [row] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM roster_weeks WHERE unit_id = ${unitId}::uuid AND week_start = ${weekStart}::date FOR UPDATE`;
+  if (!row) throw notFound();
+  return tx.rosterWeek.findUniqueOrThrow({ where: { id: row.id } });
+}
+
+/** A draft change raises the week's version; once a version was published, the week has changes open. */
+async function touchWeek(tx: Tx, week: { id: string; latestVersionNo: number }) {
+  await tx.rosterWeek.update({
+    where: { id: week.id },
+    data: { version: { increment: 1 }, hasUnpublishedChanges: week.latestVersionNo > 0 },
+  });
+}
+
+/** One line for the week's history: who, which day, which times and model; never the internal note. */
+async function summaryOf(
+  tx: Tx,
+  shift: {
+    employeeId: string;
+    shiftDate: string;
+    startTime: string;
+    endTime: string;
+    endsNextDay: boolean;
+    shiftModelName: string | null;
+    isHomeOffice: boolean;
+  },
+) {
+  const employee = await tx.employee.findUnique({ where: { id: shift.employeeId }, select: { firstName: true, lastName: true } });
+  return [
+    employee ? `${employee.firstName} ${employee.lastName}` : shift.employeeId,
+    dayLabel(shift.shiftDate),
+    `${shift.startTime}–${shift.endTime}${shift.endsNextDay ? ' (+1)' : ''}`,
+    ...(shift.shiftModelName ? [shift.shiftModelName] : []),
+    ...(shift.isHomeOffice ? ['Home-Office'] : []),
+  ].join(' · ');
+}
+
+/** R-5 (decision 6): read before the transaction; another person's rights are never built inside one. */
+async function mayWorkFromHome(ctx: AuthContext, unitId: string, employeeId: string): Promise<boolean> {
+  const account = await withScope(scopeOf(ctx), (tx) =>
+    tx.user.findFirst({ where: { employeeId, kind: 'INTERNAL', status: 'ACTIVE' }, select: { id: true } }),
+  );
+  if (!account) return false;
+  const grants = await grantsOfAccount(account.id, ctx.now);
+  const info = grants?.units.get(unitId)?.get(HOME_OFFICE);
+  return Boolean(info && info.missing.length === 0 && info.scopes.length > 0);
+}
+
+/**
+ * ADM-03: makes a draft shift, or changes one (R-1, R-3 to R-7). The person works in the hotel that day; the model,
+ * if named, is usable there and gives its name; the department is the person's unless another of the hotel is
+ * named; a home-office day needs the person's home-office right. The same id again without a version answers the
+ * shift as it is (X-19).
+ */
+export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput): Promise<{ shift: RosterShift; weekVersion: number }> {
+  if (ctx.viewAs) throw readOnly();
+  if (!isUuid(id) || !isUuid(input.unitId) || !isUuid(input.employeeId)) throw notFound();
+  if (!isCalendarDay(input.shiftDate)) throw invalid('shiftDate', 'invalid', 'A day');
+  checkTimes(input.startTime, input.endTime, input.endsNextDay);
+  const locationText = input.locationText?.trim() || null;
+  const internalNote = input.internalNote?.trim() || null;
+  if (locationText && locationText.length > 80) throw invalid('locationText', 'too_long', 'At most 80 characters');
+  if (internalNote && internalNote.length > 500) throw invalid('internalNote', 'too_long', 'At most 500 characters');
+  const homeOffice = input.isHomeOffice === true;
+  const homeAllowed = homeOffice ? await mayWorkFromHome(ctx, input.unitId, input.employeeId) : false;
+  const weekStart = mondayOf(input.shiftDate);
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, EDIT, { unitId: input.unitId, access: 'write' });
+    const existing = await tx.shift.findUnique({ where: { id }, select: { ...shiftSelect, unitId: true, rosterWeekId: true } });
+    if (existing && existing.unitId !== input.unitId) throw notFound();
+    if (existing && input.version === undefined) {
+      const week = await tx.rosterWeek.findUniqueOrThrow({ where: { id: existing.rosterWeekId }, select: { version: true } });
+      return { shift: shiftOf(existing), weekVersion: week.version };
+    }
+    if (!existing && input.version !== undefined) throw notFound();
+    if (isPast(weekStart, ctx.now)) throw weekOver();
+    if (existing && isPast(mondayOf(dayOf(existing.shiftDate)), ctx.now)) throw weekOver();
+    const week = await lockedWeek(tx, input.unitId, weekStart, ctx.principal.userId);
+    if (existing) {
+      // Moved to another week: that week is locked too (lowest id first is not needed: one is new to this change).
+      await tx.$queryRaw`SELECT 1 AS locked FROM shifts WHERE id = ${id}::uuid FOR UPDATE`;
+      const current = await tx.shift.findUniqueOrThrow({ where: { id }, select: { version: true, rosterWeekId: true } });
+      if (current.version !== input.version) throw conflict();
+    }
+    const day = dateOnly(input.shiftDate);
+    const assignment = await tx.employeeUnit.findFirst({
+      where: {
+        employeeId: input.employeeId,
+        unitId: input.unitId,
+        effectiveFrom: { lte: day },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gt: day } }],
+      },
+      select: { unitDepartmentId: true },
+    });
+    if (!assignment) throw invalid('employeeId', 'not_in_hotel', 'The person does not work in this hotel on that day.');
+    let unitDepartmentId = assignment.unitDepartmentId;
+    if (input.unitDepartmentId) {
+      const department = isUuid(input.unitDepartmentId)
+        ? await tx.unitDepartment.findFirst({
+            where: { id: input.unitDepartmentId, unitId: input.unitId, active: true },
+            select: { id: true },
+          })
+        : null;
+      if (!department) throw invalid('unitDepartmentId', 'not_in_hotel', 'A department of this hotel');
+      unitDepartmentId = department.id;
+    }
+    let shiftModelName: string | null = null;
+    const shiftModelValueId = input.shiftModelValueId ?? null;
+    if (shiftModelValueId) {
+      shiftModelName = await assertValueUsable(tx, SHIFT_MODEL_LIST, input.unitId, shiftModelValueId, 'shiftModelValueId');
+      const values = await tx.shiftModel.findUnique({ where: { valueId: shiftModelValueId }, select: { valueId: true } });
+      if (!values) throw invalid('shiftModelValueId', 'no_values', 'This shift model has no times yet');
+    }
+    const locationId = input.locationId ?? null;
+    if (locationId) {
+      const location = isUuid(locationId)
+        ? await tx.location.findFirst({ where: { id: locationId, unitId: input.unitId, active: true }, select: { id: true } })
+        : null;
+      if (!location) throw invalid('locationId', 'not_in_hotel', 'A place of this hotel');
+    }
+    if (homeOffice && !homeAllowed) throw invalid('isHomeOffice', 'not_authorised', 'This person may not work from home.');
+    const data = {
+      rosterWeekId: week.id,
+      employeeId: input.employeeId,
+      shiftDate: day,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      endsNextDay: input.endsNextDay,
+      plannedMinutes: minutesOf(input.startTime, input.endTime, input.endsNextDay),
+      shiftModelValueId,
+      shiftModelName,
+      unitDepartmentId,
+      locationId,
+      locationText,
+      isHomeOffice: homeOffice,
+      internalNote,
+      updatedById: ctx.principal.userId,
+    };
+    const before = existing ? await summaryOf(tx, { ...shiftOf(existing) }) : null;
+    if (existing) {
+      if (existing.rosterWeekId !== week.id) {
+        const oldWeek = await tx.rosterWeek.findUniqueOrThrow({ where: { id: existing.rosterWeekId } });
+        await touchWeek(tx, oldWeek);
+      }
+      await tx.shift.update({ where: { id }, data: { ...data, version: { increment: 1 } } });
+    } else {
+      await tx.shift.create({ data: { id, unitId: input.unitId, shiftKey: id, ...data, createdById: ctx.principal.userId } });
+    }
+    await touchWeek(tx, week);
+    const after = await summaryOf(tx, { ...data, shiftDate: input.shiftDate });
+    if (before !== after || !existing)
+      await writeAudit(tx, actorOf(ctx, input.unitId), {
+        unitId: input.unitId,
+        module: 'roster',
+        entityType: 'RosterWeek',
+        entityId: week.id,
+        action: existing ? 'UPDATE' : 'CREATE',
+        changes: [{ field: 'shift', old: before, new: after }],
+      });
+    const row = await tx.shift.findUniqueOrThrow({ where: { id }, select: shiftSelect });
+    return { shift: shiftOf(row), weekVersion: week.version + 1 };
+  }).catch((error: unknown) =>
+    sameIdAgain(error, () =>
+      withScope(scopeOf(ctx), async (tx) => {
+        const row = await tx.shift.findUnique({ where: { id }, select: { ...shiftSelect, unitId: true, rosterWeekId: true } });
+        if (!row || row.unitId !== input.unitId) return null;
+        const week = await tx.rosterWeek.findUniqueOrThrow({ where: { id: row.rosterWeekId }, select: { version: true } });
+        return { shift: shiftOf(row), weekVersion: week.version };
+      }),
+    ),
+  );
+}
+
+/** ADM-03 "Delete": a draft shift goes (its history line names it); a shift already gone answers "not found". */
+export async function removeShift(ctx: AuthContext, id: string, input: { version: number }): Promise<{ weekVersion: number }> {
+  if (ctx.viewAs) throw readOnly();
+  if (!isUuid(id)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const seen = await tx.shift.findUnique({ where: { id }, select: { unitId: true, rosterWeekId: true, shiftDate: true } });
+    if (!seen) throw notFound();
+    await authorize(tx, ctx, EDIT, { unitId: seen.unitId, access: 'write' });
+    if (isPast(mondayOf(dayOf(seen.shiftDate)), ctx.now)) throw weekOver();
+    await tx.$queryRaw`SELECT 1 AS locked FROM roster_weeks WHERE id = ${seen.rosterWeekId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT 1 AS locked FROM shifts WHERE id = ${id}::uuid FOR UPDATE`;
+    const row = await tx.shift.findUnique({ where: { id }, select: shiftSelect });
+    if (!row) throw notFound();
+    if (row.version !== input.version) throw conflict();
+    const week = await tx.rosterWeek.findUniqueOrThrow({ where: { id: seen.rosterWeekId } });
+    const before = await summaryOf(tx, shiftOf(row));
+    await tx.shift.delete({ where: { id } });
+    await touchWeek(tx, week);
+    await writeAudit(tx, actorOf(ctx, seen.unitId), {
+      unitId: seen.unitId,
+      module: 'roster',
+      entityType: 'RosterWeek',
+      entityId: week.id,
+      action: 'DELETE',
+      changes: [{ field: 'shift', old: before, new: null }],
+    });
+    return { weekVersion: week.version + 1 };
+  });
+}
+
+/** The registry's access answer for a week (its history): who reads drafts in its hotel. */
+export async function rosterWeekAccess(ctx: AuthContext, id: string) {
+  if (!isUuid(id)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const week = await tx.rosterWeek.findUnique({ where: { id }, select: { unitId: true, weekStart: true } });
+    if (!week) throw notFound();
+    await authorize(tx, ctx, VIEW_DRAFT, { unitId: week.unitId, access: 'read' });
+    const weekStart = dayOf(week.weekStart);
+    const iso = isoWeekOf(weekStart);
+    return {
+      unitId: week.unitId,
+      label: `KW ${iso.week} · ${dayLabel(weekStart)}–${dayLabel(addDays(weekStart, 6))}`,
+      href: `/admin/roster?week=${weekStart}`,
+      manage: await can(tx, ctx, EDIT, { unitId: week.unitId, access: 'write' }),
+    };
+  });
+}

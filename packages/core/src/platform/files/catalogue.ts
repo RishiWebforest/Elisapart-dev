@@ -204,3 +204,17 @@ export const STARTER_WORKING_TIME_MODELS: ReadonlyArray<{
   { code: 'vz40', de: 'Vollzeit 40 h · 5 Tage', en: 'Full time 40 h · 5 days', weeklyMinutes: 2400, workdays: 5, leaveDays: 30 },
   { code: 'vz48', de: 'Vollzeit 48 h · 6 Tage', en: 'Full time 48 h · 6 days', weeklyMinutes: 2880, workdays: 6, leaveDays: 30 },
 ];
+
+/** Build step 5 (decision 9): the starter shift models, written once as central values; each hotel adapts them. */
+export const STARTER_SHIFT_MODELS: ReadonlyArray<{
+  code: string;
+  de: string;
+  en: string;
+  startTime: string;
+  endTime: string;
+  colour: string;
+}> = [
+  { code: 'frueh', de: 'Früh', en: 'Early', startTime: '06:30', endTime: '14:30', colour: 'blue' },
+  { code: 'spaet', de: 'Spät', en: 'Late', startTime: '14:00', endTime: '22:00', colour: 'teal' },
+  { code: 'housekeeping', de: 'Housekeeping', en: 'Housekeeping', startTime: '08:00', endTime: '16:00', colour: 'green' },
+];

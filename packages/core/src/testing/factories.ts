@@ -149,3 +149,26 @@ export async function functionValues(labels: readonly string[]): Promise<Record<
   for (const label of labels) result[label] = await functionValue(label);
   return result;
 }
+
+/** Switches modules live (stage PRODUCTION) in a hotel, as an approved go-live would; `by` is who approved it. */
+export async function moduleLive(unitId: string, modules: readonly string[], by: string): Promise<void> {
+  await system(async (tx) => {
+    for (const module of modules) {
+      const existing = await tx.unitModule.findFirst({ where: { unitId, module: module as never }, select: { id: true } });
+      if (existing) continue;
+      const goLive = await tx.goLiveRecord.create({
+        data: {
+          id: newId(),
+          unitId,
+          module: module as never,
+          approvedById: by,
+          effectiveDate: new Date('2026-01-01'),
+          releaseVersion: 'test',
+        },
+      });
+      await tx.unitModule.create({
+        data: { id: newId(), unitId, module: module as never, stage: 'PRODUCTION', currentGoLiveId: goLive.id },
+      });
+    }
+  });
+}

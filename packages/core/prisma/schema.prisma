@@ -35,29 +35,31 @@ enum UnitStatus {
 /// A hotel or the Central/Group entity: the tenant. PLAT-01, PLAT-09, PLAT-12, PLAT-51 · SA-01, SA-03.
 /// RLS: visible when its id is in app.unit_ids or the scope is system.
 model Unit {
-  id              String     @id @db.Uuid
+  rosterWeeks     RosterWeek[]
+  shifts          Shift[]
+  id              String       @id @db.Uuid
   type            UnitType
   /// 2–5 upper-case letters, used in every process number. Fixed for ever once codeFixedAt is set (trigger).
-  code            String     @unique(map: "units_code_key")
-  codeFixedAt     DateTime?  @map("code_fixed_at") @db.Timestamptz(6)
+  code            String       @unique(map: "units_code_key")
+  codeFixedAt     DateTime?    @map("code_fixed_at") @db.Timestamptz(6)
   name            String
-  shortName       String     @map("short_name")
-  legalEntityName String?    @map("legal_entity_name")
+  shortName       String       @map("short_name")
+  legalEntityName String?      @map("legal_entity_name")
   street          String?
-  postalCode      String?    @map("postal_code")
+  postalCode      String?      @map("postal_code")
   city            String?
-  country         String     @default("DE")
+  country         String       @default("DE")
   /// ISO 3166-2 subdivision, e.g. DE-BB; drives the public-holiday list.
-  federalState    String?    @map("federal_state")
-  timezone        String     @default("Europe/Berlin")
-  status          UnitStatus @default(SETUP)
-  sortOrder       Int        @default(0) @map("sort_order")
-  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdById     String?    @map("created_by_id") @db.Uuid
-  updatedAt       DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedById     String?    @map("updated_by_id") @db.Uuid
-  version         Int        @default(1)
-  archivedAt      DateTime?  @map("archived_at") @db.Timestamptz(6)
+  federalState    String?      @map("federal_state")
+  timezone        String       @default("Europe/Berlin")
+  status          UnitStatus   @default(SETUP)
+  sortOrder       Int          @default(0) @map("sort_order")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById     String?      @map("created_by_id") @db.Uuid
+  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById     String?      @map("updated_by_id") @db.Uuid
+  version         Int          @default(1)
+  archivedAt      DateTime?    @map("archived_at") @db.Timestamptz(6)
 
   jobRunLogs               JobRunLog[]
   createdBy                User?                   @relation("UnitCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "units_created_by_id_fkey")
@@ -199,6 +201,10 @@ enum DeactivationReason {
 /// An account that can sign in. AUTH-06, AUTH-14, PLAT-09, PLAT-60, PLAT-73, HR-01, HR-15 · SA-04.
 /// Never deleted: deactivated, later anonymised by retention. Units come from grants, not from here.
 model User {
+  shiftModelsUpdated      ShiftModel[]        @relation("ShiftModelUpdatedBy")
+  rosterWeeksCreated      RosterWeek[]        @relation("RosterWeekCreatedBy")
+  shiftsCreated           Shift[]             @relation("ShiftCreatedBy")
+  shiftsUpdated           Shift[]             @relation("ShiftUpdatedBy")
   id                      String              @id @db.Uuid
   kind                    UserKind
   /// The person's employee record; the rights engine reads it for "own" records.
@@ -1561,16 +1567,18 @@ model Department {
 
 /// A department as it exists in one hotel. OQ-15, TIME-04. Unit-owned.
 model UnitDepartment {
-  id           String   @id @db.Uuid
-  unitId       String   @map("unit_id") @db.Uuid
-  departmentId String   @map("department_id") @db.Uuid
-  active       Boolean  @default(true)
-  sortOrder    Int      @default(0) @map("sort_order")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdById  String?  @map("created_by_id") @db.Uuid
-  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedById  String?  @map("updated_by_id") @db.Uuid
-  version      Int      @default(1)
+  shiftModelsDefault ShiftModel[]
+  shifts             Shift[]
+  id                 String       @id @db.Uuid
+  unitId             String       @map("unit_id") @db.Uuid
+  departmentId       String       @map("department_id") @db.Uuid
+  active             Boolean      @default(true)
+  sortOrder          Int          @default(0) @map("sort_order")
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById        String?      @map("created_by_id") @db.Uuid
+  updatedAt          DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById        String?      @map("updated_by_id") @db.Uuid
+  version            Int          @default(1)
 
   unit       Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_departments_unit_id_fkey")
   department Department     @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "unit_departments_department_id_fkey")
@@ -1590,6 +1598,7 @@ model UnitDepartment {
 /// Group-level: which hotels a person belongs to, and so who may see them, comes from EmployeeUnit.
 /// Never deleted. Salary, bank details and working conditions are separate tables of build step 3.
 model Employee {
+  shifts                  Shift[]
   id                      String                  @id @db.Uuid
   employeeNumber          String                  @unique(map: "employees_employee_number_key") @map("employee_number")
   firstName               String                  @map("first_name")
@@ -1800,6 +1809,8 @@ model MasterList {
 /// One value of a simple governed list. PLAT-61, PLAT-62, PLAT-63 · SA-08, ADM-79, COM-30.
 /// Central when unitId is empty, else a hotel's own (row-level security as on settings). Never deleted.
 model MasterValue {
+  shiftModel       ShiftModel?        @relation("ShiftModelValue")
+  shiftsOfModel    Shift[]            @relation("ShiftShiftModel")
   id               String             @id @db.Uuid
   listKey          String             @map("list_key")
   unitId           String?            @map("unit_id") @db.Uuid
@@ -3749,6 +3760,7 @@ enum LocationSource {
 /// Build step 4 (TECH-14, OQ-67, OQ-125): an apartment or a general area of a hotel. RLS: the hotel.
 /// Deactivated, never deleted (PLAT-63); hotels only (trigger).
 model Location {
+  shifts                  Shift[]
   id                      String         @id @db.Uuid
   unitId                  String         @map("unit_id") @db.Uuid
   kind                    LocationKind
@@ -3803,5 +3815,90 @@ model LocationNote {
 
   @@index([locationId, createdAt(sort: Desc)], map: "location_notes_location_idx")
   @@map("location_notes")
+  @@schema("public")
+}
+
+/// Build step 5, part 1 (docs/plans/roster.md, TIME-08, PLAT-64): the times of a value of the master list
+/// `shift-model` (a side table, like `working_time_models`). A shift copies them when it is made.
+model ShiftModel {
+  valueId                 String   @id @map("value_id") @db.Uuid
+  startTime               String   @map("start_time")
+  endTime                 String   @map("end_time")
+  endsNextDay             Boolean  @default(false) @map("ends_next_day")
+  colour                  String   @default("blue")
+  defaultUnitDepartmentId String?  @map("default_unit_department_id") @db.Uuid
+  parameters              Json     @default("{}")
+  updatedAt               DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById             String?  @map("updated_by_id") @db.Uuid
+  version                 Int      @default(1)
+
+  value                 MasterValue     @relation("ShiftModelValue", fields: [valueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_models_value_id_fkey")
+  defaultUnitDepartment UnitDepartment? @relation(fields: [defaultUnitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_models_default_unit_department_id_fkey")
+  updatedBy             User?           @relation("ShiftModelUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shift_models_updated_by_id_fkey")
+
+  @@map("shift_models")
+  @@schema("public")
+}
+
+/// Build step 5 (TIME-01 to TIME-03, OQ-12): one hotel's roster for one Monday-to-Sunday week. Its draft is
+/// `shifts`; part 2 adds the published versions.
+model RosterWeek {
+  id                    String   @id @db.Uuid
+  unitId                String   @map("unit_id") @db.Uuid
+  weekStart             DateTime @map("week_start") @db.Date
+  latestVersionNo       Int      @default(0) @map("latest_version_no")
+  hasUnpublishedChanges Boolean  @default(false) @map("has_unpublished_changes")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById           String?  @map("created_by_id") @db.Uuid
+  version               Int      @default(1)
+
+  unit      Unit    @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_weeks_unit_id_fkey")
+  createdBy User?   @relation("RosterWeekCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_weeks_created_by_id_fkey")
+  shifts    Shift[]
+
+  @@unique([unitId, weekStart], map: "roster_weeks_unit_week_key")
+  @@map("roster_weeks")
+  @@schema("public")
+}
+
+/// Build step 5 (TIME-02, TIME-08): the draft of a week, never shown to employees. `shiftKey` names the same
+/// shift across the draft and every published version (part 2).
+model Shift {
+  id                String   @id @db.Uuid
+  unitId            String   @map("unit_id") @db.Uuid
+  rosterWeekId      String   @map("roster_week_id") @db.Uuid
+  shiftKey          String   @map("shift_key") @db.Uuid
+  employeeId        String   @map("employee_id") @db.Uuid
+  shiftDate         DateTime @map("shift_date") @db.Date
+  startTime         String   @map("start_time")
+  endTime           String   @map("end_time")
+  endsNextDay       Boolean  @default(false) @map("ends_next_day")
+  plannedMinutes    Int      @map("planned_minutes")
+  shiftModelValueId String?  @map("shift_model_value_id") @db.Uuid
+  shiftModelName    String?  @map("shift_model_name")
+  unitDepartmentId  String   @map("unit_department_id") @db.Uuid
+  locationId        String?  @map("location_id") @db.Uuid
+  locationText      String?  @map("location_text")
+  isHomeOffice      Boolean  @default(false) @map("is_home_office")
+  internalNote      String?  @map("internal_note")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById       String?  @map("created_by_id") @db.Uuid
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById       String?  @map("updated_by_id") @db.Uuid
+  version           Int      @default(1)
+
+  unit           Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_unit_id_fkey")
+  week           RosterWeek     @relation(fields: [rosterWeekId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_roster_week_id_fkey")
+  employee       Employee       @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_employee_id_fkey")
+  shiftModel     MasterValue?   @relation("ShiftShiftModel", fields: [shiftModelValueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_shift_model_value_id_fkey")
+  unitDepartment UnitDepartment @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_unit_department_id_fkey")
+  location       Location?      @relation(fields: [locationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_location_id_fkey")
+  createdBy      User?          @relation("ShiftCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_created_by_id_fkey")
+  updatedBy      User?          @relation("ShiftUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_updated_by_id_fkey")
+
+  @@unique([rosterWeekId, shiftKey], map: "shifts_week_key_key")
+  @@index([unitId, shiftDate], map: "shifts_unit_date_idx")
+  @@index([employeeId, shiftDate], map: "shifts_employee_date_idx")
+  @@map("shifts")
   @@schema("public")
 }

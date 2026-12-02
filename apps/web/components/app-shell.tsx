@@ -9,6 +9,7 @@ import {
   Bell,
   Building2,
   Cable,
+  CalendarDays,
   Check,
   Contact,
   DoorOpen,
@@ -92,6 +93,8 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
   employees: { href: '/admin/employees', section: 'administration', label: 'employees', Icon: Contact },
   // ADM-59 (step 4): apartments and areas of the hotel.
   apartments: { href: '/admin/apartments', section: 'administration', label: 'apartments', Icon: DoorOpen },
+  // ADM-02, ADM-05 (step 5): the roster of the hotel and its shift models.
+  'roster-admin': { href: '/admin/roster', section: 'administration', label: 'roster-admin', Icon: CalendarDays },
   'hotel-settings': {
     href: '/admin/master-data',
     section: 'administration',
