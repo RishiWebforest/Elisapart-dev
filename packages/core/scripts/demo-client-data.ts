@@ -7,6 +7,8 @@
 import { systemScope, withScope } from '../src/db/scope';
 import {
   approveGoLive,
+  setModuleRowStage,
+  deactivateMasterValue,
   assignRole,
   bootstrap,
   buildAuthContext,
@@ -486,14 +488,24 @@ export async function seedClientHotel(
 
   // Build step 5: the roster, as in the demo: this and next week published, Svenja's changed Wednesday waits for
   // her confirmation, the week after next a draft that Agnieszka (head of Housekeeping) commented on.
+  // Review 08, F-10: Jan (head of Front Office) is away this week with a stand-in, so he is not on the roster.
   const staffOf = (department: Department) =>
-    CLIENT_PEOPLE.filter((person) => person.department === department && person.model).map((person) => ({
+    CLIENT_PEOPLE.filter((person) => person.department === department && person.model && person.first !== 'Jan').map((person) => ({
       id: id(person.first).employeeId,
       userId: id(person.first).userId,
     }));
+  // Review 08, F-10: Roster & Time goes live through the go-live service, dated today, with its history line.
+  const rosterStage = await system((tx) =>
+    tx.unitModule.findFirst({ where: { unitId: hotelId, module: 'roster' }, select: { stage: true } }),
+  );
+  if (rosterStage?.stage !== 'PRODUCTION') {
+    if (!rosterStage || rosterStage.stage === 'OFF')
+      await setModuleRowStage(await sa(), hotelId, 'roster-time', { from: 'OFF', to: 'TEST' });
+    await approveGoLive(await sa(), hotelId, { rows: ['roster-time'], effectiveDate: day(0), note: 'Vorführung: Dienstplan' });
+    clearGrantCache();
+  }
   await seedDemoRoster({
     unitId: hotelId,
-    approvedBy: admin.userId,
     planner: id('Miriam').userId,
     people: {
       frontOffice: staffOf('FO'),
@@ -529,6 +541,17 @@ export async function seedClientDemo(): Promise<ClientHotelResult & { accounts: 
   });
   clearGrantCache();
   const result = await seedClientHotel({ userId: adminId, email }, hotelId);
+  // Review 08, F-10: the two starter working-time models would sit beside the client's own four (two look alike);
+  // in the client demo's own database nobody uses them, so they are taken out of the list.
+  for (const label of ['Vollzeit 40 h · 5 Tage', 'Vollzeit 48 h · 6 Tage']) {
+    const starter = await system((tx) =>
+      tx.masterValue.findFirst({
+        where: { listKey: 'working-time-model', unitId: null, label, active: true },
+        select: { id: true, version: true },
+      }),
+    );
+    if (starter) await deactivateMasterValue(await buildAuthContext(adminId), starter.id, { version: starter.version });
+  }
   const accounts = await system((tx) => tx.user.count({ where: { kind: { not: 'SYSTEM' } } }));
   return { ...result, accounts };
 }

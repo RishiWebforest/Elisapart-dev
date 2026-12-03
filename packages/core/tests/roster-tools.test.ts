@@ -462,10 +462,11 @@ describe("the demo's roster (scripts/demo-roster.ts)", () => {
     const lea = await make(fo);
     const ayse = await make(hk);
     await setDepartmentHead(sa, newId(), { unitDepartmentId: hk, employeeId: ayse.id, effectiveFrom: dayFromToday(0) });
+    // Review 08, F-10: the seed no longer switches the roster live; the hotel has it usable, as the demos do.
+    await moduleLive(demo, ['roster', 'time'], superAdmin);
     clearGrantCache();
     const result = await seedDemoRoster({
       unitId: demo,
-      approvedBy: superAdmin,
       planner,
       people: { frontOffice: [jonas, lea], housekeeping: [ayse], changed: jonas, commenter: ayse },
     });

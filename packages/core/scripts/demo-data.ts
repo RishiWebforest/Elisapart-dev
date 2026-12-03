@@ -462,7 +462,6 @@ export async function seedDemo(): Promise<DemoSummary> {
   // Build step 5: Potsdam plans with the roster (two published weeks, an open confirmation, a commented draft).
   await seedDemoRoster({
     unitId: potsdam,
-    approvedBy: marlene,
     planner: tobias.userId as string,
     people: {
       frontOffice: [jonas, lea, nina, paul].map((p) => ({ id: p.id, userId: p.userId })),

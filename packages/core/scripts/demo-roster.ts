@@ -1,7 +1,8 @@
 // The demos' roster (build step 5, part 3; docs/plans/roster.md): the hotel plans with the roster. This week and the
 // next are published; one front-office person's Wednesday next week was changed and published again, so their
 // confirmation waits; the week after next is a draft the head of Housekeeping commented on. Used by the demo
-// (Jonas, Ayşe) and the client demo (Svenja, Agnieszka). Everything through the services.
+// (Jonas, Ayşe) and the client demo (Svenja, Agnieszka). Everything through the services. The roster must be usable in the
+// hotel already (review 08, F-10): the usual demo's Potsdam has it in pilot, the client demo approves its go-live first.
 import { systemScope, withScope } from '../src/db/scope';
 import { buildAuthContext, commentDraft, newId, publishWeeks, saveShift } from '../src';
 import { berlinDate } from '../src/platform/dates';
@@ -19,29 +20,10 @@ type Person = { id: string; userId: string | null };
 
 export async function seedDemoRoster(input: {
   unitId: string;
-  approvedBy: string;
   planner: string;
   people: { frontOffice: Person[]; housekeeping: Person[]; changed: Person; commenter: Person };
 }): Promise<{ weeks: number; shifts: number }> {
   const { unitId, planner } = input;
-  // The roster (and the time module it shares a switch with) live in Potsdam, as an approved go-live would.
-  await system(async (tx) => {
-    for (const module of ['roster', 'time'] as const) {
-      const existing = await tx.unitModule.findFirst({ where: { unitId, module }, select: { id: true } });
-      const goLive = await tx.goLiveRecord.create({
-        data: {
-          id: newId(),
-          unitId,
-          module,
-          approvedById: input.approvedBy,
-          effectiveDate: new Date('2026-11-01'),
-          releaseVersion: 'demo',
-        },
-      });
-      if (existing) await tx.unitModule.update({ where: { id: existing.id }, data: { stage: 'PRODUCTION', currentGoLiveId: goLive.id } });
-      else await tx.unitModule.create({ data: { id: newId(), unitId, module, stage: 'PRODUCTION', currentGoLiveId: goLive.id } });
-    }
-  });
   const model = async (label: string) =>
     (
       await system((tx) =>
