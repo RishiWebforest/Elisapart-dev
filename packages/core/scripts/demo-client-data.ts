@@ -26,6 +26,7 @@ import {
   startRepresentation,
   type AuthContext,
 } from '../src';
+import { seedDemoRoster } from './demo-roster';
 import { hashPassword } from '../src/modules/auth/crypto';
 import { berlinDate } from '../src/platform/dates';
 
@@ -481,6 +482,25 @@ export async function seedClientHotel(
     substituteUserId: id('Svenja').userId,
     startsAt: new Date().toISOString(),
     endsAt: new Date(Date.now() + 7 * DAY).toISOString(),
+  });
+
+  // Build step 5: the roster, as in the demo: this and next week published, Svenja's changed Wednesday waits for
+  // her confirmation, the week after next a draft that Agnieszka (head of Housekeeping) commented on.
+  const staffOf = (department: Department) =>
+    CLIENT_PEOPLE.filter((person) => person.department === department && person.model).map((person) => ({
+      id: id(person.first).employeeId,
+      userId: id(person.first).userId,
+    }));
+  await seedDemoRoster({
+    unitId: hotelId,
+    approvedBy: admin.userId,
+    planner: id('Miriam').userId,
+    people: {
+      frontOffice: staffOf('FO'),
+      housekeeping: staffOf('HK'),
+      changed: { id: id('Svenja').employeeId, userId: id('Svenja').userId },
+      commenter: { id: id('Agnieszka').employeeId, userId: id('Agnieszka').userId },
+    },
   });
 
   return { employees: CLIENT_PEOPLE.length, tasks, people: [{ email: admin.email, what: 'Owner: Super Admin' }, ...people] };

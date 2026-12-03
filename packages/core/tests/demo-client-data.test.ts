@@ -47,7 +47,7 @@ describe('the client demo: invented people shaped like the export', () => {
       admin = { userId: id, email: (await system((tx) => tx.user.findUniqueOrThrow({ where: { id }, select: { email: true } }))).email };
     });
 
-    it('makes every person with a department and a function, the newcomer still in onboarding, heads and a representation', async () => {
+    it('makes every person with a department and a function, the newcomer still in onboarding, heads, a representation and the roster', async () => {
       const suffix = `T${Date.now().toString(36).slice(-4)}`.toUpperCase();
       const result = await seedClientHotel(admin, hotel, { suffix });
       expect(result.employees).toBe(16);
@@ -74,6 +74,12 @@ describe('the client demo: invented people shaped like the export', () => {
       const representations = await system((tx) => tx.representation.count({ where: { unitId: hotel, status: 'ACTIVE' } }));
       expect(representations).toBe(1);
       expect(result.tasks).toBe(6);
+      // Build step 5: the roster, two published weeks, one change waiting, a draft with a head's comment.
+      expect(await system((tx) => tx.rosterVersion.count({ where: { unitId: hotel } }))).toBe(3);
+      expect(
+        await system((tx) => tx.shiftChange.count({ where: { unitId: hotel, requiresAcknowledgment: true, acknowledgedAt: null } })),
+      ).toBe(1);
+      expect(await system((tx) => tx.rosterDraftComment.count({ where: { unitId: hotel } }))).toBe(1);
     });
   });
 });
