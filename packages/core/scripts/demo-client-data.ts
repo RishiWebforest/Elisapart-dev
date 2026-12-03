@@ -3,7 +3,9 @@
 // (counts only: 14 employees, an operations manager and the owner; four hour patterns in the export's numbers;
 // 25 to 30 days of leave; 14 salaries, 15 bank accounts; one newcomer whose record is nearly empty). No value
 // here comes from the export: every name, address, number, salary and IBAN is made up, and this file never
-// reads the export. Everything is done through the services, as the demo's Super Admin, like `demo-data.ts`.
+// reads the export. Records are made through the services, as the demo's Super Admin, like `demo-data.ts`; only the
+// demo accounts (with their password and active status) and the finished onboarding of the others are written directly
+// (review 08, section 8).
 import { systemScope, withScope } from '../src/db/scope';
 import {
   approveGoLive,

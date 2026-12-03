@@ -1,7 +1,8 @@
 // Review 08 fixes (docs/plans/review-08-fixes.md): the tests of each part beyond the review's probes
 // (review-08-a to -e). Part 1: people who leave (F-01, decision 2; plan decision 3). Part 2: department heads and
 // confirmations (F-02 to F-04, decisions 3 and 4). Part 3: the tools and the clock change. Part 4: lock orders reported by
-// the review and reproduced here with the deterministic hold first (F-13, F-21). Hotels QLA, QLB.
+// the review and reproduced here with the deterministic hold first (F-13, F-21). Part 6: every way of writing a shift
+// asks "works in this hotel" (X-21, decision 9) and the roster's same-moment tests with the hold (F-18). Hotels QLA, QLB.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   acknowledgeShiftChange,
@@ -569,5 +570,155 @@ describe('review 08 fixes, part 4: the reported lock pairs, each with the determ
       ['SELECT 1 FROM shift_changes WHERE id = $1 FOR UPDATE', [change.id]],
     );
     expect(clean(result), holdLine(result)).toEqual(noDeadlock);
+  });
+});
+
+describe('review 08 fixes, part 6: every way of writing a shift, and the same moment (X-21, F-18)', () => {
+  it('every way of writing a shift asks "works in this hotel": the drawer refuses, a copy skips, a publication leaves out', async () => {
+    const leaver = await staff();
+    const colleague = await staff();
+    const source = nextMonday();
+    // The next week, reserved like every other test's weeks (it is `plus(source, 7)`).
+    const target = nextMonday();
+    await saveShift(await sa(), newId(), shift(unitA, leaver.employeeId, plus(source, 1)));
+    await saveShift(await sa(), newId(), shift(unitA, colleague.employeeId, plus(source, 1)));
+    // The exit on the source week's Sunday: the source week stays, the target week is after it.
+    await setExitDate(await sa(), leaver.employeeId, { version: await version(leaver.employeeId), exitDate: plus(source, 6) });
+    const drawer = await answer(saveShift(await sa(), newId(), shift(unitA, leaver.employeeId, plus(target, 2))));
+    const control = await answer(saveShift(await sa(), newId(), shift(unitA, colleague.employeeId, plus(target, 2))));
+    const copied = await copyShifts(await sa(), newId(), {
+      unitId: unitA,
+      sourceWeekStart: source,
+      targetWeekStart: target,
+      scope: 'WEEK',
+    });
+    const byPerson = new Map(copied.people.map((person) => [person.employeeId, person]));
+    // A draft of the leaver written before the fix (straight into the table): the publication leaves it out.
+    const week = await weekOf(unitA, target);
+    const legacy = newId();
+    await system((tx) =>
+      tx.shift.create({
+        data: {
+          id: legacy,
+          unitId: unitA,
+          rosterWeekId: week.id,
+          shiftKey: legacy,
+          employeeId: leaver.employeeId,
+          shiftDate: new Date(`${plus(target, 3)}T00:00:00Z`),
+          startTime: '06:30',
+          endTime: '14:30',
+          endsNextDay: false,
+          plannedMinutes: 480,
+          unitDepartmentId: depA,
+          createdById: superAdmin,
+          updatedById: superAdmin,
+        },
+      }),
+    );
+    await publish(unitA, target);
+    const published = await system((tx) =>
+      tx.publishedShift.findMany({ where: { rosterVersion: { rosterWeekId: week.id } }, select: { employeeId: true } }),
+    );
+    expect({
+      drawer,
+      control,
+      leaverCopied: byPerson.get(leaver.employeeId)?.created ?? 0,
+      leaverWhy: byPerson.get(leaver.employeeId)?.reasons,
+      colleagueCopied: byPerson.get(colleague.employeeId)?.created,
+      publishedLeaver: published.filter((row) => row.employeeId === leaver.employeeId).length,
+      publishedColleague: published.filter((row) => row.employeeId === colleague.employeeId).length > 0,
+    }).toEqual({
+      drawer: 'VALIDATION_ERROR:employeeId.not_in_hotel',
+      control: 'ok',
+      leaverCopied: 0,
+      leaverWhy: ['employeeId.not_in_hotel'],
+      colleagueCopied: 1,
+      publishedLeaver: 0,
+      publishedColleague: true,
+    });
+  });
+
+  /** A person with a change waiting for confirmation (version 2 moved the start). */
+  async function openChange() {
+    const p = await staff();
+    const m = nextMonday();
+    const s1 = await saveShift(await sa(), newId(), shift(unitA, p.employeeId, plus(m, 3)));
+    await publish(unitA, m);
+    await saveShift(await sa(), s1.shift.id, {
+      ...shift(unitA, p.employeeId, plus(m, 3), { startTime: '10:00' }),
+      version: s1.shift.version,
+    });
+    await publish(unitA, m);
+    const change = await system((tx) =>
+      tx.shiftChange.findFirstOrThrow({
+        where: { employeeId: p.employeeId, requiresAcknowledgment: true, acknowledgedAt: null, supersededById: null },
+      }),
+    );
+    return { p, m, change };
+  }
+
+  it('a confirmation sent twice at the same moment: both wait for the held change, both answer, one confirmation', async () => {
+    const { p, change } = await openChange();
+    let answers: string[] = [];
+    const held = await holdThen(
+      ['SELECT 1 FROM shift_changes WHERE id = $1 FOR UPDATE', [change.id]],
+      async () => {
+        const ctx = await as(p.account);
+        answers = await Promise.all([answer(acknowledgeShiftChange(ctx, change.id)), answer(acknowledgeShiftChange(ctx, change.id))]);
+      },
+      null,
+    );
+    const row = await system((tx) =>
+      tx.shiftChange.findUniqueOrThrow({ where: { id: change.id }, select: { acknowledgedAt: true, version: true } }),
+    );
+    expect({ waited: held.waited, answers, confirmed: row.acknowledgedAt !== null }, holdLine(held)).toEqual({
+      waited: true,
+      answers: ['ok', 'ok'],
+      confirmed: true,
+    });
+  });
+
+  it('a draft change against a publication of its week: the change waits for the week, then saves', async () => {
+    const p = await staff();
+    const m = nextMonday();
+    const s1 = await saveShift(await sa(), newId(), shift(unitA, p.employeeId, plus(m, 2)));
+    const week = await weekOf(unitA, m);
+    const held = await holdThen(
+      ['SELECT 1 FROM roster_weeks WHERE id = $1 FOR UPDATE', [week.id]],
+      async () =>
+        saveShift(await sa(), s1.shift.id, {
+          ...shift(unitA, p.employeeId, plus(m, 2), { startTime: '09:00' }),
+          version: s1.shift.version,
+        }),
+      ['UPDATE roster_weeks SET version = version + 1 WHERE id = $1', [week.id]],
+    );
+    expect({ waited: held.waited, call: held.call, holder: isDatabaseError(held.second) }, holdLine(held)).toEqual({
+      waited: true,
+      call: 'ok',
+      holder: false,
+    });
+  });
+
+  it('two publications of one week at the same moment: one publishes, the other answers "changed meanwhile"', async () => {
+    const p = await staff();
+    const m = nextMonday();
+    await saveShift(await sa(), newId(), shift(unitA, p.employeeId, plus(m, 2)));
+    const week = await weekOf(unitA, m);
+    let answers: string[] = [];
+    const held = await holdThen(
+      ['SELECT 1 FROM roster_weeks WHERE id = $1 FOR UPDATE', [week.id]],
+      async () => {
+        const ctx = await sa();
+        const asked = { unitId: unitA, weeks: [{ weekId: week.id, version: week.version }] };
+        answers = await Promise.all([answer(publishWeeks(ctx, newId(), asked)), answer(publishWeeks(ctx, newId(), asked))]);
+      },
+      null,
+    );
+    const versions = await system((tx) => tx.rosterVersion.count({ where: { rosterWeekId: week.id } }));
+    expect({ waited: held.waited, answers: [...answers].sort(), versions }, holdLine(held)).toEqual({
+      waited: true,
+      answers: ['VERSION_CONFLICT', 'ok'],
+      versions: 1,
+    });
   });
 });

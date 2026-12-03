@@ -248,8 +248,8 @@ test('copy a week into the next and undo it; publish; the noticeboard print show
 test('a department head reads the draft of their department and comments; the planners see the comment', async ({ page, browser }) => {
   await page.setViewportSize({ width: 1440, height: 1024 });
   const { admin, hotel, step3 } = fixtures();
-  const [department] = await systemRows<{ id: string }>(
-    `SELECT ud.id FROM unit_departments ud JOIN departments d ON d.id = ud.department_id WHERE ud.unit_id = $1 AND d.code = 'E3'`,
+  const [department] = await systemRows<{ id: string; name: string }>(
+    `SELECT ud.id, d.name FROM unit_departments ud JOIN departments d ON d.id = ud.department_id WHERE ud.unit_id = $1 AND d.code = 'E3'`,
     [hotel],
   );
   const [uwe] = await systemRows<{ employee_id: string }>(`SELECT employee_id FROM users WHERE email = $1`, [step3.uwe]);
@@ -288,13 +288,35 @@ test('a department head reads the draft of their department and comments; the pl
     await shot(head, 'dh01');
     await head.goto(`/department/roster-draft?week=${week}`);
     await expect(head.locator('[data-head-person="Laura Akte"]').getByText('06:30–14:30')).toBeVisible();
+    // Review 08, F-18: only the people of the department Uwe heads.
+    const rows = head.locator('[data-head-person]');
+    const count = await rows.count();
+    expect(count).toBeGreaterThan(0);
+    for (let n = 0; n < count; n += 1) await expect(rows.nth(n)).toContainText(department?.name ?? '');
     await head.getByLabel('Dein Kommentar zum Entwurf').fill('Montag bitte zu zweit besetzen.');
     await head.getByRole('button', { name: 'Kommentar senden' }).click();
     await expect(head.locator('[data-draft-comments]').getByText('Montag bitte zu zweit besetzen.')).toBeVisible();
     await shot(head, 'dh02');
-    await context.close();
 
     // The planner sees it on the week.
+    await page.reload();
+    await page.locator('[data-open-comments]').click();
+    await expect(page.locator('[data-admin-comments]').getByText('Montag bitte zu zweit besetzen.')).toBeVisible();
+
+    // Review 08, F-18: after the next publication the head no longer sees the comment; the planners keep it.
+    const [row] = await systemRows<{ id: string; version: number }>(
+      `SELECT id, version FROM roster_weeks WHERE unit_id = $1 AND week_start = $2`,
+      [hotel, week],
+    );
+    const publication = v7();
+    const published = await page.request.post(`/api/v1/admin/roster/publications/${publication}`, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { unitId: hotel, weeks: [{ weekId: row?.id, version: row?.version }] },
+    });
+    expect(published.status()).toBe(200);
+    await head.reload();
+    await expect(head.locator('[data-draft-comments]').getByText('Montag bitte zu zweit besetzen.')).toHaveCount(0);
+    await context.close();
     await page.reload();
     await page.locator('[data-open-comments]').click();
     await expect(page.locator('[data-admin-comments]').getByText('Montag bitte zu zweit besetzen.')).toBeVisible();

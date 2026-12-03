@@ -8,6 +8,7 @@ import {
   clearGrantCache,
   createDepartment,
   createEmployee,
+  linkAccount,
   disconnectDb,
   newId,
   setUnitDepartment,
@@ -100,6 +101,21 @@ beforeAll(async () => {
       functionValueId: await functionValue('Rezeption'),
     })
   ).id;
+  // Review 08, F-18: the signed-in employee is a colleague with a record of their own, so "confirms nothing of others"
+  // is asked with another person's real change, not with an id nobody has.
+  const colleague = await createEmployee(sa, newId(), {
+    employeeNumber: `RC-${Date.now().toString(36)}`,
+    firstName: 'Carla',
+    lastName: 'Kollegin',
+    email: `carla-${newId()}@example.test`,
+    phone: '+49 331 555 7172',
+    entryDate: '2026-01-01',
+    unitId: unit,
+    unitDepartmentId,
+    functionValueId: await functionValue('Rezeption'),
+  });
+  await linkAccount(sa, colleague.id, { version: colleague.version, userId: staff.id });
+  clearGrantCache();
   director = await signedIn(la.email);
   employee = await signedIn(staff.email);
 });
@@ -282,11 +298,40 @@ describe('publication and confirmation through the routes (part 2)', () => {
     const other = newId();
     const refused = await publish(request('POST', `/api/v1/admin/roster/publications/${other}`, body, employee), params(other));
     expect(refused.status).toBe(403);
-    // The employee reads the published week; there is no change to confirm, and another id is not theirs.
+    // The employee reads the published week. Review 08, F-18: Romy's shift is changed and published again; her real change
+    // is not the colleague's to confirm ("not found"), and nothing is confirmed.
     expect((await mine(request('GET', `/api/v1/roster?weekStart=${day}&unitId=${unit}`, undefined, employee), none)).status).toBe(200);
-    const nobody = newId();
-    expect((await acknowledge(request('POST', `/api/v1/roster/changes/${nobody}/acknowledge`, {}, employee), params(nobody))).status).toBe(
-      404,
+    const changed = await putShift(
+      request(
+        'PUT',
+        `/api/v1/admin/roster/shifts/${id}`,
+        { unitId: unit, employeeId, shiftDate: day, startTime: '09:00', endTime: '17:00', endsNextDay: false, version: 1 },
+        director,
+      ),
+      params(id),
     );
+    expect(changed.status).toBe(200);
+    const again2 = (await (await preview(request('GET', asked, undefined, director), none)).json()) as {
+      data: { weeks: { weekId: string; version: number }[] };
+    };
+    const second = newId();
+    const republished = await publish(
+      request(
+        'POST',
+        `/api/v1/admin/roster/publications/${second}`,
+        { unitId: unit, weeks: [{ weekId: again2.data.weeks[0]?.weekId, version: again2.data.weeks[0]?.version }] },
+        director,
+      ),
+      params(second),
+    );
+    expect(republished.status).toBe(200);
+    const romys = await system((tx) =>
+      tx.shiftChange.findFirstOrThrow({ where: { employeeId, requiresAcknowledgment: true, acknowledgedAt: null } }),
+    );
+    expect(
+      (await acknowledge(request('POST', `/api/v1/roster/changes/${romys.id}/acknowledge`, {}, employee), params(romys.id))).status,
+    ).toBe(404);
+    const still = await system((tx) => tx.shiftChange.findUniqueOrThrow({ where: { id: romys.id }, select: { acknowledgedAt: true } }));
+    expect(still.acknowledgedAt).toBeNull();
   });
 });

@@ -422,7 +422,7 @@ describe('a published week keeps its past days (R-6)', () => {
   });
 });
 
-describe('readers of two hotels (AGENT.md §2; R-2)', () => {
+describe('readers of two hotels (AGENT.md §6; R-2)', () => {
   it("a director of B who works in A reads A's published week as an employee, never A's draft or its confirmations", async () => {
     const jan = await staff('Jan');
     const monday = nextMonday();

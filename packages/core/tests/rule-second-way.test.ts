@@ -499,9 +499,10 @@ describe('X-21: a second way runs what the first way runs', () => {
 
   // Review 06, F-26 and review 07, F-07 (decision 6): the list of second ways is compared with the code, per
   // function. Every function that writes role assignments, rights given by hand, a role's rights, department
-  // heads, representations, file links, document types or personnel documents, or deactivates someone, must
+  // heads, representations, file links, document types, personnel documents, shifts or published shifts (review 08,
+  // decision 9), or deactivates someone, must
   // be named here with the rows that cover it. A new function that does any of these fails this test until it
-  // has its row. What the scan cannot see is in `tests/support/second-way-scan.ts` and AGENT.md §2.
+  // has its row. What the scan cannot see is in `tests/support/second-way-scan.ts` and AGENT.md §6.
   const WRITERS: Record<string, string> = {
     'src/modules/access/accounts.service.ts#deactivateAccount': 'the Users page: rows "deactivation", "the end of a representation"',
     'src/modules/access/granting.service.ts#assignRoleTx':
@@ -542,6 +543,20 @@ describe('X-21: a second way runs what the first way runs', () => {
     'src/modules/hr/representation.service.ts#runRepresentationTick':
       'the job starts and ends through `close`: row "the end of a representation, every way"',
     'src/modules/hr/representation.service.ts#startRepresentation': 'the first way to start one; the substitute rules (works-in)',
+    // Review 08, decision 9 (F-18): the roster's shifts and published shifts; every way of writing a shift runs the
+    // drawer's checks (`checkShiftFacts`), "works in this hotel" among them.
+    'src/modules/roster/leavers.ts#releaseShiftsOf.run':
+      "a leaver's draft shifts removed at the exit, deactivation and an assignment's end: `review-08-fixes.test.ts` (part 1)",
+    'src/modules/roster/publication.service.ts#publishOne':
+      'the one way a version is published; a leaver\'s draft is left out: `review-08-fixes.test.ts` (part 6, "every way of writing a shift"), probe P-RL-c',
+    'src/modules/roster/tools.service.ts#applyShiftModel': "an applied model runs the drawer's checks: probe P-RX (with its control)",
+    'src/modules/roster/tools.service.ts#copyShifts':
+      'a copy runs the drawer\'s checks: `review-08-fixes.test.ts` (part 6, "every way of writing a shift"; part 3, the clock change)',
+    'src/modules/roster/tools.service.ts#undoMassUpdate':
+      'undo restores only what its mass change made or changed, in weeks not over: probes P-RE, P-RU',
+    'src/modules/roster/week.service.ts#removeShift': "the drawer's removal (a person who left may lose a shift; nothing to check)",
+    'src/modules/roster/week.service.ts#saveShift':
+      'the first way, the drawer: `review-08-fixes.test.ts` (part 6, "every way of writing a shift"), probes P-RL-a, P-RL-b',
     'src/platform/files/attach.ts#attachFile': 'the one way a file joins a record (X-20): row "use the existing file"',
     'src/platform/files/attach.ts#detachLink': 'the one way a file leaves a record (X-20): row "a formal warning"',
     'src/platform/files/document-types.ts#setDocumentTypeRules':

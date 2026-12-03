@@ -1,5 +1,6 @@
 // The demo data (pnpm demo:setup). Everything a person could do through the screens is done through
-// the same services, as the Super Admin of the demo, so every rule and every audit entry is real.
+// the same services, as the Super Admin of the demo, so every rule and every audit entry is real (the demo accounts
+// with their password and status are written directly; review 08, section 8).
 // Only what no screen offers is written directly: accounts that are already active with a password
 // (a real account is invited and sets its own). All names and addresses are invented.
 import { systemScope, withScope } from '../src/db/scope';

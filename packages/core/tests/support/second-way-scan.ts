@@ -5,7 +5,7 @@
 // - a nested write under another table (`roleAssignments: { create: … }`);
 // - SQL in a string or template, in any case, quoted or not, across lines (`UPDATE "role_assignments"`);
 // - a deactivation: `status` or `lifecycleStatus` set to anything that names `DEACTIVATED` inside `data`.
-// What it cannot see (AGENT.md §2): a write built at run time from a table name held in a variable, and a call
+// What it cannot see (AGENT.md §6): a write built at run time from a table name held in a variable, and a call
 // into a function of another package. A function without a name (an arrow passed as an argument) is counted
 // for the named function around it.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -22,6 +22,9 @@ export const WATCHED_MODELS: Record<string, string> = {
   fileLink: 'file_links',
   documentType: 'document_types',
   personnelDocument: 'personnel_documents',
+  // Review 08, decision 9 (F-18): the roster's shifts and published shifts.
+  shift: 'shifts',
+  publishedShift: 'published_shifts',
 };
 const WRITE_METHODS = new Set([
   'create',

@@ -267,7 +267,7 @@ describe('the draft of a week (R-1 to R-7)', () => {
   });
 });
 
-describe('who reads a draft (R-2; readers of two hotels, AGENT.md §2)', () => {
+describe('who reads a draft (R-2; readers of two hotels, AGENT.md §6)', () => {
   it('an employee reads no draft; a department head only their department; a director of B who works in A no draft of A', async () => {
     const front = await person(unitA, depFront);
     const house = await person(unitA, depHouse);

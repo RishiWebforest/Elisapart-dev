@@ -12,7 +12,7 @@ The module is switchable: a hotel uses it once its stage is pilot or live (`modu
 | `roster_weeks` | A hotel (row-level security) | `week_start` a Monday (check); unique per hotel and week; made by the first shift (`INSERT … ON CONFLICT`); `version` counts every draft change; `latest_version_no` (0 until part 2 publishes), `has_unpublished_changes` (only after a publication). The app role cannot delete |
 | `shifts` | A hotel (row-level security) | One draft shift. `shift_key` (stable across versions, part 2), the day within the week (trigger `app.shift_in_week`, `SHIFT_NOT_IN_WEEK`), times, `planned_minutes`, the model as source and its name copied, department, area (`location_id`, an AREA of step 4) or `location_text`, `is_home_office`, `internal_note`. Deleted for real while a draft |
 
-The master list `shift-model` (`platform/masterdata/lists.ts`, GENERIC, local values allowed, not reviewed). A hotel's own model counts as a central model (MD-3: `central_mapping_id` required). Three starter models are seeded once (`STARTER_SHIFT_MODELS` in `platform/files/catalogue.ts`, by `rights/seed.ts`): Früh 06:30–14:30, Spät 14:00–22:00, Housekeeping 08:00–16:00.
+The master list `shift-model` (`platform/masterdata/lists.ts`, GENERIC, local values allowed, not reviewed). A hotel's own model counts as a central model (MD-3: `central_mapping_id` required). Three starter models are seeded once (`STARTER_SHIFT_MODELS` in `platform/files/catalogue.ts`, by `rights/seed.ts`): Früh 06:30–14:30, Spät 14:00–22:00, Housekeeping 08:00–16:00. They are central values: a hotel adds its own beside them, it does not change them (the plan's decision 9 said each hotel changes them; review 08, section 8).
 
 ## Services
 
@@ -26,7 +26,7 @@ The master list `shift-model` (`platform/masterdata/lists.ts`, GENERIC, local va
 | Rule | Where | Error |
 |---|---|---|
 | R-1: draft shifts with `roster.edit` in the hotel; a hotel's model values with `roster.shift_models_manage` there; central values with `admin.master_data_central` | services | `PERMISSION_DENIED` 403 |
-| R-2: the draft is read with `roster.view_draft`; with the DEPARTMENT scope only the departments the reader heads (`ctx.headedDepartments`). Another hotel's week answers `UNIT_OUT_OF_SCOPE` (rule R-19 of the platform for a list of another hotel), an unknown hotel `NOT_FOUND` | `rosterWeek` | 403, 404 |
+| R-2: the draft is read with `roster.view_draft`; with the DEPARTMENT scope only the departments the reader heads (`ctx.headedDepartments`). Another hotel's week answers `UNIT_OUT_OF_SCOPE` (rule R-19 of the platform for a list of another hotel); an unknown hotel answers 403 too, since the rights check refuses first (review 08, section 8) | `rosterWeek` | 403, 404 |
 | R-3: a shift is for a person with an assignment in the hotel covering the day; the grid offers only those days | `saveShift` | `VALIDATION_ERROR` `employeeId.not_in_hotel` 400 |
 | R-4: several shifts a day and overlaps are allowed; an end at or before the start needs "ends the next day"; at most 24 hours | `checkTimes` | `VALIDATION_ERROR` `endTime.before_start` / `too_long` 400 |
 | R-5: a home-office shift needs `time.clock_home_office` for the person in the hotel (decision 6) | `saveShift` | `VALIDATION_ERROR` `isHomeOffice.not_authorised` 400 |
@@ -37,7 +37,7 @@ The master list `shift-model` (`platform/masterdata/lists.ts`, GENERIC, local va
 
 ## History
 
-Every draft change writes one line to the week's history (record type `RosterWeek`, field `shift`): who, which day, times and model; never the internal note. A model's changes go to its master value's history (`MasterValue`, fields `shiftTimes`, `colour`, `defaultDepartment`, `parameters`): there is no record type `ShiftModel` (a difference from the plan).
+Every draft change of a shift's person, day, times or model writes one line to the week's history (record type `RosterWeek`, field `shift`): who, which day, times and model; never the internal note. A change of department, area, place or note alone writes none (review 08, F-17; a known issue). A model's changes go to its master value's history (`MasterValue`, fields `shiftTimes`, `colour`, `defaultDepartment`, `parameters`): there is no record type `ShiftModel` (a difference from the plan).
 
 ## Tests
 
@@ -63,7 +63,7 @@ Every draft change writes one line to the week's history (record type `RosterWee
 - `publication.service.ts`: `diffWeek`, `fieldsChanged`, `deadlineOf`, `plannedTimes` (pure); `publicationPreview` (ADM-04), `publishWeeks` (R-8 to R-13). The week rows are locked in id order; the publication id is looked for again under the locks.
 - `confirmation.service.ts`: `myRoster` (EMP-02), `myShift` (EMP-03), `acknowledgeShiftChange`, `myOpenShiftChanges` (Home), `rosterAcknowledgments` (ADM-06), `SHIFT_CHANGE_REMINDERS` (the reminder source), `shiftChangeAccess` and `publishedWeekAccess` (messages, registry).
 - `rosterWeek` now answers what is published beside the draft: each shift's `state` (`NEW`, `CHANGED`, `PUBLISHED`), `needsConfirmation`, `openConfirmation`, the published shifts the draft deleted (`removed`), `openConfirmations`.
-- Settings `ROSTER_SETTINGS`: `roster.ack.deadlineMode` (`BEFORE_SHIFT_START`), `roster.ack.deadlineHours` (24), both a hotel may set; `roster.ack.reminderMinWindowHours` (2, central). The dialog may choose hours for one publication.
+- Settings `ROSTER_SETTINGS`: `roster.ack.deadlineMode` (`BEFORE_SHIFT_START`), `roster.ack.deadlineHours` (24), both a hotel may set (to any value: "only stricter" is not enforced, review 08 F-16, a known issue); `roster.ack.reminderMinWindowHours` (2, central). The dialog may choose hours for one publication.
 - Messages (group `roster`, or `acknowledgments` where the person must act): `roster.week.published` (first publication, everyone with a shift), `roster.shift.changed` (confirm by …), `roster.shift.changed-info`, `roster.ack.reminder`, `roster.ack.expired` and `roster.ack.late` (to who holds `roster.acknowledgments_view`).
 - Routes: `admin/roster/publication` (GET preview), `admin/roster/publications/:id` (POST), `admin/roster/acknowledgments` (GET), `roster` (GET), `roster/shifts/:key` (GET), `roster/changes/:id/acknowledge` (POST), `me/shift-changes` (GET). Screens: `/roster`, `/roster/shift/[key]`, `/admin/roster/acknowledgments`, the publish dialog `components/roster/publish-dialog.tsx`, Home's `components/roster/shift-change-actions.tsx`. Menu entry "Dienstplan & Zeit" (`roster-time`, `roster.view_published`).
 - The person export's part "work" has the sheets "Dienstplan" (the latest version of each week) and "Schichtänderungen".
@@ -102,7 +102,7 @@ Two columns on `shifts`: `copy_conflict_mark` (`SAME_DAY`: copied with "mark" on
 | R-14: a model is applied only to draft shifts of a week not over that differ from its times and are not as published; a chosen shift outside that set refuses the whole change | `shiftModelApplyCandidates`, `applyShiftModel` | `INVALID_STATE` 409 (detail `shiftIds.not_draft`) |
 | R-16: only the hotel's latest mass change, and only while every week it touched still has the version it left (a later change, a copy, an applied model or a publication moves it on); undone once | `undoMassUpdate`, `undoFor` | `UNDO_NOT_AVAILABLE` 409 |
 | R-17: a head reads the draft of the departments they head and comments on them; the admins read every comment, the head only those for the draft not published yet | `rosterWeek`, `draftComments`, `commentDraft` | `NOT_FOUND` 404 (another department), `INVALID_STATE` (no draft, week over) |
-| R-18: the print shows the latest published week, no notes, for who holds `roster.export_pdf` | `rosterPrint` | `PERMISSION_DENIED` 403 |
+| R-18: the print shows the latest published week, no notes, for who holds `roster.export_pdf`; a head only the departments they head (review 08) | `rosterPrint` | `PERMISSION_DENIED` 403 (the plan said 404) |
 
 Tests: `tests/roster-tools.test.ts` (9: copy, undo with its race, apply, comparison, heads and print, the demo's roster), a row in `rule-same-id.test.ts` for the comments, `apps/web/tests/roster-routes.test.ts` (25), the browser flows in `roster.spec.ts` (copy and undo, print, the head's comment).
 
