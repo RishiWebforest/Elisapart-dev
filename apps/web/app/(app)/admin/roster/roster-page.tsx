@@ -210,6 +210,8 @@ export function RosterPage({
         else if (field === 'shiftModelValueId' && detail.code === 'no_values') fields.modelId = t('error-no-times');
         else if (field === 'endTime' && detail.code === 'before_start') fields.endTime = t('end-must-be-after-start');
         else if (field === 'endTime' && detail.code === 'too_long') fields.endTime = t('error-too-long');
+        // Review 08, F-14: a time the clocks jump over on that day.
+        else if (detail.code === 'not_on_day' && (field === 'startTime' || field === 'endTime')) fields[field] = t('error-not-on-day');
       }
       if (form || Object.keys(fields).length > 0) return { form, fields };
     }

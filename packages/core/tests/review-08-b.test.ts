@@ -215,8 +215,7 @@ describe('P-RM a shift moved onto a day that has passed by the publication break
 // ── P-RI ─────────────────────────────────────────────────────────────────
 
 describe('P-RI the same id reaches another hotel’s copy or publication (X-19)', () => {
-  // KNOWN-ISSUE: review 08, F-11 (P-RI)
-  it.fails('P-RI a reader of two hotels (directs B, works in A) sends A’s copy id and publication id for hotel B', async () => {
+  it('P-RI a reader of two hotels (directs B, works in A) sends A’s copy id and publication id for hotel B', async () => {
     const A = hotelC;
     const B = hotelD;
     const reader = await readerOfTwoHotels(B.unitId, A.unitId);
@@ -298,8 +297,7 @@ describe('P-RI the same id reaches another hotel’s copy or publication (X-19)'
 // ── P-RE ─────────────────────────────────────────────────────────────────
 
 describe('P-RE a copy that skips everything becomes the hotel’s latest mass change (R-16)', () => {
-  // KNOWN-ISSUE: review 08, F-12 (P-RE)
-  it.fails('P-RE an undoable copy A1 into U; then a copy S -> T (published) that skips its only shift', async () => {
+  it('P-RE an undoable copy A1 into U; then a copy S -> T (published) that skips its only shift', async () => {
     const E = hotelE;
     const dir = () => as(E.director);
     const a = await person(E);
@@ -347,8 +345,7 @@ describe('P-RE a copy that skips everything becomes the hotel’s latest mass ch
 // ── P-RU ─────────────────────────────────────────────────────────────────
 
 describe('P-RU undo after the week is over (R-6)', () => {
-  // KNOWN-ISSUE: review 08, F-12 (P-RU)
-  it.fails('P-RU a copy into week M made on Sunday M+6 12:00; undone on Monday M+7 08:00', async () => {
+  it('P-RU a copy into week M made on Sunday M+6 12:00; undone on Monday M+7 08:00', async () => {
     const F = hotelF;
     const a = await person(F);
     const M = mondayAhead(4);
@@ -378,65 +375,59 @@ describe('P-RU undo after the week is over (R-6)', () => {
 // ── P-RD ─────────────────────────────────────────────────────────────────
 
 describe('P-RD a shift edited while it is removed answers a database error', () => {
-  // KNOWN-ISSUE: review 08, F-13 (P-RD)
-  it.fails(
-    'P-RD removeShift(S) and saveShift(S, same day) meet on the held shift row, up to 12 rounds',
-    async () => {
-      const C = hotelC;
-      const p = await person(C);
-      const monday = nextMonday();
-      const shiftDay = plus(monday, 1);
-      const ctx = await as(C.director);
-      // Control: one after the other.
-      const c = await saveShift(ctx, newId(), shiftIn(C, p, shiftDay));
-      const cRemove = await answer(removeShift(ctx, c.shift.id, { version: c.shift.version }));
-      const cSave = await answer(
-        saveShift(ctx, c.shift.id, { ...shiftIn(C, p, shiftDay, { startTime: '07:00' }), version: c.shift.version }),
-      );
-      // Probe.
-      const lines: string[] = [];
-      let dbRounds = 0;
-      let helper = 0;
-      let n = 0;
-      for (; n < 12; n += 1) {
-        const s = await saveShift(ctx, newId(), shiftIn(C, p, shiftDay));
-        let results: string[];
-        try {
-          results = await atTheSameMoment(
-            (tx) => tx.$queryRawUnsafe(`SELECT 1 AS locked FROM shifts WHERE id = $1::uuid FOR UPDATE`, s.shift.id),
-            [
-              () => answer(removeShift(ctx, s.shift.id, { version: s.shift.version })).then((x) => `remove ${x}`),
-              () =>
-                answer(saveShift(ctx, s.shift.id, { ...shiftIn(C, p, shiftDay, { startTime: '07:00' }), version: s.shift.version })).then(
-                  (x) => `save ${x}`,
-                ),
-            ],
-          );
-        } catch (error) {
-          results = [`helper: ${String(error).slice(0, 80)}`];
-          helper += 1;
-        }
-        lines.push(results.join(' + '));
-        if (results.some(isDbError)) {
-          dbRounds += 1;
-          n += 1;
-          break;
-        }
+  it('P-RD removeShift(S) and saveShift(S, same day) meet on the held shift row, up to 12 rounds', async () => {
+    const C = hotelC;
+    const p = await person(C);
+    const monday = nextMonday();
+    const shiftDay = plus(monday, 1);
+    const ctx = await as(C.director);
+    // Control: one after the other.
+    const c = await saveShift(ctx, newId(), shiftIn(C, p, shiftDay));
+    const cRemove = await answer(removeShift(ctx, c.shift.id, { version: c.shift.version }));
+    const cSave = await answer(
+      saveShift(ctx, c.shift.id, { ...shiftIn(C, p, shiftDay, { startTime: '07:00' }), version: c.shift.version }),
+    );
+    // Probe.
+    const lines: string[] = [];
+    let dbRounds = 0;
+    let helper = 0;
+    let n = 0;
+    for (; n < 12; n += 1) {
+      const s = await saveShift(ctx, newId(), shiftIn(C, p, shiftDay));
+      let results: string[];
+      try {
+        results = await atTheSameMoment(
+          (tx) => tx.$queryRawUnsafe(`SELECT 1 AS locked FROM shifts WHERE id = $1::uuid FOR UPDATE`, s.shift.id),
+          [
+            () => answer(removeShift(ctx, s.shift.id, { version: s.shift.version })).then((x) => `remove ${x}`),
+            () =>
+              answer(saveShift(ctx, s.shift.id, { ...shiftIn(C, p, shiftDay, { startTime: '07:00' }), version: s.shift.version })).then(
+                (x) => `save ${x}`,
+              ),
+          ],
+        );
+      } catch (error) {
+        results = [`helper: ${String(error).slice(0, 80)}`];
+        helper += 1;
       }
-      const obs = `control (one after the other): remove=${cRemove} save=${cSave} | same moment: rounds=${n} roundsWithDbError=${dbRounds} helperFailures=${helper} outcomes=${JSON.stringify([...new Set(lines)])}`;
-      out(`P-RD ${obs}`);
-      expect(cRemove === 'ok' && cSave === 'NOT_FOUND' && helper === 0, `control ${obs}`).toBe(true);
-      expect(dbRounds, `P-RD ${obs}`).toBe(0);
-    },
-    120_000,
-  );
+      lines.push(results.join(' + '));
+      if (results.some(isDbError)) {
+        dbRounds += 1;
+        n += 1;
+        break;
+      }
+    }
+    const obs = `control (one after the other): remove=${cRemove} save=${cSave} | same moment: rounds=${n} roundsWithDbError=${dbRounds} helperFailures=${helper} outcomes=${JSON.stringify([...new Set(lines)])}`;
+    out(`P-RD ${obs}`);
+    expect(cRemove === 'ok' && cSave === 'NOT_FOUND' && helper === 0, `control ${obs}`).toBe(true);
+    expect(dbRounds, `P-RD ${obs}`).toBe(0);
+  }, 120_000);
 });
 
 // ── P-RT ─────────────────────────────────────────────────────────────────
 
 describe('P-RT the spring-forward night (DT-1)', () => {
-  // KNOWN-ISSUE: review 08, F-14 (P-RT)
-  it.fails('P-RT a shift 02:30-03:15 on 2027-03-28, saved and published on 2027-03-20', async () => {
+  it('P-RT a shift 02:30-03:15 on 2027-03-28, saved and published on 2027-03-20', async () => {
     const G = hotelG;
     const night = { shiftDate: '2027-03-28', startTime: '02:30', endTime: '03:15', endsNextDay: false };
     const times = plannedTimes(night);

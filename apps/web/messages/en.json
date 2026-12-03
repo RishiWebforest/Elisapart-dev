@@ -4802,6 +4802,7 @@
     "end-must-be-after-start": "End must be after start.",
     "error-home-office": "This person has no home-office authorisation in this hotel; without it the shift is not saved.",
     "error-no-times": "This shift model has no times yet.",
+    "error-not-on-day": "This time does not exist on that day: the clocks go forward an hour.",
     "error-not-in-hotel": "The person does not work in this hotel on this day.",
     "error-too-long": "A shift lasts at most 24 hours.",
     "february-2026": "February 2026",

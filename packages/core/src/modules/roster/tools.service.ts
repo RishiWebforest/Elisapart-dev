@@ -15,7 +15,7 @@ import { authorize } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { draftSides, fieldsChanged, latestPublished } from './publication.service';
-import { minutesOf, SHIFT_MODEL_LIST } from './shift-models.service';
+import { shiftMinutes, SHIFT_MODEL_LIST } from './shift-models.service';
 import { checkShiftFacts, isoWeekOf, lockedWeek, mayWorkFromHome, mondayOf, touchWeek } from './week.service';
 import { lockPeople } from './presence';
 import { departmentScopeOf, withinScope } from './scope';
@@ -30,6 +30,7 @@ const invalid = (field: string, code: string, message: string) =>
   new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
 const weekOver = () => new AppError('INVALID_STATE', 409, 'This week is over; its roster stays as it was planned.');
 const nothingToCopy = () => new AppError('NOTHING_TO_COPY', 409, 'The source has no shifts for this choice.');
+const conflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this meanwhile.');
 const noUndo = () => new AppError('UNDO_NOT_AVAILABLE', 409, 'Only the latest mass change can be undone, while nothing changed since.');
 
 const addDays = (day: string, days: number) => dayOf(new Date(dateOnly(day).getTime() + days * DAY));
@@ -83,10 +84,14 @@ async function namesOf(tx: Tx, ids: readonly string[]): Promise<Map<string, stri
   return new Map(rows.map((row) => [row.id, `${row.firstName} ${row.lastName}`]));
 }
 
-/** The answer of a mass change made earlier, from its items (X-19: the same id again). */
-async function resultOf(tx: Tx, id: string): Promise<MassResult | null> {
-  const row = await tx.rosterMassUpdate.findUnique({ where: { id }, select: { id: true, kind: true, resultSummary: true } });
+/**
+ * The answer of a mass change made earlier, from its items (X-19: the same id again). Review 08, F-11: only for the
+ * same hotel; an id used in another hotel answers "not found".
+ */
+async function resultOf(tx: Tx, id: string, unitId: string): Promise<MassResult | null> {
+  const row = await tx.rosterMassUpdate.findUnique({ where: { id }, select: { id: true, unitId: true, kind: true, resultSummary: true } });
   if (!row) return null;
+  if (row.unitId !== unitId) throw notFound();
   return { ...(row.resultSummary as unknown as Omit<MassResult, 'id' | 'kind'>), id: row.id, kind: row.kind as MassKind };
 }
 
@@ -127,7 +132,7 @@ export async function copyShifts(ctx: AuthContext, id: string, input: CopyInput)
   const kind: MassKind = input.scope === 'WEEK' ? 'COPY_WEEK' : input.scope === 'DEPARTMENT' ? 'COPY_DEPARTMENT' : 'COPY_EMPLOYEES';
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, EDIT, { unitId: input.unitId, access: 'write' });
-    const done = await resultOf(tx, id);
+    const done = await resultOf(tx, id, input.unitId);
     if (done) return done;
     const sourceWeek = await tx.rosterWeek.findUnique({
       where: { unitId_weekStart: { unitId: input.unitId, weekStart: dateOnly(input.sourceWeekStart) } },
@@ -147,7 +152,7 @@ export async function copyShifts(ctx: AuthContext, id: string, input: CopyInput)
       source.map((side) => side.employeeId),
     );
     const target = await lockedWeek(tx, input.unitId, input.targetWeekStart, ctx.principal.userId);
-    const again = await resultOf(tx, id);
+    const again = await resultOf(tx, id, input.unitId);
     if (again) return again;
     if (source.length === 0) throw nothingToCopy();
     const today = berlinDate(ctx.now);
@@ -225,7 +230,7 @@ export async function copyShifts(ctx: AuthContext, id: string, input: CopyInput)
           startTime: entry.side.startTime,
           endTime: entry.side.endTime,
           endsNextDay: entry.side.endsNextDay,
-          plannedMinutes: minutesOf(entry.side.startTime, entry.side.endTime, entry.side.endsNextDay),
+          plannedMinutes: shiftMinutes(entry.day, entry.side.startTime, entry.side.endTime, entry.side.endsNextDay),
           shiftModelValueId: entry.facts.shiftModelValueId,
           shiftModelName: entry.facts.shiftModelName ?? entry.side.shiftModelName,
           unitDepartmentId: entry.facts.unitDepartmentId,
@@ -267,7 +272,7 @@ export async function copyShifts(ctx: AuthContext, id: string, input: CopyInput)
       changes: [{ field: 'copied', old: `KW ${isoWeekOf(input.sourceWeekStart).week}`, new: `${result.created} / ${result.skipped}` }],
     });
     return result;
-  }).catch((error: unknown) => sameIdAgain(error, () => withScope(scopeOf(ctx), (tx) => resultOf(tx, id))));
+  }).catch((error: unknown) => sameIdAgain(error, () => withScope(scopeOf(ctx), (tx) => resultOf(tx, id, input.unitId))));
 }
 
 type ItemRow = Pick<Prisma.RosterMassUpdateItemCreateManyInput, 'employeeId' | 'operation' | 'skipReason' | 'afterData'>;
@@ -374,6 +379,9 @@ async function candidatesOf(tx: Tx, unitId: string, valueId: string, now: Date) 
       startTime: true,
       endTime: true,
       endsNextDay: true,
+      unitDepartmentId: true,
+      locationId: true,
+      isHomeOffice: true,
       week: { select: { id: true, latestVersionNo: true } },
     },
   });
@@ -413,9 +421,23 @@ async function candidatesOf(tx: Tx, unitId: string, valueId: string, now: Date) 
 /** ADM-05: the draft shifts a changed model may be applied to. */
 export async function shiftModelApplyCandidates(ctx: AuthContext, valueId: string, unitId: string): Promise<ApplyCandidates> {
   if (!isUuid(valueId) || !isUuid(unitId)) throw notFound();
+  const homeAllowed = await homeOfficeOf(ctx, unitId, { shiftModelValueId: valueId });
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, EDIT, { unitId, access: 'write' });
-    const { model, candidates, publishedCount } = await candidatesOf(tx, unitId, valueId, ctx.now);
+    const found = await candidatesOf(tx, unitId, valueId, ctx.now);
+    const { model, publishedCount } = found;
+    // Review 08, F-05: a shift the drawer would refuse with the model's times is not offered.
+    const candidates = [];
+    for (const row of found.candidates) {
+      const passes = await checkInSavepoint(tx, () => drawerChecks(tx, unitId, valueId, model, row, homeAllowed)).then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof AppError) return false;
+          throw error;
+        },
+      );
+      if (passes) candidates.push(row);
+    }
     const names = await namesOf(
       tx,
       candidates.map((row) => row.employeeId),
@@ -439,32 +461,93 @@ export async function shiftModelApplyCandidates(ctx: AuthContext, valueId: strin
   });
 }
 
+/** R-5: whether the people of some home-office draft shifts of a hotel may work from home, read before any transaction. */
+async function homeOfficeOf(
+  ctx: AuthContext,
+  unitId: string,
+  where: { shiftModelValueId?: string; ids?: string[] },
+): Promise<Map<string, boolean>> {
+  const people = await withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, EDIT, { unitId, access: 'write' });
+    const rows = await tx.shift.findMany({
+      where: {
+        unitId,
+        isHomeOffice: true,
+        ...(where.shiftModelValueId ? { shiftModelValueId: where.shiftModelValueId } : {}),
+        ...(where.ids ? { id: { in: where.ids } } : {}),
+      },
+      select: { employeeId: true },
+      distinct: ['employeeId'],
+    });
+    return rows.map((row) => row.employeeId);
+  });
+  const allowed = new Map<string, boolean>();
+  for (const employeeId of people) allowed.set(employeeId, await mayWorkFromHome(ctx, unitId, employeeId));
+  return allowed;
+}
+
+/** Review 08, F-05 (X-21): the drawer's checks for a draft shift with a model's times applied. */
+function drawerChecks(
+  tx: Tx,
+  unitId: string,
+  valueId: string,
+  model: { startTime: string; endTime: string; endsNextDay: boolean },
+  row: { employeeId: string; shiftDate: Date; unitDepartmentId: string; locationId: string | null; isHomeOffice: boolean },
+  homeAllowed: Map<string, boolean>,
+) {
+  return checkShiftFacts(
+    tx,
+    unitId,
+    {
+      employeeId: row.employeeId,
+      shiftDate: dayOf(row.shiftDate),
+      startTime: model.startTime,
+      endTime: model.endTime,
+      endsNextDay: model.endsNextDay,
+      unitDepartmentId: row.unitDepartmentId,
+      shiftModelValueId: valueId,
+      locationId: row.locationId,
+      isHomeOffice: row.isHomeOffice,
+    },
+    homeAllowed.get(row.employeeId) ?? false,
+  );
+}
+
 /**
  * ADM-05 "Apply to drafts" (R-14): the model's times to the chosen draft shifts that still differ from them. A shift
- * as published, of a week over, or changed meanwhile is not among them and is refused. One mass change.
+ * as published, of a week over, or changed meanwhile is not among them and is refused. Review 08: each chosen shift
+ * names the version the dialog saw (F-12: changed since answers `VERSION_CONFLICT`), and each runs the drawer's checks
+ * with the model applied (F-05: a model out of use, a person no longer there that day, ... refuse the whole change
+ * with that reason). One mass change.
  */
 export async function applyShiftModel(
   ctx: AuthContext,
   id: string,
-  input: { unitId: string; valueId: string; shiftIds: string[] },
+  input: { unitId: string; valueId: string; shifts: { id: string; version: number }[] },
 ): Promise<MassResult> {
   if (ctx.viewAs) throw readOnly();
   if (!isUuid(id) || !isUuid(input.unitId) || !isUuid(input.valueId)) throw notFound();
-  const shiftIds = [...new Set(input.shiftIds)];
-  if (shiftIds.length === 0 || shiftIds.length > 500 || !shiftIds.every(isUuid)) throw invalid('shiftIds', 'required', 'One to 500 shifts');
+  const chosen = new Map(input.shifts.map((row) => [row.id, row.version]));
+  const shiftIds = [...chosen.keys()];
+  if (shiftIds.length === 0 || shiftIds.length > 500 || chosen.size !== input.shifts.length || !shiftIds.every(isUuid))
+    throw invalid('shifts', 'required', 'One to 500 shifts, each once');
+  const homeAllowed = await homeOfficeOf(ctx, input.unitId, { ids: shiftIds });
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, EDIT, { unitId: input.unitId, access: 'write' });
-    const done = await resultOf(tx, id);
+    const done = await resultOf(tx, id, input.unitId);
     if (done) return done;
-    // The weeks of the chosen shifts are locked in id order, then the shifts are looked at again.
-    const weeks = await tx.shift.findMany({
+    // The people, then the weeks of the chosen shifts in id order (`presence.ts`); then the shifts are looked at again.
+    const seen = await tx.shift.findMany({
       where: { id: { in: shiftIds }, unitId: input.unitId },
-      select: { rosterWeekId: true },
-      distinct: ['rosterWeekId'],
+      select: { rosterWeekId: true, employeeId: true },
     });
-    const weekIds = weeks.map((row) => row.rosterWeekId).sort();
+    await lockPeople(
+      tx,
+      seen.map((row) => row.employeeId),
+    );
+    const weekIds = [...new Set(seen.map((row) => row.rosterWeekId))].sort();
     for (const weekId of weekIds) await tx.$queryRaw`SELECT 1 AS locked FROM roster_weeks WHERE id = ${weekId}::uuid FOR UPDATE`;
-    const again = await resultOf(tx, id);
+    const again = await resultOf(tx, id, input.unitId);
     if (again) return again;
     const { model, candidates } = await candidatesOf(tx, input.unitId, input.valueId, ctx.now);
     const allowed = new Map(candidates.map((row) => [row.id, row]));
@@ -472,6 +555,11 @@ export async function applyShiftModel(
       throw new AppError('INVALID_STATE', 409, 'A chosen shift is published, over or changed meanwhile.', [
         { field: 'shiftIds', code: 'not_draft', message: 'Only draft shifts that differ from the model' },
       ]);
+    if (shiftIds.some((shiftId) => allowed.get(shiftId)?.version !== chosen.get(shiftId))) throw conflict();
+    for (const shiftId of shiftIds) {
+      const row = allowed.get(shiftId);
+      if (row) await drawerChecks(tx, input.unitId, input.valueId, model, row, homeAllowed);
+    }
     await tx.rosterMassUpdate.create({
       data: {
         id,
@@ -492,7 +580,7 @@ export async function applyShiftModel(
           startTime: model.startTime,
           endTime: model.endTime,
           endsNextDay: model.endsNextDay,
-          plannedMinutes: minutesOf(model.startTime, model.endTime, model.endsNextDay),
+          plannedMinutes: shiftMinutes(dayOf(row.shiftDate), model.startTime, model.endTime, model.endsNextDay),
           lastMassUpdateId: id,
           updatedById: ctx.principal.userId,
           version: { increment: 1 },
@@ -528,28 +616,35 @@ export async function applyShiftModel(
     const result = await summarise(tx, id, 'APPLY_SHIFT_MODEL', items);
     await tx.rosterMassUpdate.update({ where: { id }, data: { weekVersions: versions, resultSummary: strip(result) } });
     return result;
-  }).catch((error: unknown) => sameIdAgain(error, () => withScope(scopeOf(ctx), (tx) => resultOf(tx, id))));
+  }).catch((error: unknown) => sameIdAgain(error, () => withScope(scopeOf(ctx), (tx) => resultOf(tx, id, input.unitId))));
 }
 
 // ── ADM-02 "Undo the last mass change" (R-16, TIME-11) ─────────────────────────
 
-/** Whether a mass change can still be undone: the hotel's latest, not undone, none of its weeks moved on. */
-async function undoable(tx: Tx, massUpdateId: string): Promise<{ ok: boolean; unitId: string; weekIds: string[] } | null> {
+/** Review 08, F-12: a mass change that made or changed something (an empty copy is kept for X-19, never undone). */
+const madeSomething = { items: { some: { operation: { in: ['CREATE', 'UPDATE'] } } } };
+
+/**
+ * Whether a mass change can still be undone: the hotel's latest that made something, not undone, none of its weeks
+ * moved on or over (review 08, F-12).
+ */
+async function undoable(tx: Tx, massUpdateId: string, now: Date): Promise<{ ok: boolean; unitId: string; weekIds: string[] } | null> {
   const row = await tx.rosterMassUpdate.findUnique({
     where: { id: massUpdateId },
     select: { id: true, unitId: true, undoneAt: true, weekVersions: true, targetWeekIds: true, createdAt: true },
   });
   if (!row) return null;
   const latest = await tx.rosterMassUpdate.findFirst({
-    where: { unitId: row.unitId },
+    where: { unitId: row.unitId, ...madeSomething },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { id: true },
   });
   if (row.undoneAt || latest?.id !== row.id) return { ok: false, unitId: row.unitId, weekIds: row.targetWeekIds };
   const versions = row.weekVersions as Record<string, number>;
   for (const weekId of row.targetWeekIds) {
-    const week = await tx.rosterWeek.findUnique({ where: { id: weekId }, select: { version: true } });
-    if (!week || week.version !== versions[weekId]) return { ok: false, unitId: row.unitId, weekIds: row.targetWeekIds };
+    const week = await tx.rosterWeek.findUnique({ where: { id: weekId }, select: { version: true, weekStart: true } });
+    if (!week || week.version !== versions[weekId] || isPast(dayOf(week.weekStart), now))
+      return { ok: false, unitId: row.unitId, weekIds: row.targetWeekIds };
   }
   return { ok: true, unitId: row.unitId, weekIds: row.targetWeekIds };
 }
@@ -559,14 +654,15 @@ export async function undoFor(
   tx: Tx,
   unitId: string,
   weekId: string,
+  now: Date,
 ): Promise<{ id: string; kind: MassKind; createdAt: string; available: boolean } | null> {
   const latest = await tx.rosterMassUpdate.findFirst({
-    where: { unitId, targetWeekIds: { has: weekId } },
+    where: { unitId, targetWeekIds: { has: weekId }, ...madeSomething },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { id: true, kind: true, createdAt: true, undoneAt: true },
   });
   if (!latest || latest.undoneAt) return null;
-  const state = await undoable(tx, latest.id);
+  const state = await undoable(tx, latest.id, now);
   return { id: latest.id, kind: latest.kind as MassKind, createdAt: latest.createdAt.toISOString(), available: Boolean(state?.ok) };
 }
 
@@ -590,7 +686,9 @@ export async function undoMassUpdate(ctx: AuthContext, massUpdateId: string): Pr
         dayOf(w.weekStart),
       );
     if (row.undoneAt) return { undone: true as const, weeks: await weekStarts() };
-    const state = await undoable(tx, massUpdateId);
+    // Review 08, F-12: a week it touched is over: read only, as removing the same shift answers.
+    if ((await weekStarts()).some((monday) => isPast(monday, ctx.now))) throw weekOver();
+    const state = await undoable(tx, massUpdateId, ctx.now);
     if (!state?.ok) throw noUndo();
     const items = await tx.rosterMassUpdateItem.findMany({ where: { massUpdateId, operation: { in: ['CREATE', 'UPDATE'] } } });
     for (const item of items) {
@@ -599,13 +697,14 @@ export async function undoMassUpdate(ctx: AuthContext, massUpdateId: string): Pr
         await tx.shift.deleteMany({ where: { id: shiftId, lastMassUpdateId: massUpdateId } });
       } else {
         const before = item.beforeData as { shiftId: string; startTime: string; endTime: string; endsNextDay: boolean };
+        const day = item.shiftDate ? dayOf(item.shiftDate) : '';
         await tx.shift.updateMany({
           where: { id: before.shiftId, lastMassUpdateId: massUpdateId },
           data: {
             startTime: before.startTime,
             endTime: before.endTime,
             endsNextDay: before.endsNextDay,
-            plannedMinutes: minutesOf(before.startTime, before.endTime, before.endsNextDay),
+            ...(day ? { plannedMinutes: shiftMinutes(day, before.startTime, before.endTime, before.endsNextDay) } : {}),
             lastMassUpdateId: null,
             updatedById: ctx.principal.userId,
             version: { increment: 1 },

@@ -14,7 +14,15 @@ import { actorOf, grantsOfAccount, scopeOf } from '../../platform/rights/engine/
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { lockPeople, recordAllows } from './presence';
 import { departmentScopeOf } from './scope';
-import { checkTimes, minutesOf, SHIFT_MODEL_LIST, shiftModelsFor, type ShiftColour, type ShiftModelOption } from './shift-models.service';
+import {
+  checkTimes,
+  existsOn,
+  shiftMinutes,
+  SHIFT_MODEL_LIST,
+  shiftModelsFor,
+  type ShiftColour,
+  type ShiftModelOption,
+} from './shift-models.service';
 
 const VIEW_DRAFT = 'roster.view_draft';
 const EDIT = 'roster.edit';
@@ -419,7 +427,7 @@ export async function rosterWeek(
           colour: (row.colour ?? 'grey') as ShiftColour,
         })),
       openConfirmations: open.filter((row) => shownPerson(row.employeeId)).length,
-      undo: weekRow && !departmentScope ? await (await import('./tools.service')).undoFor(tx, unitId, weekRow.id) : null,
+      undo: weekRow && !departmentScope ? await (await import('./tools.service')).undoFor(tx, unitId, weekRow.id, ctx.now) : null,
       comments: weekRow
         ? await tx.rosterDraftComment.count({
             where: {
@@ -519,9 +527,27 @@ export async function mayWorkFromHome(ctx: AuthContext, unitId: string, employee
 export async function checkShiftFacts(
   tx: Tx,
   unitId: string,
-  input: Pick<ShiftInput, 'employeeId' | 'shiftDate' | 'unitDepartmentId' | 'shiftModelValueId' | 'locationId' | 'isHomeOffice'>,
+  input: Pick<
+    ShiftInput,
+    | 'employeeId'
+    | 'shiftDate'
+    | 'startTime'
+    | 'endTime'
+    | 'endsNextDay'
+    | 'unitDepartmentId'
+    | 'shiftModelValueId'
+    | 'locationId'
+    | 'isHomeOffice'
+  >,
   homeAllowed: boolean,
 ): Promise<{ unitDepartmentId: string; shiftModelName: string | null; shiftModelValueId: string | null; locationId: string | null }> {
+  // Review 08, F-14 (DT-1): the times exist on that day, and the shift lasts at most 24 real hours.
+  if (!existsOn(input.shiftDate, input.startTime))
+    throw invalid('startTime', 'not_on_day', 'This time does not exist on that day (the clocks go forward).');
+  if (!existsOn(input.endsNextDay ? addDays(input.shiftDate, 1) : input.shiftDate, input.endTime))
+    throw invalid('endTime', 'not_on_day', 'This time does not exist on that day (the clocks go forward).');
+  const minutes = shiftMinutes(input.shiftDate, input.startTime, input.endTime, input.endsNextDay);
+  if (minutes <= 0 || minutes > 1440) throw invalid('endTime', 'too_long', 'At most 24 hours');
   const day = dateOnly(input.shiftDate);
   const assignment = await tx.employeeUnit.findFirst({
     where: {
@@ -608,7 +634,9 @@ export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput)
     if (week.latestVersionNo > 0 && input.shiftDate < today) throw dayOver();
     if (existing) {
       await tx.$queryRaw`SELECT 1 AS locked FROM shifts WHERE id = ${id}::uuid FOR UPDATE`;
-      const current = await tx.shift.findUniqueOrThrow({ where: { id }, select: { version: true } });
+      // Review 08, F-13: removed meanwhile answers "not found", not a database error.
+      const current = await tx.shift.findUnique({ where: { id }, select: { version: true } });
+      if (!current) throw notFound();
       if (current.version !== input.version) throw conflict();
     }
     const day = dateOnly(input.shiftDate);
@@ -620,7 +648,7 @@ export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput)
       startTime: input.startTime,
       endTime: input.endTime,
       endsNextDay: input.endsNextDay,
-      plannedMinutes: minutesOf(input.startTime, input.endTime, input.endsNextDay),
+      plannedMinutes: shiftMinutes(input.shiftDate, input.startTime, input.endTime, input.endsNextDay),
       shiftModelValueId,
       shiftModelName,
       unitDepartmentId,

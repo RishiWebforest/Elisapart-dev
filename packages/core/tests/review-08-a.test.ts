@@ -339,8 +339,7 @@ describe('P-RX "Apply a model" skips the drawer’s checks (X-21)', () => {
   const valueVersion = async (id: string) =>
     (await system((tx) => tx.masterValue.findUniqueOrThrow({ where: { id }, select: { version: true } }))).version;
 
-  // KNOWN-ISSUE: review 08, F-05 (P-RX)
-  it.fails('P-RX a draft shift of a hotel model whose times changed; the model is then switched off', async () => {
+  it('P-RX a draft shift of a hotel model whose times changed; the model is then switched off', async () => {
     const p = await person();
     const monday = nextMonday();
     // Control 2: without the deactivation, applying works.
@@ -351,7 +350,9 @@ describe('P-RX "Apply a model" skips the drawer’s checks (X-21)', () => {
       shift(p.employeeId, monday, { shiftModelValueId: m2, startTime: '11:00', endTime: '19:00' }),
     );
     await moveModel(m2);
-    const cApply = await answer(applyShiftModel(await as(director), newId(), { unitId: unitA, valueId: m2, shiftIds: [c.shift.id] }));
+    const cApply = await answer(
+      applyShiftModel(await as(director), newId(), { unitId: unitA, valueId: m2, shifts: [{ id: c.shift.id, version: c.shift.version }] }),
+    );
     const cRow = await rowOf(c.shift.id);
     // Probe.
     const m1 = await hotelModel('Mittel-Probe');
@@ -372,7 +373,9 @@ describe('P-RX "Apply a model" skips the drawer’s checks (X-21)', () => {
         version: s.shift.version,
       }),
     );
-    const applied = await answer(applyShiftModel(await as(director), newId(), { unitId: unitA, valueId: m1, shiftIds: [s.shift.id] }));
+    const applied = await answer(
+      applyShiftModel(await as(director), newId(), { unitId: unitA, valueId: m1, shifts: [{ id: s.shift.id, version: s.shift.version }] }),
+    );
     const row = await rowOf(s.shift.id);
     const obs = `control: apply without deactivation=${cApply} times=${cRow.startTime}-${cRow.endTime} | deactivateMasterValue=${off} still a candidate=${candidate} control saveShift(drawer, the model's new times)=${drawer} | applyShiftModel on the switched-off model=${applied} shift times after=${row.startTime}-${row.endTime}`;
     out(`P-RX ${obs}`);
@@ -385,8 +388,9 @@ describe('P-RX "Apply a model" skips the drawer’s checks (X-21)', () => {
     });
   });
 
-  // KNOWN-ISSUE: review 08, F-05 (P-RX)
-  it.fails('P-RX variant: the person’s assignment in the hotel ends before the shift’s day', async () => {
+  // Decision 2 changed what this variant expects: ending the assignment removes the person's draft shifts there from
+  // its end day, so no shift is left for "apply a model" to change, and applying refuses (not a candidate).
+  it('P-RX variant: the person’s assignment in the hotel ends before the shift’s day', async () => {
     // The person's home is hotel B; the assignment in A is a further one, so "End hotel assignment" can end it.
     const q = await person({ unitId: unitB, dep: depB });
     const assignmentId = newId();
@@ -408,21 +412,14 @@ describe('P-RX "Apply a model" skips the drawer’s checks (X-21)', () => {
       .version;
     const ended = await answer(endAssignment(await sa(), q.employeeId, assignmentId, { version, effectiveTo: plus(monday, 1) }));
     clearGrantCache();
-    const drawer = await answer(
-      saveShift(await as(director), s.shift.id, {
-        ...shift(q.employeeId, plus(monday, 3), { shiftModelValueId: m3, startTime: '11:30', endTime: '19:30' }),
-        version: s.shift.version,
-      }),
+    const left = await system((tx) => tx.shift.count({ where: { id: s.shift.id } }));
+    const applied = await answer(
+      applyShiftModel(await as(director), newId(), { unitId: unitA, valueId: m3, shifts: [{ id: s.shift.id, version: s.shift.version }] }),
     );
-    const applied = await answer(applyShiftModel(await as(director), newId(), { unitId: unitA, valueId: m3, shiftIds: [s.shift.id] }));
-    const row = await rowOf(s.shift.id);
-    const obs = `endAssignment(A, ends ${plus(monday, 1)}, shift on ${plus(monday, 3)})=${ended} control saveShift(drawer, new times)=${drawer} | applyShiftModel=${applied} shift times after=${row.startTime}-${row.endTime}`;
+    const obs = `endAssignment(A, ends ${plus(monday, 1)}, shift on ${plus(monday, 3)})=${ended} | the shift left=${left} | applyShiftModel=${applied}`;
     out(`P-RX-variant ${obs}`);
-    expect(ended === 'ok' && drawer === 'VALIDATION_ERROR:employeeId.not_in_hotel', `control ${obs}`).toBe(true);
-    expect({ applied: applied === 'ok' ? 'ok' : 'refused', times: `${row.startTime}-${row.endTime}` }, `P-RX-variant ${obs}`).toEqual({
-      applied: 'refused',
-      times: '11:00-19:00',
-    });
+    expect(ended, `control ${obs}`).toBe('ok');
+    expect({ left, applied: applied === 'ok' ? 'ok' : 'refused' }, `P-RX-variant ${obs}`).toEqual({ left: 0, applied: 'refused' });
   });
 });
 

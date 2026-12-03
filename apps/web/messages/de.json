@@ -4802,6 +4802,7 @@
     "end-must-be-after-start": "Ende muss nach Beginn liegen.",
     "error-home-office": "Diese Person hat keine Home-Office-Freigabe in diesem Hotel; ohne Freigabe wird die Schicht nicht gespeichert.",
     "error-no-times": "Dieses Schichtmodell hat noch keine Zeiten.",
+    "error-not-on-day": "Diese Uhrzeit gibt es an dem Tag nicht: die Uhr wird eine Stunde vorgestellt.",
     "error-not-in-hotel": "Die Person arbeitet an diesem Tag nicht in diesem Hotel.",
     "error-too-long": "Eine Schicht dauert höchstens 24 Stunden.",
     "february-2026": "Februar 2026",

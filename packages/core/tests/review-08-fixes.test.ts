@@ -4,6 +4,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   addAssignment,
+  AppError,
+  applyShiftModel,
+  copyShifts,
+  createMasterValue,
+  deactivateMasterValue,
+  setShiftModelValues,
+  shiftModelApplyCandidates,
   buildAuthContext,
   clearGrantCache,
   createDepartment,
@@ -33,6 +40,12 @@ import { deliverNotifications } from '../src/testing';
 import { holdLine, holdThen } from '../src/testing/hold';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
+const code = (error: unknown) => {
+  if (!(error instanceof AppError)) return `non-app-error: ${String(error).slice(0, 200)}`;
+  const detail = error.details?.[0];
+  return detail ? `${error.code}:${detail.field}.${detail.code}` : error.code;
+};
+const answer = (promise: Promise<unknown>) => promise.then(() => 'ok', code);
 const tag = Date.now().toString(36).slice(-5);
 const as = (userId: string) => buildAuthContext(userId);
 const at = async (userId: string, now: Date): Promise<AuthContext> => ({ ...(await as(userId)), now });
@@ -325,5 +338,135 @@ describe('review 08 fixes, part 2: department heads and confirmations (F-02 to F
       tx.notification.count({ where: { recipientUserId: p.account, eventTypeKey: 'roster.shift.changed-info-open' } }),
     );
     expect({ open, told }).toEqual({ open: 1, told: 1 });
+  });
+});
+
+describe('review 08 fixes, part 3: the tools and the clock change (F-05, F-11 to F-14)', () => {
+  const starter = async (label: string) =>
+    (
+      await system((tx) =>
+        tx.masterValue.findFirstOrThrow({ where: { listKey: 'shift-model', unitId: null, label }, select: { id: true } }),
+      )
+    ).id;
+  /** A hotel model of A with times 11:00-19:00, then moved (to 11:30-19:30, or `to`): its drafts become candidates. */
+  async function movedModel(label: string, to: { startTime: string; endTime: string } = { startTime: '11:30', endTime: '19:30' }) {
+    const values = {
+      startTime: '11:00',
+      endTime: '19:00',
+      endsNextDay: false,
+      colour: 'amber' as const,
+      defaultUnitDepartmentId: null,
+      parameters: {},
+    };
+    const model = await createMasterValue(await sa(), newId(), {
+      listKey: 'shift-model',
+      label: `${label} ${tag}`,
+      unitId: unitA,
+      centralMappingId: await starter('Früh'),
+    });
+    await setShiftModelValues(await sa(), model.id, { ...values, version: 0 });
+    return {
+      id: model.id,
+      move: async () => setShiftModelValues(await sa(), model.id, { ...values, ...to, version: 1 }),
+    };
+  }
+
+  it('F-12 (reported): a time changed by hand after the apply dialog opened is not overwritten', async () => {
+    const p = await staff();
+    const m = nextMonday();
+    const model = await movedModel('Version');
+    const s1 = await saveShift(
+      await sa(),
+      newId(),
+      shift(unitA, p.employeeId, m, { shiftModelValueId: model.id, startTime: '11:00', endTime: '19:00' }),
+    );
+    await model.move();
+    const offered = await shiftModelApplyCandidates(await sa(), model.id, unitA);
+    const seen = offered.candidates.find((row) => row.id === s1.shift.id);
+    expect(seen?.version).toBe(s1.shift.version);
+    // Meanwhile the planner sets 12:00-20:00 by hand.
+    await saveShift(await sa(), s1.shift.id, {
+      ...shift(unitA, p.employeeId, m, { shiftModelValueId: model.id, startTime: '12:00', endTime: '20:00' }),
+      version: s1.shift.version,
+    });
+    const applied = await answer(
+      applyShiftModel(await sa(), newId(), { unitId: unitA, valueId: model.id, shifts: [{ id: s1.shift.id, version: s1.shift.version }] }),
+    );
+    const row = await system((tx) => tx.shift.findUniqueOrThrow({ where: { id: s1.shift.id }, select: { startTime: true } }));
+    expect({ applied, start: row.startTime }).toEqual({ applied: 'VERSION_CONFLICT', start: '12:00' });
+  });
+
+  it('F-14: night shifts across the clock change count their real minutes', async () => {
+    const p = await staff();
+    const spring = await saveShift(
+      await sa(),
+      newId(),
+      shift(unitA, p.employeeId, '2027-03-27', { startTime: '22:00', endTime: '06:00', endsNextDay: true }),
+    );
+    const autumn = await saveShift(
+      await sa(),
+      newId(),
+      shift(unitA, p.employeeId, '2027-10-30', { startTime: '22:00', endTime: '06:00', endsNextDay: true }),
+    );
+    const normal = await saveShift(
+      await sa(),
+      newId(),
+      shift(unitA, p.employeeId, '2027-03-20', { startTime: '22:00', endTime: '06:00', endsNextDay: true }),
+    );
+    expect([spring.shift.plannedMinutes, autumn.shift.plannedMinutes, normal.shift.plannedMinutes]).toEqual([420, 540, 480]);
+  });
+
+  it('F-14: a time that does not exist on its day is refused by the drawer, skipped by a copy and not offered by "apply"', async () => {
+    const p = await staff();
+    const drawer = await answer(
+      saveShift(await sa(), newId(), shift(unitA, p.employeeId, '2027-03-28', { startTime: '02:30', endTime: '08:00' })),
+    );
+    await saveShift(await sa(), newId(), shift(unitA, p.employeeId, '2027-03-21', { startTime: '02:30', endTime: '08:00' }));
+    const copied = await copyShifts(await sa(), newId(), {
+      unitId: unitA,
+      sourceWeekStart: '2027-03-15',
+      targetWeekStart: '2027-03-22',
+      scope: 'EMPLOYEES',
+      employeeIds: [p.employeeId],
+    });
+    const model = await movedModel('Nacht', { startTime: '02:30', endTime: '10:30' });
+    const s1 = await saveShift(
+      await sa(),
+      newId(),
+      shift(unitA, p.employeeId, '2027-03-28', { shiftModelValueId: model.id, startTime: '11:00', endTime: '19:00' }),
+    );
+    await model.move();
+    const offered = await shiftModelApplyCandidates(await sa(), model.id, unitA);
+    const applied = await answer(
+      applyShiftModel(await sa(), newId(), { unitId: unitA, valueId: model.id, shifts: [{ id: s1.shift.id, version: s1.shift.version }] }),
+    );
+    expect({
+      drawer,
+      copied: { created: copied.created, reasons: copied.people.flatMap((person) => person.reasons) },
+      offered: offered.candidates.some((row) => row.id === s1.shift.id),
+      applied,
+    }).toEqual({
+      drawer: 'VALIDATION_ERROR:startTime.not_on_day',
+      copied: { created: 0, reasons: ['startTime.not_on_day'] },
+      offered: false,
+      applied: 'VALIDATION_ERROR:startTime.not_on_day',
+    });
+  });
+
+  it('F-05: a model taken out of use offers no shift to apply it to', async () => {
+    const p = await staff();
+    const model = await movedModel('Aus');
+    await saveShift(
+      await sa(),
+      newId(),
+      shift(unitA, p.employeeId, nextMonday(), { shiftModelValueId: model.id, startTime: '11:00', endTime: '19:00' }),
+    );
+    await model.move();
+    const before = await shiftModelApplyCandidates(await sa(), model.id, unitA);
+    const version = (await system((tx) => tx.masterValue.findUniqueOrThrow({ where: { id: model.id }, select: { version: true } })))
+      .version;
+    await deactivateMasterValue(await sa(), model.id, { version });
+    const after = await shiftModelApplyCandidates(await sa(), model.id, unitA);
+    expect({ before: before.candidates.length, after: after.candidates.length }).toEqual({ before: 1, after: 0 });
   });
 });

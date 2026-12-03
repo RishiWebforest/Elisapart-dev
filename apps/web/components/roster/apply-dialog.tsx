@@ -41,7 +41,10 @@ export function ApplyDialog({ valueId, unitId, onClose }: { valueId: string; uni
     setBusy(true);
     setProblem(null);
     try {
-      setResult(await api<MassResult>(`/admin/roster/model-applications/${requestId}`, { body: { unitId, valueId, shiftIds: chosen } }));
+      // Review 08, F-12: each shift with the version shown, so a change made meanwhile is not overwritten.
+      const versions = new Map((data?.candidates ?? []).map((c) => [c.id, c.version]));
+      const shifts = chosen.map((id) => ({ id, version: versions.get(id) ?? 0 }));
+      setResult(await api<MassResult>(`/admin/roster/model-applications/${requestId}`, { body: { unitId, valueId, shifts } }));
     } catch {
       setProblem(t('apply-failed'));
     } finally {

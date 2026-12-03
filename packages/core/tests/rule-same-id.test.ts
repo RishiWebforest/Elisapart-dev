@@ -1,6 +1,7 @@
 // Rule X-19 (review 04, decision 7): a record made under an id from the page answers plainly when that id
 // exists already. This test walks every route that creates a record under a new id (`newIdParams` in
-// apps/web): the same request twice at the same moment gives one record and two declared answers, never
+// apps/web; a PUT, or since review 08 F-11 a POST that takes one): the same request twice at the same moment gives one
+// record and two declared answers, never
 // a database error; the id of a record the caller cannot see answers "not found". A route that is not in
 // the table below fails the first test, so a new module cannot leave itself out.
 import { createHash } from 'node:crypto';
@@ -49,6 +50,10 @@ import {
   saveProcessor,
   saveShift,
   commentDraft,
+  copyShifts,
+  publishWeeks,
+  applyShiftModel,
+  setShiftModelValues,
   savePushSubscription,
   saveView,
   setDepartmentHead,
@@ -110,6 +115,8 @@ interface Row {
   route: string;
   /** The table the record lands in, to count it. */
   table: string;
+  /** The column that holds the id (review 08, F-11: a publication's versions carry it as `publication_id`). */
+  column?: string;
   /** Creates the record under `id`; `n` is different in every round (names, codes). */
   make: (id: string, n: number) => Promise<unknown>;
   /**
@@ -130,7 +137,124 @@ const ownDocument = async () =>
     )
   ).id;
 
+/** Review 08, F-11: Mondays some weeks ahead for the roster's POST routes, and work prepared once per round. */
+const mondayIn = (weeks: number) => {
+  const day = new Date(`${dayFromToday(7 * weeks)}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return day.toISOString().slice(0, 10);
+};
+const plusDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const copySource = mondayIn(6);
+const publicationWeek = mondayIn(9);
+const applyWeek = mondayIn(10);
+const once = <T>(make: (n: number) => Promise<T>) => {
+  const made = new Map<number, Promise<T>>();
+  return (n: number) => {
+    if (!made.has(n)) made.set(n, make(n));
+    return made.get(n) as Promise<T>;
+  };
+};
+const rosterWeekOf = (unitId: string, monday: string) =>
+  system((tx) => tx.rosterWeek.findUniqueOrThrow({ where: { unitId_weekStart: { unitId, weekStart: new Date(`${monday}T00:00:00Z`) } } }));
+const shiftFor = (unitId: string, employeeId: string, shiftDate: string, startTime = '06:30') => ({
+  unitId,
+  employeeId,
+  shiftDate,
+  startTime,
+  endTime: '14:30',
+  endsNextDay: false,
+});
+/** Each round: a new shift in the publication week (a minute later every round), so there is something to publish. */
+const publicationReady = once(async (n: number) =>
+  saveShift(await as(directorA), newId(), shiftFor(unitA, annaEmployee, plusDays(publicationWeek, 1), `06:${String(n).padStart(2, '0')}`)),
+);
+/** Each round: a hotel model of A with a draft shift, then moved, so the shift is a candidate. */
+const applyReady = once(async (n: number) => {
+  const starter = await system((tx) =>
+    tx.masterValue.findFirstOrThrow({ where: { listKey: 'shift-model', unitId: null, label: 'Früh' }, select: { id: true } }),
+  );
+  const model = await createMasterValue(await as(directorA), newId(), {
+    listKey: 'shift-model',
+    label: `Gleich ${tag} ${n}`,
+    unitId: unitA,
+    centralMappingId: starter.id,
+  });
+  const values = {
+    startTime: '11:00',
+    endTime: '19:00',
+    endsNextDay: false,
+    colour: 'amber' as const,
+    defaultUnitDepartmentId: null,
+    parameters: {},
+  };
+  await setShiftModelValues(await as(directorA), model.id, { ...values, version: 0 });
+  const saved = await saveShift(await as(directorA), newId(), {
+    ...shiftFor(unitA, annaEmployee, plusDays(applyWeek, n % 7), '11:00'),
+    endTime: '19:00',
+    shiftModelValueId: model.id,
+  });
+  await setShiftModelValues(await as(directorA), model.id, { ...values, startTime: '11:30', endTime: '19:30', version: 1 });
+  return { valueId: model.id, shift: saved.shift };
+});
+
 const rows: Row[] = [
+  {
+    // Review 08, F-11: a copy (step 5, part 3, R-15) under the page's id; an id used in hotel B answers "not found" in A.
+    route: 'admin/roster/copies/[id]',
+    table: 'roster_mass_updates',
+    make: async (id) =>
+      copyShifts(await as(directorA), id, {
+        unitId: unitA,
+        sourceWeekStart: copySource,
+        targetWeekStart: plusDays(copySource, 7),
+        scope: 'WEEK',
+      }),
+    foreign: async () => {
+      const id = newId();
+      await copyShifts(await as(directorB), id, {
+        unitId: unitB,
+        sourceWeekStart: copySource,
+        targetWeekStart: plusDays(copySource, 7),
+        scope: 'WEEK',
+      });
+      return {
+        id,
+        again: async (same) =>
+          copyShifts(await as(directorA), same, {
+            unitId: unitA,
+            sourceWeekStart: copySource,
+            targetWeekStart: plusDays(copySource, 7),
+            scope: 'WEEK',
+          }),
+      };
+    },
+  },
+  {
+    // Review 08, F-11: a publication (step 5, part 2, R-8); its versions carry the id. No "foreign" check: a publication
+    // id is not unique on its own (one row per week) and row-level security hides hotel B's versions from a director of
+    // A alone, so that director publishes A's weeks under it; a reader of two hotels gets "not found" (probe P-RI).
+    route: 'admin/roster/publications/[id]',
+    table: 'roster_versions',
+    column: 'publication_id',
+    make: async (id, n) => {
+      await publicationReady(n);
+      const week = await rosterWeekOf(unitA, publicationWeek);
+      return publishWeeks(await as(directorA), id, { unitId: unitA, weeks: [{ weekId: week.id, version: week.version }] });
+    },
+  },
+  {
+    // Review 08, F-11: a model applied to drafts (step 5, part 3, R-14) under the page's id.
+    route: 'admin/roster/model-applications/[id]',
+    table: 'roster_mass_updates',
+    make: async (id, n) => {
+      const ready = await applyReady(n);
+      return applyShiftModel(await as(directorA), id, {
+        unitId: unitA,
+        valueId: ready.valueId,
+        shifts: [{ id: ready.shift.id, version: ready.shift.version }],
+      });
+    },
+  },
   {
     // Step 5, part 3 (R-17): a comment on the draft of a department, its body new in every round.
     route: 'department/roster-draft/comments/[id]',
@@ -734,6 +858,9 @@ beforeAll(async () => {
   }
   bertaEmployee = await employeeOf(directorB, berta, unitB, departmentB, 'b');
   for (const unit of [unitA, unitB]) await moduleLive(unit, ['roster', 'time'], admin);
+  // Review 08, F-11: a draft shift in each hotel's copy source week.
+  await saveShift(await as(directorA), newId(), shiftFor(unitA, annaEmployee, plusDays(copySource, 1)));
+  await saveShift(await as(directorB), newId(), shiftFor(unitB, bertaEmployee, plusDays(copySource, 1)));
   // Step 5, part 3: a week with a draft in each hotel, for the comments of department heads.
   await saveShift(await as(directorA), newId(), {
     unitId: unitA,
@@ -799,7 +926,8 @@ afterAll(async () => {
 });
 
 /**
- * Review 05, F-41: every route whose PUT takes an id as its last part of the address makes a record under
+ * Review 05, F-41: every route whose PUT takes an id as its last part of the address (review 08, F-11: or whose POST
+ * takes a new one) makes a record under
  * that id, except the updates named here (a setting, a type's rules, switching a department on, a value
  * by its key); the test no longer finds routes by a word in their text.
  */
@@ -822,8 +950,11 @@ function routesWithNewId(dir: string, found: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) routesWithNewId(path, found);
-    else if (entry.name === 'route.ts' && /\[[^/\]]+\]$/.test(dir) && readFileSync(path, 'utf8').includes('export const PUT'))
-      found.push(path);
+    else if (entry.name === 'route.ts' && /\[[^/\]]+\]$/.test(dir)) {
+      // A PUT under an id, or (review 08, F-11) a POST whose id is a new one (`newIdParams`).
+      const text = readFileSync(path, 'utf8');
+      if (text.includes('export const PUT') || (text.includes('export const POST') && text.includes('newIdParams'))) found.push(path);
+    }
   }
   return found;
 }
@@ -847,7 +978,9 @@ describe('X-19: an id that exists already gets a declared answer', () => {
         const allowed = ['ok', ...(row.alsoAllowed ?? [])];
         expect(answers.filter((value) => !allowed.includes(value))).toEqual([]);
         expect(answers).toContain('ok');
-        const count = await ownerQuery<{ n: string }>(pool, `SELECT count(*) AS n FROM ${row.table} WHERE id = $1`, [id]);
+        const count = await ownerQuery<{ n: string }>(pool, `SELECT count(*) AS n FROM ${row.table} WHERE ${row.column ?? 'id'} = $1`, [
+          id,
+        ]);
         expect(Number(count[0]?.n)).toBe(1);
       }
     });
@@ -857,7 +990,9 @@ describe('X-19: an id that exists already gets a declared answer', () => {
       it(`${row.route}: the id of a record the caller cannot see answers "not found"`, async () => {
         const { id, again } = await foreign();
         expect(await answer(again(id))).toBe('NOT_FOUND');
-        const count = await ownerQuery<{ n: string }>(pool, `SELECT count(*) AS n FROM ${row.table} WHERE id = $1`, [id]);
+        const count = await ownerQuery<{ n: string }>(pool, `SELECT count(*) AS n FROM ${row.table} WHERE ${row.column ?? 'id'} = $1`, [
+          id,
+        ]);
         expect(Number(count[0]?.n)).toBe(1);
       });
     }

@@ -5,6 +5,7 @@
 // changed model changes no shift by itself (applying it to drafts comes in part 3).
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
+import { berlinDayTime, berlinTime, nextDay } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { isUuid } from '../../platform/lists';
 import { lockMasterList } from '../../platform/locks';
@@ -62,6 +63,37 @@ export function minutesOf(startTime: string, endTime: string, endsNextDay: boole
   const [sh, sm] = startTime.split(':').map(Number);
   const [eh, em] = endTime.split(':').map(Number);
   return (eh as number) * 60 + (em as number) + (endsNextDay ? 1440 : 0) - ((sh as number) * 60 + (sm as number));
+}
+
+/** Review 08, F-14 (DT-1): whether a clock time exists on a day in Berlin (not 02:00 to 02:59 on the last Sunday of March). */
+export function existsOn(day: string, time: string): boolean {
+  return berlinTime(berlinDayTime(day, time)) === time;
+}
+
+/**
+ * Review 08, F-14: the moment a clock time stands for on a Berlin day. A time the clock jumps over (spring) counts from
+ * the first minute after the jump, so an end never falls before its start; a time that happens twice is its first.
+ */
+export function momentOf(day: string, time: string): Date {
+  if (existsOn(day, time)) return berlinDayTime(day, time);
+  const [h, m] = time.split(':').map(Number);
+  let minutes = (h ?? 0) * 60 + (m ?? 0);
+  for (let step = 0; step < 180; step += 1) {
+    minutes += 1;
+    const next = `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    if (existsOn(day, next)) return berlinDayTime(day, next);
+  }
+  return berlinDayTime(day, time);
+}
+
+/**
+ * Review 08, F-14: the real minutes of a shift on its day in Berlin, so a night shift across a clock change counts 420
+ * or 540. A time in the hour that happens twice (October) is its first occurrence, as `plannedTimes` takes it.
+ */
+export function shiftMinutes(day: string, startTime: string, endTime: string, endsNextDay: boolean): number {
+  const start = momentOf(day, startTime).getTime();
+  const end = momentOf(endsNextDay ? nextDay(day) : day, endTime).getTime();
+  return Math.round((end - start) / 60_000);
 }
 
 /** The times rule shared by models and shifts (R-4): whole minutes; an end before the start needs the next day. */

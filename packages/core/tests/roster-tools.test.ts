@@ -335,10 +335,20 @@ describe('a changed model applied to drafts (R-14)', () => {
     const candidates = await shiftModelApplyCandidates(await as(director), model.id, unit);
     expect(candidates.candidates.map((c) => c.id).sort()).toEqual([d1.shift.id, d2.shift.id].sort());
     expect(candidates.publishedCount).toBe(1);
-    expect(await answer(applyShiftModel(await as(director), newId(), { unitId: unit, valueId: model.id, shiftIds: [p1.shift.id] }))).toBe(
-      'INVALID_STATE',
-    );
-    const applied = await applyShiftModel(await as(director), newId(), { unitId: unit, valueId: model.id, shiftIds: [d1.shift.id] });
+    expect(
+      await answer(
+        applyShiftModel(await as(director), newId(), {
+          unitId: unit,
+          valueId: model.id,
+          shifts: [{ id: p1.shift.id, version: p1.shift.version }],
+        }),
+      ),
+    ).toBe('INVALID_STATE');
+    const applied = await applyShiftModel(await as(director), newId(), {
+      unitId: unit,
+      valueId: model.id,
+      shifts: [{ id: d1.shift.id, version: d1.shift.version }],
+    });
     expect(applied.updated).toBe(1);
     const rows = await system((tx) => tx.shift.findMany({ where: { id: { in: [d1.shift.id, d2.shift.id, p1.shift.id] } } }));
     expect(rows.find((r) => r.id === d1.shift.id)?.startTime).toBe('11:30');

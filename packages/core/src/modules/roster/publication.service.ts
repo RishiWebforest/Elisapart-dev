@@ -6,7 +6,7 @@
 // information. Everything in one transaction, or nothing (R-8).
 import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
-import { berlinDate, berlinDayTime, dateOnly, dayOf, nextDay } from '../../platform/dates';
+import { berlinDate, dateOnly, dayOf, nextDay } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { isUuid } from '../../platform/lists';
 import { newId } from '../../platform/ids';
@@ -21,6 +21,7 @@ import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { whoWorks } from './presence';
+import { momentOf } from './shift-models.service';
 import { isoWeekOf, mondayOf } from './week.service';
 
 const PUBLISH = 'roster.publish';
@@ -182,9 +183,10 @@ export function diffWeek(drafts: readonly ShiftSide[], previous: readonly ShiftS
 
 /** The instants a shift runs, Berlin time (for steps 6 and 7, and for deadlines). */
 export function plannedTimes(side: Pick<ShiftSide, 'shiftDate' | 'startTime' | 'endTime' | 'endsNextDay'>): { start: Date; end: Date } {
+  // Review 08, F-14: a time the clock jumps over counts from the first minute after the jump (`momentOf`).
   return {
-    start: berlinDayTime(side.shiftDate, side.startTime),
-    end: berlinDayTime(side.endsNextDay ? nextDay(side.shiftDate) : side.shiftDate, side.endTime),
+    start: momentOf(side.shiftDate, side.startTime),
+    end: momentOf(side.endsNextDay ? nextDay(side.shiftDate) : side.shiftDate, side.endTime),
   };
 }
 
@@ -557,12 +559,24 @@ export interface PublishedWeek {
   ackRequiredCount: number;
 }
 
-async function versionsOf(tx: Tx, publicationId: string): Promise<PublishedWeek[]> {
+/**
+ * What a publication id made (X-19). Review 08, F-11: only for the same hotel and the same weeks; the id of another
+ * hotel's publication, or of one for other weeks, answers "not found".
+ */
+async function versionsOf(tx: Tx, publicationId: string, asked: { unitId: string; weekIds: readonly string[] }): Promise<PublishedWeek[]> {
   const rows = await tx.rosterVersion.findMany({
     where: { publicationId },
     orderBy: { publishedAt: 'asc' },
-    select: { rosterWeekId: true, versionNo: true, changeCount: true, ackRequiredCount: true, rosterWeek: { select: { weekStart: true } } },
+    select: {
+      unitId: true,
+      rosterWeekId: true,
+      versionNo: true,
+      changeCount: true,
+      ackRequiredCount: true,
+      rosterWeek: { select: { weekStart: true } },
+    },
   });
+  if (rows.some((row) => row.unitId !== asked.unitId || !asked.weekIds.includes(row.rosterWeekId))) throw notFound();
   return rows.map((row) => ({
     weekId: row.rosterWeekId,
     weekStart: dayOf(row.rosterWeek.weekStart),
@@ -587,12 +601,12 @@ export async function publishWeeks(ctx: AuthContext, publicationId: string, inpu
     throw invalid('deadlineHours', 'invalid', '1 to 336 hours');
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, PUBLISH, { unitId: input.unitId, access: 'write' });
-    const done = await versionsOf(tx, publicationId);
+    const done = await versionsOf(tx, publicationId, { unitId: input.unitId, weekIds: input.weeks.map((w) => w.weekId) });
     if (done.length > 0) return done;
     // The weeks are locked in the order of their ids; then the publication is looked for again.
     const ids = input.weeks.map((w) => w.weekId).sort();
     for (const id of ids) await tx.$queryRaw`SELECT 1 AS locked FROM roster_weeks WHERE id = ${id}::uuid FOR UPDATE`;
-    const again = await versionsOf(tx, publicationId);
+    const again = await versionsOf(tx, publicationId, { unitId: input.unitId, weekIds: input.weeks.map((w) => w.weekId) });
     if (again.length > 0) return again;
     const rule = await deadlineRule(tx, input.unitId, input, ctx.now);
     const { quiet } = await deliveryRules(tx, ctx.now);
@@ -618,7 +632,7 @@ export async function publishWeeks(ctx: AuthContext, publicationId: string, inpu
   }).catch((error: unknown) =>
     sameIdAgain(error, () =>
       withScope(scopeOf(ctx), async (tx) => {
-        const rows = await versionsOf(tx, publicationId);
+        const rows = await versionsOf(tx, publicationId, { unitId: input.unitId, weekIds: input.weeks.map((w) => w.weekId) });
         return rows.length > 0 ? rows : null;
       }),
     ),
