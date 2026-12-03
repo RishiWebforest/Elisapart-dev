@@ -5,21 +5,11 @@
 import type { Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
+import { acrossHotels } from '../hr/shared';
 import { summaryOf, touchWeek } from './week.service';
 
 const DAY = 86_400_000;
 const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
-
-/** Runs `fn` with the transaction switched to system scope, and switches it back (as `assignmentSpan`). */
-async function acrossHotels<T>(tx: Tx, fn: () => Promise<T>): Promise<T> {
-  const [before] = await tx.$queryRaw<{ scope: string; unit_ids: string; group_level: string }[]>`
-    SELECT current_setting('app.scope') AS scope, current_setting('app.unit_ids') AS unit_ids, current_setting('app.group_level') AS group_level`;
-  if (!before) throw new Error('the transaction has no scope');
-  await tx.$executeRaw`SELECT set_config('app.scope', 'system', true)`;
-  const result = await fn();
-  await tx.$executeRaw`SELECT set_config('app.scope', ${before.scope}, true), set_config('app.unit_ids', ${before.unit_ids}, true), set_config('app.group_level', ${before.group_level}, true)`;
-  return result;
-}
 
 export type LeaveReason = 'exit' | 'deactivated' | 'assignment ended';
 

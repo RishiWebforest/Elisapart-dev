@@ -139,3 +139,7 @@ S-7 as corrected: a sign-in ends the other accounts' open sessions in the browse
 ## Review 07 fixes, part 4 (2 Dec 2026; F-20)
 
 Starting a view with a hotel turns only "this person's rights cannot be built" (an `AppError`) into "not a hotel of this person"; any other failure (the database) goes up as it is. Test: `review-07-fixes-view.test.ts` (it replaces the rights builder for one account).
+
+## Review 08 fixes, part 4 (3 Dec 2026)
+
+F-21: `completePasswordReset` locks the person before it writes the password row, the order of a password sign-in (review 07, F-16). Probe P-PW (changed: the real reset is the call, the holder plays the sign-in).

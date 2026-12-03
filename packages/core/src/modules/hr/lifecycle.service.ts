@@ -15,14 +15,14 @@ import { isUuid } from '../../platform/lists';
 import { notifyOnce } from '../../platform/notifications/notify';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
-import { openAssignment, openGrant } from '../../platform/rights/visibility';
+import { assertUserVisible, holdsBeyond, openAssignment, openGrant } from '../../platform/rights/visibility';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { HR_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { endSessionsOf } from '../auth/tokens.service';
 import { detailOf, forChange, loadVisible, type EmployeeDetail } from './employees.service';
-import { invalidState, lockEmployee, notFound, validation } from './shared';
-import { endRepresentationsWhereGone } from './representation.service';
+import { acrossHotels, invalidState, lockEmployee, notFound, validation } from './shared';
+import { endRepresentationsWhereGone, lockPersonAndSubstitutes } from './representation.service';
 import { endHeads } from './heads';
 import { futureShiftCount, releaseShiftsOf } from '../roster/leavers';
 
@@ -392,69 +392,78 @@ async function deactivate(
     return false;
   const unitId = employee.assignments[0]?.unitId ?? null;
   const user = employee.user;
-  // F-12: a deactivated person heads no department any more. Review 07, F-16: first, before the roles, in the
-  // order of switching a department off (the head row, then the person and the roles its profiles are): the
-  // two met in a deadlock when the heads ended last.
-  await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated', now);
-  // Review 08, F-01 (decision 2): the draft shifts go, in every hotel (plan decision 3): from today for
-  // "deactivate now", after the exit day for the job (anything left since the exit was set).
-  await releaseShiftsOf(tx, employeeId, {
-    from: due && employee.exitDate ? dayOf(new Date(employee.exitDate.getTime() + 86_400_000)) : berlinDate(now),
-    reason: 'deactivated',
-    actor: by.actor,
-    now,
-  });
-  // Review 05, F-07 (decision 7): the person leaves the hotels of their assignments. Roles there end;
-  // roles elsewhere (another hotel without an assignment, a group of hotels, the group) stay, and the
-  // account is deactivated only when nothing remains.
-  // Review 07, F-02 (decision 2): "deactivate now" counts from today, never from a later exit date; the job
-  // from the exit day. A hotel whose assignment runs on that day is left with everything held there. A
-  // hotel whose assignments all ended before it is left too, but a role or right given there after the
-  // last of them ended stays: it was given again on purpose. Roles and rights with a planned end count.
-  const leftOn = due && employee.exitDate ? employee.exitDate : new Date(`${berlinDate(now)}T00:00:00Z`);
-  const lastEnd = new Map<string, Date | null>();
-  for (const row of await tx.employeeUnit.findMany({ where: { employeeId }, select: { unitId: true, effectiveTo: true } })) {
-    const before = lastEnd.get(row.unitId);
-    if (row.effectiveTo === null || row.effectiveTo >= leftOn || before === null) lastEnd.set(row.unitId, null);
-    else if (!before || row.effectiveTo > before) lastEnd.set(row.unitId, row.effectiveTo);
-  }
-  // Per hotel: everything held there, or only what was given before its last assignment ended (the end day
-  // is the first day without it).
-  const leftWhere = [...lastEnd].map(([unitId, end]) => ({ scopeUnitId: unitId, ...(end ? { createdAt: { lt: end } } : {}) }));
-  if (user && leftWhere.length > 0) {
-    await tx.roleAssignment.updateMany({
-      where: { userId: user.id, scopeType: 'UNIT', AND: [openAssignment(now), { OR: leftWhere }] },
-      data: { endedAt: now },
+  // Review 08, F-07 (decision 6): what follows reads and ends the person's assignments, heads, roles and
+  // representations in every hotel, not only those of the actor's scope (`acrossHotels`, for this one person).
+  await acrossHotels(tx, async () => {
+    // F-12: a deactivated person heads no department any more. Review 07, F-16: first, before the roles, in the
+    // order of switching a department off (the head row, then the person and the roles its profiles are): the
+    // two met in a deadlock when the heads ended last.
+    await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated', now);
+    // Review 08, F-21 (decision 10): then the person (and the people of their representations), before any role or
+    // right is written: every change of a role writes the account row through the rights-version trigger, so a writer
+    // that changed a role first met the rights page in the opposite order. After the heads, which keep the order of
+    // switching a department off (review 07, F-16).
+    if (user) await lockPersonAndSubstitutes(tx, user.id);
+    // Review 08, F-01 (decision 2): the draft shifts go, in every hotel (plan decision 3): from today for
+    // "deactivate now", after the exit day for the job (anything left since the exit was set).
+    await releaseShiftsOf(tx, employeeId, {
+      from: due && employee.exitDate ? dayOf(new Date(employee.exitDate.getTime() + 86_400_000)) : berlinDate(now),
+      reason: 'deactivated',
+      actor: by.actor,
+      now,
     });
-    // Review 06, F-02 (decision 3): rights given by hand in those hotels end with the roles there; a deny
-    // stays (it gives nothing), and so do rights elsewhere.
-    await tx.permissionOverride.updateMany({
-      where: { userId: user.id, scopeType: 'UNIT', AND: [openGrant(now), { OR: leftWhere }] },
-      data: { revokedAt: now, revokedById: by.userId === SYSTEM_USER_ID ? null : by.userId, revokeReason: 'OFFBOARDING' },
-    });
-  }
-  if (user) {
-    const remaining = await tx.roleAssignment.count({ where: { userId: user.id, ...openAssignment(now) } });
-    if (remaining === 0 && user.status !== 'DEACTIVATED') {
-      await tx.user.update({
-        where: { id: user.id },
-        data: {
-          status: 'DEACTIVATED',
-          deactivatedAt: now,
-          deactivatedById: by.userId === SYSTEM_USER_ID ? null : by.userId,
-          deactivationReason: 'OFFBOARDING',
-          rightsVersion: { increment: 1 },
-          version: { increment: 1 },
-        },
-      });
-      await tx.accountToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: now } });
-      await endSessionsOf(tx, user.id, 'ACCOUNT_DEACTIVATED', { endedById: by.userId === SYSTEM_USER_ID ? null : by.userId, now });
-    } else {
-      await tx.user.update({ where: { id: user.id }, data: { rightsVersion: { increment: 1 } } });
+    // Review 05, F-07 (decision 7): the person leaves the hotels of their assignments. Roles there end;
+    // roles elsewhere (another hotel without an assignment, a group of hotels, the group) stay, and the
+    // account is deactivated only when nothing remains.
+    // Review 07, F-02 (decision 2): "deactivate now" counts from today, never from a later exit date; the job
+    // from the exit day. A hotel whose assignment runs on that day is left with everything held there. A
+    // hotel whose assignments all ended before it is left too, but a role or right given there after the
+    // last of them ended stays: it was given again on purpose. Roles and rights with a planned end count.
+    const leftOn = due && employee.exitDate ? employee.exitDate : new Date(`${berlinDate(now)}T00:00:00Z`);
+    const lastEnd = new Map<string, Date | null>();
+    for (const row of await tx.employeeUnit.findMany({ where: { employeeId }, select: { unitId: true, effectiveTo: true } })) {
+      const before = lastEnd.get(row.unitId);
+      if (row.effectiveTo === null || row.effectiveTo >= leftOn || before === null) lastEnd.set(row.unitId, null);
+      else if (!before || row.effectiveTo > before) lastEnd.set(row.unitId, row.effectiveTo);
     }
-    // Decision 5e (F-10): representations and fixed-substitute entries end through the one way they end.
-    await endRepresentationsWhereGone(tx, user.id, now, by.actor);
-  }
+    // Per hotel: everything held there, or only what was given before its last assignment ended (the end day
+    // is the first day without it).
+    const leftWhere = [...lastEnd].map(([unitId, end]) => ({ scopeUnitId: unitId, ...(end ? { createdAt: { lt: end } } : {}) }));
+    if (user && leftWhere.length > 0) {
+      await tx.roleAssignment.updateMany({
+        where: { userId: user.id, scopeType: 'UNIT', AND: [openAssignment(now), { OR: leftWhere }] },
+        data: { endedAt: now },
+      });
+      // Review 06, F-02 (decision 3): rights given by hand in those hotels end with the roles there; a deny
+      // stays (it gives nothing), and so do rights elsewhere.
+      await tx.permissionOverride.updateMany({
+        where: { userId: user.id, scopeType: 'UNIT', AND: [openGrant(now), { OR: leftWhere }] },
+        data: { revokedAt: now, revokedById: by.userId === SYSTEM_USER_ID ? null : by.userId, revokeReason: 'OFFBOARDING' },
+      });
+    }
+    if (user) {
+      const remaining = await tx.roleAssignment.count({ where: { userId: user.id, ...openAssignment(now) } });
+      if (remaining === 0 && user.status !== 'DEACTIVATED') {
+        await tx.user.update({
+          where: { id: user.id },
+          data: {
+            status: 'DEACTIVATED',
+            deactivatedAt: now,
+            deactivatedById: by.userId === SYSTEM_USER_ID ? null : by.userId,
+            deactivationReason: 'OFFBOARDING',
+            rightsVersion: { increment: 1 },
+            version: { increment: 1 },
+          },
+        });
+        await tx.accountToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: now } });
+        await endSessionsOf(tx, user.id, 'ACCOUNT_DEACTIVATED', { endedById: by.userId === SYSTEM_USER_ID ? null : by.userId, now });
+      } else {
+        await tx.user.update({ where: { id: user.id }, data: { rightsVersion: { increment: 1 } } });
+      }
+      // Decision 5e (F-10): representations and fixed-substitute entries end through the one way they end.
+      await endRepresentationsWhereGone(tx, user.id, now, by.actor);
+    }
+  });
   await tx.employee.update({
     where: { id: employeeId },
     data: { lifecycleStatus: 'DEACTIVATED', deactivatedAt: now, deactivationNote: note, version: { increment: 1 } },
@@ -486,6 +495,9 @@ export async function deactivateNow(
     await authorize(tx, ctx, USERS_MANAGE, { unitId: home.unitId, access: 'write' });
     if (employee.lifecycleStatus === 'DEACTIVATED') throw invalidState('This employee is deactivated.');
     const linked = await tx.user.findFirst({ where: { employeeId }, select: { id: true } });
+    // Review 08, F-07 (decision 6): the exit date's area check (`AGENT.md` X-21): a person who holds a role or right
+    // beyond where the actor manages offboarding is deactivated only by who manages that account on the Users page.
+    if (linked && (await holdsBeyond(tx, ctx, OFFBOARD, linked.id))) await assertUserVisible(tx, ctx, USERS_MANAGE, linked.id, 'write');
     if (linked?.id === ctx.principal.userId) throw invalidState('You cannot deactivate yourself.');
     await deactivate(tx, employeeId, { userId: ctx.principal.userId, actor: actorOf(ctx, home.unitId) }, ctx.now, reason);
     return detailOf(tx, ctx, await loadVisible(tx, ctx, employeeId));

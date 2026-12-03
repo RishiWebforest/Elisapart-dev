@@ -583,6 +583,21 @@ export async function extendRepresentation(ctx: AuthContext, id: string, input: 
 const stillThere = async (tx: Tx, userId: string, unitId: string, now: Date) => worksIn(tx, userId, unitId, now);
 
 /**
+ * Review 08, F-21 (decision 10): a person and everyone they stand in for or who stands in for them (running or planned
+ * representations), their accounts locked highest id first, before anything of theirs is written. Two such people
+ * deactivated at the same moment then take each other's accounts in one order (closing a representation locks the
+ * substitute's account; without this, one deactivation held its own account while waiting for the other's).
+ */
+export async function lockPersonAndSubstitutes(tx: Tx, userId: string): Promise<void> {
+  const rows = await tx.representation.findMany({
+    where: { status: { in: ['ACTIVE', 'SCHEDULED'] }, OR: [{ principalUserId: userId }, { substituteUserId: userId }] },
+    select: { principalUserId: true, substituteUserId: true },
+  });
+  const ids = [...new Set([userId, ...rows.flatMap((row) => [row.principalUserId, row.substituteUserId])])].sort().reverse();
+  for (const id of ids) await lockPerson(tx, id);
+}
+
+/**
  * Decision 5e (review 05, F-10): when a person or a substitute is deactivated, or loses their last role in
  * a hotel, by any way (offboarding, the Users page, ending a role, the hourly job), every representation
  * between them and someone there ends through `close`, and their fixed-substitute entries there end today
@@ -739,10 +754,11 @@ export async function takeOverTask(ctx: AuthContext, representationId: string, t
   if (ctx.viewAs) throw readOnly();
   if (!isUuid(representationId) || !isUuid(taskId)) throw notFound();
   await withScope(scopeOf(ctx), async (tx) => {
-    await tx.$queryRaw`SELECT 1 AS locked FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE`;
     // Review 06, F-17: the representation is read under a share lock, so its end (`close`, which takes the
     // row for update) waits for this take-over and names it in the summary, or this one sees it ended.
+    // Review 08, F-21: the representation before the task, the order of a closing that hands tasks back.
     await tx.$queryRaw`SELECT 1 AS locked FROM representations WHERE id = ${representationId}::uuid FOR SHARE`;
+    await tx.$queryRaw`SELECT 1 AS locked FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE`;
     const representation = await tx.representation.findUnique({
       where: { id: representationId },
       include: { fixedSubstitute: { select: { coversTasksAndApprovals: true } }, principal: people },

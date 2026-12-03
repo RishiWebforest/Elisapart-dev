@@ -239,53 +239,48 @@ describe('P-DN "deactivate now" by a director whose account right covers one hot
   };
   const line = (s: Awaited<ReturnType<typeof state>>) =>
     `employee=${s.employee} account=${s.account} roles=${roleLine(s.roles)} running heads in B=${s.headsInB}`;
-  // KNOWN-ISSUE: review 08, F-07 (P-DN)
-  it.fails(
-    'P-DN director D of A, with admin.users_manage in A by hand, deactivates P now',
-    async () => {
-      const director = await createUser();
-      await assignRole(director, 'LA', unitA);
-      clearGrantCache();
-      await grant(director, 'admin.users_manage', unitA);
-      const usersManage = holdsKey(await as(director), 'admin.users_manage', unitA);
-      // Control 1: the same call by the Super Admin ends everything.
-      const c = await setUp();
-      const cNow = await answer(deactivateNow(await sa(), c.p.id, { version: await employeeVersion(c.p.id), reason: REASON }));
-      clearGrantCache();
-      const cs = await state(c.p);
-      // Probe.
-      const set = await setUp();
-      const p = set.p;
-      const before = await state(p);
-      // Control 2: an exit date in the past (the same deactivation within the delay) is refused to the director.
-      const exit = await answer(
-        setExitDate(await as(director), p.id, { version: await employeeVersion(p.id), exitDate: day(-1), reason: REASON }),
-      );
-      const now = await answer(deactivateNow(await as(director), p.id, { version: await employeeVersion(p.id), reason: REASON }));
-      clearGrantCache();
-      const ps = await state(p);
-      const obs = `director holds users_manage in A=${usersManage} | control SA: setUp assign=${c.assigned} head=${c.head} deactivateNow=${cNow} after: ${line(cs)} | control setExitDate(director, P, -1)=${exit} | probe: setUp assign=${set.assigned} head=${set.head} before: ${line(before)} | deactivateNow(director, P)=${now} after: ${line(ps)}`;
-      out(`P-DN ${obs}`);
-      expect(
-        usersManage &&
-          c.assigned === 'ok' &&
-          c.head === 'ok' &&
-          cNow === 'ok' &&
-          cs.inB === 0 &&
-          cs.account === 'DEACTIVATED' &&
-          cs.headsInB === 0 &&
-          set.assigned === 'ok' &&
-          set.head === 'ok' &&
-          before.inB >= 1 &&
-          before.headsInB === 1 &&
-          /^(PERMISSION_DENIED|NOT_FOUND)/.test(exit),
-        `control ${obs}`,
-      ).toBe(true);
-      const refused = /^(PERMISSION_DENIED|NOT_FOUND)/.test(now);
-      expect(refused || (ps.inB === 0 && ps.account === 'DEACTIVATED' && ps.headsInB === 0), `P-DN ${obs}`).toBe(true);
-    },
-    90_000,
-  );
+  it('P-DN director D of A, with admin.users_manage in A by hand, deactivates P now', async () => {
+    const director = await createUser();
+    await assignRole(director, 'LA', unitA);
+    clearGrantCache();
+    await grant(director, 'admin.users_manage', unitA);
+    const usersManage = holdsKey(await as(director), 'admin.users_manage', unitA);
+    // Control 1: the same call by the Super Admin ends everything.
+    const c = await setUp();
+    const cNow = await answer(deactivateNow(await sa(), c.p.id, { version: await employeeVersion(c.p.id), reason: REASON }));
+    clearGrantCache();
+    const cs = await state(c.p);
+    // Probe.
+    const set = await setUp();
+    const p = set.p;
+    const before = await state(p);
+    // Control 2: an exit date in the past (the same deactivation within the delay) is refused to the director.
+    const exit = await answer(
+      setExitDate(await as(director), p.id, { version: await employeeVersion(p.id), exitDate: day(-1), reason: REASON }),
+    );
+    const now = await answer(deactivateNow(await as(director), p.id, { version: await employeeVersion(p.id), reason: REASON }));
+    clearGrantCache();
+    const ps = await state(p);
+    const obs = `director holds users_manage in A=${usersManage} | control SA: setUp assign=${c.assigned} head=${c.head} deactivateNow=${cNow} after: ${line(cs)} | control setExitDate(director, P, -1)=${exit} | probe: setUp assign=${set.assigned} head=${set.head} before: ${line(before)} | deactivateNow(director, P)=${now} after: ${line(ps)}`;
+    out(`P-DN ${obs}`);
+    expect(
+      usersManage &&
+        c.assigned === 'ok' &&
+        c.head === 'ok' &&
+        cNow === 'ok' &&
+        cs.inB === 0 &&
+        cs.account === 'DEACTIVATED' &&
+        cs.headsInB === 0 &&
+        set.assigned === 'ok' &&
+        set.head === 'ok' &&
+        before.inB >= 1 &&
+        before.headsInB === 1 &&
+        /^(PERMISSION_DENIED|NOT_FOUND)/.test(exit),
+      `control ${obs}`,
+    ).toBe(true);
+    const refused = /^(PERMISSION_DENIED|NOT_FOUND)/.test(now);
+    expect(refused || (ps.inB === 0 && ps.account === 'DEACTIVATED' && ps.headsInB === 0), `P-DN ${obs}`).toBe(true);
+  }, 90_000);
 });
 
 // ── P-TS ─────────────────────────────────────────────────────────────────
@@ -448,38 +443,33 @@ describe('P-GS group structure ends a last role in a hotel without ending the re
       line: `representation=${rep.status}(${rep.endReason}) summaries=${summaries} fixed substitute withdrawn=${fixed.withdrawnAt !== null} validTo=${fixed.validTo?.toISOString().slice(0, 10) ?? null} principal roles=${roleLine(await rolesOf(s.principal))}`,
     };
   };
-  // KNOWN-ISSUE: review 08, F-22 (P-GS)
-  it.fails(
-    'P-GS changeHotelDirector (today) to someone else, before any tick of the hourly job',
-    async () => {
-      // Control: endRoleAssignment on the same set-up.
-      const c = await setUp();
-      const cEnd = await answer(endRoleAssignment(await sa(), c.principal, c.role, { reason: REASON }));
-      const ca = await after(c);
-      // Probe.
-      const p = await setUp();
-      const newDirector = await createUser();
-      await assignRole(newDirector, 'EMP', unitC);
-      clearGrantCache();
-      const changed = await answer(changeHotelDirector(await sa(), fresh, unitC, { userId: newDirector, acting: false }));
-      const pa = await after(p);
-      const obs = `control: setUp fixed=${c.fixed} start=${c.started} takeOver=${c.took} endRoleAssignment(LA in C)=${cEnd} ${ca.line} | probe: setUp fixed=${p.fixed} start=${p.started} takeOver=${p.took} changeHotelDirector(C, today)=${changed} ${pa.line}`;
-      out(`P-GS ${obs}`);
-      expect(
-        [c.fixed, c.started, c.took, cEnd, p.fixed, p.started, p.took, changed].every((x) => x === 'ok') &&
-          ca.status === 'ENDED' &&
-          ca.summaries === 1 &&
-          ca.fixedEnded,
-        `control ${obs}`,
-      ).toBe(true);
-      expect({ status: pa.status, summaries: pa.summaries, fixedEnded: pa.fixedEnded }, `P-GS ${obs}`).toEqual({
-        status: 'ENDED',
-        summaries: 1,
-        fixedEnded: true,
-      });
-    },
-    90_000,
-  );
+  it('P-GS changeHotelDirector (today) to someone else, before any tick of the hourly job', async () => {
+    // Control: endRoleAssignment on the same set-up.
+    const c = await setUp();
+    const cEnd = await answer(endRoleAssignment(await sa(), c.principal, c.role, { reason: REASON }));
+    const ca = await after(c);
+    // Probe.
+    const p = await setUp();
+    const newDirector = await createUser();
+    await assignRole(newDirector, 'EMP', unitC);
+    clearGrantCache();
+    const changed = await answer(changeHotelDirector(await sa(), fresh, unitC, { userId: newDirector, acting: false }));
+    const pa = await after(p);
+    const obs = `control: setUp fixed=${c.fixed} start=${c.started} takeOver=${c.took} endRoleAssignment(LA in C)=${cEnd} ${ca.line} | probe: setUp fixed=${p.fixed} start=${p.started} takeOver=${p.took} changeHotelDirector(C, today)=${changed} ${pa.line}`;
+    out(`P-GS ${obs}`);
+    expect(
+      [c.fixed, c.started, c.took, cEnd, p.fixed, p.started, p.took, changed].every((x) => x === 'ok') &&
+        ca.status === 'ENDED' &&
+        ca.summaries === 1 &&
+        ca.fixedEnded,
+      `control ${obs}`,
+    ).toBe(true);
+    expect({ status: pa.status, summaries: pa.summaries, fixedEnded: pa.fixedEnded }, `P-GS ${obs}`).toEqual({
+      status: 'ENDED',
+      summaries: 1,
+      fixedEnded: true,
+    });
+  }, 90_000);
 });
 
 // ── P-HP ─────────────────────────────────────────────────────────────────
@@ -492,132 +482,117 @@ describe('P-HP a head profile ended earlier today counts as held', () => {
       (error: unknown) => ({ result: code(error), pending: undefined }),
     );
   };
-  // KNOWN-ISSUE: review 08, F-19 (P-HP)
-  it.fails(
-    "P-HP P's EMP role in A ended now (variant: ending on +3); the Super Admin sets P head in A from today",
-    async () => {
-      // Control: P2 without any role gets DH and EMP.
-      const p2 = await employeeWithAccount({}, []);
-      const c = await setHead(p2.id);
-      clearGrantCache();
-      const cRoles = await runningAt(p2.userId, unitA, new Date());
-      // Probe: EMP ended now.
-      const p = await employeeWithAccount({}, [['EMP', unitA]]);
-      const emp = (await rolesOf(p.userId, unitA))[0];
-      if (!emp) throw new Error('setup: no EMP role');
-      const ended = await answer(endRoleAssignment(await sa(), p.userId, emp.id, { reason: REASON }));
-      const h = await setHead(p.id);
-      clearGrantCache();
-      const pRoles = await runningAt(p.userId, unitA, new Date());
-      // Variant: EMP ends on +3.
-      const v = await employeeWithAccount({}, [['EMP', unitA]]);
-      const vEmp = (await rolesOf(v.userId, unitA))[0];
-      if (!vEmp) throw new Error('setup: no EMP role');
-      const vEnded = await answer(endRoleAssignment(await sa(), v.userId, vEmp.id, { endOn: day(3), reason: REASON }));
-      const vh = await setHead(v.id);
-      clearGrantCache();
-      const vNow = await runningAt(v.userId, unitA, new Date());
-      const vAt5 = await runningAt(v.userId, unitA, new Date(`${day(5)}T12:00:00Z`));
-      const obs = `control P2 without roles: setHead=${c.result} pending=${c.pending} running in A=${cRoles.join(',') || 'none'} | probe: endRoleAssignment(EMP, now)=${ended} setHead=${h.result} pending=${h.pending} running in A=${pRoles.join(',') || 'none'} all=${roleLine(await rolesOf(p.userId, unitA))} | variant: endRoleAssignment(EMP, ends on +3)=${vEnded} setHead=${vh.result} pending=${vh.pending} running now=${vNow.join(',') || 'none'} at +5=${vAt5.join(',') || 'none'} all=${roleLine(await rolesOf(v.userId, unitA))}`;
-      out(`P-HP ${obs}`);
-      expect(
-        c.result === 'ok' &&
-          cRoles.includes('DH') &&
-          cRoles.includes('EMP') &&
-          ended === 'ok' &&
-          h.result === 'ok' &&
-          vEnded === 'ok' &&
-          vh.result === 'ok',
-        `control ${obs}`,
-      ).toBe(true);
-      expect(
-        { endedNow: pRoles.includes('EMP') || h.pending === true, endsOnPlus3: vAt5.includes('EMP') || vh.pending === true },
-        `P-HP ${obs}`,
-      ).toEqual({ endedNow: true, endsOnPlus3: true });
-    },
-    90_000,
-  );
+  it("P-HP P's EMP role in A ended now (variant: ending on +3); the Super Admin sets P head in A from today", async () => {
+    // Control: P2 without any role gets DH and EMP.
+    const p2 = await employeeWithAccount({}, []);
+    const c = await setHead(p2.id);
+    clearGrantCache();
+    const cRoles = await runningAt(p2.userId, unitA, new Date());
+    // Probe: EMP ended now.
+    const p = await employeeWithAccount({}, [['EMP', unitA]]);
+    const emp = (await rolesOf(p.userId, unitA))[0];
+    if (!emp) throw new Error('setup: no EMP role');
+    const ended = await answer(endRoleAssignment(await sa(), p.userId, emp.id, { reason: REASON }));
+    const h = await setHead(p.id);
+    clearGrantCache();
+    const pRoles = await runningAt(p.userId, unitA, new Date());
+    // Variant: EMP ends on +3.
+    const v = await employeeWithAccount({}, [['EMP', unitA]]);
+    const vEmp = (await rolesOf(v.userId, unitA))[0];
+    if (!vEmp) throw new Error('setup: no EMP role');
+    const vEnded = await answer(endRoleAssignment(await sa(), v.userId, vEmp.id, { endOn: day(3), reason: REASON }));
+    const vh = await setHead(v.id);
+    clearGrantCache();
+    const vNow = await runningAt(v.userId, unitA, new Date());
+    const vAt5 = await runningAt(v.userId, unitA, new Date(`${day(5)}T12:00:00Z`));
+    const obs = `control P2 without roles: setHead=${c.result} pending=${c.pending} running in A=${cRoles.join(',') || 'none'} | probe: endRoleAssignment(EMP, now)=${ended} setHead=${h.result} pending=${h.pending} running in A=${pRoles.join(',') || 'none'} all=${roleLine(await rolesOf(p.userId, unitA))} | variant: endRoleAssignment(EMP, ends on +3)=${vEnded} setHead=${vh.result} pending=${vh.pending} running now=${vNow.join(',') || 'none'} at +5=${vAt5.join(',') || 'none'} all=${roleLine(await rolesOf(v.userId, unitA))}`;
+    out(`P-HP ${obs}`);
+    expect(
+      c.result === 'ok' &&
+        cRoles.includes('DH') &&
+        cRoles.includes('EMP') &&
+        ended === 'ok' &&
+        h.result === 'ok' &&
+        vEnded === 'ok' &&
+        vh.result === 'ok',
+      `control ${obs}`,
+    ).toBe(true);
+    expect(
+      { endedNow: pRoles.includes('EMP') || h.pending === true, endsOnPlus3: vAt5.includes('EMP') || vh.pending === true },
+      `P-HP ${obs}`,
+    ).toEqual({ endedNow: true, endsOnPlus3: true });
+  }, 90_000);
 });
 
 // ── P-OU ─────────────────────────────────────────────────────────────────
 
 describe("P-OU the person's own document upload on a deactivated record", () => {
-  // KNOWN-ISSUE: review 08, F-20 (P-OU)
-  it.fails(
-    'P-OU a Super Admin linked to P files their own document after P is deactivated',
-    async () => {
-      const p = await employeeWithAccount({}, [
-        ['EMP', unitA],
-        ['SA', undefined],
-      ]);
-      const typeId = types['personalunterlage-sonstige'] as string;
-      const before = await answer(createOwnDocument(await as(p.userId), newId(), { documentTypeId: typeId }));
-      const off = await answer(deactivateNow(await sa(), p.id, { version: await employeeVersion(p.id), reason: REASON }));
-      clearGrantCache();
-      const status = await lifecycleOf(p.id);
-      const account = await accountStatus(p.userId);
-      const afterId = newId();
-      const after = await answer(createOwnDocument(await as(p.userId), afterId, { documentTypeId: typeId }));
-      const made = await system((tx) =>
-        tx.personnelDocument.findUnique({ where: { id: afterId }, select: { source: true, visibility: true } }),
-      );
-      const obs = `control createOwnDocument before deactivation=${before} | deactivateNow=${off} employee=${status} account=${account} roles=${roleLine(await rolesOf(p.userId))} | createOwnDocument after=${after} row=${made ? `${made.source}/${made.visibility}` : 'none'}`;
-      out(`P-OU ${obs}`);
-      expect(before === 'ok' && off === 'ok' && status === 'DEACTIVATED' && account === 'ACTIVE', `control ${obs}`).toBe(true);
-      expect(after, `P-OU ${obs}`).toMatch(/^INVALID_STATE/);
-    },
-    60_000,
-  );
+  it('P-OU a Super Admin linked to P files their own document after P is deactivated', async () => {
+    const p = await employeeWithAccount({}, [
+      ['EMP', unitA],
+      ['SA', undefined],
+    ]);
+    const typeId = types['personalunterlage-sonstige'] as string;
+    const before = await answer(createOwnDocument(await as(p.userId), newId(), { documentTypeId: typeId }));
+    const off = await answer(deactivateNow(await sa(), p.id, { version: await employeeVersion(p.id), reason: REASON }));
+    clearGrantCache();
+    const status = await lifecycleOf(p.id);
+    const account = await accountStatus(p.userId);
+    const afterId = newId();
+    const after = await answer(createOwnDocument(await as(p.userId), afterId, { documentTypeId: typeId }));
+    const made = await system((tx) =>
+      tx.personnelDocument.findUnique({ where: { id: afterId }, select: { source: true, visibility: true } }),
+    );
+    const obs = `control createOwnDocument before deactivation=${before} | deactivateNow=${off} employee=${status} account=${account} roles=${roleLine(await rolesOf(p.userId))} | createOwnDocument after=${after} row=${made ? `${made.source}/${made.visibility}` : 'none'}`;
+    out(`P-OU ${obs}`);
+    expect(before === 'ok' && off === 'ok' && status === 'DEACTIVATED' && account === 'ACTIVE', `control ${obs}`).toBe(true);
+    expect(after, `P-OU ${obs}`).toMatch(/^INVALID_STATE/);
+  }, 60_000);
 });
 
 // ── P-CA ─────────────────────────────────────────────────────────────────
 
 describe('P-CA a right taken from the person stood in for, and the cache of the substitute (R-18, F-20)', () => {
-  // KNOWN-ISSUE: review 08, F-23 (P-CA)
-  it.fails(
-    "P-CA S stands in for P, who holds tasks.manage in A by hand; the right is revoked; S's context is built again",
-    async () => {
-      const key = 'tasks.manage';
-      const p = await createUser();
-      await assignRole(p, 'EMP', unitA);
-      const s = await createUser();
-      await assignRole(s, 'EMP', unitA);
-      clearGrantCache();
-      const pBefore = holdsKey(await as(p), key, unitA);
-      const sBefore = holdsKey(await as(s), key, unitA);
-      const overrideId = await grant(p, key, unitA);
-      const pGranted = holdsKey(await as(p), key, unitA);
-      const start = new Date();
-      await system((tx) =>
-        tx.representation.create({
-          data: {
-            id: newId(),
-            unitId: unitA,
-            principalUserId: p,
-            substituteUserId: s,
-            startsAt: new Date(start.getTime() - 60_000),
-            endsAt: new Date(start.getTime() + 86_400_000),
-            status: 'ACTIVE',
-            activatedAt: start,
-          },
-        }),
-      );
-      clearGrantCache();
-      const first = await as(s);
-      const holdsFirst = holdsKey(first, key, unitA);
-      const actingFirst = first.grants.units.get(unitA)?.get(key)?.actingFor === p ? 'P' : 'not P';
-      const revoked = await answer(revokeRight(await sa(), p, overrideId, { reason: REASON }));
-      const pAfter = holdsKey(await as(p), key, unitA);
-      // Again, in the same process, without clearing the cache.
-      const holdsSecond = holdsKey(await as(s), key, unitA);
-      // Control: after clearing the cache.
-      clearGrantCache();
-      const holdsThird = holdsKey(await as(s), key, unitA);
-      const obs = `P holds ${key} before=${pBefore} after the grant=${pGranted} after the revoke=${pAfter}; S on its own=${sBefore} | S acting for P: first=${holdsFirst} (acting for ${actingFirst}) | revokeRight=${revoked} | control after clearGrantCache: S holds=${holdsThird} | S again, cache not cleared: holds=${holdsSecond}`;
-      out(`P-CA ${obs}`);
-      expect(!pBefore && !sBefore && pGranted && holdsFirst && revoked === 'ok' && !pAfter && !holdsThird, `control ${obs}`).toBe(true);
-      expect(holdsSecond, `P-CA ${obs}`).toBe(false);
-    },
-    60_000,
-  );
+  it("P-CA S stands in for P, who holds tasks.manage in A by hand; the right is revoked; S's context is built again", async () => {
+    const key = 'tasks.manage';
+    const p = await createUser();
+    await assignRole(p, 'EMP', unitA);
+    const s = await createUser();
+    await assignRole(s, 'EMP', unitA);
+    clearGrantCache();
+    const pBefore = holdsKey(await as(p), key, unitA);
+    const sBefore = holdsKey(await as(s), key, unitA);
+    const overrideId = await grant(p, key, unitA);
+    const pGranted = holdsKey(await as(p), key, unitA);
+    const start = new Date();
+    await system((tx) =>
+      tx.representation.create({
+        data: {
+          id: newId(),
+          unitId: unitA,
+          principalUserId: p,
+          substituteUserId: s,
+          startsAt: new Date(start.getTime() - 60_000),
+          endsAt: new Date(start.getTime() + 86_400_000),
+          status: 'ACTIVE',
+          activatedAt: start,
+        },
+      }),
+    );
+    clearGrantCache();
+    const first = await as(s);
+    const holdsFirst = holdsKey(first, key, unitA);
+    const actingFirst = first.grants.units.get(unitA)?.get(key)?.actingFor === p ? 'P' : 'not P';
+    const revoked = await answer(revokeRight(await sa(), p, overrideId, { reason: REASON }));
+    const pAfter = holdsKey(await as(p), key, unitA);
+    // Again, in the same process, without clearing the cache.
+    const holdsSecond = holdsKey(await as(s), key, unitA);
+    // Control: after clearing the cache.
+    clearGrantCache();
+    const holdsThird = holdsKey(await as(s), key, unitA);
+    const obs = `P holds ${key} before=${pBefore} after the grant=${pGranted} after the revoke=${pAfter}; S on its own=${sBefore} | S acting for P: first=${holdsFirst} (acting for ${actingFirst}) | revokeRight=${revoked} | control after clearGrantCache: S holds=${holdsThird} | S again, cache not cleared: holds=${holdsSecond}`;
+    out(`P-CA ${obs}`);
+    expect(!pBefore && !sBefore && pGranted && holdsFirst && revoked === 'ok' && !pAfter && !holdsThird, `control ${obs}`).toBe(true);
+    expect(holdsSecond, `P-CA ${obs}`).toBe(false);
+  }, 60_000);
 });

@@ -236,6 +236,9 @@ const nameTaken = () => new AppError('DUPLICATE', 409, 'A service with this name
  * that is no longer documented switches off the optional interfaces that send personal data to it (D-5).
  */
 export async function refreshProcessorState(tx: Tx, by: FileActor, id: string): Promise<void> {
+  // Review 08, F-09: the service row first, so a save of the service and the end of a document's virus check work it
+  // out one after the other; the second then reads what the first committed (each alone saw the other unfinished).
+  await tx.$queryRaw`SELECT 1 AS locked FROM processors WHERE id = ${id}::uuid FOR UPDATE`;
   const row = await tx.processor.findUnique({ where: { id } });
   if (!row || row.state === 'RETIRED') return;
   const documents = (await documentsOf(tx, [id])).get(id);

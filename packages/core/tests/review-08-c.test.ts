@@ -164,58 +164,53 @@ describe('P-PS the processor’s state after the date and a document’s virus c
     });
   const signedOn = dayFromToday(-10);
 
-  // KNOWN-ISSUE: review 08, F-09 (P-PS)
-  it.fails(
-    'P-PS changeProcessor(agreementSignedOn) and scanBlob(privacy) each read before the other commits, up to 12 rounds',
-    async () => {
-      // Control: one after the other.
-      const c = await setUp('control');
-      const cDate = await answer(changeProcessor(await as(admin), c.id, { version: c.version, agreementSignedOn: signedOn }));
-      const cScan = await scanBlob({ blobId: c.blobId }).then((r) => r.verdict, code);
-      const cState = await after(c.id, c.blobId);
-      // Probe.
-      const lines: string[] = [];
-      let wrong = 0;
-      let dbRounds = 0;
-      let helper = 0;
-      let n = 0;
-      for (; n < 12; n += 1) {
-        const p = await setUp(String(n));
-        const ctx = await as(admin);
-        let results: string[];
-        try {
-          results = await atTheSameMoment(
-            async (tx) => {
-              await tx.$queryRawUnsafe(`SELECT 1 AS locked FROM processors WHERE id = $1::uuid FOR UPDATE`, p.id);
-              await tx.$queryRawUnsafe(`SELECT 1 AS locked FROM file_blobs WHERE id = $1::uuid FOR UPDATE`, p.blobId);
-            },
-            [
-              () => answer(changeProcessor(ctx, p.id, { version: p.version, agreementSignedOn: signedOn })).then((x) => `date ${x}`),
-              () =>
-                scanBlob({ blobId: p.blobId }).then(
-                  (r) => `scan ${r.verdict}`,
-                  (error: unknown) => `scan ${code(error)}`,
-                ),
-            ],
-          );
-        } catch (error) {
-          results = [`helper: ${String(error).slice(0, 80)}`];
-          helper += 1;
-        }
-        const state = await after(p.id, p.blobId);
-        if (!state.startsWith('DOCUMENTED')) wrong += 1;
-        lines.push(`${results.join(' + ')} -> ${state}`);
-        if (results.some(isDbError)) {
-          dbRounds += 1;
-          n += 1;
-          break;
-        }
+  it('P-PS changeProcessor(agreementSignedOn) and scanBlob(privacy) each read before the other commits, up to 12 rounds', async () => {
+    // Control: one after the other.
+    const c = await setUp('control');
+    const cDate = await answer(changeProcessor(await as(admin), c.id, { version: c.version, agreementSignedOn: signedOn }));
+    const cScan = await scanBlob({ blobId: c.blobId }).then((r) => r.verdict, code);
+    const cState = await after(c.id, c.blobId);
+    // Probe.
+    const lines: string[] = [];
+    let wrong = 0;
+    let dbRounds = 0;
+    let helper = 0;
+    let n = 0;
+    for (; n < 12; n += 1) {
+      const p = await setUp(String(n));
+      const ctx = await as(admin);
+      let results: string[];
+      try {
+        results = await atTheSameMoment(
+          async (tx) => {
+            await tx.$queryRawUnsafe(`SELECT 1 AS locked FROM processors WHERE id = $1::uuid FOR UPDATE`, p.id);
+            await tx.$queryRawUnsafe(`SELECT 1 AS locked FROM file_blobs WHERE id = $1::uuid FOR UPDATE`, p.blobId);
+          },
+          [
+            () => answer(changeProcessor(ctx, p.id, { version: p.version, agreementSignedOn: signedOn })).then((x) => `date ${x}`),
+            () =>
+              scanBlob({ blobId: p.blobId }).then(
+                (r) => `scan ${r.verdict}`,
+                (error: unknown) => `scan ${code(error)}`,
+              ),
+          ],
+        );
+      } catch (error) {
+        results = [`helper: ${String(error).slice(0, 80)}`];
+        helper += 1;
       }
-      const obs = `control (date, then the scan): state before=${c.stateBefore} date=${cDate} scan=${cScan} -> ${cState} | same moment: rounds=${n} roundsNotDocumented=${wrong} roundsWithDbError=${dbRounds} helperFailures=${helper} outcomes=${JSON.stringify([...new Set(lines)])}`;
-      out(`P-PS ${obs}`);
-      expect(cDate === 'ok' && cScan === 'CLEAN' && cState.startsWith('DOCUMENTED') && helper === 0, `control ${obs}`).toBe(true);
-      expect({ notDocumented: wrong, dbErrors: dbRounds }, `P-PS ${obs}`).toEqual({ notDocumented: 0, dbErrors: 0 });
-    },
-    180_000,
-  );
+      const state = await after(p.id, p.blobId);
+      if (!state.startsWith('DOCUMENTED')) wrong += 1;
+      lines.push(`${results.join(' + ')} -> ${state}`);
+      if (results.some(isDbError)) {
+        dbRounds += 1;
+        n += 1;
+        break;
+      }
+    }
+    const obs = `control (date, then the scan): state before=${c.stateBefore} date=${cDate} scan=${cScan} -> ${cState} | same moment: rounds=${n} roundsNotDocumented=${wrong} roundsWithDbError=${dbRounds} helperFailures=${helper} outcomes=${JSON.stringify([...new Set(lines)])}`;
+    out(`P-PS ${obs}`);
+    expect(cDate === 'ok' && cScan === 'CLEAN' && cState.startsWith('DOCUMENTED') && helper === 0, `control ${obs}`).toBe(true);
+    expect({ notDocumented: wrong, dbErrors: dbRounds }, `P-PS ${obs}`).toEqual({ notDocumented: 0, dbErrors: 0 });
+  }, 180_000);
 });

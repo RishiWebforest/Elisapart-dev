@@ -24,7 +24,7 @@ import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import { canReveal, protectedField } from '../../platform/rights/engine/fields';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { loadVisible } from './employees.service';
-import { lockEmployee, notFound, validation, versionConflict } from './shared';
+import { invalidState, lockEmployee, notFound, validation, versionConflict } from './shared';
 
 const VIEW = 'hr.personnel_file_view';
 const MANAGE = 'hr.personnel_file_manage';
@@ -362,6 +362,9 @@ export async function createOwnDocument(ctx: AuthContext, id: string, input: { d
   if (!isUuid(id) || !employeeId) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     await lockEmployee(tx, employeeId);
+    // Review 08, F-20: a deactivated record takes no change of the person's own, as `forOwnChange` refuses the rest.
+    const record = await tx.employee.findUnique({ where: { id: employeeId }, select: { lifecycleStatus: true } });
+    if (record?.lifecycleStatus === 'DEACTIVATED') throw invalidState('This record is no longer active.');
     const unitId = await holdingUnit(tx, employeeId, berlinDate(ctx.now));
     if (!unitId) throw notFound();
     await authorize(tx, ctx, UPLOAD_OWN, {

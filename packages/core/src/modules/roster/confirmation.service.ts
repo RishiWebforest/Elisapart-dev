@@ -495,6 +495,9 @@ export async function acknowledgeShiftChange(ctx: AuthContext, id: string): Prom
     const seen = await tx.shiftChange.findUnique({ where: { id }, select: { unitId: true, employeeId: true } });
     if (!seen || seen.employeeId !== me) throw notFound();
     await authorize(tx, ctx, ACK_OWN, { unitId: seen.unitId, access: 'write' });
+    // Review 08, F-13: the change's reminders before the change, the order of the reminder job (it takes its row, then
+    // writes the change); so a confirmation at the deadline minute and the expiry wait for each other, never deadlock.
+    await tx.$queryRaw`SELECT 1 AS locked FROM reminders WHERE entity_type = 'ShiftChange' AND entity_id = ${id}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT 1 AS locked FROM shift_changes WHERE id = ${id}::uuid FOR UPDATE`;
     const row = (await tx.shiftChange.findUniqueOrThrow({ where: { id }, select: changeSelect })) as ChangeRow;
     if (row.acknowledgedAt) return changeView(row, ctx.now);

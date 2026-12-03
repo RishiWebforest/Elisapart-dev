@@ -74,3 +74,19 @@ export async function assignmentSpan(
   await tx.$executeRaw`SELECT set_config('app.scope', ${before.scope}, true), set_config('app.unit_ids', ${before.unit_ids}, true), set_config('app.group_level', ${before.group_level}, true)`;
   return { count: found?.count ?? 0, earliest: found?.earliest ?? null, latest: found?.latest ?? null, hotelsNow: found?.hotels_now ?? 0 };
 }
+
+/**
+ * Runs `fn` with the transaction switched to system scope, and switches it back: the scope switch of `assignmentSpan`,
+ * approved for one person's rows when they leave (review 08 fix plan, decision 3 and decision 6 of the review: the
+ * leaver's shifts, and what "deactivate now" reads and ends of that person in every hotel). Never for anything else
+ * without asking (`AGENT.md` §9).
+ */
+export async function acrossHotels<T>(tx: Tx, fn: () => Promise<T>): Promise<T> {
+  const [before] = await tx.$queryRaw<{ scope: string; unit_ids: string; group_level: string }[]>`
+    SELECT current_setting('app.scope') AS scope, current_setting('app.unit_ids') AS unit_ids, current_setting('app.group_level') AS group_level`;
+  if (!before) throw new Error('the transaction has no scope');
+  await tx.$executeRaw`SELECT set_config('app.scope', 'system', true)`;
+  const result = await fn();
+  await tx.$executeRaw`SELECT set_config('app.scope', ${before.scope}, true), set_config('app.unit_ids', ${before.unit_ids}, true), set_config('app.group_level', ${before.group_level}, true)`;
+  return result;
+}

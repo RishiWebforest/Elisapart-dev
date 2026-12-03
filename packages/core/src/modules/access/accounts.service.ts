@@ -457,8 +457,10 @@ export async function deactivateAccount(
 ): Promise<AccountRow> {
   return withScope(scopeOf(ctx), async (tx) => {
     await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
-    // Lock, then read (platform/locks.ts): two changes to one account see each other.
-    await lockPerson(tx, userId);
+    // Lock, then read (platform/locks.ts): two changes to one account see each other. Review 08, F-21: with the people
+    // of the person's representations, highest id first (`lockPersonAndSubstitutes`).
+    const { lockPersonAndSubstitutes } = await import('../hr/representation.service');
+    await lockPersonAndSubstitutes(tx, userId);
     const reason = input.reason.trim();
     if (!reason) throw reasonRequired();
     // Review 05 fixes (the open point of 25 Nov): the refusal names its reason, so the screen says it plainly.

@@ -1,9 +1,15 @@
 // Review 08 fixes (docs/plans/review-08-fixes.md): the tests of each part beyond the review's probes
 // (review-08-a to -e). Part 1: people who leave (F-01, decision 2; plan decision 3). Part 2: department heads and
-// confirmations (F-02 to F-04, decisions 3 and 4). Hotels QLA, QLB.
+// confirmations (F-02 to F-04, decisions 3 and 4). Part 3: the tools and the clock change. Part 4: lock orders reported by
+// the review and reproduced here with the deterministic hold first (F-13, F-21). Hotels QLA, QLB.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  acknowledgeShiftChange,
   addAssignment,
+  createTask,
+  endDepartmentHead,
+  startRepresentation,
+  takeOverTask,
   AppError,
   applyShiftModel,
   copyShifts,
@@ -35,9 +41,10 @@ import {
   type ShiftInput,
 } from '../src';
 import { fireDueReminders } from '../src/platform/notifications/reminders.service';
+import { runSensitiveGrantReminders } from '../src/modules/access/granting.service';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { deliverNotifications } from '../src/testing';
-import { holdLine, holdThen } from '../src/testing/hold';
+import { holdLine, holdThen, isDatabaseError } from '../src/testing/hold';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const code = (error: unknown) => {
@@ -468,5 +475,99 @@ describe('review 08 fixes, part 3: the tools and the clock change (F-05, F-11 to
     await deactivateMasterValue(await sa(), model.id, { version });
     const after = await shiftModelApplyCandidates(await sa(), model.id, unitA);
     expect({ before: before.candidates.length, after: after.candidates.length }).toEqual({ before: 1, after: 0 });
+  });
+});
+
+describe('review 08 fixes, part 4: the reported lock pairs, each with the deterministic hold (F-13, F-21)', () => {
+  const clean = (h: Awaited<ReturnType<typeof holdThen>>) => ({
+    waited: h.waited,
+    call: isDatabaseError(h.call),
+    holder: isDatabaseError(h.second),
+  });
+  const noDeadlock = { waited: true, call: false, holder: false };
+
+  it("F-21: a head's profiles moving to the person's other head take the person first (the rights page's order)", async () => {
+    const h = await staff();
+    const today = dayFromToday(0);
+    // Two departments of their own (other tests of this file set heads on A's two).
+    const fresh = async (code: string) => {
+      const made = await createDepartment(await sa(), newId(), {
+        code: `${code}${tag}`.toUpperCase().slice(0, 10),
+        name: `${code} ${tag}`,
+      });
+      return (await setUnitDepartment(await sa(), unitA, made.id, true)).inUnit?.unitDepartmentId as string;
+    };
+    const one = await fresh('QT');
+    const two = await fresh('QU');
+    await setDepartmentHead(await sa(), newId(), { unitDepartmentId: one, employeeId: h.employeeId, effectiveFrom: today });
+    await setDepartmentHead(await sa(), newId(), { unitDepartmentId: two, employeeId: h.employeeId, effectiveFrom: today });
+    const first = await system((tx) => tx.departmentHead.findFirstOrThrow({ where: { employeeId: h.employeeId, unitDepartmentId: one } }));
+    const result = await holdThen(
+      ['SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [h.account]],
+      async () => endDepartmentHead(await sa(), first.id, { version: first.version, effectiveTo: today }),
+      ["SELECT 1 FROM role_assignments WHERE user_id = $1 AND source = 'DEPARTMENT_HEAD' FOR UPDATE", [h.account]],
+    );
+    expect(clean(result), holdLine(result)).toEqual(noDeadlock);
+  });
+
+  it('F-21: the reminder before a timed sensitive role ends takes the person before it marks the role', async () => {
+    const office = await createUser({ kind: 'PAYROLL_OFFICE' });
+    await assignRole(office, 'PO', unitA);
+    await system((tx) => tx.roleAssignment.updateMany({ where: { userId: office }, data: { validTo: new Date(Date.now() + 3_600_000) } }));
+    const result = await holdThen(['SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [office]], () => runSensitiveGrantReminders(), [
+      'SELECT 1 FROM role_assignments WHERE user_id = $1 FOR UPDATE',
+      [office],
+    ]);
+    expect(clean(result), holdLine(result)).toEqual(noDeadlock);
+  });
+
+  it('F-21: taking a task over against a closing that hands tasks back: the representation first, then the task', async () => {
+    const principal = await staff();
+    const substitute = await staff();
+    const representation = newId();
+    await startRepresentation(await sa(), representation, {
+      employeeId: principal.employeeId,
+      substituteUserId: substitute.account,
+      startsAt: new Date().toISOString(),
+      endsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+    });
+    const task = await createTask(await sa(), newId(), {
+      unitId: unitA,
+      title: `Übernahme ${tag}`,
+      description: null,
+      assigneeUserId: principal.account,
+      dueOn: dayFromToday(2),
+      dueTime: null,
+      reviewRequired: false,
+      reviewerUserId: null,
+    });
+    clearGrantCache();
+    const result = await holdThen(
+      ['SELECT 1 FROM representations WHERE id = $1 FOR UPDATE', [representation]],
+      async () => takeOverTask(await as(substitute.account), representation, task.id),
+      ['SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE', [task.id]],
+    );
+    expect(clean(result), holdLine(result)).toEqual(noDeadlock);
+  });
+
+  it('F-13: confirming a change at its deadline minute against the expiry reminder: the reminders first, then the change', async () => {
+    const p = await staff();
+    const m = nextMonday();
+    const s1 = await saveShift(await sa(), newId(), shift(unitA, p.employeeId, plus(m, 3)));
+    await publish(unitA, m);
+    await saveShift(await sa(), s1.shift.id, {
+      ...shift(unitA, p.employeeId, plus(m, 3), { startTime: '10:00' }),
+      version: s1.shift.version,
+    });
+    await publish(unitA, m);
+    const change = await system((tx) =>
+      tx.shiftChange.findFirstOrThrow({ where: { employeeId: p.employeeId, requiresAcknowledgment: true, acknowledgedAt: null } }),
+    );
+    const result = await holdThen(
+      ["SELECT 1 FROM reminders WHERE entity_type = 'ShiftChange' AND entity_id = $1 AND state = 'SCHEDULED' FOR UPDATE", [change.id]],
+      async () => acknowledgeShiftChange(await as(p.account), change.id),
+      ['SELECT 1 FROM shift_changes WHERE id = $1 FOR UPDATE', [change.id]],
+    );
+    expect(clean(result), holdLine(result)).toEqual(noDeadlock);
   });
 });

@@ -214,6 +214,8 @@ export async function completePasswordReset(input: LinkInput & { password: strin
     const token = await openToken(tx, input.token, now, 'PASSWORD_RESET');
     if (!token) throw invalidLink();
     await assertNewPassword(tx, input.password, input.passwordRepeat);
+    // Review 08, F-21: the person before the password row, the order of a password sign-in (review 07, F-16).
+    await lockPerson(tx, token.userId);
     await useToken(tx, token.id, now);
     await setPassword(tx, token.userId, input.password, now);
     await endSessionsOf(tx, token.userId, 'PASSWORD_RESET', { client: input.client, now });

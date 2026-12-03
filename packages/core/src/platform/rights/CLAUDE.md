@@ -76,3 +76,7 @@ Review 06 fixes, part 4 (F-12): the apartments right carried over by the review 
 ## Review 07 fixes, part 3 (2 Dec 2026; F-20)
 
 R-18 holds for rights passed on in a representation too: `loadEffectiveGrants` counts the end of each running representation, and the end of the represented person's own rights, among the ends a cached result may not outlive (`representationSources` answers them as `until`). Before, a substitute kept the rights up to a minute after the end. Test: `review-07-fixes.test.ts`.
+
+## Review 08 fixes, part 4 (3 Dec 2026; F-23)
+
+The grants record the rights version of each person the account stands in for (`actingForVersions`, from `representationSources`); a cached copy is used only while those versions are unchanged, so a right taken from the person stood in for stops passing to the substitute at once. Probe P-CA. The explicit yes of 3 Dec 2026 (fix plan, decision 4).

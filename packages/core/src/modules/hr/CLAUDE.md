@@ -249,3 +249,11 @@ Migration `review_06_fixes`: working conditions, salaries and bank details are r
 
 - F-01 (decision 2): `setExitDate` (from the day after the exit), `deactivate` ("deactivate now" from today, the job after the exit day) and `endAssignment` (that hotel, from its end day) remove the person's draft shifts through `roster/leavers.ts` `releaseShiftsOf`, after the employee lock. Across hotels it switches the transaction to system scope for that one person's shifts, as `assignmentSpan` does for its read (plan decision 3 of the review 08 fix round, the explicit yes of 3 Dec 2026); with a hotel (the assignment's end) in the caller's scope.
 - OF-1: the offboarding checks have "shifts" (`futureShiftCount`): the person's shifts after the exit day in every hotel, a number only; it counts as open for the offboarding alert (OF-2).
+
+## Review 08 fixes, part 4 (3 Dec 2026)
+
+- F-07 (decision 6): `deactivateNow` asks the exit date's area check (`holdsBeyond`, then `assertUserVisible` with `admin.users_manage`), and `deactivate` reads and ends the person's assignments, heads, roles, shifts and representations in every hotel (`acrossHotels` in `shared.ts`, the scope switch of `assignmentSpan`, approved for one leaving person's rows).
+- F-21: `deactivate` takes the person and the people of their representations (`lockPersonAndSubstitutes`, highest id first) after the heads and before any role or right; withdrawing a head that ties its profiles to another head takes the person first; `takeOverTask` takes the representation (shared) before the task.
+- F-19 (regression of review 07): when a head is set, a profile counts as held only when it runs at the head's start without an end; one that ended earlier today is given again, one that ends later leaves the profile waiting for the admins.
+- F-20: a deactivated record refuses the person's own document upload (`INVALID_STATE`).
+- Tests: probes P-DN, P-LX, P-MR, P-HP, P-OU; `review-08-fixes.test.ts` (part 4: the tie move and the take-over with `holdThen`).

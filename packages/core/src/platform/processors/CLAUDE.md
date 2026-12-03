@@ -35,3 +35,7 @@ PLAT-74 · SA-28 Processor register (a tab of "Interfaces"). Plan: `../../../../
 ## Review 05 fixes (1 Dec 2026; F-26)
 
 A renewed document whose new version waits for its check still counts by its earlier, checked version (`documentsOf`): the service stays documented and its interfaces stay on.
+
+## Review 08 fixes, part 4 (3 Dec 2026; F-09)
+
+`refreshProcessorState` locks the service row before it reads the documents and the date, so a save of the service and the end of a document's virus check work out the state one after the other (each alone used to conclude "documentation missing"). Probe P-PS (12 rounds).

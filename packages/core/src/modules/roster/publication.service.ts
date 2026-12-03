@@ -750,8 +750,9 @@ async function publishOne(
     });
     const replacing = entry.requiresAcknowledgment ? open : [];
     for (const row of replacing) {
-      await tx.shiftChange.update({ where: { id: row.id }, data: { supersededById: id, version: { increment: 1 } } });
+      // Review 08, F-13: the reminders before the change, the order of the reminder job.
       await cancelReminders(tx, 'ShiftChange', row.id, 'superseded');
+      await tx.shiftChange.update({ where: { id: row.id }, data: { supersededById: id, version: { increment: 1 } } });
     }
     const stillOpen = !entry.requiresAcknowledgment && open.length > 0;
     const day = sideOf(line).shiftDate;

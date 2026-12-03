@@ -48,3 +48,7 @@ In the part "files", a read-and-understood request about another person's person
 ## Review 07 fixes, part 4 (2 Dec 2026; F-14)
 
 In the part "messages", a message about another person's personnel document (a request to confirm it) names no title either ("Another person's personnel document"), as the part "files" does. Probe P-N2.
+
+## Review 08 fixes, part 4 (3 Dec 2026; F-23)
+
+The person export's messages: a reminder filed under its request (the acknowledgment) is matched to the request's file, so a reminder about another person's personnel document names no title; a deadline kept as a moment (`due`, `deadline`) is shown as the Berlin date. Probe P-EX.

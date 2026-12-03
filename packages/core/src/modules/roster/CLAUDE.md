@@ -134,3 +134,7 @@ Tests: `tests/roster-tools.test.ts` (9: copy, undo with its race, apply, compari
 - **Editing a shift as it is removed** (F-13) answers `NOT_FOUND`.
 - **The clock change** (F-14, DT-1): `checkShiftFacts` refuses a start or end that does not exist on the day (`VALIDATION_ERROR` `startTime.not_on_day` / `endTime.not_on_day`; copy skips such a shift with that reason, apply refuses it), and a shift of more than 24 real hours. Planned minutes are real minutes (`shiftMinutes`: 420 and 540 across the clock-change nights). `plannedTimes` and `shiftMinutes` take a time the clock jumps over from the first minute after the jump (`momentOf`), and a time that happens twice as its first occurrence.
 - Tests: probes P-RX (its variant changed with decision 2: ending the assignment removes the shift, so applying refuses), P-RI, P-RE, P-RU, P-RD, P-RT; `review-08-fixes.test.ts` (part 3); `rule-same-id.test.ts` (three roster rows).
+
+## Review 08 fixes, part 4 (3 Dec 2026; F-13)
+
+Confirming a change and a publication that replaces an open confirmation take the change's reminders before the change (the reminder job's order), so a confirmation at the deadline minute and the expiry wait for each other. `review-08-fixes.test.ts` (part 4, with `holdThen`).

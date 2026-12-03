@@ -143,6 +143,12 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
   | Build step 5, added with the fix round for review 08: | | |
   | `saveShift`, `copyShifts` (review 08, F-01) | The people (`lockPeople` in `roster/presence.ts`: their employee rows, shared, in id order), then the week (`lockedWeek`), then the shift; the drawer's checks (`checkShiftFacts`) read the person under that lock, so a deactivation running at the same moment is waited for | `review-08-fixes.test.ts` (part 1, with `holdThen`) |
   | `releaseShiftsOf` (review 08, F-01: the exit, `deactivate`, `endAssignment`) | The caller holds the employee (`lockEmployee`); then the weeks of the person's shifts in id order, then the shifts: the order of the roster's writers | `review-08-fixes.test.ts` (part 1) |
+  | `deactivate` ("deactivate now", the job; review 08, F-21), `deactivateAccount` | The employee; the heads (the order of switching a department off); then the person and the people of their representations, **highest id first** (`lockPersonAndSubstitutes`), before any role or right is written (every role change writes the account row through the rights-version trigger) | `review-08-e.test.ts` (P-LX, P-MR, with `holdThen`) |
+  | `completePasswordReset` (review 08, F-21) | The person, before the password row (the order of a password sign-in) | `review-08-e.test.ts` (P-PW) |
+  | Withdrawing a head that ties its profiles to another head (`takeHeadProfilesBack`); the reminder before a timed sensitive role ends (`runSensitiveGrantReminders`) (review 08, F-21) | The person, before the role row | `review-08-fixes.test.ts` (part 4) |
+  | `takeOverTask` (review 08, F-21) | The representation (shared), then the task: the order of a closing that hands tasks back | `review-08-fixes.test.ts` (part 4) |
+  | `acknowledgeShiftChange`, a publication replacing an open confirmation (review 08, F-13) | The change's reminders, then the change: the order of the reminder job | `review-08-fixes.test.ts` (part 4) |
+  | `refreshProcessorState` (review 08, F-09) | The service row, before it reads its documents and date | `review-08-c.test.ts` (P-PS) |
 
   A new function that checks and then writes gets a row here and a same-moment test.
 

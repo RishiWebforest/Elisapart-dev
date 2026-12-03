@@ -205,7 +205,7 @@ async function representationSources(
   userId: string,
   now: Date,
   own: EffectiveGrants,
-): Promise<{ sources: GrantSource[]; until?: number }> {
+): Promise<{ sources: GrantSource[]; until?: number; versions?: Map<string, number> }> {
   const running = await tx.representation.findMany({
     where: { substituteUserId: userId, status: 'ACTIVE', startsAt: { lte: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
     select: { unitId: true, principalUserId: true, endsAt: true, fixedSubstitute: { select: { coversTasksAndApprovals: true } } },
@@ -218,10 +218,16 @@ async function representationSources(
   const sources: GrantSource[] = [];
   // Review 07, F-20 (R-18): the rights passed on end with the representation, or earlier with the person's own.
   const ends: number[] = [];
+  // Review 08, F-23: the version of each person stood in for, so the cache notices a change of their rights.
+  const versions = new Map<string, number>();
   for (const row of running) {
     if (!own.units.has(row.unitId)) continue;
-    const principalAccount = await tx.user.findUnique({ where: { id: row.principalUserId }, select: { status: true } });
+    const principalAccount = await tx.user.findUnique({
+      where: { id: row.principalUserId },
+      select: { status: true, rightsVersion: true },
+    });
     if (principalAccount?.status !== 'ACTIVE') continue;
+    versions.set(row.principalUserId, principalAccount.rightsVersion);
     const principal = computeEffectiveGrants(await loadGrantInputs(tx, row.principalUserId, now));
     const inUnit = principal.units.get(row.unitId);
     if (!inUnit) continue;
@@ -239,7 +245,7 @@ async function representationSources(
       }
     });
   }
-  return { sources, ...(ends.length > 0 ? { until: Math.min(...ends) } : {}) };
+  return { sources, ...(ends.length > 0 ? { until: Math.min(...ends) } : {}), ...(versions.size > 0 ? { versions } : {}) };
 }
 
 export async function loadEffectiveGrants(
@@ -261,6 +267,7 @@ export async function loadEffectiveGrants(
           })
         : own;
     const headed = await loadHeadedDepartments(tx, userId, now);
-    return headed.size > 0 ? { ...grants, headedDepartments: headed } : grants;
+    const withVersions = represented.versions ? { ...grants, actingForVersions: represented.versions } : grants;
+    return headed.size > 0 ? { ...withVersions, headedDepartments: headed } : withVersions;
   });
 }

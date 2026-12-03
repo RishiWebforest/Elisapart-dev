@@ -840,6 +840,8 @@ export async function runSensitiveGrantReminders(now: Date = new Date()): Promis
     });
     const names = new Map(sensitiveRoles.map((role) => [role.id, role.name as Record<string, string>]));
     for (const row of roles) {
+      // Review 08, F-21: the person before the role row (its trigger writes the account row), as the rights page does.
+      await lockPerson(tx, row.userId);
       const claimed = await tx.roleAssignment.updateMany({
         where: { id: row.id, expiryReminderSentAt: null },
         data: { expiryReminderSentAt: now },

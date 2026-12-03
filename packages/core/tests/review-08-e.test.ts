@@ -28,7 +28,8 @@ import {
   type AnnounceInput,
   type CreateEmployeeInput,
 } from '../src';
-import { signInWithPassword } from '../src/modules/auth/password.service';
+import { completePasswordReset, requestPasswordReset, sendAccountMail } from '../src/modules/auth/tokens.service';
+import { sentMail } from '../src/platform/mail/transport';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { deliverNotifications, scanUploads } from '../src/testing';
 import { holdLine, holdThen } from '../src/testing/hold';
@@ -123,69 +124,75 @@ afterAll(async () => {
 // ── P-LX ─────────────────────────────────────────────────────────────────
 
 describe("P-LX the exit writes role rows before the person's lock (deadlock)", () => {
-  // KNOWN-ISSUE: review 08, F-21 (P-LX)
-  it.fails(
-    "P-LX the holder takes P's account row; deactivateNow waits; the holder then updates P's role row",
-    async () => {
-      // Control: the holder commits without the update.
-      const c = await employeeWithAccount([['EMP', unitA]]);
-      const cCtx = await sa();
-      const cVersion = await employeeVersion(c.id);
-      const control = await holdThen(
-        [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [c.userId]],
-        () => deactivateNow(cCtx, c.id, { version: cVersion, reason: REASON }),
-        null,
-      );
-      // Probe.
-      const p = await employeeWithAccount([['EMP', unitA]]);
-      const ra1 = (
-        await system((tx) => tx.roleAssignment.findFirstOrThrow({ where: { userId: p.userId, scopeUnitId: unitA }, select: { id: true } }))
-      ).id;
-      const ctx = await sa();
-      const version = await employeeVersion(p.id);
-      const probe = await holdThen(
-        [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [p.userId]],
-        () => deactivateNow(ctx, p.id, { version, reason: REASON }),
-        [`UPDATE role_assignments SET ended_at = now() WHERE id = $1`, [ra1]],
-      );
-      const obs = `control (no update): ${holdLine(control)} account=${await accountStatus(c.userId)} | probe (holder: users row of P, then UPDATE role_assignments RA1): ${holdLine(probe)} account=${await accountStatus(p.userId)}`;
-      out(`P-LX ${obs}`);
-      expect(control.waited && control.call === 'ok' && control.first.startsWith('ok') && probe.waited, `control ${obs}`).toBe(true);
-      expect({ call: isDbError(probe.call), holder: isDbError(probe.second) }, `P-LX ${obs}`).toEqual({ call: false, holder: false });
-    },
-    90_000,
-  );
+  it("P-LX the holder takes P's account row; deactivateNow waits; the holder then updates P's role row", async () => {
+    // Control: the holder commits without the update.
+    const c = await employeeWithAccount([['EMP', unitA]]);
+    const cCtx = await sa();
+    const cVersion = await employeeVersion(c.id);
+    const control = await holdThen(
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [c.userId]],
+      () => deactivateNow(cCtx, c.id, { version: cVersion, reason: REASON }),
+      null,
+    );
+    // Probe.
+    const p = await employeeWithAccount([['EMP', unitA]]);
+    const ra1 = (
+      await system((tx) => tx.roleAssignment.findFirstOrThrow({ where: { userId: p.userId, scopeUnitId: unitA }, select: { id: true } }))
+    ).id;
+    const ctx = await sa();
+    const version = await employeeVersion(p.id);
+    const probe = await holdThen(
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [p.userId]],
+      () => deactivateNow(ctx, p.id, { version, reason: REASON }),
+      [`UPDATE role_assignments SET ended_at = now() WHERE id = $1`, [ra1]],
+    );
+    const obs = `control (no update): ${holdLine(control)} account=${await accountStatus(c.userId)} | probe (holder: users row of P, then UPDATE role_assignments RA1): ${holdLine(probe)} account=${await accountStatus(p.userId)}`;
+    out(`P-LX ${obs}`);
+    expect(control.waited && control.call === 'ok' && control.first.startsWith('ok') && probe.waited, `control ${obs}`).toBe(true);
+    expect({ call: isDbError(probe.call), holder: isDbError(probe.second) }, `P-LX ${obs}`).toEqual({ call: false, holder: false });
+  }, 90_000);
 });
 
 // ── P-PW ─────────────────────────────────────────────────────────────────
 
 describe('P-PW password sign-in against a password reset (deadlock, new pair)', () => {
-  // KNOWN-ISSUE: review 08, F-21 (P-PW)
-  it.fails(
-    "P-PW the holder writes U's password row (as the reset does first); the sign-in waits; the holder then takes U's account row",
-    async () => {
-      const password = 'correct horse battery r8g';
-      // Control: the holder commits after its first statement.
-      const cu = await createUserWithPassword(password);
-      const control = await holdThen(
-        [`UPDATE password_credentials SET changed_at = changed_at WHERE user_id = $1`, [cu.id]],
-        () => signInWithPassword({ email: cu.email, password, client }),
-        null,
-      );
-      // Probe.
-      const u = await createUserWithPassword(password);
-      const probe = await holdThen(
-        [`UPDATE password_credentials SET changed_at = changed_at WHERE user_id = $1`, [u.id]],
-        () => signInWithPassword({ email: u.email, password, client }),
-        [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [u.id]],
-      );
-      const obs = `control (holder commits after the password row): ${holdLine(control)} | probe (holder: password row, then users row): ${holdLine(probe)}`;
-      out(`P-PW ${obs}`);
-      expect(control.waited && control.call === 'ok' && control.first === 'ok rows=1' && probe.waited, `control ${obs}`).toBe(true);
-      expect({ call: isDbError(probe.call), holder: isDbError(probe.second) }, `P-PW ${obs}`).toEqual({ call: false, holder: false });
-    },
-    90_000,
-  );
+  // Changed in the fix round (part 4): the probe played the reset (password row, then the account) against a real
+  // sign-in, so it could not pass once the reset was fixed, whatever the sign-in did. Now the real reset is the call and
+  // the holder plays the sign-in in its order since review 07 (the account, then the password row): the old reset wrote
+  // the password row first and met the holder in a deadlock; the fixed one waits for the account first.
+  it("P-PW the holder takes U's account row (as the sign-in does first); the reset waits; the holder then writes U's password row", async () => {
+    const password = 'correct horse battery r8g';
+    const fresh = 'a new horse battery r8g';
+    const linkFor = async (user: { id: string; email: string }) => {
+      await requestPasswordReset({ email: user.email, client });
+      await sendAccountMail({ kind: 'PASSWORD_RESET', userId: user.id });
+      return /#token=([A-Za-z0-9_-]+)/.exec(sentMail.at(-1)?.text ?? '')?.[1] as string;
+    };
+    // Control: the holder commits after its first statement.
+    const cu = await createUserWithPassword(password);
+    const cToken = await linkFor(cu);
+    const control = await holdThen(
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [cu.id]],
+      () => completePasswordReset({ token: cToken, password: fresh, passwordRepeat: fresh, client }),
+      null,
+    );
+    // Probe.
+    const u = await createUserWithPassword(password);
+    const token = await linkFor(u);
+    const probe = await holdThen(
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [u.id]],
+      () => completePasswordReset({ token, password: fresh, passwordRepeat: fresh, client }),
+      [`UPDATE password_credentials SET changed_at = changed_at WHERE user_id = $1`, [u.id]],
+    );
+    const obs = `control (holder commits after the account row): ${holdLine(control)} | probe (holder: account row, then password row): ${holdLine(probe)}`;
+    out(`P-PW ${obs}`);
+    expect(control.waited && control.call === 'ok' && control.first === 'ok rows=1' && probe.waited, `control ${obs}`).toBe(true);
+    expect({ call: isDbError(probe.call), holder: isDbError(probe.second), answer: probe.call }, `P-PW ${obs}`).toEqual({
+      call: false,
+      holder: false,
+      answer: 'ok',
+    });
+  }, 90_000);
 });
 
 // ── P-MR ─────────────────────────────────────────────────────────────────
@@ -234,55 +241,50 @@ describe('P-MR two people who stand in for each other, deactivated at the same m
     );
     return `R1=${rows.find((r) => r.id === m.r1)?.status} R2=${rows.find((r) => r.id === m.r2)?.status} P1=${await accountStatus(m.p1)} P2=${await accountStatus(m.p2)}`;
   };
-  // KNOWN-ISSUE: review 08, F-21 (P-MR)
-  it.fails(
-    "P-MR deterministic: the holder takes P2's account row; deactivateAccount(P1) waits; the holder then takes P1's; and up to 8 rounds of both at once",
-    async () => {
-      const ctx = await sa();
-      // Control: the holder commits without the second lock.
-      const c = await mutual();
-      const control = await holdThen(
-        [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [c.p2]],
-        () => deactivateAccount(ctx, c.p1, { reason: REASON }),
-        null,
-      );
-      const cState = await statuses(c);
-      // Probe, deterministic.
-      const d = await mutual();
-      const probe = await holdThen(
-        [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [d.p2]],
-        () => deactivateAccount(ctx, d.p1, { reason: REASON }),
-        [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [d.p1]],
-      );
-      const dState = await statuses(d);
-      // Real calls: both deactivations at once.
-      const outcomes: string[] = [];
-      let dbRounds = 0;
-      let rounds = 0;
-      for (; rounds < 8;) {
-        const m = await mutual();
-        const both = await Promise.all([
-          answer(deactivateAccount(ctx, m.p1, { reason: REASON })),
-          answer(deactivateAccount(ctx, m.p2, { reason: REASON })),
-        ]);
-        rounds += 1;
-        outcomes.push(both.join(' + '));
-        if (both.some(isDbError)) {
-          dbRounds += 1;
-          break;
-        }
+  it("P-MR deterministic: the holder takes P2's account row; deactivateAccount(P1) waits; the holder then takes P1's; and up to 8 rounds of both at once", async () => {
+    const ctx = await sa();
+    // Control: the holder commits without the second lock.
+    const c = await mutual();
+    const control = await holdThen(
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [c.p2]],
+      () => deactivateAccount(ctx, c.p1, { reason: REASON }),
+      null,
+    );
+    const cState = await statuses(c);
+    // Probe, deterministic.
+    const d = await mutual();
+    const probe = await holdThen(
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [d.p2]],
+      () => deactivateAccount(ctx, d.p1, { reason: REASON }),
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [d.p1]],
+    );
+    const dState = await statuses(d);
+    // Real calls: both deactivations at once.
+    const outcomes: string[] = [];
+    let dbRounds = 0;
+    let rounds = 0;
+    for (; rounds < 8;) {
+      const m = await mutual();
+      const both = await Promise.all([
+        answer(deactivateAccount(ctx, m.p1, { reason: REASON })),
+        answer(deactivateAccount(ctx, m.p2, { reason: REASON })),
+      ]);
+      rounds += 1;
+      outcomes.push(both.join(' + '));
+      if (both.some(isDbError)) {
+        dbRounds += 1;
+        break;
       }
-      const obs = `control (no second lock): ${holdLine(control)} ${cState} | probe (holder: P2, then P1): ${holdLine(probe)} ${dState} | real calls: rounds=${rounds} roundsWithDbError=${dbRounds} outcomes=${JSON.stringify([...new Set(outcomes)])}`;
-      out(`P-MR ${obs}`);
-      expect(control.waited && control.call === 'ok' && probe.waited, `control ${obs}`).toBe(true);
-      expect({ call: isDbError(probe.call), holder: isDbError(probe.second), realRounds: dbRounds }, `P-MR ${obs}`).toEqual({
-        call: false,
-        holder: false,
-        realRounds: 0,
-      });
-    },
-    120_000,
-  );
+    }
+    const obs = `control (no second lock): ${holdLine(control)} ${cState} | probe (holder: P2, then P1): ${holdLine(probe)} ${dState} | real calls: rounds=${rounds} roundsWithDbError=${dbRounds} outcomes=${JSON.stringify([...new Set(outcomes)])}`;
+    out(`P-MR ${obs}`);
+    expect(control.waited && control.call === 'ok' && probe.waited, `control ${obs}`).toBe(true);
+    expect({ call: isDbError(probe.call), holder: isDbError(probe.second), realRounds: dbRounds }, `P-MR ${obs}`).toEqual({
+      call: false,
+      holder: false,
+      realRounds: 0,
+    });
+  }, 120_000);
 });
 
 // ── P-EX ─────────────────────────────────────────────────────────────────
@@ -333,63 +335,58 @@ const linesWith = (all: string, pattern: RegExp | string) =>
     .map((l) => l.slice(0, 160));
 
 describe("P-EX the person export's messages and the reminders about another person's personnel document (F-14)", () => {
-  // KNOWN-ISSUE: review 08, F-23 (P-EX)
-  it.fails(
-    "P-EX Y is asked to confirm X's personnel document with a deadline in 3 days; the reminders before and after it; exports of Y and SA",
-    async () => {
-      const x = await createEmployee(await sa(), newId(), person());
-      const docTitle = `Fremdakte8-${tag}`;
-      const doc = await documentFor(x.id, types['personalunterlage-sonstige'] as string, 'EMPLOYEE_VISIBLE', `${docTitle}.pdf`);
-      const y = await employeeWithAccount([['LA', unitA]]);
-      const dueAt = new Date(Date.now() + 3 * 86_400_000);
-      const asked = await answer(askToConfirm(await sa(), doc.fileId, { userIds: [y.userId], dueAt: dueAt.toISOString() }));
-      const ack = await system((tx) =>
-        tx.acknowledgment.findFirst({ where: { entityType: 'File', entityId: doc.fileId, userId: y.userId }, select: { id: true } }),
-      );
-      if (!ack) throw new Error(`setup: no request (ask ${asked})`);
-      const planned = await system((tx) =>
-        tx.reminder.findMany({
-          where: { entityType: 'Acknowledgment', entityId: ack.id },
-          select: { purpose: true },
-          orderBy: { fireAt: 'asc' },
+  it("P-EX Y is asked to confirm X's personnel document with a deadline in 3 days; the reminders before and after it; exports of Y and SA", async () => {
+    const x = await createEmployee(await sa(), newId(), person());
+    const docTitle = `Fremdakte8-${tag}`;
+    const doc = await documentFor(x.id, types['personalunterlage-sonstige'] as string, 'EMPLOYEE_VISIBLE', `${docTitle}.pdf`);
+    const y = await employeeWithAccount([['LA', unitA]]);
+    const dueAt = new Date(Date.now() + 3 * 86_400_000);
+    const asked = await answer(askToConfirm(await sa(), doc.fileId, { userIds: [y.userId], dueAt: dueAt.toISOString() }));
+    const ack = await system((tx) =>
+      tx.acknowledgment.findFirst({ where: { entityType: 'File', entityId: doc.fileId, userId: y.userId }, select: { id: true } }),
+    );
+    if (!ack) throw new Error(`setup: no request (ask ${asked})`);
+    const planned = await system((tx) =>
+      tx.reminder.findMany({
+        where: { entityType: 'Acknowledgment', entityId: ack.id },
+        select: { purpose: true },
+        orderBy: { fireAt: 'asc' },
+      }),
+    );
+    const only = { entityType: 'Acknowledgment', entityId: ack.id };
+    const before = await fireDueReminders({ now: new Date(dueAt.getTime() - 60_000), only });
+    const after = await fireDueReminders({ now: new Date(dueAt.getTime() + 60_000), only });
+    await deliverNotifications();
+    const notes = (userId: string) =>
+      system((tx) =>
+        tx.notification.findMany({
+          where: { recipientUserId: userId, entityId: { in: [doc.fileId, ack.id] } },
+          select: { eventTypeKey: true, entityType: true },
+          orderBy: { createdAt: 'asc' },
         }),
       );
-      const only = { entityType: 'Acknowledgment', entityId: ack.id };
-      const before = await fireDueReminders({ now: new Date(dueAt.getTime() - 60_000), only });
-      const after = await fireDueReminders({ now: new Date(dueAt.getTime() + 60_000), only });
-      await deliverNotifications();
-      const notes = (userId: string) =>
-        system((tx) =>
-          tx.notification.findMany({
-            where: { recipientUserId: userId, entityId: { in: [doc.fileId, ack.id] } },
-            select: { eventTypeKey: true, entityType: true },
-            orderBy: { createdAt: 'asc' },
-          }),
-        );
-      const yNotes = (await notes(y.userId)).map((n) => `${n.eventTypeKey}(${n.entityType})`);
-      const saNotes = (await notes(superAdmin)).map((n) => `${n.eventTypeKey}(${n.entityType})`);
-      const yExport = await exportOf(y.userId);
-      const saExport = await exportOf(superAdmin);
-      const replacement = /Personalunterlage einer anderen Person|Another person's personnel document/;
-      const yReplaced = linesWith(yExport.all, replacement);
-      const yTitle = linesWith(yExport.all, docTitle);
-      const saTitle = linesWith(saExport.all, docTitle);
-      const obs = `ask=${asked} reminders planned=${planned.map((r) => r.purpose).join(',')} fired before the deadline=${JSON.stringify(before)} after it=${JSON.stringify(after)} | messages to Y=${yNotes.join(',')} to SA=${saNotes.join(',')} | export Y: ${yExport.requested}/${yExport.ran} control lines with the replacement text=${JSON.stringify(yReplaced)} lines with the title=${JSON.stringify(yTitle)} | export SA: ${saExport.requested}/${saExport.ran} lines with the title=${JSON.stringify(saTitle)}`;
-      out(`P-EX ${obs}`);
-      expect(
-        asked === 'ok' &&
-          before.sent >= 1 &&
-          after.sent >= 1 &&
-          yNotes.some((n) => n.startsWith('acknowledgments.requested')) &&
-          yNotes.some((n) => n.startsWith('acknowledgments.due')) &&
-          saNotes.some((n) => n.startsWith('acknowledgments.missed')) &&
-          yExport.requested === 'ok' &&
-          saExport.requested === 'ok' &&
-          yReplaced.length >= 1,
-        `control ${obs}`,
-      ).toBe(true);
-      expect({ y: yTitle.length, sa: saTitle.length }, `P-EX ${obs}`).toEqual({ y: 0, sa: 0 });
-    },
-    120_000,
-  );
+    const yNotes = (await notes(y.userId)).map((n) => `${n.eventTypeKey}(${n.entityType})`);
+    const saNotes = (await notes(superAdmin)).map((n) => `${n.eventTypeKey}(${n.entityType})`);
+    const yExport = await exportOf(y.userId);
+    const saExport = await exportOf(superAdmin);
+    const replacement = /Personalunterlage einer anderen Person|Another person's personnel document/;
+    const yReplaced = linesWith(yExport.all, replacement);
+    const yTitle = linesWith(yExport.all, docTitle);
+    const saTitle = linesWith(saExport.all, docTitle);
+    const obs = `ask=${asked} reminders planned=${planned.map((r) => r.purpose).join(',')} fired before the deadline=${JSON.stringify(before)} after it=${JSON.stringify(after)} | messages to Y=${yNotes.join(',')} to SA=${saNotes.join(',')} | export Y: ${yExport.requested}/${yExport.ran} control lines with the replacement text=${JSON.stringify(yReplaced)} lines with the title=${JSON.stringify(yTitle)} | export SA: ${saExport.requested}/${saExport.ran} lines with the title=${JSON.stringify(saTitle)}`;
+    out(`P-EX ${obs}`);
+    expect(
+      asked === 'ok' &&
+        before.sent >= 1 &&
+        after.sent >= 1 &&
+        yNotes.some((n) => n.startsWith('acknowledgments.requested')) &&
+        yNotes.some((n) => n.startsWith('acknowledgments.due')) &&
+        saNotes.some((n) => n.startsWith('acknowledgments.missed')) &&
+        yExport.requested === 'ok' &&
+        saExport.requested === 'ok' &&
+        yReplaced.length >= 1,
+      `control ${obs}`,
+    ).toBe(true);
+    expect({ y: yTitle.length, sa: saTitle.length }, `P-EX ${obs}`).toEqual({ y: 0, sa: 0 });
+  }, 120_000);
 });

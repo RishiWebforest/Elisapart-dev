@@ -2,12 +2,12 @@
 // owners, group managers with their hotels, the hotel director of each hotel, and who holds the
 // central areas. It is a view of role assignments, and its dialogs write role assignments through
 // the granting rules of granting.service.ts. Unit groups are not used (D-10).
-import { withScope } from '../../db/scope';
+import { withScope, type Tx } from '../../db/scope';
 import { lockPerson } from '../../platform/locks';
 import { AppError } from '../../platform/errors';
 import { newId } from '../../platform/ids';
 import { authorize, can, unitsWhere } from '../../platform/rights/engine/authorize';
-import { scopeOf } from '../../platform/rights/engine/context';
+import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { activeAssignment, visibleUsersWhere } from '../../platform/rights/visibility';
 import {
@@ -253,6 +253,9 @@ export async function setGroupManager(
       await endAssignmentTx(tx, ctx, userId, assignment.id, now, 'Hotel set changed');
       ended += 1;
     }
+    // Review 08, F-22 (X-21): a last role ended here ends the person's representations and fixed-substitute entries
+    // there, the one way they end, as on the rights page (`endRoleAssignment`).
+    if (ended > 0) await endWhereGone(tx, ctx, [userId]);
     return { started, ended };
   });
 }
@@ -309,6 +312,13 @@ export async function changeHotelDirector(
     if (same) throw new AppError('INVALID_STATE', 409, 'This person already is the hotel director there.');
 
     for (const assignment of before) await endAssignmentTx(tx, ctx, assignment.userId, assignment.id, at, 'Hotel director changed');
+    // Review 08, F-22 (X-21): as on the rights page, a last role ended now ends the person's representations there.
+    if (at <= ctx.now)
+      await endWhereGone(
+        tx,
+        ctx,
+        before.map((assignment) => assignment.userId),
+      );
     const started = await assignRoleTx(
       tx,
       ctx,
@@ -320,4 +330,10 @@ export async function changeHotelDirector(
     );
     return { started, ended: before.length };
   });
+}
+
+/** Review 08, F-22: the people whose role ended now leave their representations and fixed substitutes where gone. */
+async function endWhereGone(tx: Tx, ctx: AuthContext, userIds: readonly string[]): Promise<void> {
+  const { endRepresentationsWhereGone } = await import('../hr/representation.service');
+  for (const userId of [...new Set(userIds)]) await endRepresentationsWhereGone(tx, userId, ctx.now, actorOf(ctx));
 }

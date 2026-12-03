@@ -68,25 +68,33 @@ export async function giveHeadProfiles(
   if (!account) return { pending: false };
   const from = berlinDayStart(head.effectiveFrom);
   let pending = false;
+  const start = from > ctx.now ? from : ctx.now;
   for (const profile of ['EMP', 'DH'] as const) {
     const role = await tx.role.findUnique({ where: { profile }, select: { id: true } });
     if (!role) continue;
+    // Review 08, F-19: running at the head's start (not one that ended earlier today: from the start, not the day's
+    // first moment).
     const held = await tx.roleAssignment.findFirst({
       where: {
         userId: account.id,
         roleId: role.id,
         scopeType: 'UNIT',
         scopeUnitId: head.unitId,
-        AND: [{ OR: [{ endedAt: null }, { endedAt: { gt: from } }] }, { OR: [{ validTo: null }, { validTo: { gt: from } }] }],
+        AND: [{ OR: [{ endedAt: null }, { endedAt: { gt: start } }] }, { OR: [{ validTo: null }, { validTo: { gt: start } }] }],
       },
       orderBy: { validFrom: 'asc' },
-      select: { id: true, validFrom: true, source: true },
+      select: { id: true, validFrom: true, source: true, endedAt: true, validTo: true },
     });
-    const start = from > ctx.now ? from : ctx.now;
     // Review 07, F-03 (decision 4): held from this head's first day, nothing to give. A profile another head
     // gave for a later day is given again from this head's first day, through the same rules (the later one is
     // withdrawn in the same step). A profile given by hand for a later day is the rights page's: it waits.
-    if (held && held.validFrom <= start) continue;
+    // Review 08, F-19: held only without an end; one that ends on a later day would leave the head without it, so
+    // the admins are asked (the rights page would refuse the same role twice while it runs).
+    if (held && held.validFrom <= start && held.endedAt === null && held.validTo === null) continue;
+    if (held && held.validFrom <= start) {
+      pending = true;
+      continue;
+    }
     const later = held && held.source === 'DEPARTMENT_HEAD' ? held : null;
     if (held && !later) {
       pending = true;
@@ -154,6 +162,8 @@ export async function takeHeadProfilesBack(tx: Tx, headId: string, unitId: strin
   ).find((head) => head.effectiveTo === null || head.effectiveTo > head.effectiveFrom);
   if (other) {
     for (const row of given) {
+      // Review 08, F-21: the person before the role row (its trigger writes the account row), as the rights page does.
+      await lockPerson(tx, row.userId);
       await tx.roleAssignment.update({ where: { id: row.id }, data: { sourceId: other.id } });
       await writeAudit(tx, by.actor, {
         unitId,

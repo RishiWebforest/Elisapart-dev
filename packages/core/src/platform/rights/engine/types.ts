@@ -43,6 +43,11 @@ export interface EffectiveGrants {
   unitTypes: Map<string, 'HOTEL' | 'CENTRAL'>;
   /** The earliest end among the grants counted here (ms since 1970); a cached copy is not used past it (R-18). */
   validUntil?: number;
+  /**
+   * Review 08, F-23: the rights version of each person this one stands in for, when the grants were computed; a cached
+   * copy is not used once one of them changed (a right taken from the person stood in for stops passing at once).
+   */
+  actingForVersions?: ReadonlyMap<string, number>;
   /** Support accounts: the support access grants running now (rule P-5: their actions carry the grant). */
   supportGrantIds?: string[];
   /** Support accounts: the running access per unit (R-16: an action carries the access of its hotel). */

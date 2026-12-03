@@ -843,11 +843,25 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
       // Review 07, F-14: a message about another person's personnel document (a request to confirm it) names
       // no title, as in the part "files": the title is that person's data.
       const employeeId = (await tx.user.findUniqueOrThrow({ where: { id: subject }, select: { employeeId: true } })).employeeId;
+      // Review 08, F-23: a reminder is filed under its request (the acknowledgment), not the file: the request's file.
+      const requestFiles = new Map(
+        (
+          await tx.acknowledgment.findMany({
+            where: {
+              id: { in: notifications.filter((row) => row.entityType === 'Acknowledgment').map((row) => row.entityId) },
+              entityType: 'File',
+            },
+            select: { id: true, entityId: true },
+          })
+        ).map((row) => [row.id, row.entityId]),
+      );
+      const fileOf = (row: { entityType: string; entityId: string }) =>
+        row.entityType === 'File' ? row.entityId : row.entityType === 'Acknowledgment' ? requestFiles.get(row.entityId) : undefined;
       const othersDocuments = new Set(
         (
           await tx.personnelDocument.findMany({
             where: {
-              fileId: { in: notifications.filter((row) => row.entityType === 'File').map((row) => row.entityId) },
+              fileId: { in: notifications.map(fileOf).filter((id): id is string => Boolean(id)) },
               ...(employeeId ? { employeeId: { not: employeeId } } : {}),
             },
             select: { fileId: true },
@@ -857,7 +871,15 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
       const messageRows: string[][] = [];
       for (const row of notifications) {
         const params = { ...((row.params ?? {}) as Record<string, unknown>) };
-        if (row.entityType === 'File' && othersDocuments.has(row.entityId) && 'title' in params) params.title = OTHER_DOCUMENT[lang];
+        const fileId = fileOf(row);
+        if (fileId && othersDocuments.has(fileId) && 'title' in params) params.title = OTHER_DOCUMENT[lang];
+        // Review 08, F-23: a deadline kept as a moment is shown as the Berlin date.
+        for (const key of ['due', 'deadline'])
+          if (typeof params[key] === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(params[key] as string))
+            params[key] = berlinDate(new Date(params[key] as string))
+              .split('-')
+              .reverse()
+              .join('.');
         const text = renderForExport(row.eventTypeKey, params, lang, {
           actor: await people.label(row.actorUserId),
           anotherPerson: t.someone,

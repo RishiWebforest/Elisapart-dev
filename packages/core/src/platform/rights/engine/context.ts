@@ -21,11 +21,24 @@ export function clearGrantCache(): void {
   cache.clear();
 }
 
+/** Review 08, F-23: whether the people a cached copy stands in for still have the rights version it was computed with. */
+async function sameActingVersions(grants: EffectiveGrants): Promise<boolean> {
+  const versions = grants.actingForVersions;
+  if (!versions || versions.size === 0) return true;
+  const rows = await db().user.findMany({ where: { id: { in: [...versions.keys()] } }, select: { id: true, rightsVersion: true } });
+  return rows.length === versions.size && rows.every((row) => versions.get(row.id) === row.rightsVersion);
+}
+
 async function cachedGrants(userId: string, rightsVersion: number, now: Date): Promise<EffectiveGrants> {
   const key = `${userId}:${rightsVersion}:${berlinDate(now)}`;
   const hit = cache.get(key);
   // R-18: not past the earliest end among the cached grants, so a right never outlives its end time.
-  if (hit && hit.expiresAt > now.getTime() && (hit.grants.validUntil === undefined || hit.grants.validUntil > now.getTime()))
+  if (
+    hit &&
+    hit.expiresAt > now.getTime() &&
+    (hit.grants.validUntil === undefined || hit.grants.validUntil > now.getTime()) &&
+    (await sameActingVersions(hit.grants))
+  )
     return hit.grants;
   const grants = await loadEffectiveGrants(userId, now);
   if (cache.size >= CACHE_MAX_ENTRIES) cache.clear();

@@ -149,3 +149,9 @@ Review 06 fixes, part 5 (F-17, RE-5): a role with sensitive rights given for a t
 - An end on a later day for a role with sensitive rights (ending a role from a day, "Change profile", a hotel director changed for a later day) needs `admin.delegation_sensitive_grant` in that scope, as giving one with an end does (`endAssignmentTx`). Ending it now needs only the rights right.
 - `runSensitiveGrantReminders` also reminds a role with sensitive rights that ends within `rights.sensitiveGrant.remindHoursBefore` hours (its `valid_to`, or an `ended_at` set for later), once (`role_assignments.expiry_reminder_sent_at`, migration `review_07_fixes`), to the holder, who gave it and who set its end; event `account.rights.sensitive-ending` with the role's name. Only the Super Admin's and the payroll office's profiles hold sensitive rights today.
 - Tests: probe P-R1 (`review-07-a.test.ts`); `review-07-fixes.test.ts`.
+
+## Review 08 fixes, part 4 (3 Dec 2026)
+
+- F-21: `deactivateAccount` locks the person and the people of their representations, highest id first (`lockPersonAndSubstitutes` in `hr/representation.service.ts`), so two people who stand in for each other, deactivated at once, take each other's accounts in one order. `runSensitiveGrantReminders` locks the person before it marks the role.
+- F-22 (X-21): `setGroupManager` and `changeHotelDirector` end a last role through the one way representations and fixed substitutes end (`endRepresentationsWhereGone`), as `endRoleAssignment` does, when the role ends now.
+- Tests: probes P-MR, P-GS; `review-08-fixes.test.ts` (part 4: the reminder mark with `holdThen`).
