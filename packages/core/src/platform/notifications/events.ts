@@ -897,6 +897,22 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     values: { day: 'record' },
   },
   {
+    // Review 08, F-04 (decision 4): information about a shift whose earlier change still waits for confirmation.
+    key: 'roster.shift.changed-info-open',
+    group: 'acknowledgments',
+    module: 'roster',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'ShiftChange',
+    title: both('Deine Schicht am {day} wurde angepasst', 'Your shift on {day} was adjusted'),
+    line: both(
+      'Ort oder Angaben geändert. Die frühere Änderung dieser Schicht wartet noch auf deine Bestätigung.',
+      'Place or details changed. The earlier change of this shift still waits for your confirmation.',
+    ),
+    values: { day: 'record' },
+  },
+  {
     key: 'roster.ack.reminder',
     group: 'acknowledgments',
     module: 'roster',

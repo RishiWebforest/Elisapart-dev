@@ -157,8 +157,7 @@ afterAll(async () => {
 // ── P-RN ─────────────────────────────────────────────────────────────────
 
 describe('P-RN a department head receives colleagues’ internal notes (R-20)', () => {
-  // KNOWN-ISSUE: review 08, F-02 (P-RN)
-  it.fails('P-RN the head of Front reads the week with a Front colleague’s draft shift that has an internal note', async () => {
+  it('P-RN the head of Front reads the week with a Front colleague’s draft shift that has an internal note', async () => {
     const monday = nextMonday();
     const colleague = await person({ dep: depFront });
     const note = `Notiz-${tag}`;
@@ -177,8 +176,7 @@ describe('P-RN a department head receives colleagues’ internal notes (R-20)', 
 // ── P-RH ─────────────────────────────────────────────────────────────────
 
 describe('P-RH a head reads every department’s draft through the week’s history (R-2, R-17, X-18)', () => {
-  // KNOWN-ISSUE: review 08, F-03 (P-RH)
-  it.fails('P-RH the head of Front opens the history of a week with a House draft shift', async () => {
+  it('P-RH the head of Front opens the history of a week with a House draft shift', async () => {
     const monday = nextMonday();
     const frontName = `Vorne${tag}`;
     const houseName = `Hausmann${tag}`;
@@ -204,8 +202,7 @@ describe('P-RH a head reads every department’s draft through the week’s hist
 // ── P-RA ─────────────────────────────────────────────────────────────────
 
 describe('P-RA department heads read the whole hotel’s confirmations on ADM-06 and get its alerts (X-18)', () => {
-  // KNOWN-ISSUE: review 08, F-03 (P-RA)
-  it.fails('P-RA the head of House reads ADM-06 of a week where Anna (Front) and Hugo (House) have changes to confirm', async () => {
+  it('P-RA the head of House reads ADM-06 of a week where Anna (Front) and Hugo (House) have changes to confirm', async () => {
     const monday = nextMonday();
     const anna = await person({ first: 'Anna', dep: depFront });
     const hugo = await person({ first: 'Hugo', dep: depHouse });
@@ -299,8 +296,7 @@ describe('P-RS a later change that needs no confirmation cancels an open confirm
         .join(' '),
     };
   };
-  // KNOWN-ISSUE: review 08, F-04 (P-RS)
-  it.fails('P-RS v1 08:00, v2 start 10:00 (to confirm), v3 only the internal note', async () => {
+  it('P-RS v1 08:00, v2 start 10:00 (to confirm), v3 only the internal note', async () => {
     const control = await run('Berta', { startTime: '11:00' });
     const probe = await run('Anna', { internalNote: `Nur Notiz ${tag}` });
     const probeOpenForShift = probe.open.filter((c) => c.key === probe.key);

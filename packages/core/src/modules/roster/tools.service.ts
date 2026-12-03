@@ -18,6 +18,7 @@ import { draftSides, fieldsChanged, latestPublished } from './publication.servic
 import { minutesOf, SHIFT_MODEL_LIST } from './shift-models.service';
 import { checkShiftFacts, isoWeekOf, lockedWeek, mayWorkFromHome, mondayOf, touchWeek } from './week.service';
 import { lockPeople } from './presence';
+import { departmentScopeOf, withinScope } from './scope';
 
 const EDIT = 'roster.edit';
 const VIEW_DRAFT = 'roster.view_draft';
@@ -657,10 +658,9 @@ export async function draftAgainstPublished(ctx: AuthContext, unitId: string, we
     if (!week) return { weekStart, versionNo: null, changes: [] };
     const latest = await latestPublished(tx, week);
     if (!latest.version) return { weekStart, versionNo: null, changes: [] };
-    const all = ctx.grants.units.get(unitId)?.get(VIEW_DRAFT)?.scopes.includes('ALL') ?? false;
-    const headed = all ? null : (ctx.headedDepartments?.get(unitId) ?? []);
-    const lines = diffWeek(await draftSides(tx, week.id), latest.shifts, berlinDate(ctx.now)).filter(
-      (line) => headed === null || headed.includes(sideOf(line).unitDepartmentId),
+    const headed = departmentScopeOf(ctx, unitId, VIEW_DRAFT);
+    const lines = diffWeek(await draftSides(tx, week.id), latest.shifts, berlinDate(ctx.now)).filter((line) =>
+      withinScope(headed, sideOf(line).unitDepartmentId),
     );
     const names = await namesOf(
       tx,

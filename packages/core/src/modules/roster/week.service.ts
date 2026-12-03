@@ -13,6 +13,7 @@ import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { lockPeople, recordAllows } from './presence';
+import { departmentScopeOf } from './scope';
 import { checkTimes, minutesOf, SHIFT_MODEL_LIST, shiftModelsFor, type ShiftColour, type ShiftModelOption } from './shift-models.service';
 
 const VIEW_DRAFT = 'roster.view_draft';
@@ -306,8 +307,7 @@ export async function rosterWeek(
     const unit = await tx.unit.findUnique({ where: { id: unitId }, select: { id: true } });
     if (!unit) throw notFound();
     // The department scope (DH): only the departments the reader heads in this hotel (part 3 builds DH-02 on it).
-    const all = ctx.grants.units.get(unitId)?.get(VIEW_DRAFT)?.scopes.includes('ALL') ?? false;
-    const departmentScope = all ? null : (ctx.headedDepartments?.get(unitId) ?? []);
+    const departmentScope = departmentScopeOf(ctx, unitId, VIEW_DRAFT);
     const weekRow = await tx.rosterWeek.findUnique({ where: { unitId_weekStart: { unitId, weekStart: dateOnly(weekStart) } } });
     const departments = (
       await tx.unitDepartment.findMany({
@@ -399,6 +399,8 @@ export async function rosterWeek(
       people,
       shifts: shifts.map((shift) => ({
         ...againstPublished(shift, byKey.get(shift.shiftKey), Boolean(version)),
+        // Review 08, F-02 (decision 3): internal notes are for the planners and the person, never a head.
+        ...(departmentScope === null ? {} : { internalNote: null }),
         openConfirmation: openKeys.has(shift.shiftKey),
       })),
       models: await shiftModelsFor(tx, unitId, { usable: true }),
@@ -693,13 +695,16 @@ export async function removeShift(ctx: AuthContext, id: string, input: { version
   });
 }
 
-/** The registry's access answer for a week (its history): who reads drafts in its hotel. */
+/** The registry's access answer for a week (its history): who reads every department's draft in its hotel. */
 export async function rosterWeekAccess(ctx: AuthContext, id: string) {
   if (!isUuid(id)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     const week = await tx.rosterWeek.findUnique({ where: { id }, select: { unitId: true, weekStart: true } });
     if (!week) throw notFound();
     await authorize(tx, ctx, VIEW_DRAFT, { unitId: week.unitId, access: 'read' });
+    // Review 08, F-03 (plan decision 2): the history's lines name no department, so a reader who sees only the
+    // departments they head reads no week history; they read the draft itself, cut to their departments.
+    if (departmentScopeOf(ctx, week.unitId, VIEW_DRAFT) !== null) throw notFound();
     const weekStart = dayOf(week.weekStart);
     const iso = isoWeekOf(weekStart);
     return {

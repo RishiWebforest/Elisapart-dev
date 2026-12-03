@@ -15,6 +15,7 @@ import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { latestPublished, type ChangeKind, type ChangedField, type ShiftSide } from './publication.service';
 import { whoWorks } from './presence';
+import { departmentScopeOf, withinScope } from './scope';
 import { isoWeekOf, mondayOf } from './week.service';
 
 const VIEW_PUBLISHED = 'roster.view_published';
@@ -99,6 +100,7 @@ const changeSelect = {
       colour: true,
       locationText: true,
       isHomeOffice: true,
+      unitDepartmentId: true,
       location: { select: { name: true } },
     },
   },
@@ -112,6 +114,7 @@ const changeSelect = {
       colour: true,
       locationText: true,
       isHomeOffice: true,
+      unitDepartmentId: true,
       location: { select: { name: true } },
     },
   },
@@ -146,6 +149,7 @@ type ShownRow = {
   colour: string | null;
   locationText: string | null;
   isHomeOffice: boolean;
+  unitDepartmentId: string;
   location: { name: string } | null;
 };
 
@@ -183,6 +187,12 @@ export interface ShiftChangeView {
   acknowledgedAt: string | null;
   state: ConfirmationState;
 }
+
+/** The department of the shift a change is about: the new shift's, or the old one's for a removed shift. */
+const departmentOfChange = (row: {
+  newPublishedShift: { unitDepartmentId: string } | null;
+  previousPublishedShift: { unitDepartmentId: string } | null;
+}) => (row.newPublishedShift ?? row.previousPublishedShift)?.unitDepartmentId ?? null;
 
 /** The day a change is about: the new shift's, or the old one's for a removed shift. */
 const dayOfChange = (row: Pick<ChangeRow, 'newPublishedShift' | 'previousPublishedShift' | 'rosterWeek'>) =>
@@ -595,11 +605,15 @@ export async function rosterAcknowledgments(
       orderBy: { versionNo: 'desc' },
       select: { versionNo: true, publishedAt: true, deadlineMode: true, deadlineHours: true },
     });
-    const changes = (await tx.shiftChange.findMany({
-      where: { rosterWeekId: week.id, requiresAcknowledgment: true },
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      select: changeSelect,
-    })) as ChangeRow[];
+    // Review 08, F-03 (decision 3): a head lists only the changes of shifts in the departments they head today.
+    const scope = departmentScopeOf(ctx, unitId, ACKS_VIEW);
+    const changes = (
+      (await tx.shiftChange.findMany({
+        where: { rosterWeekId: week.id, requiresAcknowledgment: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        select: changeSelect,
+      })) as ChangeRow[]
+    ).filter((row) => withinScope(scope, departmentOfChange(row)));
     const names = new Map(
       (
         await tx.employee.findMany({
@@ -699,14 +713,26 @@ export async function shiftChangeAccess(ctx: AuthContext, id: string): Promise<{
   return withScope(scopeOf(ctx), async (tx) => {
     const row = await tx.shiftChange.findUnique({
       where: { id },
-      select: { unitId: true, employeeId: true, shiftKey: true, rosterWeek: { select: { weekStart: true } } },
+      select: {
+        unitId: true,
+        employeeId: true,
+        shiftKey: true,
+        rosterWeek: { select: { weekStart: true } },
+        previousPublishedShift: { select: { unitDepartmentId: true } },
+        newPublishedShift: { select: { unitDepartmentId: true } },
+      },
     });
     if (!row) throw notFound();
     const weekStart = dayOf(row.rosterWeek.weekStart);
     const label = `KW ${isoWeekOf(weekStart).week}`;
     if (row.employeeId === ctx.principal.employeeId && (await can(tx, ctx, VIEW_PUBLISHED, { unitId: row.unitId, access: 'read' })))
       return { unitId: row.unitId, href: `/roster/shift/${row.shiftKey}`, label };
-    if (await can(tx, ctx, ACKS_VIEW, { unitId: row.unitId, access: 'read' }))
+    // Review 08, F-03 (decision 3): who follows confirmations sees a change of their departments only; the fan-out asks
+    // this for every recipient, so the alerts (and a message that waited) follow it.
+    if (
+      (await can(tx, ctx, ACKS_VIEW, { unitId: row.unitId, access: 'read' })) &&
+      withinScope(departmentScopeOf(ctx, row.unitId, ACKS_VIEW), departmentOfChange(row))
+    )
       return { unitId: row.unitId, href: `/admin/roster/acknowledgments?week=${weekStart}`, label };
     throw notFound();
   });

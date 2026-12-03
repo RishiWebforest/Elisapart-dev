@@ -473,7 +473,8 @@ async function weekPreview(tx: Tx, unitId: string, weekStart: string, today: str
     : await tx.shiftChange.count({
         where: {
           rosterWeekId: week.id,
-          shiftKey: { in: lines.map((line) => line.key) },
+          // Review 08, F-04: only a change that needs confirmation replaces an open one.
+          shiftKey: { in: lines.filter((line) => line.needsConfirmation).map((line) => line.key) },
           requiresAcknowledgment: true,
           acknowledgedAt: null,
           supersededById: null,
@@ -718,7 +719,9 @@ async function publishOne(
         reminderAt: entry.reminderAt,
       },
     });
-    // An open confirmation of the same shift for the same person is replaced by this one (R-12).
+    // An open confirmation of the same shift for the same person is replaced by this one (R-12), but only by a change
+    // that needs confirmation itself (review 08, F-04, decision 4): a note or a place changed afterwards leaves it
+    // open, with its deadline and reminder, and the person is told it still waits.
     const open = await tx.shiftChange.findMany({
       where: {
         rosterWeekId: week.id,
@@ -731,10 +734,12 @@ async function publishOne(
       },
       select: { id: true },
     });
-    for (const row of open) {
+    const replacing = entry.requiresAcknowledgment ? open : [];
+    for (const row of replacing) {
       await tx.shiftChange.update({ where: { id: row.id }, data: { supersededById: id, version: { increment: 1 } } });
       await cancelReminders(tx, 'ShiftChange', row.id, 'superseded');
     }
+    const stillOpen = !entry.requiresAcknowledgment && open.length > 0;
     const day = sideOf(line).shiftDate;
     const account = accounts.get(line.employeeId);
     if (entry.requiresAcknowledgment && entry.deadlineAt) {
@@ -758,7 +763,11 @@ async function publishOne(
     // Review 08, F-01: a person who has left is told nothing.
     if (account && !line.left)
       await notify(tx, {
-        event: entry.requiresAcknowledgment ? 'roster.shift.changed' : 'roster.shift.changed-info',
+        event: entry.requiresAcknowledgment
+          ? 'roster.shift.changed'
+          : stillOpen
+            ? 'roster.shift.changed-info-open'
+            : 'roster.shift.changed-info',
         recordType: 'ShiftChange',
         recordId: id,
         unitId,

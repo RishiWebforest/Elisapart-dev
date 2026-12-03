@@ -14,6 +14,7 @@ import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { latestPublished } from './publication.service';
 import { isoWeekOf, mondayOf } from './week.service';
+import { departmentScopeOf, withinScope } from './scope';
 
 const VIEW_DRAFT = 'roster.view_draft';
 const COMMENT = 'roster.comment_draft';
@@ -322,7 +323,11 @@ export async function rosterPrint(ctx: AuthContext, unitId: string, weekStart: s
     const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
     const week = await tx.rosterWeek.findUnique({ where: { unitId_weekStart: { unitId, weekStart: dateOnly(weekStart) } } });
     const latest = week ? await latestPublished(tx, week) : { version: null, shifts: [] };
-    const shifts = latest.shifts.filter((s) => !departmentId || s.unitDepartmentId === departmentId);
+    // Review 08, F-03 (decision 3): a head prints only the departments they head.
+    const scope = departmentScopeOf(ctx, unitId, PRINT);
+    const shifts = latest.shifts.filter(
+      (s) => (!departmentId || s.unitDepartmentId === departmentId) && withinScope(scope, s.unitDepartmentId),
+    );
     const departments = (await departmentsOf(tx, unitId, null)).filter((d) => shifts.some((s) => s.unitDepartmentId === d.id));
     const names = new Map(
       (

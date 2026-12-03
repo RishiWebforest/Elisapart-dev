@@ -165,7 +165,6 @@ describe('P-PS the processor’s state after the date and a document’s virus c
   const signedOn = dayFromToday(-10);
 
   // KNOWN-ISSUE: review 08, F-09 (P-PS)
-
   it.fails(
     'P-PS changeProcessor(agreementSignedOn) and scanBlob(privacy) each read before the other commits, up to 12 rounds',
     async () => {

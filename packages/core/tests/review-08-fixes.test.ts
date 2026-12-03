@@ -1,5 +1,6 @@
 // Review 08 fixes (docs/plans/review-08-fixes.md): the tests of each part beyond the review's probes
-// (review-08-a to -e). Part 1: people who leave (F-01, decision 2; plan decision 3). Hotels QLA, QLB.
+// (review-08-a to -e). Part 1: people who leave (F-01, decision 2; plan decision 3). Part 2: department heads and
+// confirmations (F-02 to F-04, decisions 3 and 4). Hotels QLA, QLB.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   addAssignment,
@@ -14,7 +15,11 @@ import {
   linkAccount,
   newId,
   offboardingOf,
+  publicationPreview,
   publishWeeks,
+  rosterPrint,
+  rosterWeek,
+  setDepartmentHead,
   rosterAcknowledgments,
   saveShift,
   setExitDate,
@@ -39,6 +44,7 @@ let superAdmin: string;
 let directorA: string;
 let depA: string;
 let depB: string;
+let depA2: string;
 let functionId: string;
 let counter = 0;
 const sa = () => as(superAdmin);
@@ -114,6 +120,8 @@ beforeAll(async () => {
   const department = await createDepartment(await sa(), newId(), { code: `QL${tag}`.toUpperCase().slice(0, 10), name: `Weg ${tag}` });
   depA = (await setUnitDepartment(await sa(), unitA, department.id, true)).inUnit?.unitDepartmentId as string;
   depB = (await setUnitDepartment(await sa(), unitB, department.id, true)).inUnit?.unitDepartmentId as string;
+  const second = await createDepartment(await sa(), newId(), { code: `QM${tag}`.toUpperCase().slice(0, 10), name: `Haus ${tag}` });
+  depA2 = (await setUnitDepartment(await sa(), unitA, second.id, true)).inUnit?.unitDepartmentId as string;
 });
 beforeEach(() => clearGrantCache());
 afterAll(async () => {
@@ -238,5 +246,84 @@ describe('review 08 fixes, part 1: people who leave (F-01)', () => {
       waited: true,
       call: 'VALIDATION_ERROR:employeeId.not_in_hotel',
     });
+  });
+});
+
+describe('review 08 fixes, part 2: department heads and confirmations (F-02 to F-04)', () => {
+  /** A week with a published change to confirm in each of the two departments of hotel A. */
+  async function weekWithChanges() {
+    const m = nextMonday();
+    const front = await staff();
+    const house = await staff();
+    const f = await saveShift(await sa(), newId(), shift(unitA, front.employeeId, plus(m, 2)));
+    const h = await saveShift(await sa(), newId(), shift(unitA, house.employeeId, plus(m, 2), { unitDepartmentId: depA2 }));
+    await publish(unitA, m);
+    await saveShift(await sa(), f.shift.id, {
+      ...shift(unitA, front.employeeId, plus(m, 2), { startTime: '09:00' }),
+      version: f.shift.version,
+    });
+    await saveShift(await sa(), h.shift.id, {
+      ...shift(unitA, house.employeeId, plus(m, 2), { startTime: '09:00', unitDepartmentId: depA2 }),
+      version: h.shift.version,
+    });
+    await publish(unitA, m);
+    return { m, front, house };
+  }
+
+  it('a former head who kept the profiles sees no confirmations, no print and no draft', async () => {
+    const { m } = await weekWithChanges();
+    const former = await staff();
+    await assignRole(former.account, 'DH', unitA);
+    clearGrantCache();
+    const director = await rosterAcknowledgments(await as(directorA), unitA, m);
+    expect(director.rows.length).toBe(2);
+    const list = await rosterAcknowledgments(await as(former.account), unitA, m);
+    const print = await rosterPrint(await as(former.account), unitA, m);
+    const draft = await rosterWeek(await as(former.account), unitA, m);
+    expect({ rows: list.rows.length, print: print.departments.length, shifts: draft.shifts.length }).toEqual({
+      rows: 0,
+      print: 0,
+      shifts: 0,
+    });
+  });
+
+  it('a head prints only the departments they head', async () => {
+    const { m } = await weekWithChanges();
+    const head = await staff();
+    await setDepartmentHead(await sa(), newId(), { unitDepartmentId: depA, employeeId: head.employeeId, effectiveFrom: dayFromToday(0) });
+    clearGrantCache();
+    const all = await rosterPrint(await as(directorA), unitA, m);
+    const own = await rosterPrint(await as(head.account), unitA, m);
+    expect(all.departments.map((d) => d.id).sort()).toEqual([depA, depA2].sort());
+    expect(own.departments.map((d) => d.id)).toEqual([depA]);
+  });
+
+  it('a note added to a shift with an open confirmation leaves it open and tells the person it still waits', async () => {
+    const m = nextMonday();
+    const p = await staff();
+    const s1 = await saveShift(await sa(), newId(), shift(unitA, p.employeeId, plus(m, 3)));
+    await publish(unitA, m);
+    const s2 = await saveShift(await sa(), s1.shift.id, {
+      ...shift(unitA, p.employeeId, plus(m, 3), { startTime: '10:00' }),
+      version: s1.shift.version,
+    });
+    await publish(unitA, m);
+    await saveShift(await sa(), s1.shift.id, {
+      ...shift(unitA, p.employeeId, plus(m, 3), { startTime: '10:00', internalNote: 'Schlüssel abholen' }),
+      version: s2.shift.version,
+    });
+    const preview = await publicationPreview(await sa(), unitA, [m]);
+    expect(preview.weeks[0]?.replaces).toBe(0);
+    await publish(unitA, m);
+    await deliverNotifications();
+    const open = await system((tx) =>
+      tx.shiftChange.count({
+        where: { employeeId: p.employeeId, requiresAcknowledgment: true, acknowledgedAt: null, supersededById: null },
+      }),
+    );
+    const told = await system((tx) =>
+      tx.notification.count({ where: { recipientUserId: p.account, eventTypeKey: 'roster.shift.changed-info-open' } }),
+    );
+    expect({ open, told }).toEqual({ open: 1, told: 1 });
   });
 });
