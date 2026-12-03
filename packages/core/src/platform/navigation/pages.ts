@@ -23,6 +23,11 @@ export interface PageDef {
    * An employee who may view only their own record gets no list of employees (decision D-4).
    */
   beyondOwn?: boolean;
+  /**
+   * Build step 5 (DH-01): the right counts only with the department scope, for a department the person heads. Who
+   * holds it for the whole hotel has the hotel's own pages for it (the roster editor).
+   */
+  departmentOnly?: boolean;
   /** Further addresses that belong to this entry: it stays marked there, and they answer like it. */
   also?: readonly string[];
   /** The page opens with any one of these (the audit search: the central right, a hotel's, or "view as"). */
@@ -38,6 +43,16 @@ export const PAGES: readonly PageDef[] = [
   { key: 'tasks', href: '/tasks', section: 'areas', module: 'tasks', right: 'tasks.view' },
   // EMP-02, EMP-03 (step 5, part 2): the person's published roster and their shifts.
   { key: 'roster-time', href: '/roster', section: 'areas', module: 'roster', right: 'roster.view_published' },
+  // DH-01, DH-02 (step 5, part 3): a department head's overview and the draft of their department.
+  {
+    key: 'department',
+    href: '/department',
+    section: 'areas',
+    module: 'roster',
+    right: 'roster.comment_draft',
+    departmentOnly: true,
+    also: ['/department/roster-draft'],
+  },
   // COM-24 (slice 2f, AR-3): closed records, findable.
   { key: 'archive', href: '/archive', section: 'areas', module: 'platform', right: 'platform.archive_view' },
   // EMP-21 (step 3, part 2): the person's own documents; payroll documents join with step 9.
@@ -62,6 +77,16 @@ export const PAGES: readonly PageDef[] = [
     section: 'administration',
     module: 'roster',
     right: 'roster.acknowledgments_view',
+    hidden: true,
+    entry: 'roster-admin',
+  },
+  // The noticeboard print (step 5, part 3; TIME-12): the published week, from the roster.
+  {
+    key: 'roster-print',
+    href: '/admin/roster/print',
+    section: 'administration',
+    module: 'roster',
+    right: 'roster.export_pdf',
     hidden: true,
     entry: 'roster-admin',
   },
@@ -212,6 +237,7 @@ function holdsIn(ctx: AuthContext, page: PageDef, unitId: string): boolean {
   if (!page.right) return true;
   const info = ctx.grants.units.get(unitId)?.get(page.right);
   if (!effective(info)) return false;
+  if (page.departmentOnly) return info.scopes.includes('DEPARTMENT') && (ctx.headedDepartments.get(unitId)?.length ?? 0) > 0;
   if (!page.beyondOwn) return true;
   return info.scopes.includes('ALL') || (info.scopes.includes('DEPARTMENT') && (ctx.headedDepartments.get(unitId)?.length ?? 0) > 0);
 }

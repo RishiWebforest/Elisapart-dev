@@ -1,0 +1,25 @@
+// DH-01 Department overview (/department, build step 5, part 3; decision 10): for a department head, their
+// departments in the active hotel: today's and this week's published shifts, drafts waiting for comments, open
+// confirmations of their people.
+import { departmentOverview } from '@elisapart/core';
+import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
+import { orNotFound } from '@/server/admin-page';
+import { requirePage } from '@/server/pages';
+import { DepartmentOverviewPage } from './department-overview';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('nav');
+  return { title: `${t('department')} · ELISAPART` };
+}
+
+export default async function Page() {
+  const { overview, ctx } = await requirePage();
+  // The active hotel if the person heads a department there, else the first one they head in.
+  const headed = [...(ctx.headedDepartments?.keys() ?? [])];
+  const active = overview.session.activeUnitId;
+  const unitId = active && headed.includes(active) ? active : headed[0];
+  const unit = (overview.units ?? []).find((u) => u.id === unitId);
+  const view = unitId ? await orNotFound(() => departmentOverview(ctx, unitId)) : null;
+  return <DepartmentOverviewPage hotel={unit ? unit.shortName : null} view={view ? JSON.parse(JSON.stringify(view)) : null} />;
+}

@@ -153,6 +153,8 @@ export interface ShiftModelList {
     editLocal: boolean;
     /** Change the times of central models (who keeps the central lists). */
     editCentral: boolean;
+    /** Part 3: apply a changed model to draft shifts (who plans the roster, R-14). */
+    apply: boolean;
   };
 }
 
@@ -177,6 +179,7 @@ export async function listShiftModels(ctx: AuthContext, unitId: string, options:
         add: await can(tx, ctx, LOCAL, { unitId, access: 'write' }),
         editLocal,
         editCentral: await can(tx, ctx, CENTRAL, { unitId: null, access: 'write' }),
+        apply: !ctx.viewAs && (await can(tx, ctx, EDIT, { unitId, access: 'write' })),
       },
     };
   });

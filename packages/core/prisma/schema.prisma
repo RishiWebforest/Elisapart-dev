@@ -128,6 +128,10 @@ model Unit {
   locations           Location[]
   locationNotes       LocationNote[]
 
+  rosterMassUpdates     RosterMassUpdate[]
+  rosterMassUpdateItems RosterMassUpdateItem[]
+  rosterDraftComments   RosterDraftComment[]
+
   @@map("units")
   @@schema("public")
 }
@@ -379,6 +383,10 @@ model User {
   personnelDocumentsCreated  PersonnelDocument[]   @relation("PersonnelDocumentCreatedBy")
   personnelDocumentsOfficial PersonnelDocument[]   @relation("PersonnelDocumentOfficialBy")
   personnelDocumentsRemoved  PersonnelDocument[]   @relation("PersonnelDocumentRemovedBy")
+
+  rosterMassUpdatesMade   RosterMassUpdate[]   @relation("RosterMassUpdateBy")
+  rosterMassUpdatesUndone RosterMassUpdate[]   @relation("RosterMassUpdateUndoneBy")
+  rosterDraftComments     RosterDraftComment[]
 
   @@map("users")
   @@schema("public")
@@ -1593,6 +1601,8 @@ model UnitDepartment {
 
   heads DepartmentHead[]
 
+  rosterDraftComments RosterDraftComment[]
+
   @@unique([unitId, departmentId], map: "unit_departments_unit_department_key")
   @@unique([unitId, id], map: "unit_departments_unit_id_id_key")
   @@map("unit_departments")
@@ -1650,6 +1660,8 @@ model Employee {
   ownChanges         EmployeeOwnChange[]
   headOf             DepartmentHead[]
   personnelDocuments PersonnelDocument[]
+
+  rosterMassUpdateItems RosterMassUpdateItem[]
 
   @@index([lastName, firstName], map: "employees_name_idx")
   @@map("employees")
@@ -3869,6 +3881,9 @@ model RosterWeek {
   versions  RosterVersion[]
   changes   ShiftChange[]
 
+  massUpdatesFrom RosterMassUpdate[]
+  draftComments   RosterDraftComment[]
+
   @@unique([unitId, weekStart], map: "roster_weeks_unit_week_key")
   @@map("roster_weeks")
   @@schema("public")
@@ -3908,6 +3923,10 @@ model Shift {
   location       Location?      @relation(fields: [locationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_location_id_fkey")
   createdBy      User?          @relation("ShiftCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_created_by_id_fkey")
   updatedBy      User?          @relation("ShiftUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_updated_by_id_fkey")
+
+  copyConflictMark String?           @map("copy_conflict_mark")
+  lastMassUpdateId String?           @map("last_mass_update_id") @db.Uuid
+  lastMassUpdate   RosterMassUpdate? @relation(fields: [lastMassUpdateId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shifts_last_mass_update_id_fkey")
 
   @@unique([rosterWeekId, shiftKey], map: "shifts_week_key_key")
   @@index([unitId, shiftDate], map: "shifts_unit_date_idx")
@@ -4016,5 +4035,76 @@ model ShiftChange {
   @@index([employeeId, createdAt], map: "shift_changes_employee_idx")
   @@index([rosterWeekId, shiftKey], map: "shift_changes_week_idx")
   @@map("shift_changes")
+  @@schema("public")
+}
+
+/// Build step 5, part 3 (TIME-09 to TIME-11): a copy or an applied model; the hotel's latest can be undone.
+model RosterMassUpdate {
+  id            String    @id @db.Uuid
+  unitId        String    @map("unit_id") @db.Uuid
+  kind          String
+  sourceWeekId  String?   @map("source_week_id") @db.Uuid
+  targetWeekIds String[]  @default([]) @map("target_week_ids") @db.Uuid
+  weekVersions  Json      @default("{}") @map("week_versions")
+  conflictMode  String?   @map("conflict_mode")
+  parameters    Json      @default("{}")
+  resultSummary Json      @default("{}") @map("result_summary")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById   String    @map("created_by_id") @db.Uuid
+  undoneAt      DateTime? @map("undone_at") @db.Timestamptz(6)
+  undoneById    String?   @map("undone_by_id") @db.Uuid
+
+  unit       Unit                   @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_mass_updates_unit_id_fkey")
+  sourceWeek RosterWeek?            @relation(fields: [sourceWeekId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_mass_updates_source_week_id_fkey")
+  createdBy  User                   @relation("RosterMassUpdateBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_mass_updates_created_by_id_fkey")
+  undoneBy   User?                  @relation("RosterMassUpdateUndoneBy", fields: [undoneById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_mass_updates_undone_by_id_fkey")
+  items      RosterMassUpdateItem[]
+  shifts     Shift[]
+
+  @@index([unitId, createdAt(sort: Desc)], map: "roster_mass_updates_unit_idx")
+  @@map("roster_mass_updates")
+  @@schema("public")
+}
+
+/// Build step 5, part 3: what a mass change made, changed or skipped; append-only.
+model RosterMassUpdateItem {
+  id           String    @id @db.Uuid
+  unitId       String    @map("unit_id") @db.Uuid
+  massUpdateId String    @map("mass_update_id") @db.Uuid
+  shiftKey     String?   @map("shift_key") @db.Uuid
+  employeeId   String?   @map("employee_id") @db.Uuid
+  shiftDate    DateTime? @map("shift_date") @db.Date
+  operation    String
+  beforeData   Json?     @map("before_data")
+  afterData    Json?     @map("after_data")
+  skipReason   String?   @map("skip_reason")
+
+  unit       Unit             @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_mass_update_items_unit_id_fkey")
+  massUpdate RosterMassUpdate @relation(fields: [massUpdateId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_mass_update_items_mass_update_id_fkey")
+  employee   Employee?        @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_mass_update_items_employee_id_fkey")
+
+  @@index([massUpdateId], map: "roster_mass_update_items_update_idx")
+  @@map("roster_mass_update_items")
+  @@schema("public")
+}
+
+/// Build step 5, part 3 (TIME-04): a department head's comment on the draft of their department.
+model RosterDraftComment {
+  id                String   @id @db.Uuid
+  unitId            String   @map("unit_id") @db.Uuid
+  rosterWeekId      String   @map("roster_week_id") @db.Uuid
+  unitDepartmentId  String   @map("unit_department_id") @db.Uuid
+  draftForVersionNo Int      @map("draft_for_version_no")
+  authorId          String   @map("author_id") @db.Uuid
+  body              String
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  unit           Unit           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_draft_comments_unit_id_fkey")
+  rosterWeek     RosterWeek     @relation(fields: [rosterWeekId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_draft_comments_roster_week_id_fkey")
+  unitDepartment UnitDepartment @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_draft_comments_unit_department_id_fkey")
+  author         User           @relation(fields: [authorId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "roster_draft_comments_author_id_fkey")
+
+  @@index([rosterWeekId, unitDepartmentId, createdAt], map: "roster_draft_comments_week_idx")
+  @@map("roster_draft_comments")
   @@schema("public")
 }

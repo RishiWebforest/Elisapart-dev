@@ -35,7 +35,9 @@ function routeFiles(dir: string, found: string[] = []): string[] {
   }
   return found;
 }
-const files = ['admin/roster', 'admin/shift-models', 'roster', 'me/shift-changes'].flatMap((dir) => routeFiles(join(API, dir))).sort();
+const files = ['admin/roster', 'admin/shift-models', 'roster', 'me/shift-changes', 'department']
+  .flatMap((dir) => routeFiles(join(API, dir)))
+  .sort();
 
 let director = '';
 let employee = '';
@@ -110,15 +112,23 @@ describe('the roster routes', () => {
   it('are found', () => {
     expect(files.map((file) => relative(API, file))).toEqual([
       'admin/roster/acknowledgments/route.ts',
+      'admin/roster/comparison/route.ts',
+      'admin/roster/copies/[id]/route.ts',
+      'admin/roster/mass-updates/[id]/undo/route.ts',
+      'admin/roster/model-applications/[id]/route.ts',
       'admin/roster/publication/route.ts',
       'admin/roster/publications/[id]/route.ts',
       'admin/roster/shifts/[id]/remove/route.ts',
       'admin/roster/shifts/[id]/route.ts',
       'admin/roster/weeks/route.ts',
+      'admin/shift-models/[id]/apply/route.ts',
       'admin/shift-models/[id]/route.ts',
       'admin/shift-models/route.ts',
+      'department/roster-draft/comments/[id]/route.ts',
+      'department/route.ts',
       'me/shift-changes/route.ts',
       'roster/changes/[id]/acknowledge/route.ts',
+      'roster/comments/route.ts',
       'roster/route.ts',
       'roster/shifts/[key]/route.ts',
     ]);

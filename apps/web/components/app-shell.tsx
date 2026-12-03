@@ -36,6 +36,7 @@ import {
   Sun,
   UserRound,
   Users,
+  UsersRound,
   type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -87,6 +88,8 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
   tasks: { href: '/tasks', section: 'areas', label: 'tasks', Icon: Check },
   // EMP-02 (step 5, part 2): the person's roster.
   'roster-time': { href: '/roster', section: 'areas', label: 'roster-time', Icon: CalendarDays },
+  // DH-01 (step 5, part 3): the department head's overview and draft.
+  department: { href: '/department', section: 'areas', label: 'department', Icon: UsersRound, also: ['/department/roster-draft'] },
   // COM-24 (slice 2f): closed records.
   archive: { href: '/archive', section: 'areas', label: 'archive', Icon: Archive },
   // EMP-21 (step 3, part 2): my documents.

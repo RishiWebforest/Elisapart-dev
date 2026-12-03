@@ -1,6 +1,6 @@
 # Module: roster (shift models and the roster week)
 
-Build step 5, plan `../../../../../../docs/plans/roster.md` (approved 2 Dec 2026), flow `../../../../../../docs/flows/` (flow 01 once part 2 is built). Three parts: **part 1 built** (shift models, the draft week, ADM-05, ADM-02 draft, ADM-03); **part 2 built** (publication and confirmation, ADM-04, ADM-06, EMP-02, EMP-03, Home); part 3 (tools and department heads) to come.
+Build step 5, plan `../../../../../../docs/plans/roster.md` (approved 2 Dec 2026), flow `../../../../../../docs/flows/` (flow 01 once part 2 is built). Three parts: **part 1 built** (shift models, the draft week, ADM-05, ADM-02 draft, ADM-03); **part 2 built** (publication and confirmation, ADM-04, ADM-06, EMP-02, EMP-03, Home); **part 3 built** (tools, print, department heads: ADM-02 tools, ADM-05 apply, DH-01, DH-02). The step is complete.
 
 The module is switchable: a hotel uses it once its stage is pilot or live (`moduleAvailability`); tests switch it on with `moduleLive(unitId, ['roster', 'time'], by)`.
 
@@ -48,7 +48,7 @@ Every draft change writes one line to the week's history (record type `RosterWee
 - `has_unpublished_changes` is set only once a version exists; before the first publication the whole week is the draft (the screen shows "Entwurf" from the shift count).
 - The shift's version, not the week's, guards a change (the plan named the week's); the week's version still counts every change for part 2.
 - The home-office check reads the person's rights before the transaction (`grantsOfAccount`), as rights are read everywhere.
-- Not built yet: copy, apply a model, undo, draft against published, print, department heads' screens (part 3); the demo's published week.
+- Not built in this step: holidays, requested days off and absences on the grid (steps 6 and 7); a confirmation queued while offline.
 
 ## Part 2: publication and confirmation (2 Dec 2026)
 
@@ -78,3 +78,30 @@ Every draft change writes one line to the week's history (record type `RosterWee
 | R-2, R-20: the staff read the latest version of a hotel where they hold `roster.view_published`; their own notes only | `myRoster`, `myShift` | `NOT_FOUND` 404 |
 
 Tests: `tests/roster-publication.test.ts` (11), a `ShiftChange` row in `rule-reads.test.ts`, `apps/web/tests/roster-routes.test.ts` (17), the browser flow `roster.spec.ts` (publish, change, publish again, confirm on the phone, ADM-06).
+
+## Part 3: the tools and the department heads (3 Dec 2026)
+
+| Table | Belongs to | Notes |
+|---|---|---|
+| `roster_mass_updates` | A hotel (row-level security) | A copy (`COPY_WEEK`, `COPY_DEPARTMENT`, `COPY_EMPLOYEES`) or an applied model (`APPLY_SHIFT_MODEL`): source and target weeks, the version of each target week right after it (`week_versions`), the conflict mode, the result per person; undone once (`undone_at`). No delete |
+| `roster_mass_update_items` | A hotel | What each mass change made, changed or skipped (with the reason); the before and after of a change. Append-only |
+| `roster_draft_comments` | A hotel | A comment on the draft of one department of a week, written for the version not published yet (`draft_for_version_no`). Append-only |
+
+Two columns on `shifts`: `copy_conflict_mark` (`SAME_DAY`: copied with "mark" onto a day that had a shift) and `last_mass_update_id` (the mass change that last wrote it; a change by hand clears both).
+
+- `tools.service.ts`: `copyShifts`, `shiftModelApplyCandidates`, `applyShiftModel`, `undoMassUpdate`, `undoFor` (the editor's undo button), `draftAgainstPublished`.
+- `department.service.ts`: `departmentOverview` (DH-01), `draftComments`, `commentDraft` (DH-02), `rosterPrint`.
+- `week.service.ts`: `checkShiftFacts`, the checks every way of writing a shift runs (X-21: the drawer, a copy, an applied model); `rosterWeek` answers `undo`, `comments`, each shift's `copyConflict`, and `may.print`.
+- Routes: `admin/roster/copies/:id` (POST), `admin/roster/model-applications/:id` (POST), `admin/shift-models/:id/apply` (GET the candidates), `admin/roster/mass-updates/:id/undo` (POST), `admin/roster/comparison` (GET), `department` (GET), `department/roster-draft/comments/:id` (PUT), `roster/comments` (GET). Screens: the editor's tools row (copy, draft vs published, undo, print, comments), "Schicht anlegen" with a people picker, a day view on phones; ADM-05 "Auf Entwürfe anwenden"; `/department` and `/department/roster-draft` (menu "Abteilung", only for who heads a department: `departmentOnly` in `PAGES`); `/admin/roster/print` in the route group `(print)` without the portal frame.
+- Message `roster.draft.comment` (group "Dienstplan"), to who holds `roster.edit` in the hotel.
+- Demo: `scripts/demo-roster.ts` (Potsdam live, this and next week published, Jonas's change open, the week after next a draft with Ayşe's comment).
+
+| Rule | Where | Error |
+|---|---|---|
+| R-15: a copy adds and never replaces; a person's day with a shift keeps it and the copied shift is skipped (`SKIP`, default) or added and marked (`MARK`); what the drawer refuses is skipped with its reason; a past day of a published target week is skipped; nothing at all is refused | `copyShifts` | `NOTHING_TO_COPY` 409, `INVALID_STATE` (target week over) |
+| R-14: a model is applied only to draft shifts of a week not over that differ from its times and are not as published; a chosen shift outside that set refuses the whole change | `shiftModelApplyCandidates`, `applyShiftModel` | `INVALID_STATE` 409 (detail `shiftIds.not_draft`) |
+| R-16: only the hotel's latest mass change, and only while every week it touched still has the version it left (a later change, a copy, an applied model or a publication moves it on); undone once | `undoMassUpdate`, `undoFor` | `UNDO_NOT_AVAILABLE` 409 |
+| R-17: a head reads the draft of the departments they head and comments on them; the admins read every comment, the head only those for the draft not published yet | `rosterWeek`, `draftComments`, `commentDraft` | `NOT_FOUND` 404 (another department), `INVALID_STATE` (no draft, week over) |
+| R-18: the print shows the latest published week, no notes, for who holds `roster.export_pdf` | `rosterPrint` | `PERMISSION_DENIED` 403 |
+
+Tests: `tests/roster-tools.test.ts` (9: copy, undo with its race, apply, comparison, heads and print, the demo's roster), a row in `rule-same-id.test.ts` for the comments, `apps/web/tests/roster-routes.test.ts` (25), the browser flows in `roster.spec.ts` (copy and undo, print, the head's comment).

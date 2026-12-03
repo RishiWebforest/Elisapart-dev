@@ -5,8 +5,25 @@
 // (R-3). Several shifts a day and overlaps are allowed (TIME-08). A past week is read only (R-6).
 // Part 2: "Publish" (ADM-04); a published shift is drawn solid, a new or changed one dashed, one the draft deleted
 // struck through, and an open confirmation with a warning sign. The tools (copy, apply a model, undo) come with part 3.
-import type { PublishedWeek, RosterPerson, RosterShift, RosterWeekView, ShiftModelOption } from '@elisapart/core';
-import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, House, MapPin, Plus, Send, Trash2, Users } from 'lucide-react';
+import type { DraftComment, PublishedWeek, RosterPerson, RosterShift, RosterWeekView, ShiftModelOption } from '@elisapart/core';
+import {
+  AlertTriangle,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  CopyX,
+  GitCompare,
+  House,
+  MapPin,
+  MessageSquare,
+  Plus,
+  Printer,
+  Send,
+  Trash2,
+  Undo2,
+  Users,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -17,16 +34,20 @@ import { ListEmpty } from '@/components/admin/list-empty';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
+import { ComparisonDialog } from '@/components/roster/comparison-dialog';
+import { CopyDialog } from '@/components/roster/copy-dialog';
 import { PublishDialog } from '@/components/roster/publish-dialog';
 import { RosterTabs } from '@/components/roster/roster-tabs';
 import { SHIFT_COLOUR_HEX } from '@/components/roster/shift-colour';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { TimeField } from '@/components/ui/date-field';
+import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api, ApiError } from '@/lib/api';
+import { formatDateTime } from '@/lib/format';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 
@@ -53,11 +74,13 @@ const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00
 export function RosterPage({
   hotel,
   thisWeek,
+  today,
   departmentId,
   view,
 }: {
   hotel: { id: string; shortName: string } | null;
   thisWeek: string;
+  today: string;
   departmentId: string | null;
   view: RosterWeekView | null;
 }) {
@@ -79,6 +102,39 @@ export function RosterPage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishedNow, setPublishedNow] = useState<PublishedWeek[] | null>(null);
+  const [copying, setCopying] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [pick, setPick] = useState({ employeeId: '', day: 0 });
+  const [phoneDay, setPhoneDay] = useState(() => Math.max(0, view?.days.indexOf(today) ?? 0));
+  const [comments, setComments] = useState<DraftComment[] | null>(null);
+  const [toolProblem, setToolProblem] = useState<string | null>(null);
+  const [undone, setUndone] = useState(false);
+
+  async function undo() {
+    if (!view?.undo) return;
+    setBusy(true);
+    setToolProblem(null);
+    try {
+      await api(`/admin/roster/mass-updates/${view.undo.id}/undo`, { body: {} });
+      setUndone(true);
+      router.refresh();
+    } catch (error) {
+      setToolProblem(error instanceof ApiError && error.code === 'UNDO_NOT_AVAILABLE' ? t('undo-no-longer-available') : tUsers('error'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleComments() {
+    if (comments) return setComments(null);
+    if (!view) return;
+    try {
+      setComments(await api<DraftComment[]>(`/roster/comments?unitId=${view.unitId}&weekStart=${view.weekStart}`));
+    } catch {
+      setToolProblem(tUsers('error'));
+    }
+  }
 
   const dayHead = new Intl.DateTimeFormat(locale, { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
   const dayLong = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -228,11 +284,21 @@ export function RosterPage({
       title={tNav('roster-admin')}
       subtitle={view && hotel ? t('subtitle', { week: view.isoWeek, year: view.isoYear, hotel: hotel.shortName }) : t('choose-hotel')}
       actions={
-        view?.may.publish && !view.past ? (
-          <Button onClick={() => setPublishing(true)} data-open-publish>
-            <Send aria-hidden />
-            {view.published ? t('publish-changes') : t('publish')}
-          </Button>
+        view && !view.past && (view.may.publish || view.may.edit) ? (
+          <div className="flex flex-wrap gap-2">
+            {view.may.edit ? (
+              <Button variant="outline" onClick={() => setPicking(true)} data-pick-shift>
+                <Plus aria-hidden />
+                {t('add-shift')}
+              </Button>
+            ) : null}
+            {view.may.publish ? (
+              <Button onClick={() => setPublishing(true)} data-open-publish>
+                <Send aria-hidden />
+                {view.published ? t('publish-changes') : t('publish')}
+              </Button>
+            ) : null}
+          </div>
         ) : null
       }
     />
@@ -323,6 +389,64 @@ export function RosterPage({
           </select>
         </div>
       </div>
+      {/* Part 3: the tools (copy, draft against published, undo, print) and the department heads' comments. */}
+      <div className="flex flex-wrap items-center gap-2" data-roster-tools>
+        {editable ? (
+          <Button size="small" variant="outline" onClick={() => setCopying(true)} data-open-copy>
+            <Copy aria-hidden />
+            {t('copy')}
+          </Button>
+        ) : null}
+        {view.published ? (
+          <Button size="small" variant="outline" onClick={() => setComparing(true)} data-open-compare>
+            <GitCompare aria-hidden />
+            {t('draft-vs-published')}
+          </Button>
+        ) : null}
+        {view.undo && editable ? (
+          view.undo.available ? (
+            <Button size="small" variant="outline" disabled={busy} onClick={() => void undo()} data-undo>
+              <Undo2 aria-hidden />
+              {t('undo-last-mass-change')}
+            </Button>
+          ) : (
+            <span className="text-xs text-fg-muted" title={t('a-shift-was-edited-after')}>
+              {t('undo-no-longer-available')}
+            </span>
+          )
+        ) : null}
+        {view.published && view.may.print ? (
+          <Link
+            href={`/admin/roster/print?week=${view.weekStart}${departmentId ? `&department=${departmentId}` : ''}`}
+            target="_blank"
+            className="inline-flex h-9 items-center gap-2 rounded-sm border border-border-control px-3 text-sm hover:bg-muted"
+          >
+            <Printer className="size-4" aria-hidden />
+            {t('print')}
+          </Link>
+        ) : null}
+        {view.comments > 0 ? (
+          <Button size="small" variant="ghost" onClick={() => void toggleComments()} data-open-comments>
+            <MessageSquare aria-hidden />
+            {t('comments', { count: view.comments })}
+          </Button>
+        ) : null}
+      </div>
+      {toolProblem ? <Alert tone="danger" title={toolProblem} /> : null}
+      {undone ? <Alert tone="success" title={t('undone')} /> : null}
+      {comments ? (
+        <ul className="flex flex-col gap-2" data-admin-comments>
+          {comments.map((comment) => (
+            <li key={comment.id} className="rounded-lg border border-border bg-surface px-4 py-3">
+              <p className="text-xs text-fg-muted">
+                {comment.authorName} · {comment.departmentName} · {formatDateTime(new Date(comment.createdAt))}
+                {comment.overtaken ? ` · ${t('comment-before-version', { version: comment.draftForVersionNo })}` : ''}
+              </p>
+              <p className="whitespace-pre-line text-sm">{comment.body}</p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {publishedNow ? (
         <Alert
           tone="success"
@@ -341,129 +465,264 @@ export function RosterPage({
         {groups.length === 0 ? (
           <ListEmpty icon={Users} title={t('no-people')} />
         ) : (
-          <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-            <table className="w-full min-w-[56rem] border-collapse text-sm" data-roster-grid>
-              {/* U-3 exception: the week scrolls sideways on narrow screens, so its day headings cannot stick to the page. */}
-              <caption className="sr-only">{t('week-label', { week: view.isoWeek, from, to })}</caption>
-              <thead>
-                <tr>
-                  <th scope="col" className="sticky start-0 z-10 w-48 bg-surface p-2 text-start font-medium">
-                    {t('person')}
-                  </th>
-                  {view.days.map((day) => (
-                    <th key={day} scope="col" className="p-2 text-start font-medium">
-                      {dayHead.format(asDate(day))}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              {groups.map((group) => (
-                <tbody key={group.department.id}>
-                  <tr>
-                    <th
-                      colSpan={8}
-                      scope="colgroup"
-                      className="bg-muted px-2 py-1.5 text-start text-xs font-semibold uppercase tracking-wide"
-                    >
-                      {group.department.name}
-                    </th>
-                  </tr>
-                  {group.people.map((person) => (
-                    <tr key={person.employeeId} className="border-t border-border align-top" data-roster-person={person.name}>
-                      <th scope="row" className="sticky start-0 z-10 bg-surface p-2 text-start font-normal">
-                        <span className="block font-medium">{person.name}</span>
-                        {person.functionTitle ? <span className="block text-xs text-fg-muted">{person.functionTitle}</span> : null}
-                      </th>
-                      {view.days.map((day, index) => {
-                        const shifts = (byPerson.get(person.employeeId) ?? []).filter((shift) => shift.shiftDate === day);
-                        const gone = view.removed.filter((shift) => shift.employeeId === person.employeeId && shift.shiftDate === day);
-                        const here = person.inHotel[index] ?? false;
-                        return (
-                          <td
-                            key={day}
-                            className={`min-w-28 p-1 ${here ? '' : 'bg-[repeating-linear-gradient(135deg,var(--bg-muted)_0_6px,transparent_6px_12px)]'}`}
-                            data-roster-day={day}
-                            title={here ? undefined : t('not-in-hotel')}
+          <>
+            {/* Part 3: on a phone, one day at a time; from tablet width, the week. */}
+            <div className="flex flex-col gap-3 md:hidden" data-roster-phone>
+              <div className="-mx-4 flex gap-1 overflow-x-auto px-4" role="tablist" aria-label={t('days')}>
+                {view.days.map((day, index) => (
+                  <button
+                    key={day}
+                    type="button"
+                    role="tab"
+                    aria-selected={phoneDay === index}
+                    onClick={() => setPhoneDay(index)}
+                    className={`shrink-0 rounded-sm border px-3 py-2 text-sm ${phoneDay === index ? 'border-secondary bg-muted font-medium' : 'border-border'}`}
+                  >
+                    {dayHead.format(asDate(day))}
+                  </button>
+                ))}
+              </div>
+              <ul className="flex flex-col gap-2">
+                {view.people.map((person) => {
+                  const day = view.days[phoneDay] ?? view.weekStart;
+                  const shifts = (byPerson.get(person.employeeId) ?? []).filter((shift) => shift.shiftDate === day);
+                  const here = person.inHotel[phoneDay] ?? false;
+                  return (
+                    <li key={person.employeeId} className="flex items-start gap-3 border-t border-border pt-2">
+                      <div className="w-32 shrink-0">
+                        <p className="text-sm font-medium">{person.name}</p>
+                        <p className="text-xs text-fg-muted">{person.departmentName}</p>
+                      </div>
+                      <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        {shifts.map((shift) => (
+                          <button
+                            key={shift.id}
+                            type="button"
+                            onClick={() => open(person, day, shift)}
+                            className={`rounded-sm border px-2 py-1 text-start text-sm ${shift.state === 'PUBLISHED' ? 'border-border' : 'border-dashed border-border-control bg-muted'}`}
+                            style={{ borderInlineStart: `4px solid ${SHIFT_COLOUR_HEX[shift.colour]}` }}
                           >
-                            <div className="flex flex-col gap-1">
-                              {shifts.map((shift) => (
-                                <button
-                                  key={shift.id}
-                                  type="button"
-                                  onClick={() => open(person, day, shift)}
-                                  className={`flex w-full flex-col rounded-sm border px-2 py-1 text-start hover:bg-surface focus-visible:outline-2 focus-visible:outline-secondary ${shift.state === 'PUBLISHED' ? 'border-border bg-surface' : 'border-dashed border-border-control bg-muted'}`}
-                                  style={{ borderInlineStart: `4px solid ${SHIFT_COLOUR_HEX[shift.colour]}` }}
-                                  data-shift={`${shift.startTime}-${shift.endTime}`}
-                                  data-state={shift.state}
-                                  aria-label={t('shift-label', {
-                                    name: person.name,
-                                    day: dayLong.format(asDate(day)),
-                                    from: shift.startTime,
-                                    to: shift.endTime,
-                                  })}
-                                >
-                                  <span className="flex items-center justify-between gap-1 font-medium tabular-nums">
-                                    <span>
-                                      {shift.startTime}–{shift.endTime}
-                                      {shift.endsNextDay ? <sup className="ms-0.5">+1</sup> : null}
-                                    </span>
-                                    {shift.openConfirmation ? (
-                                      <AlertTriangle
-                                        className="size-3.5 shrink-0 text-status-warning-fg"
-                                        aria-label={t('confirmation-open')}
-                                      />
-                                    ) : null}
-                                  </span>
-                                  {shift.shiftModelName ? (
-                                    <span className="truncate text-xs text-fg-muted">{shift.shiftModelName}</span>
-                                  ) : null}
-                                  {shift.isHomeOffice || shift.locationName || shift.locationText ? (
-                                    <span className="flex items-center gap-1 truncate text-xs text-fg-muted">
-                                      {shift.isHomeOffice ? <House className="size-3.5 shrink-0" aria-label={t('home-office')} /> : null}
-                                      {shift.locationName || shift.locationText ? (
-                                        <MapPin className="size-3.5 shrink-0" aria-hidden />
-                                      ) : null}
-                                      <span className="truncate">{shift.locationName ?? shift.locationText}</span>
-                                    </span>
-                                  ) : null}
-                                </button>
-                              ))}
-                              {gone.map((shift) => (
-                                <span
-                                  key={shift.key}
-                                  className="flex flex-col rounded-sm border border-dashed border-border px-2 py-1 text-xs text-fg-muted"
-                                  data-removed-shift={`${shift.startTime}-${shift.endTime}`}
-                                >
-                                  <span className="tabular-nums line-through">
-                                    {shift.startTime}–{shift.endTime}
-                                  </span>
-                                  <span>{t('removed-until-published')}</span>
-                                </span>
-                              ))}
-                              {editable && here ? (
-                                <button
-                                  type="button"
-                                  onClick={() => open(person, day, null)}
-                                  className="flex h-9 w-full items-center justify-center rounded-sm text-fg-subtle hover:bg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-secondary"
-                                  aria-label={t('add-shift-for', { name: person.name, day: dayLong.format(asDate(day)) })}
-                                  data-add-shift
-                                >
-                                  <Plus className="size-4" aria-hidden />
-                                </button>
-                              ) : null}
-                            </div>
-                          </td>
-                        );
-                      })}
+                            <span className="tabular-nums">
+                              {shift.startTime}–{shift.endTime}
+                            </span>
+                            {shift.shiftModelName ? <span className="text-fg-muted"> · {shift.shiftModelName}</span> : null}
+                          </button>
+                        ))}
+                        {editable && here ? (
+                          <button
+                            type="button"
+                            onClick={() => open(person, day, null)}
+                            className="flex h-9 items-center justify-center rounded-sm text-fg-subtle hover:bg-muted"
+                            aria-label={t('add-shift-for', { name: person.name, day: dayLong.format(asDate(day)) })}
+                          >
+                            <Plus className="size-4" aria-hidden />
+                          </button>
+                        ) : null}
+                        {!here ? <span className="text-xs text-fg-muted">{t('not-in-hotel')}</span> : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+            <div className="-mx-4 hidden overflow-x-auto px-4 sm:mx-0 sm:px-0 md:block">
+              <table className="w-full min-w-[56rem] border-collapse text-sm" data-roster-grid>
+                {/* U-3 exception: the week scrolls sideways on narrow screens, so its day headings cannot stick to the page. */}
+                <caption className="sr-only">{t('week-label', { week: view.isoWeek, from, to })}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" className="sticky start-0 z-10 w-48 bg-surface p-2 text-start font-medium">
+                      {t('person')}
+                    </th>
+                    {view.days.map((day) => (
+                      <th key={day} scope="col" className="p-2 text-start font-medium">
+                        {dayHead.format(asDate(day))}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                {groups.map((group) => (
+                  <tbody key={group.department.id}>
+                    <tr>
+                      <th
+                        colSpan={8}
+                        scope="colgroup"
+                        className="bg-muted px-2 py-1.5 text-start text-xs font-semibold uppercase tracking-wide"
+                      >
+                        {group.department.name}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              ))}
-            </table>
-          </div>
+                    {group.people.map((person) => (
+                      <tr key={person.employeeId} className="border-t border-border align-top" data-roster-person={person.name}>
+                        <th scope="row" className="sticky start-0 z-10 bg-surface p-2 text-start font-normal">
+                          <span className="block font-medium">{person.name}</span>
+                          {person.functionTitle ? <span className="block text-xs text-fg-muted">{person.functionTitle}</span> : null}
+                        </th>
+                        {view.days.map((day, index) => {
+                          const shifts = (byPerson.get(person.employeeId) ?? []).filter((shift) => shift.shiftDate === day);
+                          const gone = view.removed.filter((shift) => shift.employeeId === person.employeeId && shift.shiftDate === day);
+                          const here = person.inHotel[index] ?? false;
+                          return (
+                            <td
+                              key={day}
+                              className={`min-w-28 p-1 ${here ? '' : 'bg-[repeating-linear-gradient(135deg,var(--bg-muted)_0_6px,transparent_6px_12px)]'}`}
+                              data-roster-day={day}
+                              title={here ? undefined : t('not-in-hotel')}
+                            >
+                              <div className="flex flex-col gap-1">
+                                {shifts.map((shift) => (
+                                  <button
+                                    key={shift.id}
+                                    type="button"
+                                    onClick={() => open(person, day, shift)}
+                                    className={`flex w-full flex-col rounded-sm border px-2 py-1 text-start hover:bg-surface focus-visible:outline-2 focus-visible:outline-secondary ${shift.state === 'PUBLISHED' ? 'border-border bg-surface' : 'border-dashed border-border-control bg-muted'}`}
+                                    style={{ borderInlineStart: `4px solid ${SHIFT_COLOUR_HEX[shift.colour]}` }}
+                                    data-shift={`${shift.startTime}-${shift.endTime}`}
+                                    data-state={shift.state}
+                                    aria-label={t('shift-label', {
+                                      name: person.name,
+                                      day: dayLong.format(asDate(day)),
+                                      from: shift.startTime,
+                                      to: shift.endTime,
+                                    })}
+                                  >
+                                    <span className="flex items-center justify-between gap-1 font-medium tabular-nums">
+                                      <span>
+                                        {shift.startTime}–{shift.endTime}
+                                        {shift.endsNextDay ? <sup className="ms-0.5">+1</sup> : null}
+                                      </span>
+                                      {shift.copyConflict ? (
+                                        <CopyX className="size-3.5 shrink-0 text-status-warning-fg" aria-label={t('copy-conflict')} />
+                                      ) : null}
+                                      {shift.openConfirmation ? (
+                                        <AlertTriangle
+                                          className="size-3.5 shrink-0 text-status-warning-fg"
+                                          aria-label={t('confirmation-open')}
+                                        />
+                                      ) : null}
+                                    </span>
+                                    {shift.shiftModelName ? (
+                                      <span className="truncate text-xs text-fg-muted">{shift.shiftModelName}</span>
+                                    ) : null}
+                                    {shift.isHomeOffice || shift.locationName || shift.locationText ? (
+                                      <span className="flex items-center gap-1 truncate text-xs text-fg-muted">
+                                        {shift.isHomeOffice ? <House className="size-3.5 shrink-0" aria-label={t('home-office')} /> : null}
+                                        {shift.locationName || shift.locationText ? (
+                                          <MapPin className="size-3.5 shrink-0" aria-hidden />
+                                        ) : null}
+                                        <span className="truncate">{shift.locationName ?? shift.locationText}</span>
+                                      </span>
+                                    ) : null}
+                                  </button>
+                                ))}
+                                {gone.map((shift) => (
+                                  <span
+                                    key={shift.key}
+                                    className="flex flex-col rounded-sm border border-dashed border-border px-2 py-1 text-xs text-fg-muted"
+                                    data-removed-shift={`${shift.startTime}-${shift.endTime}`}
+                                  >
+                                    <span className="tabular-nums line-through">
+                                      {shift.startTime}–{shift.endTime}
+                                    </span>
+                                    <span>{t('removed-until-published')}</span>
+                                  </span>
+                                ))}
+                                {editable && here ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => open(person, day, null)}
+                                    className="flex h-9 w-full items-center justify-center rounded-sm text-fg-subtle hover:bg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-secondary"
+                                    aria-label={t('add-shift-for', { name: person.name, day: dayLong.format(asDate(day)) })}
+                                    data-add-shift
+                                  >
+                                    <Plus className="size-4" aria-hidden />
+                                  </button>
+                                ) : null}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                ))}
+              </table>
+            </div>
+          </>
         )}
       </Panel>
       <p className="text-xs text-fg-muted">{t('draft-legend')}</p>
+      {copying ? (
+        <CopyDialog
+          view={view}
+          onClose={() => setCopying(false)}
+          onDone={() => {
+            setCopying(false);
+            router.refresh();
+          }}
+        />
+      ) : null}
+      {comparing ? <ComparisonDialog unitId={view.unitId} weekStart={view.weekStart} onClose={() => setComparing(false)} /> : null}
+      {picking ? (
+        <Dialog
+          open
+          onClose={() => setPicking(false)}
+          title={t('add-shift')}
+          closeLabel={tUsers('close')}
+          footer={
+            <>
+              <Button variant="outline" onClick={() => setPicking(false)}>
+                {tCommon('cancel')}
+              </Button>
+              <Button
+                disabled={!pick.employeeId}
+                onClick={() => {
+                  const person = view.people.find((row) => row.employeeId === pick.employeeId);
+                  if (!person) return;
+                  setPicking(false);
+                  open(person, view.days[pick.day] ?? view.weekStart, null);
+                }}
+                data-pick-next
+              >
+                {t('next')}
+              </Button>
+            </>
+          }
+        >
+          <Field label={t('person')} htmlFor="pick-person">
+            <select
+              id="pick-person"
+              className={selectClass}
+              value={pick.employeeId}
+              onChange={(e) => setPick({ ...pick, employeeId: e.target.value })}
+            >
+              <option value="">{t('choose-person')}</option>
+              {view.people
+                .filter((person) => person.inHotel[pick.day])
+                .map((person) => (
+                  <option key={person.employeeId} value={person.employeeId}>
+                    {person.name} · {person.departmentName}
+                  </option>
+                ))}
+            </select>
+          </Field>
+          <Field label={t('day')} htmlFor="pick-day">
+            <select
+              id="pick-day"
+              className={selectClass}
+              value={pick.day}
+              onChange={(e) => setPick({ employeeId: '', day: Number(e.target.value) })}
+            >
+              {view.days.map((day, index) => (
+                <option key={day} value={index}>
+                  {dayLong.format(asDate(day))}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <p className="text-xs text-fg-muted">{t('only-employees-assigned-to-this')}</p>
+        </Dialog>
+      ) : null}
       {publishing ? (
         <PublishDialog
           unitId={view.unitId}

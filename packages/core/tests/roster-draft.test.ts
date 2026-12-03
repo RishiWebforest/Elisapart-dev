@@ -109,7 +109,7 @@ describe('shift models (decision 9, R-1)', () => {
         ['Housekeeping', '08:00', '16:00'],
       ]),
     );
-    expect(list.may).toEqual({ add: true, editLocal: true, editCentral: false });
+    expect(list.may).toEqual({ add: true, editLocal: true, editCentral: false, apply: true });
   });
 
   it("a hotel's own model gets its times from its keeper; a central one only from Central", async () => {
@@ -166,7 +166,7 @@ describe('the draft of a week (R-1 to R-7)', () => {
     const view = await rosterWeek(await as(director), unitA, mondayOf(day(8)));
     expect(view.shifts.filter((s) => s.employeeId === p)).toHaveLength(3);
     expect(view.people.find((row) => row.employeeId === p)?.inHotel.filter(Boolean).length).toBe(7);
-    expect(view.may).toEqual({ edit: true, publish: true });
+    expect(view.may).toEqual({ edit: true, publish: true, print: true });
     expect(view.week?.version).toBeGreaterThanOrEqual(4);
   });
 

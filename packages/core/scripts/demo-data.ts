@@ -35,6 +35,7 @@ import {
   startTask,
 } from '../src';
 import { hashPassword } from '../src/modules/auth/crypto';
+import { seedDemoRoster } from './demo-roster';
 import { berlinDate } from '../src/platform/dates';
 import { STARTER_WORKING_TIME_MODELS } from '../src/platform/files/catalogue';
 
@@ -458,6 +459,18 @@ export async function seedDemo(): Promise<DemoSummary> {
   await task(clara, milan, 'Schlüsselkarten neu codieren', 0, { unitId: werder });
   await task(clara, milan, 'Parkplatzliste aktualisieren', 3, { unitId: werder });
 
+  // Build step 5: Potsdam plans with the roster (two published weeks, an open confirmation, a commented draft).
+  await seedDemoRoster({
+    unitId: potsdam,
+    approvedBy: marlene,
+    planner: tobias.userId as string,
+    people: {
+      frontOffice: [jonas, lea, nina, paul].map((p) => ({ id: p.id, userId: p.userId })),
+      housekeeping: [ayse, fatima, elif].map((p) => ({ id: p.id, userId: p.userId })),
+      changed: { id: jonas.id, userId: jonas.userId },
+      commenter: { id: ayse.id, userId: ayse.userId },
+    },
+  });
   const accounts = await system((tx) => tx.user.count({ where: { kind: { not: 'SYSTEM' } } }));
   return { hotels: 3, accounts, employees: employeeCount, tasks, people };
 }

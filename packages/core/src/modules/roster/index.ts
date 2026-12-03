@@ -41,3 +41,16 @@ export type {
   ShiftChangeView,
   ShownShift,
 } from './confirmation.service';
+export { applyShiftModel, copyShifts, draftAgainstPublished, shiftModelApplyCandidates, undoMassUpdate } from './tools.service';
+export type {
+  ApplyCandidate,
+  ApplyCandidates,
+  ConflictMode,
+  CopyInput,
+  CopyScope,
+  DraftComparison,
+  MassKind,
+  MassResult,
+} from './tools.service';
+export { commentDraft, departmentOverview, draftComments, rosterPrint } from './department.service';
+export type { DepartmentOverview, DraftComment, RosterPrint } from './department.service';

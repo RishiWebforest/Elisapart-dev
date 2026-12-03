@@ -14,6 +14,7 @@ import { ListEmpty } from '@/components/admin/list-empty';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
+import { ApplyDialog } from '@/components/roster/apply-dialog';
 import { RosterTabs } from '@/components/roster/roster-tabs';
 import { SHIFT_COLOUR_HEX } from '@/components/roster/shift-colour';
 import { Alert } from '@/components/ui/alert';
@@ -68,6 +69,8 @@ export function ShiftModelsPage({
   const [requestId, setRequestId] = useState('');
   // The new model's name is made once; a second press after a failed times step only sets the times.
   const [created, setCreated] = useState<string | null>(null);
+  // Part 3: the model whose times go to the draft shifts (R-14).
+  const [applying, setApplying] = useState<string | null>(null);
 
   const name = (model: ShiftModelOption) => (locale === 'en' && model.labelEn) || model.label;
   const models = list?.models ?? [];
@@ -221,6 +224,11 @@ export function ShiftModelsPage({
                         .join(' · ')}
                     </p>
                   </div>
+                  {list?.may.apply && model.hasValues && model.active ? (
+                    <Button variant="ghost" size="small" onClick={() => setApplying(model.id)} data-apply-model={model.label}>
+                      {t('apply-to-drafts')}
+                    </Button>
+                  ) : null}
                   {mayChange(model) ? (
                     <Button variant="outline" size="small" onClick={() => open({ mode: 'edit', model })}>
                       {tCommon('change')}
@@ -241,6 +249,16 @@ export function ShiftModelsPage({
         <Alert tone="info" title={t('choose-hotel')} />
       )}
 
+      {applying && hotel ? (
+        <ApplyDialog
+          valueId={applying}
+          unitId={hotel.id}
+          onClose={() => {
+            setApplying(null);
+            router.refresh();
+          }}
+        />
+      ) : null}
       {form ? (
         <Sheet
           open={sheet !== null}

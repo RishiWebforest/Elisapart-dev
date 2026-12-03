@@ -72,6 +72,8 @@ export interface RosterShift {
   needsConfirmation: boolean;
   /** A change of this shift that the person has not confirmed yet (published earlier). */
   openConfirmation: boolean;
+  /** Part 3: a copy put it on a day the person already had a shift ("mark" chosen). */
+  copyConflict: boolean;
 }
 
 /** Part 2: a published shift that the draft no longer has (it goes with the next publication). */
@@ -120,7 +122,11 @@ export interface RosterWeekView {
   removed: RemovedShift[];
   /** Part 2: confirmations still open in this week (any version). */
   openConfirmations: number;
-  may: { edit: boolean; publish: boolean };
+  /** Part 3: the hotel's latest mass change on this week, and whether it can still be undone (R-16). */
+  undo: { id: string; kind: string; createdAt: string; available: boolean } | null;
+  /** Part 3: the comments on the draft the reader may read (R-17). */
+  comments: number;
+  may: { edit: boolean; publish: boolean; print: boolean };
 }
 
 type ShiftRow = {
@@ -140,6 +146,7 @@ type ShiftRow = {
   isHomeOffice: boolean;
   internalNote: string | null;
   version: number;
+  copyConflictMark: string | null;
   location: { name: string } | null;
   shiftModel: { shiftModel: { colour: string } | null } | null;
 };
@@ -160,6 +167,7 @@ const shiftSelect = {
   isHomeOffice: true,
   internalNote: true,
   version: true,
+  copyConflictMark: true,
   location: { select: { name: true } },
   shiftModel: { select: { shiftModel: { select: { colour: true } } } },
 } as const;
@@ -186,6 +194,7 @@ const shiftOf = (row: ShiftRow): RosterShift => ({
   state: 'NEW',
   needsConfirmation: false,
   openConfirmation: false,
+  copyConflict: row.copyConflictMark !== null,
 });
 
 type PublishedRow = {
@@ -398,9 +407,21 @@ export async function rosterWeek(
           colour: (row.colour ?? 'grey') as ShiftColour,
         })),
       openConfirmations: open.filter((row) => shownPerson(row.employeeId)).length,
+      undo: weekRow && !departmentScope ? await (await import('./tools.service')).undoFor(tx, unitId, weekRow.id) : null,
+      comments: weekRow
+        ? await tx.rosterDraftComment.count({
+            where: {
+              rosterWeekId: weekRow.id,
+              ...(departmentScope === null
+                ? {}
+                : { unitDepartmentId: { in: departmentScope }, draftForVersionNo: { gt: weekRow.latestVersionNo } }),
+            },
+          })
+        : 0,
       may: {
         edit: !past && !ctx.viewAs && (await can(tx, ctx, EDIT, { unitId, access: 'write' })),
         publish: !past && !ctx.viewAs && (await can(tx, ctx, PUBLISH, { unitId, access: 'write' })),
+        print: await can(tx, ctx, 'roster.export_pdf', { unitId, access: 'read' }),
       },
     };
   });
@@ -424,7 +445,7 @@ export interface ShiftInput {
 }
 
 /** The week of a hotel, made on its first shift; locked for the change (R-7). */
-async function lockedWeek(tx: Tx, unitId: string, weekStart: string, by: string) {
+export async function lockedWeek(tx: Tx, unitId: string, weekStart: string, by: string) {
   await tx.$executeRaw`
     INSERT INTO roster_weeks (id, unit_id, week_start, created_by_id)
     VALUES (gen_random_uuid(), ${unitId}::uuid, ${weekStart}::date, ${by}::uuid)
@@ -436,7 +457,7 @@ async function lockedWeek(tx: Tx, unitId: string, weekStart: string, by: string)
 }
 
 /** A draft change raises the week's version; once a version was published, the week has changes open. */
-async function touchWeek(tx: Tx, week: { id: string; latestVersionNo: number }) {
+export async function touchWeek(tx: Tx, week: { id: string; latestVersionNo: number }) {
   await tx.rosterWeek.update({
     where: { id: week.id },
     data: { version: { increment: 1 }, hasUnpublishedChanges: week.latestVersionNo > 0 },
@@ -444,7 +465,7 @@ async function touchWeek(tx: Tx, week: { id: string; latestVersionNo: number }) 
 }
 
 /** One line for the week's history: who, which day, which times and model; never the internal note. */
-async function summaryOf(
+export async function summaryOf(
   tx: Tx,
   shift: {
     employeeId: string;
@@ -467,7 +488,7 @@ async function summaryOf(
 }
 
 /** R-5 (decision 6): read before the transaction; another person's rights are never built inside one. */
-async function mayWorkFromHome(ctx: AuthContext, unitId: string, employeeId: string): Promise<boolean> {
+export async function mayWorkFromHome(ctx: AuthContext, unitId: string, employeeId: string): Promise<boolean> {
   const account = await withScope(scopeOf(ctx), (tx) =>
     tx.user.findFirst({ where: { employeeId, kind: 'INTERNAL', status: 'ACTIVE' }, select: { id: true } }),
   );
@@ -475,6 +496,55 @@ async function mayWorkFromHome(ctx: AuthContext, unitId: string, employeeId: str
   const grants = await grantsOfAccount(account.id, ctx.now);
   const info = grants?.units.get(unitId)?.get(HOME_OFFICE);
   return Boolean(info && info.missing.length === 0 && info.scopes.length > 0);
+}
+
+/**
+ * The checks every way of writing a shift runs (rule X-21: the drawer, a copy, an applied model): the person works in
+ * the hotel that day (R-3); the department and the area are the hotel's; the model is usable there and has times; a
+ * home-office day needs the person's right (R-5, read before the transaction). Answers the department, the model's
+ * name and the ids to store, or throws the refusal.
+ */
+export async function checkShiftFacts(
+  tx: Tx,
+  unitId: string,
+  input: Pick<ShiftInput, 'employeeId' | 'shiftDate' | 'unitDepartmentId' | 'shiftModelValueId' | 'locationId' | 'isHomeOffice'>,
+  homeAllowed: boolean,
+): Promise<{ unitDepartmentId: string; shiftModelName: string | null; shiftModelValueId: string | null; locationId: string | null }> {
+  const day = dateOnly(input.shiftDate);
+  const assignment = await tx.employeeUnit.findFirst({
+    where: {
+      employeeId: input.employeeId,
+      unitId,
+      effectiveFrom: { lte: day },
+      OR: [{ effectiveTo: null }, { effectiveTo: { gt: day } }],
+    },
+    select: { unitDepartmentId: true },
+  });
+  if (!assignment) throw invalid('employeeId', 'not_in_hotel', 'The person does not work in this hotel on that day.');
+  let unitDepartmentId = assignment.unitDepartmentId;
+  if (input.unitDepartmentId) {
+    const department = isUuid(input.unitDepartmentId)
+      ? await tx.unitDepartment.findFirst({ where: { id: input.unitDepartmentId, unitId, active: true }, select: { id: true } })
+      : null;
+    if (!department) throw invalid('unitDepartmentId', 'not_in_hotel', 'A department of this hotel');
+    unitDepartmentId = department.id;
+  }
+  let shiftModelName: string | null = null;
+  const shiftModelValueId = input.shiftModelValueId ?? null;
+  if (shiftModelValueId) {
+    shiftModelName = await assertValueUsable(tx, SHIFT_MODEL_LIST, unitId, shiftModelValueId, 'shiftModelValueId');
+    const values = await tx.shiftModel.findUnique({ where: { valueId: shiftModelValueId }, select: { valueId: true } });
+    if (!values) throw invalid('shiftModelValueId', 'no_values', 'This shift model has no times yet');
+  }
+  const locationId = input.locationId ?? null;
+  if (locationId) {
+    const location = isUuid(locationId)
+      ? await tx.location.findFirst({ where: { id: locationId, unitId, active: true }, select: { id: true } })
+      : null;
+    if (!location) throw invalid('locationId', 'not_in_hotel', 'A place of this hotel');
+  }
+  if (input.isHomeOffice === true && !homeAllowed) throw invalid('isHomeOffice', 'not_authorised', 'This person may not work from home.');
+  return { unitDepartmentId, shiftModelName, shiftModelValueId, locationId };
 }
 
 /**
@@ -521,42 +591,7 @@ export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput)
       if (current.version !== input.version) throw conflict();
     }
     const day = dateOnly(input.shiftDate);
-    const assignment = await tx.employeeUnit.findFirst({
-      where: {
-        employeeId: input.employeeId,
-        unitId: input.unitId,
-        effectiveFrom: { lte: day },
-        OR: [{ effectiveTo: null }, { effectiveTo: { gt: day } }],
-      },
-      select: { unitDepartmentId: true },
-    });
-    if (!assignment) throw invalid('employeeId', 'not_in_hotel', 'The person does not work in this hotel on that day.');
-    let unitDepartmentId = assignment.unitDepartmentId;
-    if (input.unitDepartmentId) {
-      const department = isUuid(input.unitDepartmentId)
-        ? await tx.unitDepartment.findFirst({
-            where: { id: input.unitDepartmentId, unitId: input.unitId, active: true },
-            select: { id: true },
-          })
-        : null;
-      if (!department) throw invalid('unitDepartmentId', 'not_in_hotel', 'A department of this hotel');
-      unitDepartmentId = department.id;
-    }
-    let shiftModelName: string | null = null;
-    const shiftModelValueId = input.shiftModelValueId ?? null;
-    if (shiftModelValueId) {
-      shiftModelName = await assertValueUsable(tx, SHIFT_MODEL_LIST, input.unitId, shiftModelValueId, 'shiftModelValueId');
-      const values = await tx.shiftModel.findUnique({ where: { valueId: shiftModelValueId }, select: { valueId: true } });
-      if (!values) throw invalid('shiftModelValueId', 'no_values', 'This shift model has no times yet');
-    }
-    const locationId = input.locationId ?? null;
-    if (locationId) {
-      const location = isUuid(locationId)
-        ? await tx.location.findFirst({ where: { id: locationId, unitId: input.unitId, active: true }, select: { id: true } })
-        : null;
-      if (!location) throw invalid('locationId', 'not_in_hotel', 'A place of this hotel');
-    }
-    if (homeOffice && !homeAllowed) throw invalid('isHomeOffice', 'not_authorised', 'This person may not work from home.');
+    const { unitDepartmentId, shiftModelName, shiftModelValueId, locationId } = await checkShiftFacts(tx, input.unitId, input, homeAllowed);
     const data = {
       rosterWeekId: week.id,
       employeeId: input.employeeId,
@@ -572,6 +607,9 @@ export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput)
       locationText,
       isHomeOffice: homeOffice,
       internalNote,
+      // Part 3: a shift changed by hand loses the copy's conflict mark and leaves its mass change.
+      copyConflictMark: null,
+      lastMassUpdateId: null,
       updatedById: ctx.principal.userId,
     };
     const before = existing ? await summaryOf(tx, { ...shiftOf(existing) }) : null;

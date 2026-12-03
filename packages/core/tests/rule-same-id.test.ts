@@ -48,6 +48,7 @@ import {
   requestMyData,
   saveProcessor,
   saveShift,
+  commentDraft,
   savePushSubscription,
   saveView,
   setDepartmentHead,
@@ -97,6 +98,12 @@ const headDepartments: string[] = [];
 const principals: string[] = [];
 const roles = new Map<string, string>();
 const tag = Date.now().toString(36).slice(-5);
+/** A Monday three weeks ahead (step 5, part 3): the week the department comments are written on. */
+const commentMonday = (() => {
+  const day = new Date(`${dayFromToday(21)}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return day.toISOString().slice(0, 10);
+})();
 
 interface Row {
   /** The route under apps/web/app/api/v1 that takes the new id. */
@@ -124,6 +131,37 @@ const ownDocument = async () =>
   ).id;
 
 const rows: Row[] = [
+  {
+    // Step 5, part 3 (R-17): a comment on the draft of a department, its body new in every round.
+    route: 'department/roster-draft/comments/[id]',
+    table: 'roster_draft_comments',
+    make: async (id, n) =>
+      commentDraft(await as(directorA), id, {
+        unitId: unitA,
+        weekStart: commentMonday,
+        unitDepartmentId: departmentA,
+        body: `Kommentar ${n}`,
+      }),
+    foreign: async () => {
+      const id = newId();
+      await commentDraft(await as(directorB), id, {
+        unitId: unitB,
+        weekStart: commentMonday,
+        unitDepartmentId: departmentB,
+        body: 'Fremd',
+      });
+      return {
+        id,
+        again: async (same) =>
+          commentDraft(await as(directorA), same, {
+            unitId: unitA,
+            weekStart: commentMonday,
+            unitDepartmentId: departmentA,
+            body: 'Wieder',
+          }),
+      };
+    },
+  },
   {
     // Step 5, part 1 (R-7): a draft shift of hotel A; the week is made by the first one.
     route: 'admin/roster/shifts/[id]',
@@ -696,6 +734,23 @@ beforeAll(async () => {
   }
   bertaEmployee = await employeeOf(directorB, berta, unitB, departmentB, 'b');
   for (const unit of [unitA, unitB]) await moduleLive(unit, ['roster', 'time'], admin);
+  // Step 5, part 3: a week with a draft in each hotel, for the comments of department heads.
+  await saveShift(await as(directorA), newId(), {
+    unitId: unitA,
+    employeeId: annaEmployee,
+    shiftDate: commentMonday,
+    startTime: '08:00',
+    endTime: '16:00',
+    endsNextDay: false,
+  });
+  await saveShift(await as(directorB), newId(), {
+    unitId: unitB,
+    employeeId: bertaEmployee,
+    shiftDate: commentMonday,
+    startTime: '08:00',
+    endTime: '16:00',
+    endsNextDay: false,
+  });
   locationA = (await createLocation(await as(directorA), newId(), { unitId: unitA, kind: 'APARTMENT', number: `SI-${tag}` })).id;
   modelA = (await createMasterValue(await as(admin), newId(), { listKey: 'working-time-model', label: `Modell ${tag}` })).id;
   await setWorkingTimeModelValues(await as(admin), modelA, {

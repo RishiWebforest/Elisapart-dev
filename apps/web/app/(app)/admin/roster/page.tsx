@@ -29,6 +29,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
     <RosterPage
       hotel={unit ? { id: unit.id, shortName: unit.shortName } : null}
       thisWeek={mondayOf(today)}
+      today={today}
       departmentId={departmentId}
       view={view ? JSON.parse(JSON.stringify(view)) : null}
     />

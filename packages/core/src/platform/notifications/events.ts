@@ -940,6 +940,20 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     generic: both('Eine Schichtänderung wurde nach der Frist bestätigt', 'A shift change was confirmed after the deadline'),
     values: { day: 'record' },
   },
+  {
+    // Part 3 (R-17): a department head's comment on the draft, to the roster admins.
+    key: 'roster.draft.comment',
+    group: 'roster',
+    module: 'roster',
+    breaksQuietHours: false,
+    pushKind: 'GENERIC',
+    emailOffices: false,
+    recordType: 'RosterWeek',
+    title: both('Kommentar zum Entwurf KW {week}', 'Comment on the draft of week {week}'),
+    line: both('{actor} hat den Entwurf für {department} kommentiert.', '{actor} commented on the draft for {department}.'),
+    generic: both('Ein Kommentar zum Dienstplan-Entwurf', 'A comment on the roster draft'),
+    values: { week: 'record', department: 'record' },
+  },
   // ── System ────────────────────────────────────────────────────────────────
   {
     key: 'system.push.test',
