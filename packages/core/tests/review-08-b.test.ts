@@ -159,48 +159,56 @@ afterAll(async () => {
 // ── P-RM ─────────────────────────────────────────────────────────────────
 
 describe('P-RM a shift moved onto a day that has passed by the publication breaks the publication (R-6)', () => {
-  // KNOWN-ISSUE: review 08, F-06 (P-RM)
-  it.fails('P-RM K published on Wednesday; on Monday moved to Tuesday; published on Wednesday 10:00', async () => {
+  // Decision 5 changed what this probe expects: a shift keeps its day and its person, so the Monday move is refused
+  // and the week stays publishable. The control changes K's times on Monday instead, and Wednesday publishes it.
+  it('P-RM K published on Wednesday; on Monday moved to Tuesday (refused); published on Wednesday 10:00', async () => {
     const C = hotelC;
-    // Control: on Monday, K' moves from Thursday to Friday; published on Wednesday.
+    // Control: on Monday, K' keeps its day and gets later times; published on Wednesday.
     const mc = nextMonday();
     const pc = await person(C);
     const kc = await saveShift(await as(C.director), newId(), shiftIn(C, pc, plus(mc, 3), { startTime: '14:00', endTime: '22:00' }));
     await publishAs(await as(C.director), C, mc);
-    const cMove = await answer(
+    const cChange = await answer(
       saveShift(await at(C.director, berlinDayTime(mc, '09:00')), kc.shift.id, {
-        ...shiftIn(C, pc, plus(mc, 4), { startTime: '14:00', endTime: '22:00' }),
+        ...shiftIn(C, pc, plus(mc, 3), { startTime: '15:00', endTime: '23:00' }),
         version: kc.shift.version,
       }),
     );
     const cPublish = await answer(publishAs(await at(C.director, berlinDayTime(plus(mc, 2), '10:00')), C, mc));
     const cRows = await publishedIn(C, mc, 2);
     const cK = cRows.find((r) => r.shiftKey === kc.shift.shiftKey);
-    const cDay = cK ? cK.shiftDate.toISOString().slice(0, 10) : 'missing';
+    const cStart = cK ? `${cK.shiftDate.toISOString().slice(0, 10)} ${cK.startTime}` : 'missing';
 
-    // Probe.
+    // Probe: moving K's day, or giving it to another person, through the API is refused (decision 5).
     const m = nextMonday();
     const p = await person(C);
+    const other = await person(C);
     const k = await saveShift(await as(C.director), newId(), shiftIn(C, p, plus(m, 2), { startTime: '14:00', endTime: '22:00' }));
     await publishAs(await as(C.director), C, m);
-    const moved = await saveShift(await at(C.director, berlinDayTime(m, '09:00')), k.shift.id, {
-      ...shiftIn(C, p, plus(m, 1), { startTime: '14:00', endTime: '22:00' }),
-      version: k.shift.version,
-    }).then(
-      (r) => ({ answer: 'ok', version: r.shift.version }),
-      (error: unknown) => ({ answer: code(error), version: k.shift.version }),
+    const monday = await at(C.director, berlinDayTime(m, '09:00'));
+    const moved = await answer(
+      saveShift(monday, k.shift.id, { ...shiftIn(C, p, plus(m, 1), { startTime: '14:00', endTime: '22:00' }), version: k.shift.version }),
     );
+    const given = await answer(
+      saveShift(monday, k.shift.id, {
+        ...shiftIn(C, other, plus(m, 2), { startTime: '14:00', endTime: '22:00' }),
+        version: k.shift.version,
+      }),
+    );
+    // Wednesday: a new shift that day publishes; the week is not stuck.
     const wednesday = await at(C.director, berlinDayTime(plus(m, 2), '10:00'));
+    await saveShift(wednesday, newId(), shiftIn(C, other, plus(m, 3), { startTime: '14:00', endTime: '22:00' }));
     const published = await answer(publishAs(wednesday, C, m));
-    const remove = await answer(removeShift(wednesday, k.shift.id, { version: moved.version }));
-    const moveBack = await answer(
-      saveShift(wednesday, k.shift.id, { ...shiftIn(C, p, plus(m, 3), { startTime: '14:00', endTime: '22:00' }), version: moved.version }),
-    );
-    const latest = (await weekOf(C, m)).latestVersionNo;
-    const obs = `control (Thu->Fri on Monday): move=${cMove} publish on Wed=${cPublish} K' in v2 on=${cDay} (expected ${plus(mc, 4)}) | probe: move Wed->Tue at Mon 09:00=${moved.answer} publish at Wed 10:00=${published} week latest version=${latest} | at Wed: removeShift(K)=${remove} saveShift(K to Thu)=${moveBack}`;
+    const kNow = (await shiftsIn(C, m)).find((r) => r.id === k.shift.id);
+    const obs = `control (later times on Monday): change=${cChange} publish on Wed=${cPublish} K' in v2=${cStart} (expected ${plus(mc, 3)} 15:00) | probe: move Wed->Tue at Mon 09:00=${moved} give to another person=${given} | K still on ${kNow ? kNow.shiftDate.toISOString().slice(0, 10) : 'missing'} | publish at Wed 10:00=${published}`;
     out(`P-RM ${obs}`);
-    expect(cMove === 'ok' && cPublish === 'ok' && cDay === plus(mc, 4) && moved.answer === 'ok', `control ${obs}`).toBe(true);
-    expect(isDbError(published) ? 'database error' : published, `P-RM ${obs}`).not.toBe('database error');
+    expect(cChange === 'ok' && cPublish === 'ok' && cStart === `${plus(mc, 3)} 15:00`, `control ${obs}`).toBe(true);
+    expect({ moved, given, published, kDay: kNow?.shiftDate.toISOString().slice(0, 10) }, `P-RM ${obs}`).toEqual({
+      moved: 'VALIDATION_ERROR:shiftDate.fixed',
+      given: 'VALIDATION_ERROR:employeeId.fixed',
+      published: 'ok',
+      kDay: plus(m, 2),
+    });
   });
 });
 

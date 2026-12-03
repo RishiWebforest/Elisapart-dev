@@ -12,6 +12,7 @@ import { sameIdAgain } from '../../platform/same-id';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
+import { lockPeople, recordAllows } from './presence';
 import { checkTimes, minutesOf, SHIFT_MODEL_LIST, shiftModelsFor, type ShiftColour, type ShiftModelOption } from './shift-models.service';
 
 const VIEW_DRAFT = 'roster.view_draft';
@@ -241,7 +242,10 @@ function checkWeekStart(weekStart: string): string {
 /** R-6: a week whose Sunday lies before today is over. */
 const isPast = (weekStart: string, now: Date) => addDays(weekStart, 7) <= berlinDate(now);
 
-/** The people who work in the hotel during the week, with their department and function on the week's first such day. */
+/**
+ * The people who work in the hotel during the week, with their department and function on the week's first such day.
+ * A day after the person's exit, or every day of a deactivated record, is not theirs (review 08, F-01).
+ */
 async function peopleOf(tx: Tx, unitId: string, weekStart: string): Promise<RosterPerson[]> {
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const rows = await tx.employeeUnit.findMany({
@@ -258,7 +262,7 @@ async function peopleOf(tx: Tx, unitId: string, weekStart: string): Promise<Rost
       unitDepartmentId: true,
       unitDepartment: { select: { department: { select: { name: true } } } },
       functionValue: { select: { label: true } },
-      employee: { select: { firstName: true, lastName: true } },
+      employee: { select: { firstName: true, lastName: true, lifecycleStatus: true, exitDate: true } },
     },
   });
   const people = new Map<string, RosterPerson>();
@@ -272,7 +276,13 @@ async function peopleOf(tx: Tx, unitId: string, weekStart: string): Promise<Rost
       inHotel: days.map(() => false),
     };
     days.forEach((day, i) => {
-      if (row.effectiveFrom <= dateOnly(day) && (row.effectiveTo === null || row.effectiveTo > dateOnly(day))) person.inHotel[i] = true;
+      // Review 08, F-01: not after the exit day, nor for a deactivated record.
+      if (
+        row.effectiveFrom <= dateOnly(day) &&
+        (row.effectiveTo === null || row.effectiveTo > dateOnly(day)) &&
+        recordAllows(row.employee, day)
+      )
+        person.inHotel[i] = true;
     });
     people.set(row.employeeId, person);
   }
@@ -500,7 +510,7 @@ export async function mayWorkFromHome(ctx: AuthContext, unitId: string, employee
 
 /**
  * The checks every way of writing a shift runs (rule X-21: the drawer, a copy, an applied model): the person works in
- * the hotel that day (R-3); the department and the area are the hotel's; the model is usable there and has times; a
+ * the hotel that day (R-3; review 08, F-01: not after the exit, not deactivated); the department and the area are the hotel's; the model is usable there and has times; a
  * home-office day needs the person's right (R-5, read before the transaction). Answers the department, the model's
  * name and the ids to store, or throws the refusal.
  */
@@ -521,6 +531,12 @@ export async function checkShiftFacts(
     select: { unitDepartmentId: true },
   });
   if (!assignment) throw invalid('employeeId', 'not_in_hotel', 'The person does not work in this hotel on that day.');
+  // Review 08, F-01 (decision 2): nor after their exit day, nor once deactivated. Read under the people lock (shared),
+  // so a deactivation running now is waited for; every writer took it before the week (`presence.ts`).
+  const [person] = await tx.$queryRaw<{ lifecycle_status: string; exit_date: Date | null }[]>`
+    SELECT lifecycle_status, exit_date FROM employees WHERE id = ${input.employeeId}::uuid FOR SHARE`;
+  if (!person || !recordAllows({ lifecycleStatus: person.lifecycle_status, exitDate: person.exit_date }, input.shiftDate))
+    throw invalid('employeeId', 'not_in_hotel', 'The person does not work in this hotel on that day.');
   let unitDepartmentId = assignment.unitDepartmentId;
   if (input.unitDepartmentId) {
     const department = isUuid(input.unitDepartmentId)
@@ -574,20 +590,23 @@ export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput)
       return { shift: shiftOf(existing), weekVersion: week.version };
     }
     if (!existing && input.version !== undefined) throw notFound();
+    // Review 08, F-06 (decision 5): a shift keeps its day and its person, as on the screens; a move is a removal
+    // and an addition. So a change never leaves its week, and never lands on a day that has passed by the next
+    // publication.
+    if (existing && dayOf(existing.shiftDate) !== input.shiftDate)
+      throw invalid('shiftDate', 'fixed', 'A shift keeps its day; remove it and add a new one.');
+    if (existing && existing.employeeId !== input.employeeId)
+      throw invalid('employeeId', 'fixed', 'A shift keeps its person; remove it and add a new one.');
     if (isPast(weekStart, ctx.now)) throw weekOver();
-    if (existing && isPast(mondayOf(dayOf(existing.shiftDate)), ctx.now)) throw weekOver();
+    // Review 08, F-01: the person first, then the week (`presence.ts`).
+    await lockPeople(tx, [input.employeeId]);
     const week = await lockedWeek(tx, input.unitId, weekStart, ctx.principal.userId);
     // R-6 (part 2): in a published week, a day before today keeps its published shifts.
     const today = berlinDate(ctx.now);
     if (week.latestVersionNo > 0 && input.shiftDate < today) throw dayOver();
-    if (existing && dayOf(existing.shiftDate) < today) {
-      const oldWeek = await tx.rosterWeek.findUniqueOrThrow({ where: { id: existing.rosterWeekId }, select: { latestVersionNo: true } });
-      if (oldWeek.latestVersionNo > 0) throw dayOver();
-    }
     if (existing) {
-      // Moved to another week: that week is locked too (lowest id first is not needed: one is new to this change).
       await tx.$queryRaw`SELECT 1 AS locked FROM shifts WHERE id = ${id}::uuid FOR UPDATE`;
-      const current = await tx.shift.findUniqueOrThrow({ where: { id }, select: { version: true, rosterWeekId: true } });
+      const current = await tx.shift.findUniqueOrThrow({ where: { id }, select: { version: true } });
       if (current.version !== input.version) throw conflict();
     }
     const day = dateOnly(input.shiftDate);
@@ -614,10 +633,6 @@ export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput)
     };
     const before = existing ? await summaryOf(tx, { ...shiftOf(existing) }) : null;
     if (existing) {
-      if (existing.rosterWeekId !== week.id) {
-        const oldWeek = await tx.rosterWeek.findUniqueOrThrow({ where: { id: existing.rosterWeekId } });
-        await touchWeek(tx, oldWeek);
-      }
       await tx.shift.update({ where: { id }, data: { ...data, version: { increment: 1 } } });
     } else {
       await tx.shift.create({ data: { id, unitId: input.unitId, shiftKey: id, ...data, createdById: ctx.principal.userId } });

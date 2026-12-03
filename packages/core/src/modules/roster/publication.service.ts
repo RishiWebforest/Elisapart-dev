@@ -20,6 +20,7 @@ import { getSetting } from '../../platform/settings/settings.service';
 import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
+import { whoWorks } from './presence';
 import { isoWeekOf, mondayOf } from './week.service';
 
 const PUBLISH = 'roster.publish';
@@ -76,6 +77,8 @@ export interface ChangeLine {
   fields: ChangedField[];
   /** R-9: day, start or end, an added or a removed shift. Whether a deadline is left is decided at publication. */
   needsConfirmation: boolean;
+  /** Review 08, F-01: the person no longer works in the hotel that day; nothing is asked and nobody is told. */
+  left?: boolean;
 }
 
 /** The shift a change is about: the new side, or the old one for a removed shift. */
@@ -422,6 +425,26 @@ export interface PublicationPreview {
   alsoWeeks: { weekStart: string; isoWeek: number }[];
 }
 
+/**
+ * Review 08, F-01 (decision 2): a draft shift of a person who no longer works in the hotel that day (after the exit
+ * day, deactivated, the assignment ended) is left out of a publication, so a published one goes out as removed; and
+ * a change of such a person asks no confirmation and tells nobody (`left`).
+ */
+async function withoutLeavers(tx: Tx, unitId: string, weekStart: string, drafts: ShiftSide[], previous: readonly ShiftSide[]) {
+  const works = await whoWorks(
+    tx,
+    unitId,
+    [...drafts, ...previous].map((side) => side.employeeId),
+    weekStart,
+    addDays(weekStart, 6),
+  );
+  return {
+    drafts: drafts.filter((side) => works(side.employeeId, side.shiftDate)),
+    mark: (lines: ChangeLine[]): ChangeLine[] =>
+      lines.map((line) => (works(line.employeeId, sideOf(line).shiftDate) ? line : { ...line, needsConfirmation: false, left: true })),
+  };
+}
+
 async function weekPreview(tx: Tx, unitId: string, weekStart: string, today: string): Promise<PublicationWeekPreview> {
   const iso = isoWeekOf(weekStart);
   const week = await tx.rosterWeek.findUnique({ where: { unitId_weekStart: { unitId, weekStart: dateOnly(weekStart) } } });
@@ -438,10 +461,11 @@ async function weekPreview(tx: Tx, unitId: string, weekStart: string, today: str
       changes: [],
       replaces: 0,
     };
-  const drafts = await draftSides(tx, week.id);
   const previous = await latestPublished(tx, week);
+  const staffed = await withoutLeavers(tx, unitId, weekStart, await draftSides(tx, week.id), previous.shifts);
+  const drafts = staffed.drafts;
   const first = previous.version === null;
-  const lines = first ? [] : diffWeek(drafts, previous.shifts, today);
+  const lines = first ? [] : staffed.mark(diffWeek(drafts, previous.shifts, today));
   const names = await namesOf(tx, [...drafts.map((s) => s.employeeId), ...lines.map((l) => l.employeeId)]);
   const something = first ? drafts.length > 0 : lines.length > 0;
   const replaces = first
@@ -580,10 +604,11 @@ export async function publishWeeks(ctx: AuthContext, publicationId: string, inpu
       if (!asked || week.version !== asked.version) throw conflict();
       const weekStart = dayOf(week.weekStart);
       if (isPast(weekStart, ctx.now)) throw weekOver();
-      const drafts = await draftSides(tx, week.id);
       const previous = await latestPublished(tx, week);
+      const staffed = await withoutLeavers(tx, input.unitId, weekStart, await draftSides(tx, week.id), previous.shifts);
+      const drafts = staffed.drafts;
       const first = previous.version === null;
-      const lines = first ? [] : diffWeek(drafts, previous.shifts, today);
+      const lines = first ? [] : staffed.mark(diffWeek(drafts, previous.shifts, today));
       if (first ? drafts.length === 0 : lines.length === 0) continue;
       made.push(await publishOne(tx, ctx, publicationId, week, weekStart, drafts, previous, lines, rule, quiet, today));
     }
@@ -730,7 +755,8 @@ async function publishOne(
         ctx.now,
       );
     }
-    if (account)
+    // Review 08, F-01: a person who has left is told nothing.
+    if (account && !line.left)
       await notify(tx, {
         event: entry.requiresAcknowledgment ? 'roster.shift.changed' : 'roster.shift.changed-info',
         recordType: 'ShiftChange',

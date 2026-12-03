@@ -17,6 +17,7 @@ import type { AuthContext } from '../../platform/rights/engine/types';
 import { draftSides, fieldsChanged, latestPublished } from './publication.service';
 import { minutesOf, SHIFT_MODEL_LIST } from './shift-models.service';
 import { checkShiftFacts, isoWeekOf, lockedWeek, mayWorkFromHome, mondayOf, touchWeek } from './week.service';
+import { lockPeople } from './presence';
 
 const EDIT = 'roster.edit';
 const VIEW_DRAFT = 'roster.view_draft';
@@ -127,9 +128,6 @@ export async function copyShifts(ctx: AuthContext, id: string, input: CopyInput)
     await authorize(tx, ctx, EDIT, { unitId: input.unitId, access: 'write' });
     const done = await resultOf(tx, id);
     if (done) return done;
-    const target = await lockedWeek(tx, input.unitId, input.targetWeekStart, ctx.principal.userId);
-    const again = await resultOf(tx, id);
-    if (again) return again;
     const sourceWeek = await tx.rosterWeek.findUnique({
       where: { unitId_weekStart: { unitId: input.unitId, weekStart: dateOnly(input.sourceWeekStart) } },
       select: { id: true },
@@ -141,6 +139,15 @@ export async function copyShifts(ctx: AuthContext, id: string, input: CopyInput)
           ? (input.employeeIds ?? []).includes(side.employeeId)
           : true,
     );
+    // Review 08, F-01: the people first, then the target week (`presence.ts`); the drawer's checks read each
+    // person under this lock.
+    await lockPeople(
+      tx,
+      source.map((side) => side.employeeId),
+    );
+    const target = await lockedWeek(tx, input.unitId, input.targetWeekStart, ctx.principal.userId);
+    const again = await resultOf(tx, id);
+    if (again) return again;
     if (source.length === 0) throw nothingToCopy();
     const today = berlinDate(ctx.now);
     const existing = await tx.shift.findMany({ where: { rosterWeekId: target.id }, select: { employeeId: true, shiftDate: true } });

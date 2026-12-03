@@ -25,6 +25,7 @@ const TONE: Record<ConfirmationState, BadgeTone> = {
   CONFIRMED: 'success',
   CONFIRMED_LATE: 'warning',
   SUPERSEDED: 'neutral',
+  LEFT: 'neutral',
   INFO: 'neutral',
 };
 
@@ -32,6 +33,7 @@ const STATE_KEY = {
   OPEN: 'state-open',
   EXPIRED: 'state-expired',
   SUPERSEDED: 'state-superseded',
+  LEFT: 'state-left',
   INFO: 'state-info',
   CONFIRMED: 'state-info',
   CONFIRMED_LATE: 'state-info',

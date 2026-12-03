@@ -140,6 +140,9 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
   | `savePushSubscription` | An advisory lock per account (the limit of devices, PS-3); a unique rule decides the address | `review-04-fixes-notifications.test.ts`, `rule-same-id.test.ts` |
   | `startSession` (a sign-in ends the browser's earlier sessions, S-7); `signInWithPassword`, `signInWithPasskey` take the person before they write the password or passkey row (review 07, F-16) | The person first (`lockPerson`, review 06 F-10: the order of a password change and "end all sessions"), then each session is ended by a conditional write ("still open"); two sign-ins of one person run one after the other | `review-04-fixes-notifications.test.ts`; at the same moment: probes M3, S2a, S2b in `review-06-a.test.ts`, `review-06-b.test.ts` |
   | `sendDuePushes`, `sendDueEmails`, `fireDueReminders` (jobs) | The rows they take, skipping what another run holds (`FOR UPDATE SKIP LOCKED`); a reminder in a transaction of its own | `push.test.ts`, `reminders.test.ts`, `review-04-fixes-notifications.test.ts` |
+  | Build step 5, added with the fix round for review 08: | | |
+  | `saveShift`, `copyShifts` (review 08, F-01) | The people (`lockPeople` in `roster/presence.ts`: their employee rows, shared, in id order), then the week (`lockedWeek`), then the shift; the drawer's checks (`checkShiftFacts`) read the person under that lock, so a deactivation running at the same moment is waited for | `review-08-fixes.test.ts` (part 1, with `holdThen`) |
+  | `releaseShiftsOf` (review 08, F-01: the exit, `deactivate`, `endAssignment`) | The caller holds the employee (`lockEmployee`); then the weeks of the person's shifts in id order, then the shifts: the order of the roster's writers | `review-08-fixes.test.ts` (part 1) |
 
   A new function that checks and then writes gets a row here and a same-moment test.
 

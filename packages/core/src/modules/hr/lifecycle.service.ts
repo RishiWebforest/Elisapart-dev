@@ -24,6 +24,7 @@ import { detailOf, forChange, loadVisible, type EmployeeDetail } from './employe
 import { invalidState, lockEmployee, notFound, validation } from './shared';
 import { endRepresentationsWhereGone } from './representation.service';
 import { endHeads } from './heads';
+import { futureShiftCount, releaseShiftsOf } from '../roster/leavers';
 
 const CREATE = 'hr.employee_create';
 const OFFBOARD = 'hr.offboarding_manage';
@@ -249,7 +250,7 @@ export async function finishOnboarding(ctx: AuthContext, employeeId: string, inp
 // ── Offboarding ──────────────────────────────────────────────────────────────
 
 export interface OffboardingCheck {
-  key: 'acknowledgments' | 'tasks' | 'roles' | 'representations' | 'leave' | 'day-account' | 'time-items';
+  key: 'acknowledgments' | 'tasks' | 'roles' | 'representations' | 'shifts' | 'leave' | 'day-account' | 'time-items';
   /** How many are open; null for a check of a later step. */
   count: number | null;
   /** The build step that brings the check (OF-1: shown, never blocking). */
@@ -278,7 +279,13 @@ const addDays = (day: string, days: number) => {
   return date.toISOString().slice(0, 10);
 };
 
-async function checksOf(tx: Tx, userId: string | null, unitId: string, now: Date): Promise<OffboardingCheck[]> {
+async function checksOf(
+  tx: Tx,
+  userId: string | null,
+  unitId: string,
+  now: Date,
+  person: { employeeId: string; exitDate: string | null },
+): Promise<OffboardingCheck[]> {
   const counts = userId
     ? {
         acknowledgments: await tx.acknowledgment.count({ where: { userId, unitId, status: 'PENDING' } }),
@@ -297,6 +304,8 @@ async function checksOf(tx: Tx, userId: string | null, unitId: string, now: Date
     { key: 'tasks', count: counts.tasks, laterStep: null },
     { key: 'roles', count: counts.roles, laterStep: null },
     { key: 'representations', count: counts.representations, laterStep: null },
+    // Review 08, F-01: shifts after the exit day, in every hotel (draft, or published and not yet published as removed).
+    { key: 'shifts', count: await futureShiftCount(tx, person.employeeId, person.exitDate, now), laterStep: null },
     { key: 'leave', count: null, laterStep: 7 },
     { key: 'day-account', count: null, laterStep: 6 },
     { key: 'time-items', count: null, laterStep: 6 },
@@ -337,7 +346,7 @@ export async function offboardingOf(ctx: AuthContext, employeeId: string): Promi
       deactivationOn: exitDate ? addDays(exitDate, delay) : null,
       deactivatedAt: employee.deactivatedAt?.toISOString() ?? null,
       alertDaysBefore: await getSetting(tx, HR_SETTINGS.alertDaysBefore),
-      checks: await checksOf(tx, user?.id ?? null, home.unitId, ctx.now),
+      checks: await checksOf(tx, user?.id ?? null, home.unitId, ctx.now, { employeeId, exitDate }),
       userId: user?.id ?? null,
       version: employee.version,
       managedElsewhere: false,
@@ -387,6 +396,14 @@ async function deactivate(
   // order of switching a department off (the head row, then the person and the roles its profiles are): the
   // two met in a deadlock when the heads ended last.
   await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated', now);
+  // Review 08, F-01 (decision 2): the draft shifts go, in every hotel (plan decision 3): from today for
+  // "deactivate now", after the exit day for the job (anything left since the exit was set).
+  await releaseShiftsOf(tx, employeeId, {
+    from: due && employee.exitDate ? dayOf(new Date(employee.exitDate.getTime() + 86_400_000)) : berlinDate(now),
+    reason: 'deactivated',
+    actor: by.actor,
+    now,
+  });
   // Review 05, F-07 (decision 7): the person leaves the hotels of their assignments. Roles there end;
   // roles elsewhere (another hotel without an assignment, a group of hotels, the group) stay, and the
   // account is deactivated only when nothing remains.
@@ -624,7 +641,7 @@ export async function runLifecycleTick(now: Date = new Date()): Promise<Lifecycl
       if (addDays(exit, -days) > today || exit < today) continue;
       await each(person.id, () =>
         withScope(systemScope('hr: tick, offboarding alert'), async (tx) => {
-          const checks = await checksOf(tx, person.user?.id ?? null, unitId, now);
+          const checks = await checksOf(tx, person.user?.id ?? null, unitId, now, { employeeId: person.id, exitDate: exit });
           // F-35: roles and rights end by themselves at the deactivation; they are listed, not "open".
           const openCount = checks.filter((check) => check.key !== 'roles').reduce((sum, check) => sum + (check.count ?? 0), 0);
           if (openCount === 0) return;

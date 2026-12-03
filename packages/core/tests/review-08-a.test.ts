@@ -344,7 +344,6 @@ describe('P-RX "Apply a model" skips the drawer’s checks (X-21)', () => {
     (await system((tx) => tx.masterValue.findUniqueOrThrow({ where: { id }, select: { version: true } }))).version;
 
   // KNOWN-ISSUE: review 08, F-05 (P-RX)
-
   it.fails('P-RX a draft shift of a hotel model whose times changed; the model is then switched off', async () => {
     const p = await person();
     const monday = nextMonday();
@@ -391,7 +390,6 @@ describe('P-RX "Apply a model" skips the drawer’s checks (X-21)', () => {
   });
 
   // KNOWN-ISSUE: review 08, F-05 (P-RX)
-
   it.fails('P-RX variant: the person’s assignment in the hotel ends before the shift’s day', async () => {
     // The person's home is hotel B; the assignment in A is a further one, so "End hotel assignment" can end it.
     const q = await person({ unitId: unitB, dep: depB });
@@ -435,8 +433,7 @@ describe('P-RX "Apply a model" skips the drawer’s checks (X-21)', () => {
 // ── P-RL ─────────────────────────────────────────────────────────────────
 
 describe('P-RL people who left stay in the roster (R-3)', () => {
-  // KNOWN-ISSUE: review 08, F-01 (P-RL-a)
-  it.fails('P-RL-a a person deactivated with "deactivate now" is planned next week', async () => {
+  it('P-RL-a a person deactivated with "deactivate now" is planned next week', async () => {
     const e1 = await person();
     const e3 = await person();
     const off = await answer(
@@ -457,9 +454,7 @@ describe('P-RL people who left stay in the roster (R-3)', () => {
     expect(probe, `P-RL-a ${obs}`).toMatch(/^(VALIDATION_ERROR|INVALID_STATE)/);
   });
 
-  // KNOWN-ISSUE: review 08, F-01 (P-RL-b)
-
-  it.fails('P-RL-b a person with an exit date in three days is planned after it', async () => {
+  it('P-RL-b a person with an exit date in three days is planned after it', async () => {
     const e2 = await person();
     const exit = await answer(setExitDate(await sa(), e2.employeeId, { version: await employeeVersion(e2.employeeId), exitDate: day(3) }));
     const before = await answer(saveShift(await as(director), newId(), shift(e2.employeeId, day(2))));
@@ -471,9 +466,7 @@ describe('P-RL people who left stay in the roster (R-3)', () => {
     expect(after, `P-RL-b ${obs}`).toMatch(/^(VALIDATION_ERROR|INVALID_STATE)/);
   });
 
-  // KNOWN-ISSUE: review 08, F-01 (P-RL-c)
-
-  it.fails('P-RL-c a draft shift of a person whose assignment ended before the week is published', async () => {
+  it('P-RL-c a draft shift of a person whose assignment ended before the week is published', async () => {
     const p = await person({ unitId: unitB, dep: depB, last: `Gegangen ${tag}` });
     const assignmentId = newId();
     await addAssignment(await sa(), p.employeeId, assignmentId, {

@@ -244,3 +244,8 @@ Migration `review_06_fixes`: working conditions, salaries and bank details are r
 ## Review 07 fixes, part 5 (2 Dec 2026)
 
 - F-08 (decision 7): `personnelFile` asks `hr.personnel_file_view` in the holding hotel (as `may.personnelFile` does) before it answers; it used to rely on the database scope, so a director of another hotel who also works in this one opened an empty file. Found by `tests/review-07-two-hotels.test.ts`, which asks every read and write of salary, bank details, the personnel file, onboarding, offboarding and representation with a reader of two hotels next to a reader of one.
+
+## Review 08 fixes, part 1: a leaver's shifts (3 Dec 2026)
+
+- F-01 (decision 2): `setExitDate` (from the day after the exit), `deactivate` ("deactivate now" from today, the job after the exit day) and `endAssignment` (that hotel, from its end day) remove the person's draft shifts through `roster/leavers.ts` `releaseShiftsOf`, after the employee lock. Across hotels it switches the transaction to system scope for that one person's shifts, as `assignmentSpan` does for its read (plan decision 3 of the review 08 fix round, the explicit yes of 3 Dec 2026); with a hotel (the assignment's end) in the caller's scope.
+- OF-1: the offboarding checks have "shifts" (`futureShiftCount`): the person's shifts after the exit day in every hotel, a number only; it counts as open for the offboarding alert (OF-2).

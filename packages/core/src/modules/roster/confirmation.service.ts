@@ -14,6 +14,7 @@ import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { latestPublished, type ChangeKind, type ChangedField, type ShiftSide } from './publication.service';
+import { whoWorks } from './presence';
 import { isoWeekOf, mondayOf } from './week.service';
 
 const VIEW_PUBLISHED = 'roster.view_published';
@@ -39,7 +40,8 @@ const clock = (at: Date) =>
 const timesOf = (side: Pick<ShiftSide, 'startTime' | 'endTime' | 'endsNextDay'> | null) =>
   side ? `${side.startTime}–${side.endTime}${side.endsNextDay ? ' (+1)' : ''}` : '–';
 
-export type ConfirmationState = 'INFO' | 'OPEN' | 'EXPIRED' | 'CONFIRMED' | 'CONFIRMED_LATE' | 'SUPERSEDED';
+/** `LEFT` (review 08, F-01): open or past its deadline, but the person no longer works in the hotel that day. */
+export type ConfirmationState = 'INFO' | 'OPEN' | 'EXPIRED' | 'CONFIRMED' | 'CONFIRMED_LATE' | 'SUPERSEDED' | 'LEFT';
 
 const stateOf = (
   row: {
@@ -613,11 +615,24 @@ export async function rosterAcknowledgments(
         })
       : [];
     const sentAt = new Map(sent.map((row) => [row.entityId, row.sentAt]));
-    const all = changes.map((row) => ({
-      ...changeView(row, ctx.now),
-      name: names.get(row.employeeId) ?? '',
-      reminderSentAt: sentAt.get(row.id)?.toISOString() ?? null,
-    }));
+    // Review 08, F-01: a change of a person who has left that day waits for nobody; it shows as "left".
+    const works = await whoWorks(
+      tx,
+      unitId,
+      changes.map((row) => row.employeeId),
+      weekStart,
+      addDays(weekStart, 6),
+    );
+    const all = changes.map((row) => {
+      const view = changeView(row, ctx.now);
+      const waiting = view.state === 'OPEN' || view.state === 'EXPIRED';
+      return {
+        ...view,
+        state: waiting && !works(row.employeeId, view.day) ? ('LEFT' as const) : view.state,
+        name: names.get(row.employeeId) ?? '',
+        reminderSentAt: sentAt.get(row.id)?.toISOString() ?? null,
+      };
+    });
     const counts = {
       open: all.filter((r) => r.state === 'OPEN').length,
       expired: all.filter((r) => r.state === 'EXPIRED').length,
@@ -655,6 +670,9 @@ export const SHIFT_CHANGE_REMINDERS: ReminderSource = {
     if (row.acknowledgedAt) return { skip: 'confirmed' };
     if (row.supersededById) return { skip: 'replaced' };
     const day = dayOfChange(row);
+    // Review 08, F-01: a person who has left is not reminded, and nobody is alerted about them.
+    const works = await whoWorks(tx, row.unitId, [row.employeeId], day, day);
+    if (!works(row.employeeId, day)) return { skip: 'left' };
     const deadline = row.deadlineAt ? clock(row.deadlineAt) : '';
     if (reminder.purpose === 'expired') {
       if (!row.deadlineExpiredAt)

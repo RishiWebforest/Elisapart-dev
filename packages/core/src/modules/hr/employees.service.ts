@@ -34,6 +34,7 @@ import type { AuthContext } from '../../platform/rights/engine/types';
 import { assertUserVisible, holdsBeyond, visibleUsersWhere } from '../../platform/rights/visibility';
 import { HR_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
+import { releaseShiftsOf } from '../roster/leavers';
 import { conditionsOf, type EmployeeConditions } from './record';
 import { assignmentSpan, hotelsNowOf, invalidState, lockEmployee, lockUnit, notFound, validation, versionConflict } from './shared';
 
@@ -801,9 +802,13 @@ export async function setExitDate(
       ],
       reason: reason ?? undefined,
     });
+    // Review 08, F-01 (decision 2): the draft shifts after the exit day go, in every hotel (plan decision 3).
+    await releaseShiftsOf(tx, id, { from: dayAfter(input.exitDate), reason: 'exit', actor: actorOf(ctx, home.unitId), now: ctx.now });
     return detailOf(tx, ctx, await loadVisible(tx, ctx, id));
   });
 }
+
+const dayAfter = (day: string) => dayOf(new Date(dateOnly(day).getTime() + 86_400_000));
 
 /** "Cancel exit" (OF-5): back to active (or to onboarding, when it was never finished); the exit date is removed. */
 export async function cancelExit(ctx: AuthContext, id: string, input: { version: number }): Promise<EmployeeDetail> {
@@ -1043,6 +1048,14 @@ export async function endAssignment(
     await auditAssignment(tx, ctx, employeeId, row.unitId, row.id, 'UPDATE', [{ field: 'effectiveTo', old: null, new: input.effectiveTo }]);
     // F-12: being head in that hotel ends with the assignment there.
     await endHeads(tx, { employeeId, unitId: row.unitId }, input.effectiveTo, actorOf(ctx, row.unitId), 'assignment ended', ctx.now);
+    // Review 08, F-01 (decision 2): the draft shifts there from its end day (the first day without it) go.
+    await releaseShiftsOf(tx, employeeId, {
+      from: input.effectiveTo,
+      unitId: row.unitId,
+      reason: 'assignment ended',
+      actor: actorOf(ctx, row.unitId),
+      now: ctx.now,
+    });
     // E-1: an end that is today or earlier takes the person out of this hotel's sight. The change is
     // kept, and its answer shows the result one last time, marked `gone`.
     const { shown, visible } = await visibleAssignments(tx, ctx);

@@ -1,0 +1,242 @@
+// Review 08 fixes (docs/plans/review-08-fixes.md): the tests of each part beyond the review's probes
+// (review-08-a to -e). Part 1: people who leave (F-01, decision 2; plan decision 3). Hotels QLA, QLB.
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  addAssignment,
+  buildAuthContext,
+  clearGrantCache,
+  createDepartment,
+  createEmployee,
+  deactivateNow,
+  disconnectDb,
+  endAssignment,
+  getEmployee,
+  linkAccount,
+  newId,
+  offboardingOf,
+  publishWeeks,
+  rosterAcknowledgments,
+  saveShift,
+  setExitDate,
+  setUnitDepartment,
+  type AuthContext,
+  type ShiftInput,
+} from '../src';
+import { fireDueReminders } from '../src/platform/notifications/reminders.service';
+import { stopSenderBoss } from '../src/platform/jobs';
+import { deliverNotifications } from '../src/testing';
+import { holdLine, holdThen } from '../src/testing/hold';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
+
+const tag = Date.now().toString(36).slice(-5);
+const as = (userId: string) => buildAuthContext(userId);
+const at = async (userId: string, now: Date): Promise<AuthContext> => ({ ...(await as(userId)), now });
+const plus = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+let unitA: string;
+let unitB: string;
+let superAdmin: string;
+let directorA: string;
+let depA: string;
+let depB: string;
+let functionId: string;
+let counter = 0;
+const sa = () => as(superAdmin);
+
+/** An employee of hotel A with an account (EMP in A); with `alsoB`, also assigned to hotel B. */
+async function staff(alsoB = false) {
+  counter += 1;
+  const account = await createUser();
+  await assignRole(account, 'EMP', unitA);
+  const employee = await createEmployee(await sa(), newId(), {
+    employeeNumber: `QL-${tag}-${counter}`,
+    firstName: 'Weg',
+    lastName: `Geht ${counter}`,
+    email: `ql-${newId()}@example.test`,
+    phone: '+49 331 555 8282',
+    entryDate: dayFromToday(-100),
+    unitId: unitA,
+    unitDepartmentId: depA,
+    functionValueId: functionId,
+  });
+  await linkAccount(await sa(), employee.id, { version: employee.version, userId: account });
+  if (alsoB)
+    await addAssignment(await sa(), employee.id, newId(), {
+      unitId: unitB,
+      unitDepartmentId: depB,
+      functionValueId: functionId,
+      effectiveFrom: dayFromToday(-50),
+    });
+  clearGrantCache();
+  return { account, employeeId: employee.id };
+}
+const version = async (employeeId: string) => (await getEmployee(await sa(), employeeId)).version;
+
+let weeksAhead = 3;
+const nextMonday = () => {
+  weeksAhead += 1;
+  const day = new Date(`${dayFromToday(7 * weeksAhead)}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return day.toISOString().slice(0, 10);
+};
+const shift = (unitId: string, employeeId: string, shiftDate: string, overrides: Partial<ShiftInput> = {}): ShiftInput => ({
+  unitId,
+  employeeId,
+  shiftDate,
+  startTime: '06:30',
+  endTime: '14:30',
+  endsNextDay: false,
+  ...overrides,
+});
+const weekOf = (unitId: string, monday: string) =>
+  system((tx) => tx.rosterWeek.findUniqueOrThrow({ where: { unitId_weekStart: { unitId, weekStart: new Date(`${monday}T00:00:00Z`) } } }));
+async function publish(unitId: string, monday: string, by = superAdmin) {
+  const week = await weekOf(unitId, monday);
+  return publishWeeks(await as(by), newId(), { unitId, weeks: [{ weekId: week.id, version: week.version }] });
+}
+const draftDays = async (employeeId: string, unitId: string) =>
+  (
+    await system((tx) => tx.shift.findMany({ where: { employeeId, unitId }, orderBy: { shiftDate: 'asc' }, select: { shiftDate: true } }))
+  ).map((row) => row.shiftDate.toISOString().slice(0, 10));
+const shiftsCheck = async (employeeId: string) =>
+  (await offboardingOf(await sa(), employeeId)).checks.find((check) => check.key === 'shifts')?.count;
+
+beforeAll(async () => {
+  functionId = (await functionValues(['Rezeption'])).Rezeption as string;
+  unitA = await createUnit('QLA');
+  unitB = await createUnit('QLB');
+  superAdmin = await createUser();
+  await assignRole(superAdmin, 'SA');
+  directorA = await createUser();
+  await assignRole(directorA, 'LA', unitA);
+  clearGrantCache();
+  for (const unit of [unitA, unitB]) await moduleLive(unit, ['roster', 'time'], superAdmin);
+  const department = await createDepartment(await sa(), newId(), { code: `QL${tag}`.toUpperCase().slice(0, 10), name: `Weg ${tag}` });
+  depA = (await setUnitDepartment(await sa(), unitA, department.id, true)).inUnit?.unitDepartmentId as string;
+  depB = (await setUnitDepartment(await sa(), unitB, department.id, true)).inUnit?.unitDepartmentId as string;
+});
+beforeEach(() => clearGrantCache());
+afterAll(async () => {
+  await stopSenderBoss();
+  await disconnectDb();
+});
+
+describe('review 08 fixes, part 1: people who leave (F-01)', () => {
+  it('an exit date removes the drafts after the exit day in every hotel; the publication asks and tells nobody; the checklist counts them until then', async () => {
+    const p = await staff(true);
+    const m = nextMonday();
+    await saveShift(await sa(), newId(), shift(unitA, p.employeeId, m));
+    await saveShift(await sa(), newId(), shift(unitA, p.employeeId, plus(m, 3)));
+    await saveShift(await sa(), newId(), shift(unitB, p.employeeId, plus(m, 4)));
+    await publish(unitA, m);
+    await deliverNotifications();
+    const notesBefore = await system((tx) => tx.notification.count({ where: { recipientUserId: p.account } }));
+    await setExitDate(await sa(), p.employeeId, { version: await version(p.employeeId), exitDate: plus(m, 1) });
+    expect(await draftDays(p.employeeId, unitA)).toEqual([m]);
+    expect(await draftDays(p.employeeId, unitB)).toEqual([]);
+    const weekA = await weekOf(unitA, m);
+    expect(weekA.hasUnpublishedChanges).toBe(true);
+    const history = await system((tx) =>
+      tx.auditEntry.findMany({ where: { entityType: 'RosterWeek', entityId: weekA.id, action: 'DELETE' }, select: { reason: true } }),
+    );
+    expect(history.map((row) => row.reason)).toEqual(['Austritt']);
+    // The Thursday shift is still in the published version, without a draft: one to publish.
+    expect(await shiftsCheck(p.employeeId)).toBe(1);
+    const [v2] = await publish(unitA, m);
+    const change = await system((tx) =>
+      tx.shiftChange.findFirstOrThrow({
+        where: { rosterWeekId: weekA.id, employeeId: p.employeeId, rosterVersion: { versionNo: v2?.versionNo } },
+      }),
+    );
+    expect({ kind: change.kind, asked: change.requiresAcknowledgment }).toEqual({ kind: 'REMOVED', asked: false });
+    await deliverNotifications();
+    expect(await system((tx) => tx.notification.count({ where: { recipientUserId: p.account } }))).toBe(notesBefore);
+    expect(await shiftsCheck(p.employeeId)).toBe(0);
+  });
+
+  it('"deactivate now" removes the drafts from today on', async () => {
+    const p = await staff();
+    const m = nextMonday();
+    await saveShift(await sa(), newId(), shift(unitA, p.employeeId, m));
+    await saveShift(await sa(), newId(), shift(unitA, p.employeeId, plus(m, 1)));
+    await deactivateNow(await sa(), p.employeeId, { version: await version(p.employeeId), reason: 'Probe' });
+    expect(await draftDays(p.employeeId, unitA)).toEqual([]);
+  });
+
+  it("the end of an assignment removes that hotel's drafts from its end day; the other hotel keeps its own", async () => {
+    const p = await staff(true);
+    const m = nextMonday();
+    for (const [unitId, day] of [
+      [unitB, m],
+      [unitB, plus(m, 3)],
+      [unitA, plus(m, 3)],
+    ] as const)
+      await saveShift(await sa(), newId(), shift(unitId, p.employeeId, day));
+    const detail = await getEmployee(await sa(), p.employeeId);
+    const inB = detail.assignments.find((row) => row.unitId === unitB);
+    if (!inB) throw new Error('setup: no assignment in B');
+    await endAssignment(await sa(), p.employeeId, inB.id, { version: inB.version, effectiveTo: plus(m, 2) });
+    expect(await draftDays(p.employeeId, unitB)).toEqual([m]);
+    expect(await draftDays(p.employeeId, unitA)).toEqual([plus(m, 3)]);
+  });
+
+  it('an open confirmation of a person who leaves: no reminder, no alert; the list shows it as left', async () => {
+    const p = await staff();
+    const m = nextMonday();
+    const s = await saveShift(await sa(), newId(), shift(unitA, p.employeeId, plus(m, 3)));
+    await publish(unitA, m);
+    await saveShift(await sa(), s.shift.id, {
+      ...shift(unitA, p.employeeId, plus(m, 3), { startTime: '10:00', endTime: '18:00' }),
+      version: s.shift.version,
+    });
+    await publish(unitA, m);
+    const open = await system((tx) =>
+      tx.shiftChange.findFirstOrThrow({ where: { employeeId: p.employeeId, requiresAcknowledgment: true, acknowledgedAt: null } }),
+    );
+    const before = await rosterAcknowledgments(await sa(), unitA, m);
+    expect(before.rows.find((row) => row.id === open.id)?.state).toBe('OPEN');
+    // The exit lies before the shift: the change waits for nobody now.
+    await setExitDate(await sa(), p.employeeId, { version: await version(p.employeeId), exitDate: plus(m, 2) });
+    const after = await rosterAcknowledgments(await sa(), unitA, m);
+    expect({ state: after.rows.find((row) => row.id === open.id)?.state, open: after.counts.open }).toEqual({ state: 'LEFT', open: 0 });
+    const deadline = open.deadlineAt ?? new Date();
+    await fireDueReminders({ now: new Date(deadline.getTime() + 60_000), only: { entityType: 'ShiftChange', entityId: open.id } });
+    const reminders = await system((tx) =>
+      tx.reminder.findMany({
+        where: { entityType: 'ShiftChange', entityId: open.id },
+        select: { purpose: true, state: true, cancelReason: true },
+      }),
+    );
+    expect(reminders.length).toBeGreaterThan(0);
+    for (const row of reminders)
+      expect({ purpose: row.purpose, state: row.state, why: row.cancelReason }).toEqual({
+        purpose: row.purpose,
+        state: 'SKIPPED',
+        why: 'left',
+      });
+    await deliverNotifications();
+    const alerts = await system((tx) => tx.notification.count({ where: { entityId: open.id, eventTypeKey: 'roster.ack.expired' } }));
+    expect(alerts).toBe(0);
+  });
+
+  it('a shift written while the person is being deactivated waits for it, then is refused (the people lock)', async () => {
+    const m = nextMonday();
+    const c = await staff();
+    const control = await holdThen(
+      ['SELECT 1 FROM employees WHERE id = $1 FOR NO KEY UPDATE', [c.employeeId]],
+      async () => saveShift(await at(directorA, new Date()), newId(), shift(unitA, c.employeeId, m)),
+      null,
+    );
+    const p = await staff();
+    const probe = await holdThen(
+      ['SELECT 1 FROM employees WHERE id = $1 FOR NO KEY UPDATE', [p.employeeId]],
+      async () => saveShift(await at(directorA, new Date()), newId(), shift(unitA, p.employeeId, m)),
+      ["UPDATE employees SET lifecycle_status = 'DEACTIVATED', deactivated_at = now() WHERE id = $1", [p.employeeId]],
+    );
+    expect({ waited: control.waited, call: control.call }, `control ${holdLine(control)}`).toEqual({ waited: true, call: 'ok' });
+    expect({ waited: probe.waited, call: probe.call }, holdLine(probe)).toEqual({
+      waited: true,
+      call: 'VALIDATION_ERROR:employeeId.not_in_hotel',
+    });
+  });
+});
