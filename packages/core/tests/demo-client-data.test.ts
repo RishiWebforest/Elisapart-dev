@@ -73,7 +73,27 @@ describe('the client demo: invented people shaped like the export', () => {
       expect(heads).toBe(4);
       const representations = await system((tx) => tx.representation.count({ where: { unitId: hotel, status: 'ACTIVE' } }));
       expect(representations).toBe(1);
-      expect(result.tasks).toBe(6);
+      expect(result.tasks).toBe(15);
+      // 4 Dec 2026, for showing everything as the owner: tasks in every state, two list values waiting in
+      // "My approvals", the apartments and areas with a pinned note, and two templates.
+      const states = await system((tx) => tx.task.groupBy({ by: ['status'], where: { unitId: hotel }, _count: true }));
+      expect(Object.fromEntries(states.map((row) => [row.status, row._count]))).toEqual({
+        OPEN: 10,
+        IN_PROGRESS: 2,
+        FOR_REVIEW: 1,
+        COMPLETED: 1,
+        CANCELLED: 1,
+      });
+      expect(await system((tx) => tx.task.count({ where: { unitId: hotel, templateId: { not: null } } }))).toBe(1);
+      expect(
+        await system((tx) =>
+          tx.approvalRequest.count({ where: { unitId: hotel, status: 'FOR_APPROVAL', requestedById: { not: admin.userId } } }),
+        ),
+      ).toBe(2);
+      expect(result.locations).toBe(27);
+      expect(await system((tx) => tx.location.count({ where: { unitId: hotel } }))).toBe(27);
+      expect(await system((tx) => tx.locationNote.count({ where: { unitId: hotel, pinned: true } }))).toBe(1);
+      expect(await system((tx) => tx.template.count({ where: { name: { endsWith: suffix } } }))).toBe(2);
       // Build step 5: the roster, two published weeks, one change waiting, a draft with a head's comment.
       expect(await system((tx) => tx.rosterVersion.count({ where: { unitId: hotel } }))).toBe(3);
       expect(

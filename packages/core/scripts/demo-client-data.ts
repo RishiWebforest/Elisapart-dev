@@ -20,8 +20,15 @@ import {
   clearGrantCache,
   createDepartment,
   createEmployee,
+  addLocationNote,
+  cancelTask,
+  completeTask,
+  createLocation,
   createMasterValue,
   createTask,
+  createTemplate,
+  reviewTask,
+  startTask,
   linkAccount,
   newId,
   setDepartmentHead,
@@ -300,6 +307,7 @@ const emailOf = (person: Pick<ClientPerson, 'first' | 'last'>, suffix: string) =
 export interface ClientHotelResult {
   employees: number;
   tasks: number;
+  locations: number;
   people: { email: string; what: string }[];
 }
 
@@ -337,11 +345,13 @@ export async function seedClientHotel(
 
   // Departments (our proposal) switched on in the hotel.
   const inHotel = new Map<Department, string>();
+  const departmentIds = new Map<Department, string>();
   for (const [code, name] of CLIENT_DEPARTMENTS) {
     const department = await createDepartment(await sa(), newId(), {
       code: `${code}${suffix}`.slice(0, 10),
       name: suffix ? `${name} ${suffix}` : name,
     });
+    departmentIds.set(code, department.id);
     inHotel.set(code, (await setUnitDepartment(await sa(), hotelId, department.id, true)).inUnit?.unitDepartmentId as string);
   }
 
@@ -462,17 +472,24 @@ export async function seedClientHotel(
   // A few tasks across the departments, and the front office head on leave with a stand-in.
   const id = (first: string) => made.get(first) as { employeeId: string; userId: string };
   let tasks = 0;
-  const task = async (creator: string, assignee: string, title: string, dueOffset: number) => {
+  const task = async (
+    creator: string,
+    assignee: string,
+    title: string,
+    dueOffset: number,
+    options: { description?: string; review?: string; time?: string; templateId?: string } = {},
+  ) => {
     tasks += 1;
-    await createTask(await as(id(creator).userId), newId(), {
+    return createTask(await as(id(creator).userId), newId(), {
       unitId: hotelId,
       title,
-      description: null,
+      description: options.description ?? null,
       assigneeUserId: id(assignee).userId,
       dueOn: day(dueOffset),
-      dueTime: null,
-      reviewRequired: false,
-      reviewerUserId: null,
+      dueTime: options.time ?? null,
+      reviewRequired: Boolean(options.review),
+      reviewerUserId: options.review ? id(options.review).userId : null,
+      templateId: options.templateId ?? null,
     });
   };
   await task('Miriam', 'Jan', 'Dienstplan Rezeption für Januar abstimmen', 3);
@@ -486,6 +503,134 @@ export async function seedClientHotel(
     substituteUserId: id('Svenja').userId,
     startsAt: new Date().toISOString(),
     endsAt: new Date(Date.now() + 7 * DAY).toISOString(),
+  });
+
+  // 4 Dec 2026, for showing everything as the owner (Super Admin): tasks in every state, some his own and some
+  // for his review; templates; two of the hotel's own list values waiting in his "My approvals"; the apartments and
+  // areas. All through the services, as the person who would do it.
+  const named = (label: string) => (suffix ? `${label} ${suffix}` : label);
+  const checklist = await createTemplate(await sa(), newId(), {
+    kind: 'CHECKLIST',
+    name: named('Endkontrolle Apartment'),
+    use: 'LOCKED',
+    content: {
+      title: 'Endkontrolle Apartment',
+      description: 'Vor der Freigabe an die Rezeption: jeder Punkt geprüft.',
+      reviewRequired: false,
+      proofRequired: false,
+      compliance: false,
+      items: [
+        { label: 'Bett bezogen, Tagesdecke glatt', kind: 'CHECK', photoRequired: false, target: null },
+        { label: 'Bad: Armaturen und Spiegel ohne Flecken', kind: 'PASS_FAIL', photoRequired: true, target: null },
+        { label: 'Handtücher (Anzahl)', kind: 'NUMBER', photoRequired: false, target: 4 },
+        { label: 'Minibar aufgefüllt', kind: 'CHECK', photoRequired: false, target: null },
+        { label: 'Auffälligkeiten', kind: 'TEXT', photoRequired: false, target: null },
+      ],
+    },
+  });
+  await createTemplate(await sa(), newId(), {
+    kind: 'TASK',
+    name: named('Rauchmelder prüfen'),
+    use: 'ADJUSTABLE',
+    content: {
+      title: 'Rauchmelder prüfen',
+      description: 'Testknopf drücken, Batterie und Datum im Protokoll eintragen.',
+      reviewRequired: true,
+      proofRequired: false,
+      compliance: true,
+    },
+  });
+  // The owner's own work.
+  await task('Miriam', 'Konrad', 'Investitionsplan 2027 freigeben', 5, {
+    description: 'Entwurf mit Fassade, Fenstern im 3. OG und neuer Frühstücksküche.',
+  });
+  await task('Konrad', 'Konrad', 'Angebot Fassadenreinigung prüfen', 0, { time: '16:00' });
+  // Waiting for his review.
+  const report = await task('Konrad', 'Miriam', 'Monatsbericht November vorbereiten', 1, { review: 'Konrad' });
+  await completeTask(await as(id('Miriam').userId), report.id, { version: report.version });
+  // In progress, overdue, returned, done, cancelled, and one from the checklist template.
+  const fire = await task('Konrad', 'Viktor', 'Brandschutzbegehung vorbereiten', 2, {
+    description: 'Fluchtwege, Feuerlöscher und Notbeleuchtung aller Etagen prüfen.',
+  });
+  await startTask(await as(id('Viktor').userId), fire.id, { version: fire.version });
+  await task('Miriam', 'Svenja', 'Fundsachenliste Oktober abschließen', -3);
+  const stairs = await task('Konrad', 'Agnieszka', 'Reinigungsplan Treppenhaus anpassen', 1, { review: 'Konrad' });
+  const handedIn = await completeTask(await as(id('Agnieszka').userId), stairs.id, { version: stairs.version });
+  await reviewTask(await as(id('Konrad').userId), stairs.id, {
+    version: handedIn.version,
+    decision: 'RETURN',
+    comment: 'Bitte die Samstage mit aufnehmen.',
+  });
+  const folders = await task('Miriam', 'Tamara', 'Begrüßungsmappen in den Apartments austauschen', -1);
+  await completeTask(await as(id('Tamara').userId), folders.id, { version: folders.version });
+  const coffee = await task('Konrad', 'Henrike', 'Angebote Kaffeemaschine vergleichen', 6);
+  await cancelTask(await as(id('Konrad').userId), coffee.id, {
+    version: coffee.version,
+    reason: 'Der Vertrag mit dem bisherigen Lieferanten wurde verlängert.',
+  });
+  await task('Agnieszka', 'Tamara', 'Endkontrolle Apartment 2.03', 0, { templateId: checklist.id });
+  // "My approvals": the hotel director proposes two of the hotel's own functions; Central reviews them.
+  await createMasterValue(await as(id('Miriam').userId), newId(), {
+    listKey: 'employee-function',
+    label: named('Nachtportier'),
+    labelEn: named('Night porter'),
+    unitId: hotelId,
+    centralMappingId: await functionValue('Nachtrezeption'),
+  });
+  await createMasterValue(await as(id('Miriam').userId), newId(), {
+    listKey: 'employee-function',
+    label: named('Gästebetreuung Schlosspark'),
+    labelEn: named('Guest service, palace park'),
+    unitId: hotelId,
+    centralMappingId: await functionValue('Rezeption'),
+  });
+  // The apartments by floor and the general areas, with a pinned note.
+  const floors: Array<[string, number, string[]]> = [
+    ['EG', 0, ['0.01', '0.02', '0.03']],
+    ['1. OG', 1, ['1.01', '1.02', '1.03', '1.04', '1.05', '1.06']],
+    ['2. OG', 2, ['2.01', '2.02', '2.03', '2.04', '2.05', '2.06', '2.07', '2.08']],
+    ['3. OG', 3, ['3.01', '3.02', '3.03', '3.04']],
+  ];
+  let locations = 0;
+  for (const [floorLabel, floorOrder, numbers] of floors)
+    for (const apartment of numbers) {
+      locations += 1;
+      await createLocation(await sa(), newId(), {
+        unitId: hotelId,
+        kind: 'APARTMENT',
+        number: apartment,
+        floorLabel,
+        floorOrder,
+        apartmentCategory: floorOrder === 3 ? 'Suite' : apartment.endsWith('1') ? 'Superior' : 'Studio',
+        responsibleDepartmentId: departmentIds.get('HK') ?? null,
+      });
+    }
+  const areaType = async (code: string) =>
+    (await system((tx) => tx.masterValue.findFirstOrThrow({ where: { listKey: 'area-type', code, unitId: null }, select: { id: true } })))
+      .id;
+  for (const [name, code, floorLabel, department, responsible] of [
+    ['Rezeption', 'rezeption', 'EG', 'FO', 'Svenja'],
+    ['Lobby', 'lobby', 'EG', 'FO', null],
+    ['Wäscherei', 'waescherei', 'UG', 'HK', 'Agnieszka'],
+    ['Technikraum', 'technikraum', 'UG', 'TECH', 'Viktor'],
+    ['Lager', 'lager', 'UG', 'FB', null],
+    ['Schlossgarten', 'aussenbereich', 'EG', 'TECH', null],
+  ] as const) {
+    locations += 1;
+    await createLocation(await sa(), newId(), {
+      unitId: hotelId,
+      kind: 'AREA',
+      name,
+      areaTypeId: await areaType(code),
+      floorLabel,
+      responsibleDepartmentId: departmentIds.get(department) ?? null,
+      responsibleUserId: responsible ? id(responsible).userId : null,
+    });
+  }
+  const heating = await system((tx) => tx.location.findFirstOrThrow({ where: { unitId: hotelId, number: '3.04' }, select: { id: true } }));
+  await addLocationNote(await sa(), heating.id, newId(), {
+    body: 'Heizung gluckert – Entlüften ist beauftragt (Aufgabe bei der Haustechnik).',
+    pinned: true,
   });
 
   // Build step 5: the roster, as in the demo: this and next week published, Svenja's changed Wednesday waits for
@@ -517,7 +662,7 @@ export async function seedClientHotel(
     },
   });
 
-  return { employees: CLIENT_PEOPLE.length, tasks, people: [{ email: admin.email, what: 'Owner: Super Admin' }, ...people] };
+  return { employees: CLIENT_PEOPLE.length, tasks, locations, people: [{ email: admin.email, what: 'Owner: Super Admin' }, ...people] };
 }
 
 /** The whole client demo on an empty database: Central, the hotel, its owner as Super Admin, then the hotel's part. */
