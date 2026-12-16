@@ -14,12 +14,12 @@
   },
   "dependencies": {
     "@elisapart/core": "workspace:*",
-    "pg-boss": "^12.38.2",
-    "tsx": "^4.23.15"
+    "pg-boss": "^12.42.1",
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "dotenv": "^18.0.10",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }

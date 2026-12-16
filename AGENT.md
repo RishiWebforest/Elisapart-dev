@@ -270,15 +270,14 @@ No deprecated, end-of-life or outdated packages (Rishi, 17 Nov 2026). Every pack
 | Package | On | Latest | Held back because | Recheck when |
 |---|---|---|---|---|
 | typescript | 6.0 | 7.0 | typescript-eslint supports TypeScript below 6.1 only | typescript-eslint supports 7 |
-| eslint, @eslint/js | 9.39 (maintained) | 10 | eslint-config-next pulls in eslint-plugin-react, -import and -jsx-a11y, which support ESLint 9 at most | those plugins support 10 |
-| prisma, @prisma/* | 7.10 | 8.0 release candidate | 8 is not released yet | Prisma 8 is stable |
-| @types/node | 24 | 26 | Matches the Node version we run (24 LTS) | We move to the next Node LTS |
-| picomatch (accepted advisory) | 4.0.7 | 4.0.7 | GHSA-fc5q-39xc-vjpf (ReDoS, high) has no patched version. Reached only through lint and test tools; patterns come from our own config, never from users. Ignored by ID in `pnpm-workspace.yaml` (`auditConfig`), so every other advisory still fails the audit | A patched picomatch is released; then remove the entry |
-| minimatch (override) | 11.0.13 | 11.0.13 | Forced up for GHSA-g3hv-75wg-m249 under typescript-eslint, which still asks for ^10, and to 11.0.10 or newer for GHSA-3924-r96c-gp9w (16 Dec 2026) (`overrides` in `pnpm-workspace.yaml`) | typescript-eslint's range includes 11.0.10; then remove the override |
-| cross-spawn (override) | 7.1.2 | 7.1.2 | Forced up for three advisories (one critical, two high; command and argument injection on Windows only) under ESLint, typescript-eslint and the Prisma tools, which ask for ^7.0 (`overrides` in `pnpm-workspace.yaml`, 16 Dec 2026) | Those packages' own lock or range reaches 7.1.1; then remove the override |
+| eslint, @eslint/js | 9.39 (npm marks it "no longer supported" since about 16 Dec 2026; a lint tool, never shipped) | 10 | eslint-config-next 16.5 pulls in eslint-plugin-react, -import and -jsx-a11y, which support ESLint 9 at most (checked 16 Dec 2026) | those plugins support 10 |
+| prisma, @prisma/* | 7.10 | 8.0 release candidate (npm's "latest" tag points at 8.0.0-rc.43) | 8 is not released yet | Prisma 8 is stable |
+| @types/node | 24.19 | 26 | Matches the Node version we run (24 LTS) | We move to the next Node LTS |
+| minimatch (override) | 11.0.13 | 11.0.13 | Forced up for GHSA-g3hv-75wg-m249 under typescript-eslint, which still asks for ^10, to 11.0.10 or newer for GHSA-3924-r96c-gp9w, and for GHSA-c859-jr93-m5j4 under write-excel-file's archiver-node and readdir-glob, which ask for ^10.2.2 (the package round of 16 Dec 2026) (`overrides` in `pnpm-workspace.yaml`) | typescript-eslint's and archiver-node's ranges include 11.0.10; then remove the override |
 | effect (override) | 3.22 | 3.22 | Forced up for GHSA-7589-6fvf-x4pw (ReDoS, high) under `@prisma/config`, which pins 3.20 (`overrides` in `pnpm-workspace.yaml`). Reached only by the Prisma command line reading our own config | Prisma's own pin includes the fix; then remove the override |
 
-- **Runtime:** Node 24 LTS (`.nvmrc`, `engines`). pnpm 12, installed with npm: corepack can't run pnpm 12 and leaves Node from version 25.
+- **Runtime:** Node 24 LTS (`.nvmrc`, `engines`). pnpm 12, installed with npm: corepack can't run pnpm 12 and leaves Node from version 25. The version in `packageManager` is the one used: an older pnpm on the machine switches to it by itself.
+- **Package round of 16 Dec 2026** (review 09 fixes, part 1): the cross-spawn override is gone (every consumer asks for ^7, and the lockfile resolves 7.1.2 by itself); the picomatch exception is gone (GHSA-fc5q-39xc-vjpf was withdrawn on 18 Nov 2026). pnpm 12.29 reads accepted advisories from `audit.ignore` in `pnpm-workspace.yaml` (`auditConfig` is deprecated); there are none today. The deprecated `po-parser` under next-intl is gone: next-intl 4.17 uses its successor `@eloqnt/po-parser`.
 - **New releases wait a day:** pnpm 12 refuses versions published less than a day ago (`minimumReleaseAge`), a guard against hijacked releases. If an install stops on it, wait or pick the previous version; don't switch the guard off.
 - **Install scripts** run only for the packages under `allowBuilds` in `pnpm-workspace.yaml`.
 
