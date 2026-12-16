@@ -7057,6 +7057,7 @@
     "hotel": "Hotel",
     "kind-changed": "Changed",
     "kind-removed": "Cancelled",
+    "no-longer-here": "You no longer work in this hotel on this day, so this change needs no confirmation.",
     "location": "Location",
     "my-shifts": "My shifts",
     "needs-confirmation": "Confirmation needed",

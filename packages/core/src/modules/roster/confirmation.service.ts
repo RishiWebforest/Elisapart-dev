@@ -14,7 +14,7 @@ import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { latestPublished, type ChangeKind, type ChangedField, type ShiftSide } from './publication.service';
-import { whoWorks } from './presence';
+import { leaversOf, publishedDepartmentsOf } from './open-changes';
 import { departmentScopeOf, withinScope } from './scope';
 import { isoWeekOf, mondayOf } from './week.service';
 
@@ -30,6 +30,11 @@ const invalid = (field: string, code: string, message: string) =>
   new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
 const replaced = () => new AppError('INVALID_STATE', 409, 'This change was replaced by a later publication.');
 const noConfirmation = () => new AppError('INVALID_STATE', 409, 'This change needs no confirmation.');
+/** Review 09, F-01 (decision 2): the person no longer works in the hotel on the change's day. */
+const leftHotel = () =>
+  new AppError('INVALID_STATE', 409, 'You no longer work in this hotel on the day of this change.', [
+    { field: 'id', code: 'left', message: 'No longer in this hotel that day' },
+  ]);
 
 const addDays = (day: string, days: number) => dayOf(new Date(dateOnly(day).getTime() + days * DAY));
 const dayLabel = (day: string) => day.split('-').reverse().join('.');
@@ -76,6 +81,7 @@ export interface ShownShift {
 const changeSelect = {
   id: true,
   unitId: true,
+  rosterWeekId: true,
   shiftKey: true,
   employeeId: true,
   kind: true,
@@ -123,6 +129,7 @@ const changeSelect = {
 type ChangeRow = {
   id: string;
   unitId: string;
+  rosterWeekId: string;
   shiftKey: string;
   employeeId: string;
   kind: string;
@@ -188,15 +195,16 @@ export interface ShiftChangeView {
   state: ConfirmationState;
 }
 
-/** The department of the shift a change is about: the new shift's, or the old one's for a removed shift. */
-const departmentOfChange = (row: {
-  newPublishedShift: { unitDepartmentId: string } | null;
-  previousPublishedShift: { unitDepartmentId: string } | null;
-}) => (row.newPublishedShift ?? row.previousPublishedShift)?.unitDepartmentId ?? null;
-
 /** The day a change is about: the new shift's, or the old one's for a removed shift. */
 const dayOfChange = (row: Pick<ChangeRow, 'newPublishedShift' | 'previousPublishedShift' | 'rosterWeek'>) =>
   dayOf((row.newPublishedShift ?? row.previousPublishedShift)?.shiftDate ?? row.rosterWeek.weekStart);
+
+/** A change with its hotel, person and day, for `leaversOf`. */
+const located = (row: ChangeRow) => ({ unitId: row.unitId, employeeId: row.employeeId, day: dayOfChange(row) });
+
+/** Review 09, F-01 (decision 2): a waiting change (open or past its deadline) of a person who has left that day is `LEFT`. */
+const leftWhen = (view: ShiftChangeView, left: boolean): ShiftChangeView =>
+  left && (view.state === 'OPEN' || view.state === 'EXPIRED') ? { ...view, state: 'LEFT' } : view;
 
 const changeView = (row: ChangeRow, now: Date): ShiftChangeView => {
   const weekStart = dayOf(row.rosterWeek.weekStart);
@@ -225,7 +233,7 @@ const changeView = (row: ChangeRow, now: Date): ShiftChangeView => {
 
 /** The person's own changes still waiting for confirmation, earliest deadline first (EMP-02 banner, Home). */
 async function openChangesOf(tx: Tx, employeeId: string, now: Date, unitId?: string): Promise<ShiftChangeView[]> {
-  const rows = await tx.shiftChange.findMany({
+  const rows = (await tx.shiftChange.findMany({
     where: {
       employeeId,
       ...(unitId ? { unitId } : {}),
@@ -236,8 +244,10 @@ async function openChangesOf(tx: Tx, employeeId: string, now: Date, unitId?: str
     orderBy: [{ deadlineAt: 'asc' }, { id: 'asc' }],
     take: 50,
     select: changeSelect,
-  });
-  return (rows as ChangeRow[]).map((row) => changeView(row, now));
+  })) as ChangeRow[];
+  // Review 09, F-01 (decision 2): a change of a day on which the person no longer works in the hotel waits for nobody.
+  const left = await leaversOf(tx, rows.map(located));
+  return rows.filter((row) => !left(located(row))).map((row) => changeView(row, now));
 }
 
 // ── EMP-02: my roster ──────────────────────────────────────────────────────────
@@ -446,6 +456,8 @@ export async function myShift(ctx: AuthContext, key: string): Promise<MyShiftVie
     })) as ChangeRow[];
     const open = changes.find((row) => row.requiresAcknowledgment && !row.acknowledgedAt && !row.supersededById);
     const change = open ?? changes[0] ?? null;
+    // Review 09, F-01 (decision 2): a waiting change of a day the person no longer works there shows as `LEFT`, without "Confirm".
+    const left = open ? (await leaversOf(tx, [located(open)]))(located(open)) : false;
     let current: MyShiftView['current'] = null;
     if (side) {
       const department = await tx.unitDepartment.findUnique({
@@ -476,7 +488,7 @@ export async function myShift(ctx: AuthContext, key: string): Promise<MyShiftVie
       current,
       versionNo: latest.version.versionNo,
       publishedAt: latest.version.publishedAt.toISOString(),
-      change: change ? changeView(change, ctx.now) : null,
+      change: change ? leftWhen(changeView(change, ctx.now), change === open && left) : null,
     };
   });
 }
@@ -503,6 +515,9 @@ export async function acknowledgeShiftChange(ctx: AuthContext, id: string): Prom
     if (row.acknowledgedAt) return changeView(row, ctx.now);
     if (!row.requiresAcknowledgment) throw noConfirmation();
     if (row.supersededById) throw replaced();
+    // Review 09, F-01 (decision 2): a person who no longer works in the hotel on the change's day confirms nothing;
+    // refused before anything is written, so no "confirmed late" goes to anyone.
+    if ((await leaversOf(tx, [located(row)]))(located(row))) throw leftHotel();
     const late = row.deadlineAt !== null && row.deadlineAt.getTime() <= ctx.now.getTime();
     await tx.shiftChange.update({
       where: { id },
@@ -609,14 +624,15 @@ export async function rosterAcknowledgments(
       select: { versionNo: true, publishedAt: true, deadlineMode: true, deadlineHours: true },
     });
     // Review 08, F-03 (decision 3): a head lists only the changes of shifts in the departments they head today.
+    // Review 09, F-08 (fixes decision 2): by the department of the shift as last published.
     const scope = departmentScopeOf(ctx, unitId, ACKS_VIEW);
-    const changes = (
-      (await tx.shiftChange.findMany({
-        where: { rosterWeekId: week.id, requiresAcknowledgment: true },
-        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-        select: changeSelect,
-      })) as ChangeRow[]
-    ).filter((row) => withinScope(scope, departmentOfChange(row)));
+    const asked = (await tx.shiftChange.findMany({
+      where: { rosterWeekId: week.id, requiresAcknowledgment: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      select: changeSelect,
+    })) as ChangeRow[];
+    const departmentOf = await publishedDepartmentsOf(tx, asked);
+    const changes = asked.filter((row) => withinScope(scope, departmentOf(row)));
     const names = new Map(
       (
         await tx.employee.findMany({
@@ -633,19 +649,11 @@ export async function rosterAcknowledgments(
       : [];
     const sentAt = new Map(sent.map((row) => [row.entityId, row.sentAt]));
     // Review 08, F-01: a change of a person who has left that day waits for nobody; it shows as "left".
-    const works = await whoWorks(
-      tx,
-      unitId,
-      changes.map((row) => row.employeeId),
-      weekStart,
-      addDays(weekStart, 6),
-    );
+    const left = await leaversOf(tx, changes.map(located));
     const all = changes.map((row) => {
-      const view = changeView(row, ctx.now);
-      const waiting = view.state === 'OPEN' || view.state === 'EXPIRED';
+      const view = leftWhen(changeView(row, ctx.now), left(located(row)));
       return {
         ...view,
-        state: waiting && !works(row.employeeId, view.day) ? ('LEFT' as const) : view.state,
         name: names.get(row.employeeId) ?? '',
         reminderSentAt: sentAt.get(row.id)?.toISOString() ?? null,
       };
@@ -688,8 +696,7 @@ export const SHIFT_CHANGE_REMINDERS: ReminderSource = {
     if (row.supersededById) return { skip: 'replaced' };
     const day = dayOfChange(row);
     // Review 08, F-01: a person who has left is not reminded, and nobody is alerted about them.
-    const works = await whoWorks(tx, row.unitId, [row.employeeId], day, day);
-    if (!works(row.employeeId, day)) return { skip: 'left' };
+    if ((await leaversOf(tx, [located(row)]))(located(row))) return { skip: 'left' };
     const deadline = row.deadlineAt ? clock(row.deadlineAt) : '';
     if (reminder.purpose === 'expired') {
       if (!row.deadlineExpiredAt)
@@ -716,14 +723,7 @@ export async function shiftChangeAccess(ctx: AuthContext, id: string): Promise<{
   return withScope(scopeOf(ctx), async (tx) => {
     const row = await tx.shiftChange.findUnique({
       where: { id },
-      select: {
-        unitId: true,
-        employeeId: true,
-        shiftKey: true,
-        rosterWeek: { select: { weekStart: true } },
-        previousPublishedShift: { select: { unitDepartmentId: true } },
-        newPublishedShift: { select: { unitDepartmentId: true } },
-      },
+      select: { unitId: true, rosterWeekId: true, employeeId: true, shiftKey: true, rosterWeek: { select: { weekStart: true } } },
     });
     if (!row) throw notFound();
     const weekStart = dayOf(row.rosterWeek.weekStart);
@@ -731,10 +731,11 @@ export async function shiftChangeAccess(ctx: AuthContext, id: string): Promise<{
     if (row.employeeId === ctx.principal.employeeId && (await can(tx, ctx, VIEW_PUBLISHED, { unitId: row.unitId, access: 'read' })))
       return { unitId: row.unitId, href: `/roster/shift/${row.shiftKey}`, label };
     // Review 08, F-03 (decision 3): who follows confirmations sees a change of their departments only; the fan-out asks
-    // this for every recipient, so the alerts (and a message that waited) follow it.
+    // this for every recipient, so the alerts (and a message that waited) follow it. Review 09, F-08 (fixes decision
+    // 2): the department of the shift as last published, so a shift moved to another department takes its alerts along.
     if (
       (await can(tx, ctx, ACKS_VIEW, { unitId: row.unitId, access: 'read' })) &&
-      withinScope(departmentScopeOf(ctx, row.unitId, ACKS_VIEW), departmentOfChange(row))
+      withinScope(departmentScopeOf(ctx, row.unitId, ACKS_VIEW), (await publishedDepartmentsOf(tx, [row]))(row))
     )
       return { unitId: row.unitId, href: `/admin/roster/acknowledgments?week=${weekStart}`, label };
     throw notFound();

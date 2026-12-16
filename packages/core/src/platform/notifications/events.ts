@@ -913,6 +913,23 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     values: { day: 'record' },
   },
   {
+    // Review 09, F-03 (decision 4): a change of day, start or end, an addition or a removal published after the shift
+    // has started: it asks nothing (R-10) and replaces an earlier confirmation of the shift.
+    key: 'roster.shift.changed-started',
+    group: 'roster',
+    module: 'roster',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'ShiftChange',
+    title: both('Deine Schicht am {day} wurde nach Beginn geändert', 'Your shift on {day} was changed after it began'),
+    line: both(
+      '{kind, select, removed {Die Schicht entfällt.} other {Jetzt: {times}.}} Keine Bestätigung nötig.',
+      '{kind, select, removed {The shift is cancelled.} other {Now: {times}.}} No confirmation needed.',
+    ),
+    values: { day: 'record', kind: 'record', times: 'record' },
+  },
+  {
     key: 'roster.ack.reminder',
     group: 'acknowledgments',
     module: 'roster',

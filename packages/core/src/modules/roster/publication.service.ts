@@ -734,8 +734,10 @@ async function publishOne(
       },
     });
     // An open confirmation of the same shift for the same person is replaced by this one (R-12), but only by a change
-    // that needs confirmation itself (review 08, F-04, decision 4): a note or a place changed afterwards leaves it
-    // open, with its deadline and reminder, and the person is told it still waits.
+    // of a kind that needs confirmation (review 08, F-04, decision 4): a note or a place changed afterwards leaves it
+    // open, with its deadline and reminder, and the person is told it still waits. Review 09, F-03 (decision 4): such a
+    // kind replaces it even when the shift has started and the line itself asks nothing any more (R-10), as the
+    // preview counts; the person is told the shift changed after it began.
     const open = await tx.shiftChange.findMany({
       where: {
         rosterWeekId: week.id,
@@ -748,13 +750,14 @@ async function publishOne(
       },
       select: { id: true },
     });
-    const replacing = entry.requiresAcknowledgment ? open : [];
+    const replacing = line.needsConfirmation ? open : [];
     for (const row of replacing) {
       // Review 08, F-13: the reminders before the change, the order of the reminder job.
       await cancelReminders(tx, 'ShiftChange', row.id, 'superseded');
       await tx.shiftChange.update({ where: { id: row.id }, data: { supersededById: id, version: { increment: 1 } } });
     }
-    const stillOpen = !entry.requiresAcknowledgment && open.length > 0;
+    const stillOpen = !line.needsConfirmation && open.length > 0;
+    const afterStart = line.needsConfirmation && !entry.requiresAcknowledgment;
     const day = sideOf(line).shiftDate;
     const account = accounts.get(line.employeeId);
     if (entry.requiresAcknowledgment && entry.deadlineAt) {
@@ -780,9 +783,11 @@ async function publishOne(
       await notify(tx, {
         event: entry.requiresAcknowledgment
           ? 'roster.shift.changed'
-          : stillOpen
-            ? 'roster.shift.changed-info-open'
-            : 'roster.shift.changed-info',
+          : afterStart
+            ? 'roster.shift.changed-started'
+            : stillOpen
+              ? 'roster.shift.changed-info-open'
+              : 'roster.shift.changed-info',
         recordType: 'ShiftChange',
         recordId: id,
         unitId,
@@ -796,7 +801,9 @@ async function publishOne(
               deadline: entry.deadlineAt ? clock(entry.deadlineAt) : '',
               href: `/roster/shift/${line.key}`,
             }
-          : { day: shortDay(day), href: `/roster/shift/${line.key}` },
+          : afterStart
+            ? { day: shortDay(day), kind: line.kind.toLowerCase(), times: timesOf(line.after), href: `/roster/shift/${line.key}` }
+            : { day: shortDay(day), href: `/roster/shift/${line.key}` },
         dedupeKey: `roster.shift:${id}`,
       });
   }

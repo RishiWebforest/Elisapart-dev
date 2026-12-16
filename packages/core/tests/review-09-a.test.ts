@@ -164,75 +164,70 @@ afterAll(async () => {
 // ── P9-AL ────────────────────────────────────────────────────────────────
 
 describe("P9-AL a leaver's open confirmation still asks the person, and confirming it late alerts the planners", () => {
-  // KNOWN-ISSUE: review 09, F-01 (P9-AL)
-  it.fails(
-    'P9-AL p and c each with an open change on M+3; p gets the exit date M+2; lists, counts and a late confirmation',
-    async () => {
-      const H = hotelAL;
-      const dep = H.deps[0] as string;
-      const p = await staff(H);
-      const c = await staff(H);
-      const head = await staff(H);
-      await setDepartmentHead(await sa(), newId(), { unitDepartmentId: dep, employeeId: head.employeeId, effectiveFrom: day(0) });
-      clearGrantCache();
-      const m = nextMonday();
-      const sp = await saveShift(await sa(), newId(), shiftIn(H, p.employeeId, plus(m, 3)));
-      const sc = await saveShift(await sa(), newId(), shiftIn(H, c.employeeId, plus(m, 3)));
-      await publishAs(await sa(), H, m);
-      for (const [s, who] of [
-        [sp, p],
-        [sc, c],
-      ] as const)
-        await saveShift(await sa(), s.shift.id, {
-          ...shiftIn(H, who.employeeId, plus(m, 3), { startTime: '10:00', endTime: '18:00' }),
-          version: s.shift.version,
-        });
-      await publishAs(await sa(), H, m);
-      const [cp] = await openChanges(p.employeeId);
-      const [cc] = await openChanges(c.employeeId);
-      if (!cp || !cc || !cp.deadlineAt || !cc.deadlineAt) throw new Error('setup: no open change');
-      const exit = await answer(setExitDate(await sa(), p.employeeId, { version: await version(p.employeeId), exitDate: plus(m, 2) }));
-      clearGrantCache();
-      // Precondition: ADM-06 shows p's change as LEFT.
-      const adm = await rosterAcknowledgments(await sa(), H.unitId, m);
-      const pState = adm.rows.find((r) => r.id === cp.id)?.state;
-      const cState = adm.rows.find((r) => r.id === cc.id)?.state;
-      // Home's open actions.
-      const pList = (await myOpenShiftChanges(await as(p.account))).map((r) => r.id);
-      const cList = (await myOpenShiftChanges(await as(c.account))).map((r) => r.id);
-      // The week view's count against ADM-06's; DH-01 as a head of p's department.
-      const week = await rosterWeek(await sa(), H.unitId, m);
-      const weekPeople = week.people.map((r) => r.employeeId);
-      const dh = await departmentOverview(await as(head.account), H.unitId);
-      const dhOpen = dh.departments.find((d) => d.id === dep)?.openConfirmations;
-      // Confirming a minute after the deadline (Thursday 06:30, the earlier start), then the messages.
-      const lateC = await answer(acknowledgeShiftChange(await at(c.account, new Date(cc.deadlineAt.getTime() + 60_000)), cc.id));
-      const lateP = await answer(acknowledgeShiftChange(await at(p.account, new Date(cp.deadlineAt.getTime() + 60_000)), cp.id));
-      await deliverNotifications();
-      const alerts = (id: string) => system((tx) => tx.notification.count({ where: { entityId: id, eventTypeKey: 'roster.ack.late' } }));
-      const pAlerts = await alerts(cp.id);
-      const cAlerts = await alerts(cc.id);
-      const pAfter = await system((tx) =>
-        tx.shiftChange.findUniqueOrThrow({ where: { id: cp.id }, select: { acknowledgedAt: true, acknowledgedAfterDeadline: true } }),
-      );
-      const obs = `setExitDate(p, M+2)=${exit} | ADM-06: p's row=${pState} c's row=${cState} counts=${JSON.stringify(adm.counts)} | myOpenShiftChanges: p's list has p's change=${pList.includes(cp.id)} (${pList.length} items) control c's list has c's change=${cList.includes(cc.id)} | rosterWeek(sa).openConfirmations=${week.openConfirmations} vs ADM-06 counts.open=${adm.counts.open} (p among the week's people=${weekPeople.includes(p.employeeId)}) | DH-01 (head of p's department) openConfirmations=${dhOpen} (expected 1: c only) | deadline p=${clockOf(cp.deadlineAt)} c=${clockOf(cc.deadlineAt)} | control: c confirms at deadline+1 min=${lateC} roster.ack.late about c=${cAlerts} | p confirms at deadline+1 min=${lateP} (confirmed late=${pAfter.acknowledgedAfterDeadline}) roster.ack.late about p=${pAlerts}`;
-      out(`P9-AL ${obs}`);
-      expect(
-        exit === 'ok' && pState === 'LEFT' && cState === 'OPEN' && cList.includes(cc.id) && lateC === 'ok' && cAlerts >= 1,
-        `control ${obs}`,
-      ).toBe(true);
-      expect(
-        {
-          pListed: pList.includes(cp.id),
-          lateAlertAboutP: lateP !== 'ok' || pAlerts === 0 ? 'refused or none' : `${lateP}, ${pAlerts} alerts`,
-          weekCountMatchesAdm06: week.openConfirmations === adm.counts.open,
-          dh01CountsC: dhOpen,
-        },
-        `P9-AL ${obs}`,
-      ).toEqual({ pListed: false, lateAlertAboutP: 'refused or none', weekCountMatchesAdm06: true, dh01CountsC: 1 });
-    },
-    90_000,
-  );
+  it('P9-AL p and c each with an open change on M+3; p gets the exit date M+2; lists, counts and a late confirmation', async () => {
+    const H = hotelAL;
+    const dep = H.deps[0] as string;
+    const p = await staff(H);
+    const c = await staff(H);
+    const head = await staff(H);
+    await setDepartmentHead(await sa(), newId(), { unitDepartmentId: dep, employeeId: head.employeeId, effectiveFrom: day(0) });
+    clearGrantCache();
+    const m = nextMonday();
+    const sp = await saveShift(await sa(), newId(), shiftIn(H, p.employeeId, plus(m, 3)));
+    const sc = await saveShift(await sa(), newId(), shiftIn(H, c.employeeId, plus(m, 3)));
+    await publishAs(await sa(), H, m);
+    for (const [s, who] of [
+      [sp, p],
+      [sc, c],
+    ] as const)
+      await saveShift(await sa(), s.shift.id, {
+        ...shiftIn(H, who.employeeId, plus(m, 3), { startTime: '10:00', endTime: '18:00' }),
+        version: s.shift.version,
+      });
+    await publishAs(await sa(), H, m);
+    const [cp] = await openChanges(p.employeeId);
+    const [cc] = await openChanges(c.employeeId);
+    if (!cp || !cc || !cp.deadlineAt || !cc.deadlineAt) throw new Error('setup: no open change');
+    const exit = await answer(setExitDate(await sa(), p.employeeId, { version: await version(p.employeeId), exitDate: plus(m, 2) }));
+    clearGrantCache();
+    // Precondition: ADM-06 shows p's change as LEFT.
+    const adm = await rosterAcknowledgments(await sa(), H.unitId, m);
+    const pState = adm.rows.find((r) => r.id === cp.id)?.state;
+    const cState = adm.rows.find((r) => r.id === cc.id)?.state;
+    // Home's open actions.
+    const pList = (await myOpenShiftChanges(await as(p.account))).map((r) => r.id);
+    const cList = (await myOpenShiftChanges(await as(c.account))).map((r) => r.id);
+    // The week view's count against ADM-06's; DH-01 as a head of p's department.
+    const week = await rosterWeek(await sa(), H.unitId, m);
+    const weekPeople = week.people.map((r) => r.employeeId);
+    const dh = await departmentOverview(await as(head.account), H.unitId);
+    const dhOpen = dh.departments.find((d) => d.id === dep)?.openConfirmations;
+    // Confirming a minute after the deadline (Thursday 06:30, the earlier start), then the messages.
+    const lateC = await answer(acknowledgeShiftChange(await at(c.account, new Date(cc.deadlineAt.getTime() + 60_000)), cc.id));
+    const lateP = await answer(acknowledgeShiftChange(await at(p.account, new Date(cp.deadlineAt.getTime() + 60_000)), cp.id));
+    await deliverNotifications();
+    const alerts = (id: string) => system((tx) => tx.notification.count({ where: { entityId: id, eventTypeKey: 'roster.ack.late' } }));
+    const pAlerts = await alerts(cp.id);
+    const cAlerts = await alerts(cc.id);
+    const pAfter = await system((tx) =>
+      tx.shiftChange.findUniqueOrThrow({ where: { id: cp.id }, select: { acknowledgedAt: true, acknowledgedAfterDeadline: true } }),
+    );
+    const obs = `setExitDate(p, M+2)=${exit} | ADM-06: p's row=${pState} c's row=${cState} counts=${JSON.stringify(adm.counts)} | myOpenShiftChanges: p's list has p's change=${pList.includes(cp.id)} (${pList.length} items) control c's list has c's change=${cList.includes(cc.id)} | rosterWeek(sa).openConfirmations=${week.openConfirmations} vs ADM-06 counts.open=${adm.counts.open} (p among the week's people=${weekPeople.includes(p.employeeId)}) | DH-01 (head of p's department) openConfirmations=${dhOpen} (expected 1: c only) | deadline p=${clockOf(cp.deadlineAt)} c=${clockOf(cc.deadlineAt)} | control: c confirms at deadline+1 min=${lateC} roster.ack.late about c=${cAlerts} | p confirms at deadline+1 min=${lateP} (confirmed late=${pAfter.acknowledgedAfterDeadline}) roster.ack.late about p=${pAlerts}`;
+    out(`P9-AL ${obs}`);
+    expect(
+      exit === 'ok' && pState === 'LEFT' && cState === 'OPEN' && cList.includes(cc.id) && lateC === 'ok' && cAlerts >= 1,
+      `control ${obs}`,
+    ).toBe(true);
+    expect(
+      {
+        pListed: pList.includes(cp.id),
+        lateAlertAboutP: lateP !== 'ok' || pAlerts === 0 ? 'refused or none' : `${lateP}, ${pAlerts} alerts`,
+        weekCountMatchesAdm06: week.openConfirmations === adm.counts.open,
+        dh01CountsC: dhOpen,
+      },
+      `P9-AL ${obs}`,
+    ).toEqual({ pListed: false, lateAlertAboutP: 'refused or none', weekCountMatchesAdm06: true, dh01CountsC: 1 });
+  }, 90_000);
 });
 
 // ── P9-ST ────────────────────────────────────────────────────────────────
@@ -276,147 +271,136 @@ describe('P9-ST a change after a shift has started leaves the earlier confirmati
       tx.shiftChange.findUniqueOrThrow({ where: { id }, select: { supersededById: true, acknowledgedAt: true, deadlineAt: true } }),
     );
 
-  // KNOWN-ISSUE: review 09, F-03 (P9-ST)
+  it('P9-ST (a) at D 13:30 the start moves to 09:00 and is published; (b) at D 13:30 the shift is removed and published; control: a note at T0', async () => {
+    // Control: at T0, v3 changes only the internal note: C2 stays open and the person is told it still waits (F-04).
+    const k = await startedSetUp();
+    await saveShift(await at(superAdmin, k.t0), k.key, {
+      ...shiftIn(k.H, k.p.employeeId, k.D, { startTime: '13:00', endTime: '20:00', internalNote: 'Schlüssel' }),
+      version: k.s2.shift.version,
+    });
+    const kPublish = await answer(publishAs(await at(superAdmin, k.t0), k.H, k.m));
+    await deliverNotifications();
+    const kV3 = await v3Changes(k.H, k.m);
+    const kC2 = await c2Now(k.c2.id);
+    const kTold = await toldOpen(
+      k.p.account,
+      kV3.map((r) => r.id),
+    );
 
-  it.fails(
-    'P9-ST (a) at D 13:30 the start moves to 09:00 and is published; (b) at D 13:30 the shift is removed and published; control: a note at T0',
-    async () => {
-      // Control: at T0, v3 changes only the internal note: C2 stays open and the person is told it still waits (F-04).
-      const k = await startedSetUp();
-      await saveShift(await at(superAdmin, k.t0), k.key, {
-        ...shiftIn(k.H, k.p.employeeId, k.D, { startTime: '13:00', endTime: '20:00', internalNote: 'Schlüssel' }),
-        version: k.s2.shift.version,
-      });
-      const kPublish = await answer(publishAs(await at(superAdmin, k.t0), k.H, k.m));
-      await deliverNotifications();
-      const kV3 = await v3Changes(k.H, k.m);
-      const kC2 = await c2Now(k.c2.id);
-      const kTold = await toldOpen(
-        k.p.account,
-        kV3.map((r) => r.id),
-      );
+    // (a) After the start (13:00, and the new start 09:00): the start moves to 09:00.
+    const a = await startedSetUp();
+    const aSave = await answer(
+      saveShift(await at(superAdmin, a.t1), a.key, {
+        ...shiftIn(a.H, a.p.employeeId, a.D, { startTime: '09:00', endTime: '20:00' }),
+        version: a.s2.shift.version,
+      }),
+    );
+    const preview = await publicationPreview(await at(superAdmin, a.t1), a.H.unitId, [a.m]);
+    const aReplaces = preview.weeks[0]?.replaces;
+    const aLines = preview.weeks[0]?.changes.map((c) => `${c.kind}[${c.fields.join('+')}] needsConfirmation=${c.needsConfirmation}`);
+    const aPublish = await answer(publishAs(await at(superAdmin, a.t1), a.H, a.m));
+    await deliverNotifications();
+    const aV3 = await v3Changes(a.H, a.m);
+    const aReplaced = await system((tx) => tx.shiftChange.count({ where: { supersededById: { in: aV3.map((r) => r.id) } } }));
+    const aC2 = await c2Now(a.c2.id);
+    const aTold = await toldOpen(
+      a.p.account,
+      aV3.map((r) => r.id),
+    );
 
-      // (a) After the start (13:00, and the new start 09:00): the start moves to 09:00.
-      const a = await startedSetUp();
-      const aSave = await answer(
-        saveShift(await at(superAdmin, a.t1), a.key, {
-          ...shiftIn(a.H, a.p.employeeId, a.D, { startTime: '09:00', endTime: '20:00' }),
-          version: a.s2.shift.version,
-        }),
-      );
-      const preview = await publicationPreview(await at(superAdmin, a.t1), a.H.unitId, [a.m]);
-      const aReplaces = preview.weeks[0]?.replaces;
-      const aLines = preview.weeks[0]?.changes.map((c) => `${c.kind}[${c.fields.join('+')}] needsConfirmation=${c.needsConfirmation}`);
-      const aPublish = await answer(publishAs(await at(superAdmin, a.t1), a.H, a.m));
-      await deliverNotifications();
-      const aV3 = await v3Changes(a.H, a.m);
-      const aReplaced = await system((tx) => tx.shiftChange.count({ where: { supersededById: { in: aV3.map((r) => r.id) } } }));
-      const aC2 = await c2Now(a.c2.id);
-      const aTold = await toldOpen(
-        a.p.account,
-        aV3.map((r) => r.id),
-      );
+    // (b) After the start: the shift is removed.
+    const b = await startedSetUp();
+    const bRemove = await answer(removeShift(await at(superAdmin, b.t1), b.key, { version: b.s2.shift.version }));
+    const bPublish = await answer(publishAs(await at(superAdmin, b.t1), b.H, b.m));
+    await deliverNotifications();
+    const bV3 = await v3Changes(b.H, b.m);
+    const bOpen = await system((tx) =>
+      tx.shiftChange.findMany({
+        where: { shiftKey: b.key, requiresAcknowledgment: true, acknowledgedAt: null, supersededById: null },
+        select: { id: true },
+      }),
+    );
+    const bTold = await toldOpen(
+      b.p.account,
+      bV3.map((r) => r.id),
+    );
 
-      // (b) After the start: the shift is removed.
-      const b = await startedSetUp();
-      const bRemove = await answer(removeShift(await at(superAdmin, b.t1), b.key, { version: b.s2.shift.version }));
-      const bPublish = await answer(publishAs(await at(superAdmin, b.t1), b.H, b.m));
-      await deliverNotifications();
-      const bV3 = await v3Changes(b.H, b.m);
-      const bOpen = await system((tx) =>
-        tx.shiftChange.findMany({
-          where: { shiftKey: b.key, requiresAcknowledgment: true, acknowledgedAt: null, supersededById: null },
-          select: { id: true },
-        }),
-      );
-      const bTold = await toldOpen(
-        b.p.account,
-        bV3.map((r) => r.id),
-      );
-
-      const line = (rows: Awaited<ReturnType<typeof v3Changes>>) =>
-        rows.map((r) => `${r.kind}[${r.changedFields.join('+')}] asks=${r.requiresAcknowledgment}`).join(',') || 'none';
-      const obs = `control (note at T0): publish=${kPublish} v3=${line(kV3)} C2 superseded=${kC2.supersededById !== null} told changed-info-open=${kTold} | (a) C2 deadline=${clockOf(a.c2.deadlineAt)}; at D 13:30 save 09:00=${aSave} preview lines=${JSON.stringify(aLines)} preview.replaces=${aReplaces} publish=${aPublish} v3=${line(aV3)} replaced by v3=${aReplaced} C2 superseded=${aC2.supersededById !== null} confirmed=${aC2.acknowledgedAt !== null} told changed-info-open=${aTold} | (b) at D 13:30 removeShift=${bRemove} publish=${bPublish} v3=${line(bV3)} open changes of the shift after=${bOpen.length} (C2 among them=${bOpen.some((r) => r.id === b.c2.id)}) told changed-info-open=${bTold}`;
-      out(`P9-ST ${obs}`);
-      expect(
-        kPublish === 'ok' &&
-          kC2.supersededById === null &&
-          kTold === 1 &&
-          aSave === 'ok' &&
-          aPublish === 'ok' &&
-          bRemove === 'ok' &&
-          bPublish === 'ok',
-        `control ${obs}`,
-      ).toBe(true);
-      expect(
-        {
-          aPreviewMatchesPublication: aReplaces === aReplaced,
-          aC2Closed: aC2.supersededById !== null || aC2.acknowledgedAt !== null,
-          aToldStillWaits: aTold,
-          bOpenLeft: bOpen.length,
-        },
-        `P9-ST ${obs}`,
-      ).toEqual({ aPreviewMatchesPublication: true, aC2Closed: true, aToldStillWaits: 0, bOpenLeft: 0 });
-    },
-    120_000,
-  );
+    const line = (rows: Awaited<ReturnType<typeof v3Changes>>) =>
+      rows.map((r) => `${r.kind}[${r.changedFields.join('+')}] asks=${r.requiresAcknowledgment}`).join(',') || 'none';
+    const obs = `control (note at T0): publish=${kPublish} v3=${line(kV3)} C2 superseded=${kC2.supersededById !== null} told changed-info-open=${kTold} | (a) C2 deadline=${clockOf(a.c2.deadlineAt)}; at D 13:30 save 09:00=${aSave} preview lines=${JSON.stringify(aLines)} preview.replaces=${aReplaces} publish=${aPublish} v3=${line(aV3)} replaced by v3=${aReplaced} C2 superseded=${aC2.supersededById !== null} confirmed=${aC2.acknowledgedAt !== null} told changed-info-open=${aTold} | (b) at D 13:30 removeShift=${bRemove} publish=${bPublish} v3=${line(bV3)} open changes of the shift after=${bOpen.length} (C2 among them=${bOpen.some((r) => r.id === b.c2.id)}) told changed-info-open=${bTold}`;
+    out(`P9-ST ${obs}`);
+    expect(
+      kPublish === 'ok' &&
+        kC2.supersededById === null &&
+        kTold === 1 &&
+        aSave === 'ok' &&
+        aPublish === 'ok' &&
+        bRemove === 'ok' &&
+        bPublish === 'ok',
+      `control ${obs}`,
+    ).toBe(true);
+    expect(
+      {
+        aPreviewMatchesPublication: aReplaces === aReplaced,
+        aC2Closed: aC2.supersededById !== null || aC2.acknowledgedAt !== null,
+        aToldStillWaits: aTold,
+        bOpenLeft: bOpen.length,
+      },
+      `P9-ST ${obs}`,
+    ).toEqual({ aPreviewMatchesPublication: true, aC2Closed: true, aToldStillWaits: 0, bOpenLeft: 0 });
+  }, 120_000);
 });
 
 // ── P9-DC ────────────────────────────────────────────────────────────────
 
 describe('P9-DC one confirmation, three departments', () => {
-  // KNOWN-ISSUE: review 09, F-08 (P9-DC)
-  it.fails(
-    "P9-DC p of department A1 has a shift planned in A2 with an open change; each head's week count against their ADM-06",
-    async () => {
-      const H = hotelDC;
-      const [a1, a2] = H.deps as [string, string];
-      const hF = await staff(H, a1);
-      const hH = await staff(H, a2);
-      await setDepartmentHead(await sa(), newId(), { unitDepartmentId: a1, employeeId: hF.employeeId, effectiveFrom: day(0) });
-      await setDepartmentHead(await sa(), newId(), { unitDepartmentId: a2, employeeId: hH.employeeId, effectiveFrom: day(0) });
-      clearGrantCache();
-      /** A person of A1 with a shift in `shiftDep`, published, its start moved and published again. */
-      const openIn = async (shiftDep: string) => {
-        const p = await staff(H, a1);
-        const m = nextMonday();
-        const s = await saveShift(await sa(), newId(), shiftIn(H, p.employeeId, plus(m, 2), { unitDepartmentId: shiftDep }));
-        await publishAs(await sa(), H, m);
-        await saveShift(await sa(), s.shift.id, {
-          ...shiftIn(H, p.employeeId, plus(m, 2), { startTime: '09:00', unitDepartmentId: shiftDep }),
-          version: s.shift.version,
-        });
-        await publishAs(await sa(), H, m);
-        return { p, m };
-      };
-      const counts = async (m: string) => {
-        const result: Record<string, { week: number; adm06: number }> = {};
-        for (const [name, head] of [
-          ['hF', hF],
-          ['hH', hH],
-        ] as const) {
-          const week = await rosterWeek(await as(head.account), H.unitId, m);
-          const list = await rosterAcknowledgments(await as(head.account), H.unitId, m, 'open');
-          result[name] = { week: week.openConfirmations, adm06: list.counts.open };
-        }
-        const all = await rosterAcknowledgments(await sa(), H.unitId, m, 'open');
-        return { heads: result, saOpen: all.counts.open };
-      };
-      // Control: the shift in A1, the person's own department.
-      const control = await openIn(a1);
-      const cCounts = await counts(control.m);
-      // Probe: the shift in A2.
-      const probe = await openIn(a2);
-      const pCounts = await counts(probe.m);
-      const agree = (c: typeof cCounts) => Object.values(c.heads).every((h) => h.week === h.adm06);
-      const obs = `control (shift in A1): ${JSON.stringify(cCounts)} | probe (p of A1, shift planned in A2): ${JSON.stringify(pCounts)} (week = rosterWeek(head).openConfirmations, adm06 = rosterAcknowledgments(head, 'open').counts.open)`;
-      out(`P9-DC ${obs}`);
-      expect(cCounts.saOpen === 1 && pCounts.saOpen === 1 && agree(cCounts), `control ${obs}`).toBe(true);
-      expect(pCounts.heads, `P9-DC ${obs}`).toEqual({
-        hF: { week: pCounts.heads.hF?.adm06, adm06: pCounts.heads.hF?.adm06 },
-        hH: { week: pCounts.heads.hH?.adm06, adm06: pCounts.heads.hH?.adm06 },
+  it("P9-DC p of department A1 has a shift planned in A2 with an open change; each head's week count against their ADM-06", async () => {
+    const H = hotelDC;
+    const [a1, a2] = H.deps as [string, string];
+    const hF = await staff(H, a1);
+    const hH = await staff(H, a2);
+    await setDepartmentHead(await sa(), newId(), { unitDepartmentId: a1, employeeId: hF.employeeId, effectiveFrom: day(0) });
+    await setDepartmentHead(await sa(), newId(), { unitDepartmentId: a2, employeeId: hH.employeeId, effectiveFrom: day(0) });
+    clearGrantCache();
+    /** A person of A1 with a shift in `shiftDep`, published, its start moved and published again. */
+    const openIn = async (shiftDep: string) => {
+      const p = await staff(H, a1);
+      const m = nextMonday();
+      const s = await saveShift(await sa(), newId(), shiftIn(H, p.employeeId, plus(m, 2), { unitDepartmentId: shiftDep }));
+      await publishAs(await sa(), H, m);
+      await saveShift(await sa(), s.shift.id, {
+        ...shiftIn(H, p.employeeId, plus(m, 2), { startTime: '09:00', unitDepartmentId: shiftDep }),
+        version: s.shift.version,
       });
-    },
-    90_000,
-  );
+      await publishAs(await sa(), H, m);
+      return { p, m };
+    };
+    const counts = async (m: string) => {
+      const result: Record<string, { week: number; adm06: number }> = {};
+      for (const [name, head] of [
+        ['hF', hF],
+        ['hH', hH],
+      ] as const) {
+        const week = await rosterWeek(await as(head.account), H.unitId, m);
+        const list = await rosterAcknowledgments(await as(head.account), H.unitId, m, 'open');
+        result[name] = { week: week.openConfirmations, adm06: list.counts.open };
+      }
+      const all = await rosterAcknowledgments(await sa(), H.unitId, m, 'open');
+      return { heads: result, saOpen: all.counts.open };
+    };
+    // Control: the shift in A1, the person's own department.
+    const control = await openIn(a1);
+    const cCounts = await counts(control.m);
+    // Probe: the shift in A2.
+    const probe = await openIn(a2);
+    const pCounts = await counts(probe.m);
+    const agree = (c: typeof cCounts) => Object.values(c.heads).every((h) => h.week === h.adm06);
+    const obs = `control (shift in A1): ${JSON.stringify(cCounts)} | probe (p of A1, shift planned in A2): ${JSON.stringify(pCounts)} (week = rosterWeek(head).openConfirmations, adm06 = rosterAcknowledgments(head, 'open').counts.open)`;
+    out(`P9-DC ${obs}`);
+    expect(cCounts.saOpen === 1 && pCounts.saOpen === 1 && agree(cCounts), `control ${obs}`).toBe(true);
+    expect(pCounts.heads, `P9-DC ${obs}`).toEqual({
+      hF: { week: pCounts.heads.hF?.adm06, adm06: pCounts.heads.hF?.adm06 },
+      hH: { week: pCounts.heads.hH?.adm06, adm06: pCounts.heads.hH?.adm06 },
+    });
+  }, 90_000);
 });

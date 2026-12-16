@@ -7057,6 +7057,7 @@
     "hotel": "Hotel",
     "kind-changed": "Geändert",
     "kind-removed": "Entfällt",
+    "no-longer-here": "Du arbeitest an diesem Tag nicht mehr in diesem Hotel; diese Änderung muss nicht bestätigt werden.",
     "location": "Ort",
     "my-shifts": "Meine Schichten",
     "needs-confirmation": "Bestätigung nötig",

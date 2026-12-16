@@ -2,7 +2,8 @@
 // EMP-03 Shift and confirm (build step 5, part 2; R-12; TIME-06, TIME-07): phone first. One of the person's own
 // shifts: old and new side by side when it changed, the details, and "Confirm" while the change waits. After the
 // deadline the button still works and the change shows as confirmed after the deadline; a change replaced by a
-// later publication is not confirmed here (the newer one is).
+// later publication is not confirmed here (the newer one is). Review 09, F-01 (decision 2): a change of a day on which
+// the person no longer works in the hotel needs no confirmation any more; it says so, without the button.
 import type { MyShiftView, ShownShift } from '@elisapart/core';
 import { AlertTriangle, ArrowRight, CheckCircle2, House, MapPin } from 'lucide-react';
 import Link from 'next/link';
@@ -39,7 +40,13 @@ export function ShiftDetail({ view }: { view: MyShiftView }) {
       await api(`/roster/changes/${change.id}/acknowledge`, { body: {} });
       router.refresh();
     } catch (error) {
-      setProblem(error instanceof ApiError && error.code === 'INVALID_STATE' ? t('replaced') : t('confirm-failed'));
+      setProblem(
+        error instanceof ApiError && error.code === 'INVALID_STATE'
+          ? error.details.some((d) => d.code === 'left')
+            ? t('no-longer-here')
+            : t('replaced')
+          : t('confirm-failed'),
+      );
     } finally {
       setBusy(false);
     }
@@ -96,6 +103,11 @@ export function ShiftDetail({ view }: { view: MyShiftView }) {
             {t('confirm')}
           </Button>
         </div>
+      ) : null}
+      {change && change.state === 'LEFT' ? (
+        <p className="text-sm text-fg-muted" data-left>
+          {t('no-longer-here')}
+        </p>
       ) : null}
       {change && (change.state === 'CONFIRMED' || change.state === 'CONFIRMED_LATE') && change.acknowledgedAt ? (
         <p className="flex items-center gap-2 text-sm" data-confirmed>

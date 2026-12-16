@@ -13,6 +13,7 @@ import { authorize, can } from '../../platform/rights/engine/authorize';
 import { actorOf, grantsOfAccount, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { lockPeople, recordAllows } from './presence';
+import { leaversOf, publishedDepartmentsOf } from './open-changes';
 import { departmentScopeOf } from './scope';
 import {
   checkTimes,
@@ -330,8 +331,6 @@ export async function rosterWeek(
       (departmentScope === null || departmentScope.includes(unitDepartmentId)) &&
       (!options.departmentId || options.departmentId === unitDepartmentId);
     const people = (await peopleOf(tx, unitId, weekStart)).filter((person) => shown(person.unitDepartmentId));
-    const shownPeople = new Set(people.map((person) => person.employeeId));
-    const shownPerson = (employeeId: string) => shownPeople.has(employeeId);
     const shownDepartment = shown;
     const shifts = weekRow
       ? (
@@ -380,13 +379,32 @@ export async function rosterWeek(
         })
       : [];
     const byKey = new Map(publishedRows.map((row) => [row.shiftKey, row]));
-    const open = weekRow
+    const asked = weekRow
       ? await tx.shiftChange.findMany({
           where: { rosterWeekId: weekRow.id, requiresAcknowledgment: true, acknowledgedAt: null, supersededById: null },
-          select: { shiftKey: true, employeeId: true },
+          select: {
+            unitId: true,
+            rosterWeekId: true,
+            shiftKey: true,
+            employeeId: true,
+            newPublishedShift: { select: { shiftDate: true } },
+            previousPublishedShift: { select: { shiftDate: true } },
+          },
         })
       : [];
-    const openKeys = new Set(open.filter((row) => shownPerson(row.employeeId)).map((row) => row.shiftKey));
+    // Review 09, F-01 and F-08 (decision 2, fixes decision 2): the open confirmations as ADM-06 counts them: not a
+    // leaver's, and by the department of the shift as last published.
+    const locatedOpen = asked.map((row) => ({
+      ...row,
+      day: dayOf((row.newPublishedShift ?? row.previousPublishedShift)?.shiftDate ?? dateOnly(weekStart)),
+    }));
+    const leftOpen = await leaversOf(tx, locatedOpen);
+    const departmentOfOpen = await publishedDepartmentsOf(tx, locatedOpen);
+    const open = locatedOpen.filter((row) => {
+      const department = departmentOfOpen(row);
+      return !leftOpen(row) && department !== null && shown(department);
+    });
+    const openKeys = new Set(open.map((row) => row.shiftKey));
     const draftKeys = new Set(shifts.map((shift) => shift.shiftKey));
     return {
       unitId,
@@ -426,7 +444,7 @@ export async function rosterWeek(
           shiftModelName: row.shiftModelName,
           colour: (row.colour ?? 'grey') as ShiftColour,
         })),
-      openConfirmations: open.filter((row) => shownPerson(row.employeeId)).length,
+      openConfirmations: open.length,
       undo: weekRow && !departmentScope ? await (await import('./tools.service')).undoFor(tx, unitId, weekRow.id, ctx.now) : null,
       comments: weekRow
         ? await tx.rosterDraftComment.count({

@@ -1,0 +1,313 @@
+// Review 09 fixes (docs/plans/review-09-fixes.md): the tests of each part beside the review's probes
+// (`review-09-a.test.ts` to `-c`). Hotels ZZK (part 2, leavers), ZZL (part 2, after the start), ZZM (part 2, one
+// department).
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  acknowledgeShiftChange,
+  AppError,
+  buildAuthContext,
+  cancelExit,
+  clearGrantCache,
+  createDepartment,
+  createEmployee,
+  departmentOverview,
+  disconnectDb,
+  getEmployee,
+  linkAccount,
+  myOpenShiftChanges,
+  myRoster,
+  myShift,
+  newId,
+  publishWeeks,
+  removeShift,
+  rosterAcknowledgments,
+  rosterWeek,
+  saveShift,
+  setDepartmentHead,
+  setExitDate,
+  setUnitDepartment,
+  type AuthContext,
+  type ShiftInput,
+} from '../src';
+import { shiftChangeAccess } from '../src/modules/roster/confirmation.service';
+import { berlinDayTime } from '../src/platform/dates';
+import { stopSenderBoss } from '../src/platform/jobs';
+import { deliverNotifications } from '../src/testing';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
+
+const as = (userId: string) => buildAuthContext(userId);
+const at = async (userId: string, now: Date): Promise<AuthContext> => ({ ...(await as(userId)), now });
+const code = (error: unknown) => {
+  if (error instanceof AppError) {
+    const details = error.details?.map((d) => `${d.field}.${d.code}`).join(',');
+    return details ? `${error.code}:${details}` : error.code;
+  }
+  return `non-app-error: ${String(error).slice(0, 200)}`;
+};
+const answer = (promise: Promise<unknown>) =>
+  promise.then(
+    () => 'ok',
+    (error: unknown) => code(error),
+  );
+const tag = Date.now().toString(36).slice(-5);
+const day = dayFromToday;
+const plus = (d: string, days: number) => new Date(Date.parse(`${d}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+let weeksAhead = 3;
+const nextMonday = () => {
+  weeksAhead += 1;
+  const d = new Date(`${day(7 * weeksAhead)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+};
+
+type Hotel = { unitId: string; deps: string[] };
+let superAdmin: string;
+let functionId: string;
+let counter = 0;
+let depCounter = 0;
+const sa = () => as(superAdmin);
+
+async function makeHotel(code: string, departments: number): Promise<Hotel> {
+  const unitId = await createUnit(code);
+  await moduleLive(unitId, ['roster', 'time'], superAdmin);
+  const deps: string[] = [];
+  for (let i = 0; i < departments; i += 1) {
+    depCounter += 1;
+    const made = await createDepartment(await sa(), newId(), {
+      code: `R9F${depCounter}${tag}`.toUpperCase().slice(0, 10),
+      name: `Abteilung R9F ${depCounter} ${tag}`,
+    });
+    const row = await setUnitDepartment(await sa(), unitId, made.id, true);
+    if (!row.inUnit?.unitDepartmentId) throw new Error('setup: department not switched on');
+    deps.push(row.inUnit.unitDepartmentId);
+  }
+  return { unitId, deps };
+}
+
+/** An employee of the hotel with an account (EMP there), in the department given (the hotel's first by default). */
+async function staff(hotel: Hotel, dep = hotel.deps[0] as string) {
+  counter += 1;
+  const account = await createUser();
+  await assignRole(account, 'EMP', hotel.unitId);
+  const employee = await createEmployee(await sa(), newId(), {
+    employeeNumber: `R9F-${tag}-${counter}`,
+    firstName: 'Fix',
+    lastName: `Neun ${counter}`,
+    email: `r9f-${newId()}@example.test`,
+    phone: '+49 331 555 9909',
+    entryDate: day(-100),
+    unitId: hotel.unitId,
+    unitDepartmentId: dep,
+    functionValueId: functionId,
+  });
+  await linkAccount(await sa(), employee.id, { version: employee.version, userId: account });
+  clearGrantCache();
+  return { account, employeeId: employee.id };
+}
+async function head(hotel: Hotel, dep: string) {
+  const h = await staff(hotel, dep);
+  await setDepartmentHead(await sa(), newId(), { unitDepartmentId: dep, employeeId: h.employeeId, effectiveFrom: day(0) });
+  clearGrantCache();
+  return h;
+}
+const version = async (employeeId: string) => (await getEmployee(await sa(), employeeId)).version;
+const shiftIn = (hotel: Hotel, employeeId: string, shiftDate: string, overrides: Partial<ShiftInput> = {}): ShiftInput => ({
+  unitId: hotel.unitId,
+  employeeId,
+  shiftDate,
+  startTime: '06:30',
+  endTime: '14:30',
+  endsNextDay: false,
+  ...overrides,
+});
+const weekOf = (hotel: Hotel, monday: string) =>
+  system((tx) =>
+    tx.rosterWeek.findUniqueOrThrow({ where: { unitId_weekStart: { unitId: hotel.unitId, weekStart: new Date(`${monday}T00:00:00Z`) } } }),
+  );
+async function publishAs(ctx: AuthContext, hotel: Hotel, monday: string) {
+  const week = await weekOf(hotel, monday);
+  return publishWeeks(ctx, newId(), { unitId: hotel.unitId, weeks: [{ weekId: week.id, version: week.version }] });
+}
+/** The person's changes still waiting for confirmation in the database (not confirmed, not replaced). */
+const openChanges = (employeeId: string) =>
+  system((tx) =>
+    tx.shiftChange.findMany({
+      where: { employeeId, requiresAcknowledgment: true, acknowledgedAt: null, supersededById: null },
+      orderBy: { createdAt: 'asc' },
+    }),
+  );
+/** A published shift whose start then moved and was published again: one open confirmation. */
+async function withOpenChange(
+  hotel: Hotel,
+  person: { employeeId: string },
+  monday: string,
+  offset: number,
+  overrides: Partial<ShiftInput> = {},
+) {
+  const made = await saveShift(await sa(), newId(), shiftIn(hotel, person.employeeId, plus(monday, offset), overrides));
+  await publishAs(await sa(), hotel, monday);
+  const moved = await saveShift(await sa(), made.shift.id, {
+    ...shiftIn(hotel, person.employeeId, plus(monday, offset), { ...overrides, startTime: '10:00', endTime: '18:00' }),
+    version: made.shift.version,
+  });
+  await publishAs(await sa(), hotel, monday);
+  const [change] = await openChanges(person.employeeId);
+  if (!change) throw new Error('setup: no open change');
+  return { key: made.shift.id, shift: moved.shift, change };
+}
+
+beforeAll(async () => {
+  functionId = (await functionValues(['Rezeption'])).Rezeption as string;
+  superAdmin = await createUser();
+  await assignRole(superAdmin, 'SA');
+  clearGrantCache();
+});
+beforeEach(() => clearGrantCache());
+afterAll(async () => {
+  await stopSenderBoss();
+  await disconnectDb();
+});
+
+describe("review 09 fixes, part 2: a leaver's open confirmation closes on every side (F-01, decision 2)", () => {
+  it('EMP-02, EMP-03, Home, confirming, the week view and DH-01 leave it out; cancelling the exit makes it wait again', async () => {
+    const H = await makeHotel('ZZK', 1);
+    const dep = H.deps[0] as string;
+    const p = await staff(H);
+    const h = await head(H, dep);
+    const m = nextMonday();
+    const { key, change } = await withOpenChange(H, p, m, 3);
+    // Control: before the exit, every side shows it waiting.
+    expect((await myOpenShiftChanges(await as(p.account))).map((r) => r.id)).toEqual([change.id]);
+    expect((await myShift(await as(p.account), key)).change?.state).toBe('OPEN');
+    expect((await rosterWeek(await sa(), H.unitId, m)).openConfirmations).toBe(1);
+    expect((await departmentOverview(await as(h.account), H.unitId)).departments.find((d) => d.id === dep)?.openConfirmations).toBe(1);
+
+    // The exit on the day before the shift.
+    expect(await answer(setExitDate(await sa(), p.employeeId, { version: await version(p.employeeId), exitDate: plus(m, 2) }))).toBe('ok');
+    clearGrantCache();
+    expect(await myOpenShiftChanges(await as(p.account))).toEqual([]);
+    const roster = await myRoster(await as(p.account), { weekStart: m, unitId: H.unitId });
+    expect(roster.open).toEqual([]);
+    expect(roster.shifts.find((s) => s.key === key)?.openChangeId ?? null).toBeNull();
+    const shown = await myShift(await as(p.account), key);
+    expect(shown.change?.id).toBe(change.id);
+    expect(shown.change?.state).toBe('LEFT');
+    expect((await rosterWeek(await sa(), H.unitId, m)).openConfirmations).toBe(0);
+    expect((await departmentOverview(await as(h.account), H.unitId)).departments.find((d) => d.id === dep)?.openConfirmations).toBe(0);
+    // Confirming after the deadline is refused before anything is written: no "confirmed late" to anyone.
+    const late = await at(p.account, new Date((change.deadlineAt as Date).getTime() + 60_000));
+    expect(await answer(acknowledgeShiftChange(late, change.id))).toBe('INVALID_STATE:id.left');
+    await deliverNotifications();
+    const row = await system((tx) => tx.shiftChange.findUniqueOrThrow({ where: { id: change.id }, select: { acknowledgedAt: true } }));
+    expect(row.acknowledgedAt).toBeNull();
+    expect(await system((tx) => tx.notification.count({ where: { entityId: change.id, eventTypeKey: 'roster.ack.late' } }))).toBe(0);
+
+    // Nothing was stored: cancelling the exit makes it wait again, and it can be confirmed.
+    expect(await answer(cancelExit(await sa(), p.employeeId, { version: await version(p.employeeId) }))).toBe('ok');
+    clearGrantCache();
+    expect((await myOpenShiftChanges(await as(p.account))).map((r) => r.id)).toEqual([change.id]);
+    expect(await answer(acknowledgeShiftChange(await as(p.account), change.id))).toBe('ok');
+  }, 90_000);
+});
+
+describe('review 09 fixes, part 2: a change after the shift has started (F-03, decision 4)', () => {
+  /** p's shift on D = M+2 14:00-20:00 published at T0 (Tuesday 12:00), then its start moved to 13:00 and published (C2 open). */
+  async function started(H: Hotel) {
+    const p = await staff(H);
+    const m = nextMonday();
+    const D = plus(m, 2);
+    const t0 = berlinDayTime(plus(m, 1), '12:00');
+    const s1 = await saveShift(await at(superAdmin, t0), newId(), shiftIn(H, p.employeeId, D, { startTime: '14:00', endTime: '20:00' }));
+    await publishAs(await at(superAdmin, t0), H, m);
+    const s2 = await saveShift(await at(superAdmin, t0), s1.shift.id, {
+      ...shiftIn(H, p.employeeId, D, { startTime: '13:00', endTime: '20:00' }),
+      version: s1.shift.version,
+    });
+    await publishAs(await at(superAdmin, t0), H, m);
+    const [c2] = await openChanges(p.employeeId);
+    if (!c2) throw new Error('setup: C2 not open');
+    await deliverNotifications();
+    return { p, m, D, key: s1.shift.id, s2, c2, t1: berlinDayTime(D, '13:30') };
+  }
+  const toldAfter = (account: string, since: Date) =>
+    system((tx) =>
+      tx.notification.findMany({
+        where: { recipientUserId: account, createdAt: { gt: since }, eventTypeKey: { startsWith: 'roster.shift.' } },
+        select: { eventTypeKey: true, params: true },
+      }),
+    );
+
+  it('a new start after the begin replaces the open confirmation and tells the person it changed after it began', async () => {
+    const H = await makeHotel('ZZL', 1);
+    const s = await started(H);
+    const before = new Date();
+    await saveShift(await at(superAdmin, s.t1), s.key, {
+      ...shiftIn(H, s.p.employeeId, s.D, { startTime: '09:00', endTime: '20:00' }),
+      version: s.s2.shift.version,
+    });
+    await publishAs(await at(superAdmin, s.t1), H, s.m);
+    await deliverNotifications();
+    const c2 = await system((tx) => tx.shiftChange.findUniqueOrThrow({ where: { id: s.c2.id }, select: { supersededById: true } }));
+    expect(c2.supersededById).not.toBeNull();
+    const told = await toldAfter(s.p.account, before);
+    expect(told.map((n) => n.eventTypeKey)).toEqual(['roster.shift.changed-started']);
+    expect(told[0]?.params).toMatchObject({ kind: 'changed', times: '09:00–20:00' });
+    // The replaced confirmation answers "replaced" and alerts nobody.
+    expect(await answer(acknowledgeShiftChange(await at(s.p.account, s.t1), s.c2.id))).toBe('INVALID_STATE');
+  }, 90_000);
+
+  it('a removal after the begin replaces it too and says the shift is cancelled; a note keeps it open (review 08, F-04)', async () => {
+    const H = await makeHotel('ZZN', 1);
+    const s = await started(H);
+    const before = new Date();
+    await removeShift(await at(superAdmin, s.t1), s.key, { version: s.s2.shift.version });
+    await publishAs(await at(superAdmin, s.t1), H, s.m);
+    await deliverNotifications();
+    expect((await openChanges(s.p.employeeId)).length).toBe(0);
+    const told = await toldAfter(s.p.account, before);
+    expect(told.map((n) => n.eventTypeKey)).toEqual(['roster.shift.changed-started']);
+    expect(told[0]?.params).toMatchObject({ kind: 'removed' });
+
+    // Control: a note after the begin is information; the earlier confirmation stays open and the person is told so.
+    const n = await started(H);
+    const since = new Date();
+    await saveShift(await at(superAdmin, n.t1), n.key, {
+      ...shiftIn(H, n.p.employeeId, n.D, { startTime: '13:00', endTime: '20:00', internalNote: 'Schlüssel' }),
+      version: n.s2.shift.version,
+    });
+    await publishAs(await at(superAdmin, n.t1), H, n.m);
+    await deliverNotifications();
+    expect((await openChanges(n.p.employeeId)).map((r) => r.id)).toEqual([n.c2.id]);
+    expect((await toldAfter(n.p.account, since)).map((x) => x.eventTypeKey)).toEqual(['roster.shift.changed-info-open']);
+  }, 90_000);
+});
+
+describe('review 09 fixes, part 2: one department per confirmation (F-08, fixes decision 2)', () => {
+  it('a shift moved to another department by an information change takes its open confirmation along', async () => {
+    const H = await makeHotel('ZZM', 2);
+    const [a1, a2] = H.deps as [string, string];
+    const h1 = await head(H, a1);
+    const h2 = await head(H, a2);
+    const p = await staff(H, a1);
+    const m = nextMonday();
+    const { key, shift, change } = await withOpenChange(H, p, m, 2);
+    const seen = async (who: { account: string }) => ({
+      week: (await rosterWeek(await as(who.account), H.unitId, m)).openConfirmations,
+      adm06: (await rosterAcknowledgments(await as(who.account), H.unitId, m, 'open')).counts.open,
+      dh01: (await departmentOverview(await as(who.account), H.unitId)).departments.reduce((n, d) => n + d.openConfirmations, 0),
+      access: await answer(shiftChangeAccess(await as(who.account), change.id)),
+    });
+    // Control: in A1, the head of A1 sees it everywhere, the head of A2 nowhere.
+    expect(await seen(h1)).toEqual({ week: 1, adm06: 1, dh01: 1, access: 'ok' });
+    expect(await seen(h2)).toEqual({ week: 0, adm06: 0, dh01: 0, access: 'NOT_FOUND' });
+    // The shift moves to A2 (information: the confirmation stays open) and is published.
+    await saveShift(await sa(), key, {
+      ...shiftIn(H, p.employeeId, plus(m, 2), { startTime: '10:00', endTime: '18:00', unitDepartmentId: a2 }),
+      version: shift.version,
+    });
+    await publishAs(await sa(), H, m);
+    expect((await openChanges(p.employeeId)).map((r) => r.id)).toEqual([change.id]);
+    expect(await seen(h1)).toEqual({ week: 0, adm06: 0, dh01: 0, access: 'NOT_FOUND' });
+    expect(await seen(h2)).toEqual({ week: 1, adm06: 1, dh01: 1, access: 'ok' });
+  }, 90_000);
+});

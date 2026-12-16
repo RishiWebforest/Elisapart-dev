@@ -12,6 +12,7 @@ import { sameIdAgain } from '../../platform/same-id';
 import { authorize } from '../../platform/rights/engine/authorize';
 import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
+import { leaversOf, publishedDepartmentsOf } from './open-changes';
 import { latestPublished } from './publication.service';
 import { isoWeekOf, mondayOf } from './week.service';
 import { departmentScopeOf, withinScope } from './scope';
@@ -83,14 +84,27 @@ export async function departmentOverview(ctx: AuthContext, unitId: string): Prom
         })
       ).map((p) => [p.id, `${p.firstName} ${p.lastName}`]),
     );
-    const open = await tx.shiftChange.findMany({
-      where: { unitId, requiresAcknowledgment: true, acknowledgedAt: null, supersededById: null },
-      select: {
-        employeeId: true,
-        newPublishedShift: { select: { unitDepartmentId: true } },
-        previousPublishedShift: { select: { unitDepartmentId: true } },
-      },
-    });
+    // Review 09, F-01 and F-08 (decision 2, fixes decision 2): the open confirmations as ADM-06 counts them: not a
+    // leaver's, and by the department of the shift as last published.
+    const asked = (
+      await tx.shiftChange.findMany({
+        where: { unitId, requiresAcknowledgment: true, acknowledgedAt: null, supersededById: null },
+        select: {
+          unitId: true,
+          rosterWeekId: true,
+          shiftKey: true,
+          employeeId: true,
+          rosterWeek: { select: { weekStart: true } },
+          newPublishedShift: { select: { shiftDate: true } },
+          previousPublishedShift: { select: { shiftDate: true } },
+        },
+      })
+    ).map((row) => ({ ...row, day: dayOf((row.newPublishedShift ?? row.previousPublishedShift)?.shiftDate ?? row.rosterWeek.weekStart) }));
+    const leftOpen = await leaversOf(tx, asked);
+    const departmentOfOpen = await publishedDepartmentsOf(tx, asked);
+    const open = asked
+      .filter((row) => !leftOpen(row))
+      .map((row) => ({ employeeId: row.employeeId, unitDepartmentId: departmentOfOpen(row) }));
     const weeks = await tx.rosterWeek.findMany({
       where: { unitId, weekStart: { gte: dateOnly(monday), lte: dateOnly(addDays(monday, 35)) } },
       orderBy: { weekStart: 'asc' },
@@ -108,11 +122,7 @@ export async function departmentOverview(ctx: AuthContext, unitId: string): Prom
       today,
       departments: departments.map((department) => {
         const mine = published.filter((s) => s.unitDepartmentId === department.id);
-        const people = new Set(
-          open
-            .filter((c) => (c.newPublishedShift ?? c.previousPublishedShift)?.unitDepartmentId === department.id)
-            .map((c) => c.employeeId),
-        );
+        const people = new Set(open.filter((c) => c.unitDepartmentId === department.id).map((c) => c.employeeId));
         return {
           id: department.id,
           name: department.name,
