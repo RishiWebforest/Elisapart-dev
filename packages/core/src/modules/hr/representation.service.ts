@@ -599,16 +599,18 @@ const stillThere = async (tx: Tx, userId: string, unitId: string, now: Date) => 
 
 /**
  * Review 08, F-21 (decision 10): a person and everyone they stand in for or who stands in for them (running or planned
- * representations), their accounts locked highest id first, before anything of theirs is written. Two such people
- * deactivated at the same moment then take each other's accounts in one order (closing a representation locks the
- * substitute's account; without this, one deactivation held its own account while waiting for the other's).
+ * representations), their accounts locked before anything of theirs is written. Two such people deactivated at the
+ * same moment then take each other's accounts in one order (closing a representation locks the substitute's account;
+ * without this, one deactivation held its own account while waiting for the other's). Review 09, F-09 (decision 7):
+ * lowest id first, the order `AGENT.md` §4 and `platform/locks.ts` declare for two people; review 08 had chosen
+ * highest first, which met the rights page (the principal, then the substitute) in a deadlock.
  */
 export async function lockPersonAndSubstitutes(tx: Tx, userId: string): Promise<void> {
   const rows = await tx.representation.findMany({
     where: { status: { in: ['ACTIVE', 'SCHEDULED'] }, OR: [{ principalUserId: userId }, { substituteUserId: userId }] },
     select: { principalUserId: true, substituteUserId: true },
   });
-  const ids = [...new Set([userId, ...rows.flatMap((row) => [row.principalUserId, row.substituteUserId])])].sort().reverse();
+  const ids = [...new Set([userId, ...rows.flatMap((row) => [row.principalUserId, row.substituteUserId])])].sort();
   for (const id of ids) await lockPerson(tx, id);
 }
 

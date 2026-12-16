@@ -242,35 +242,31 @@ describe("P9-AD changing a hotel director between acting and permanent ends that
       line: `representation=${rep.status}(${rep.endReason}) return summaries=${summaries} fixed substitute withdrawn=${fixed.withdrawnAt !== null} validTo=${fixed.validTo?.toISOString().slice(0, 10) ?? null} task with ${task.assigneeUserId === s.director ? 'D' : 'S'} | D's roles there before=${s.before} after=${await rolesIn(s.director, s.unitId)}`,
     };
   };
-  // KNOWN-ISSUE: review 09, F-04 (P9-AD)
-  it.fails(
-    'P9-AD D acting director of C (only role there); S stands in for D; changeHotelDirector(C, D, acting: false)',
-    async () => {
-      // Control: D also holds EMP in the hotel, so D never stops working there.
-      const c = await setUp(unitD, depD, true);
-      const cChanged = await answer(changeHotelDirector(await sa(), fresh(), unitD, { userId: c.director, acting: false }));
-      const ca = await after(c);
-      // Probe.
-      const p = await setUp(unitC, depC, false);
-      const changed = await answer(changeHotelDirector(await sa(), fresh(), unitC, { userId: p.director, acting: false }));
-      const pa = await after(p);
-      const obs = `control (D also EMP): setUp named=${c.named} fixed=${c.fixed} start=${c.started} takeOver=${c.took} changeHotelDirector(acting→permanent)=${cChanged} ${ca.line} | probe (D only LA acting): setUp named=${p.named} fixed=${p.fixed} start=${p.started} takeOver=${p.took} changeHotelDirector(acting→permanent)=${changed} ${pa.line}`;
-      out(`P9-AD ${obs}`);
-      expect(
-        [c.named, c.fixed, c.started, c.took, cChanged, p.named, p.fixed, p.started, p.took, changed].every((x) => x === 'ok') &&
-          ca.status === 'ACTIVE' &&
-          ca.summaries === 0 &&
-          !ca.fixedEnded,
-        `control ${obs}`,
-      ).toBe(true);
-      expect({ status: pa.status, summaries: pa.summaries, fixedEnded: pa.fixedEnded }, `P9-AD ${obs}`).toEqual({
-        status: 'ACTIVE',
-        summaries: 0,
-        fixedEnded: false,
-      });
-    },
-    90_000,
-  );
+  // Review 09 fixes, part 4 (decision 5): the new role is given before "who is gone" is asked; unmarked.
+  it('P9-AD D acting director of C (only role there); S stands in for D; changeHotelDirector(C, D, acting: false)', async () => {
+    // Control: D also holds EMP in the hotel, so D never stops working there.
+    const c = await setUp(unitD, depD, true);
+    const cChanged = await answer(changeHotelDirector(await sa(), fresh(), unitD, { userId: c.director, acting: false }));
+    const ca = await after(c);
+    // Probe.
+    const p = await setUp(unitC, depC, false);
+    const changed = await answer(changeHotelDirector(await sa(), fresh(), unitC, { userId: p.director, acting: false }));
+    const pa = await after(p);
+    const obs = `control (D also EMP): setUp named=${c.named} fixed=${c.fixed} start=${c.started} takeOver=${c.took} changeHotelDirector(acting→permanent)=${cChanged} ${ca.line} | probe (D only LA acting): setUp named=${p.named} fixed=${p.fixed} start=${p.started} takeOver=${p.took} changeHotelDirector(acting→permanent)=${changed} ${pa.line}`;
+    out(`P9-AD ${obs}`);
+    expect(
+      [c.named, c.fixed, c.started, c.took, cChanged, p.named, p.fixed, p.started, p.took, changed].every((x) => x === 'ok') &&
+        ca.status === 'ACTIVE' &&
+        ca.summaries === 0 &&
+        !ca.fixedEnded,
+      `control ${obs}`,
+    ).toBe(true);
+    expect({ status: pa.status, summaries: pa.summaries, fixedEnded: pa.fixedEnded }, `P9-AD ${obs}`).toEqual({
+      status: 'ACTIVE',
+      summaries: 0,
+      fixedEnded: false,
+    });
+  }, 90_000);
 });
 
 // ── P9-LD ────────────────────────────────────────────────────────────────
@@ -285,45 +281,47 @@ describe('P9-LD "deactivate now" against the rights page ending the principal\'s
     await system((tx) => tx.representation.create({ data: representation(p.userId, s, 'ACTIVE') }));
     return { p, s };
   };
-  // KNOWN-ISSUE: review 09, F-09 (P9-LD)
-  it.fails(
-    "P9-LD the holder takes P's account; deactivateNow(P) locks S first and waits for P; the holder then takes S's account",
-    async () => {
-      const ctx = await sa();
-      // Control: the holder commits without the second step.
-      const c = await pair();
-      const control = await holdThen(
-        [LOCK_USER, [c.p.userId]],
-        async () => deactivateNow(ctx, c.p.id, { version: await employeeVersion(c.p.id), reason: REASON }),
-        null,
-      );
-      // Probe.
-      const d = await pair();
-      const version = await employeeVersion(d.p.id);
-      const probe = await holdThen([LOCK_USER, [d.p.userId]], () => deactivateNow(ctx, d.p.id, { version, reason: REASON }), [
-        LOCK_USER,
-        [d.s],
-      ]);
-      const obs = `ids: P < S (control)=${c.p.userId < c.s} (probe)=${d.p.userId < d.s} | control (no second step): ${holdLine(control)} employee=${await lifecycleOf(c.p.id)} | probe (holder: P's account, then S's): ${holdLine(probe)} employee=${await lifecycleOf(d.p.id)} account=${await accountStatus(d.p.userId)}`;
-      out(`P9-LD ${obs}`);
-      expect(control.waited && control.call === 'ok' && probe.waited && d.p.userId < d.s, `control ${obs}`).toBe(true);
-      expect({ call: isDatabaseError(probe.call), holder: isDatabaseError(probe.second) }, `P9-LD ${obs}`).toEqual({
-        call: false,
-        holder: false,
-      });
-    },
-    90_000,
-  );
+  // Review 09 fixes, part 4 (decision 7): the people lowest id first; unmarked.
+  it("P9-LD the holder takes P's account; deactivateNow(P) locks S first and waits for P; the holder then takes S's account", async () => {
+    const ctx = await sa();
+    // Control: the holder commits without the second step.
+    const c = await pair();
+    const control = await holdThen(
+      [LOCK_USER, [c.p.userId]],
+      async () => deactivateNow(ctx, c.p.id, { version: await employeeVersion(c.p.id), reason: REASON }),
+      null,
+    );
+    // Probe.
+    const d = await pair();
+    const version = await employeeVersion(d.p.id);
+    const probe = await holdThen([LOCK_USER, [d.p.userId]], () => deactivateNow(ctx, d.p.id, { version, reason: REASON }), [
+      LOCK_USER,
+      [d.s],
+    ]);
+    const obs = `ids: P < S (control)=${c.p.userId < c.s} (probe)=${d.p.userId < d.s} | control (no second step): ${holdLine(control)} employee=${await lifecycleOf(c.p.id)} | probe (holder: P's account, then S's): ${holdLine(probe)} employee=${await lifecycleOf(d.p.id)} account=${await accountStatus(d.p.userId)}`;
+    out(`P9-LD ${obs}`);
+    expect(control.waited && control.call === 'ok' && probe.waited && d.p.userId < d.s, `control ${obs}`).toBe(true);
+    expect({ call: isDatabaseError(probe.call), holder: isDatabaseError(probe.second) }, `P9-LD ${obs}`).toEqual({
+      call: false,
+      holder: false,
+    });
+  }, 90_000);
 });
 
 // ── P9-HD ────────────────────────────────────────────────────────────────
 
 describe('P9-HD deactivating a department head breaks that order (endHeads writes the account first)', () => {
-  /** H (employee with an account, EMP in A) made before O (EMP in A); O stands in for H and H for O; H heads a department with `head`. */
+  /**
+   * O (EMP in A) made before H (employee with an account, EMP in A), so the head has the higher id; O stands in for H
+   * and H for O; H heads a department with `head`. Changed in the fix round (part 4, decision 7): the review made H
+   * first, so its holder (O, then H) played "highest first", the order review 08 had declared. With "lowest first"
+   * the holder's O-then-H is that order, and the pair tests what the probe is about: the head's rows written before
+   * the people.
+   */
   const mutual = async (headOf: string | null) => {
-    const h = await employeeWithAccount([['EMP', unitA]]);
     const o = await createUser();
     await assignRole(o, 'EMP', unitA);
+    const h = await employeeWithAccount([['EMP', unitA]]);
     clearGrantCache();
     const headed = headOf
       ? await answer(setDepartmentHead(await sa(), newId(), { unitDepartmentId: headOf, employeeId: h.id, effectiveFrom: today() }))
@@ -335,45 +333,41 @@ describe('P9-HD deactivating a department head breaks that order (endHeads write
     });
     return { h, o, headed };
   };
-  // KNOWN-ISSUE: review 09, F-09 (P9-HD)
-  it.fails(
-    "P9-HD the holder takes the other person's account; deactivateNow(head) waits; the holder then takes the head's account",
-    async () => {
-      const ctx = await sa();
-      // Control: the same without the head.
-      const c = await mutual(null);
-      const control = await holdThen(
-        [LOCK_USER, [c.o]],
-        async () => deactivateNow(ctx, c.h.id, { version: await employeeVersion(c.h.id), reason: REASON }),
-        [LOCK_USER, [c.h.userId]],
-      );
-      // Probe: H heads a department of A from today.
-      const dep = await department(unitA);
-      const d = await mutual(dep);
-      const version = await employeeVersion(d.h.id);
-      const probe = await holdThen([LOCK_USER, [d.o]], () => deactivateNow(ctx, d.h.id, { version, reason: REASON }), [
-        LOCK_USER,
-        [d.h.userId],
-      ]);
-      const obs = `ids: head H < other O (control)=${c.h.userId < c.o} (probe)=${d.h.userId < d.o} | control (no head; holder O then H): ${holdLine(control)} employee=${await lifecycleOf(c.h.id)} | probe (H head from today=${d.headed}; holder O then H): ${holdLine(probe)} employee=${await lifecycleOf(d.h.id)}`;
-      out(`P9-HD ${obs}`);
-      expect(
-        control.waited &&
-          control.call === 'ok' &&
-          !isDatabaseError(control.second) &&
-          d.headed === 'ok' &&
-          probe.waited &&
-          c.h.userId < c.o &&
-          d.h.userId < d.o,
-        `control ${obs}`,
-      ).toBe(true);
-      expect({ call: isDatabaseError(probe.call), holder: isDatabaseError(probe.second) }, `P9-HD ${obs}`).toEqual({
-        call: false,
-        holder: false,
-      });
-    },
-    90_000,
-  );
+  // Review 09 fixes, part 4 (decision 7): the head rows, then the people lowest id first, then the heads end; unmarked.
+  it("P9-HD the holder takes the other person's account; deactivateNow(head) waits; the holder then takes the head's account", async () => {
+    const ctx = await sa();
+    // Control: the same without the head.
+    const c = await mutual(null);
+    const control = await holdThen(
+      [LOCK_USER, [c.o]],
+      async () => deactivateNow(ctx, c.h.id, { version: await employeeVersion(c.h.id), reason: REASON }),
+      [LOCK_USER, [c.h.userId]],
+    );
+    // Probe: H heads a department of A from today.
+    const dep = await department(unitA);
+    const d = await mutual(dep);
+    const version = await employeeVersion(d.h.id);
+    const probe = await holdThen([LOCK_USER, [d.o]], () => deactivateNow(ctx, d.h.id, { version, reason: REASON }), [
+      LOCK_USER,
+      [d.h.userId],
+    ]);
+    const obs = `ids: head H > other O (control)=${c.h.userId > c.o} (probe)=${d.h.userId > d.o} | control (no head; holder O then H): ${holdLine(control)} employee=${await lifecycleOf(c.h.id)} | probe (H head from today=${d.headed}; holder O then H): ${holdLine(probe)} employee=${await lifecycleOf(d.h.id)}`;
+    out(`P9-HD ${obs}`);
+    expect(
+      control.waited &&
+        control.call === 'ok' &&
+        !isDatabaseError(control.second) &&
+        d.headed === 'ok' &&
+        probe.waited &&
+        c.h.userId > c.o &&
+        d.h.userId > d.o,
+      `control ${obs}`,
+    ).toBe(true);
+    expect({ call: isDatabaseError(probe.call), holder: isDatabaseError(probe.second) }, `P9-HD ${obs}`).toEqual({
+      call: false,
+      holder: false,
+    });
+  }, 90_000);
 });
 
 // ── P9-SG ────────────────────────────────────────────────────────────────
@@ -407,31 +401,27 @@ describe("P9-SG the reminder before a timed sensitive right given by hand ends m
   const sentAt = async (id: string) =>
     (await system((tx) => tx.permissionOverride.findUniqueOrThrow({ where: { id }, select: { expiryReminderSentAt: true } })))
       .expiryReminderSentAt !== null;
-  // KNOWN-ISSUE: review 09, F-09 (P9-SG)
-  it.fails(
-    "P9-SG the holder takes U's account; runSensitiveGrantReminders waits; the holder then takes the right's row (revokeRight's order)",
-    async () => {
-      // Control: no second step.
-      const c = await ending();
-      const control = await holdThen([LOCK_USER, [c.u]], () => runSensitiveGrantReminders(), null);
-      const cSent = await sentAt(c.overrideId);
-      // Probe.
-      const d = await ending();
-      const probe = await holdThen([LOCK_USER, [d.u]], () => runSensitiveGrantReminders(), [
-        'SELECT 1 AS locked FROM permission_overrides WHERE id = $1 FOR UPDATE',
-        [d.overrideId],
-      ]);
-      const dSent = await sentAt(d.overrideId);
-      const obs = `control (no second step): ${holdLine(control)} reminder marked=${cSent} | probe (holder: U's account, then the right's row): ${holdLine(probe)} reminder marked=${dSent}`;
-      out(`P9-SG ${obs}`);
-      expect(control.waited && control.call === 'ok' && cSent && probe.waited, `control ${obs}`).toBe(true);
-      expect({ call: isDatabaseError(probe.call), holder: isDatabaseError(probe.second) }, `P9-SG ${obs}`).toEqual({
-        call: false,
-        holder: false,
-      });
-    },
-    90_000,
-  );
+  // Review 09 fixes, part 4 (decision 7): the people before the rows they hold; unmarked.
+  it("P9-SG the holder takes U's account; runSensitiveGrantReminders waits; the holder then takes the right's row (revokeRight's order)", async () => {
+    // Control: no second step.
+    const c = await ending();
+    const control = await holdThen([LOCK_USER, [c.u]], () => runSensitiveGrantReminders(), null);
+    const cSent = await sentAt(c.overrideId);
+    // Probe.
+    const d = await ending();
+    const probe = await holdThen([LOCK_USER, [d.u]], () => runSensitiveGrantReminders(), [
+      'SELECT 1 AS locked FROM permission_overrides WHERE id = $1 FOR UPDATE',
+      [d.overrideId],
+    ]);
+    const dSent = await sentAt(d.overrideId);
+    const obs = `control (no second step): ${holdLine(control)} reminder marked=${cSent} | probe (holder: U's account, then the right's row): ${holdLine(probe)} reminder marked=${dSent}`;
+    out(`P9-SG ${obs}`);
+    expect(control.waited && control.call === 'ok' && cSent && probe.waited, `control ${obs}`).toBe(true);
+    expect({ call: isDatabaseError(probe.call), holder: isDatabaseError(probe.second) }, `P9-SG ${obs}`).toEqual({
+      call: false,
+      holder: false,
+    });
+  }, 90_000);
 });
 
 // ── P9-OD ────────────────────────────────────────────────────────────────

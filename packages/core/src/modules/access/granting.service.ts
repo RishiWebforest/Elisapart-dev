@@ -794,6 +794,29 @@ export async function runSensitiveGrantReminders(now: Date = new Date()): Promis
       },
       select: { id: true, userId: true, grantedById: true, permissionKey: true, validTo: true },
     });
+    // Review 07, F-11 (decision 8): a role with sensitive rights given for a time, or given an end later, is
+    // reminded the same way; the message names the role.
+    const sensitiveRoles = await tx.role.findMany({
+      where: { permissions: { some: { permissionKey: { in: sensitiveKeys } } } },
+      select: { id: true, name: true },
+    });
+    const soon = new Date(now.getTime() + hours * 3_600_000);
+    const roles = await tx.roleAssignment.findMany({
+      where: {
+        roleId: { in: sensitiveRoles.map((role) => role.id) },
+        expiryReminderSentAt: null,
+        validFrom: { lte: now },
+        OR: [
+          { endedAt: null, validTo: { gt: now, lte: soon } },
+          { endedAt: { gt: now, lte: soon }, OR: [{ validTo: null }, { validTo: { gt: now } }] },
+        ],
+      },
+      select: { id: true, userId: true, roleId: true, assignedById: true, endedById: true, validTo: true, endedAt: true },
+    });
+    // Review 08, F-21, and review 09, F-09 (decision 7): the people before the rows they hold (marking a right or a
+    // role writes the account row through its trigger), as the rights page does, and all of them lowest id first,
+    // since this one transaction marks the rows of several people.
+    for (const userId of [...new Set([...ending, ...roles].map((row) => row.userId))].sort()) await lockPerson(tx, userId);
     let sensitiveReminded = 0;
     for (const row of ending) {
       const claimed = await tx.permissionOverride.updateMany({
@@ -819,29 +842,8 @@ export async function runSensitiveGrantReminders(now: Date = new Date()): Promis
       )
         sensitiveReminded += 1;
     }
-    // Review 07, F-11 (decision 8): a role with sensitive rights given for a time, or given an end later, is
-    // reminded the same way; the message names the role.
-    const sensitiveRoles = await tx.role.findMany({
-      where: { permissions: { some: { permissionKey: { in: sensitiveKeys } } } },
-      select: { id: true, name: true },
-    });
-    const soon = new Date(now.getTime() + hours * 3_600_000);
-    const roles = await tx.roleAssignment.findMany({
-      where: {
-        roleId: { in: sensitiveRoles.map((role) => role.id) },
-        expiryReminderSentAt: null,
-        validFrom: { lte: now },
-        OR: [
-          { endedAt: null, validTo: { gt: now, lte: soon } },
-          { endedAt: { gt: now, lte: soon }, OR: [{ validTo: null }, { validTo: { gt: now } }] },
-        ],
-      },
-      select: { id: true, userId: true, roleId: true, assignedById: true, endedById: true, validTo: true, endedAt: true },
-    });
     const names = new Map(sensitiveRoles.map((role) => [role.id, role.name as Record<string, string>]));
     for (const row of roles) {
-      // Review 08, F-21: the person before the role row (its trigger writes the account row), as the rights page does.
-      await lockPerson(tx, row.userId);
       const claimed = await tx.roleAssignment.updateMany({
         where: { id: row.id, expiryReminderSentAt: null },
         data: { expiryReminderSentAt: now },

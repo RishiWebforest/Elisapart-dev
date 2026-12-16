@@ -15,6 +15,19 @@ import { notify } from '../../platform/notifications/notify';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { assignRoleTx, loadTarget } from '../access/granting.service';
 
+/**
+ * Review 09, F-09 (decision 7): the head rows of one person that `endHeads` would end from `endDay`, locked in id
+ * order and not yet written. The deactivation takes them first (the order of switching a department off), then the
+ * people, and only then ends them: ending a head writes the account row (its rights version), which would take the
+ * person's lock out of the lowest-first order.
+ */
+export async function lockHeadRows(tx: Tx, employeeId: string, endDay: string): Promise<void> {
+  await tx.$queryRaw`
+    SELECT 1 AS locked FROM department_heads
+    WHERE employee_id = ${employeeId}::uuid AND (effective_to IS NULL OR effective_to > ${endDay}::date)
+    ORDER BY id FOR NO KEY UPDATE`;
+}
+
 /** Ends the heads that match from `endDay` (a Berlin day) on, or withdraws those that start on it or later. */
 export async function endHeads(
   tx: Tx,

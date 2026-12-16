@@ -1,15 +1,18 @@
 // Review 09 fixes (docs/plans/review-09-fixes.md): the tests of each part beside the review's probes
 // (`review-09-a.test.ts` to `-c`). Hotels ZZK (part 2, leavers), ZZL (part 2, after the start), ZZM (part 2, one
-// department), ZZO (part 3, a removed shift's id).
+// department), ZZO (part 3, a removed shift's id), ZZP to ZZS (part 4, lock orders).
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   acknowledgeShiftChange,
   AppError,
   buildAuthContext,
   cancelExit,
+  changeHotelDirector,
   clearGrantCache,
+  completeInvitationWithPassword,
   createDepartment,
   createEmployee,
+  createRole,
   departmentOverview,
   disconnectDb,
   getEmployee,
@@ -25,16 +28,21 @@ import {
   saveShift,
   setDepartmentHead,
   setExitDate,
+  setRolePermissions,
   setUnitDepartment,
+  signInWithPassword,
   type AuthContext,
   type ShiftInput,
 } from '../src';
+import { authTx } from '../src/modules/auth/session.service';
+import { issueAccountToken } from '../src/modules/auth/tokens.service';
 import { shiftChangeAccess } from '../src/modules/roster/confirmation.service';
 import { shiftMinutes } from '../src/modules/roster/shift-models.service';
 import { berlinDayTime, berlinTime } from '../src/platform/dates';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { deliverNotifications } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
+import { holdLine, holdThen, isDatabaseError } from '../src/testing/hold';
+import { assignRole, createUnit, createUser, createUserWithPassword, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const as = (userId: string) => buildAuthContext(userId);
 const at = async (userId: string, now: Date): Promise<AuthContext> => ({ ...(await as(userId)), now });
@@ -373,4 +381,133 @@ describe('review 09 fixes, part 3: a time that happens twice in October is its f
     expect(shiftMinutes('2027-10-30', '22:00', '06:00', true)).toBe(540);
     expect(shiftMinutes('2027-03-27', '22:00', '06:00', true)).toBe(420);
   });
+});
+
+// Part 4 (F-09, decision 7): the person's lock takes the lowest id first everywhere. Each pair is played with the hold
+// (`holdThen`): the holder takes the lower id's lock, the call is seen waiting, then the holder takes the second row in
+// the order the other writer uses. With the call's order wrong the two meet in a deadlock.
+describe("review 09 fixes, part 4: the person's lock first, lowest id first, on the pairs review 09 found (F-09, decision 7)", () => {
+  const LOCK_USER = 'SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE';
+  const client = { ip: '127.0.0.1', userAgent: 'Mozilla/5.0 review-09-fixes' };
+  const fresh = () => ({ stepUpAt: new Date() });
+
+  it('Group structure takes the old and the new director, lowest id first, before it ends or gives a role', async () => {
+    /** A hotel with director D; T, made before D (the lower id), is named next. */
+    const hotelWithDirector = async (code: string) => {
+      const unitId = await createUnit(code);
+      const next = await createUser();
+      const now = await createUser();
+      await assignRole(now, 'LA', unitId);
+      clearGrantCache();
+      return { unitId, next, now };
+    };
+    // Control: the holder commits after T's account.
+    const c = await hotelWithDirector('ZZP');
+    const control = await holdThen(
+      [LOCK_USER, [c.next]],
+      async () => changeHotelDirector(await sa(), fresh(), c.unitId, { userId: c.next, acting: false }),
+      null,
+    );
+    // The pair: the holder takes T's account, then D's.
+    const d = await hotelWithDirector('ZZQ');
+    const ctx = await sa();
+    const probe = await holdThen(
+      [LOCK_USER, [d.next]],
+      () => changeHotelDirector(ctx, fresh(), d.unitId, { userId: d.next, acting: false }),
+      [LOCK_USER, [d.now]],
+    );
+    const line = `control: ${holdLine(control)} | pair: ${holdLine(probe)}`;
+    expect(c.next < c.now && d.next < d.now && control.waited && control.call === 'ok' && probe.waited, line).toBe(true);
+    expect({ call: probe.call, holder: isDatabaseError(probe.second) }, line).toEqual({ call: 'ok', holder: false });
+  }, 90_000);
+
+  it('a wrong password at the limit takes the person before the password row (the order of a password change)', async () => {
+    const password = 'correct horse battery r9f';
+    /** An account one wrong attempt before the lock. */
+    const atTheLimit = async () => {
+      const user = await createUserWithPassword(password);
+      for (let tries = 0; tries < 20; tries += 1) {
+        const left = /attemptsLeft\.(\d+)/.exec(await answer(signInWithPassword({ email: user.email, password: 'wrong r9f', client })));
+        if (left?.[1] === '1') return user;
+      }
+      throw new Error('setup: never one attempt left');
+    };
+    const c = await atTheLimit();
+    const control = await holdThen([LOCK_USER, [c.id]], () => signInWithPassword({ email: c.email, password: 'wrong r9f', client }), null);
+    const d = await atTheLimit();
+    const probe = await holdThen([LOCK_USER, [d.id]], () => signInWithPassword({ email: d.email, password: 'wrong r9f', client }), [
+      'UPDATE password_credentials SET changed_at = changed_at WHERE user_id = $1',
+      [d.id],
+    ]);
+    const line = `control: ${holdLine(control)} | pair: ${holdLine(probe)}`;
+    expect(control.waited && control.call.startsWith('LOGIN_TEMPORARILY_LOCKED') && probe.waited, line).toBe(true);
+    expect({ locked: probe.call.startsWith('LOGIN_TEMPORARILY_LOCKED'), holder: isDatabaseError(probe.second) }, line).toEqual({
+      locked: true,
+      holder: false,
+    });
+  }, 90_000);
+
+  it("accepting an invitation with a password takes the person before the link (the order of the invitation's mail)", async () => {
+    const chosen = 'a chosen horse battery r9f';
+    const invited = async () => {
+      const id = await createUser();
+      await system((tx) => tx.user.update({ where: { id }, data: { status: 'INVITED' } }));
+      const { secret } = await authTx((tx) => issueAccountToken(tx, id, 'INVITATION', { now: new Date() }));
+      return { id, secret };
+    };
+    const c = await invited();
+    const control = await holdThen(
+      [LOCK_USER, [c.id]],
+      () => completeInvitationWithPassword({ token: c.secret, password: chosen, passwordRepeat: chosen, client }),
+      null,
+    );
+    const d = await invited();
+    const probe = await holdThen(
+      [LOCK_USER, [d.id]],
+      () => completeInvitationWithPassword({ token: d.secret, password: chosen, passwordRepeat: chosen, client }),
+      ['UPDATE account_tokens SET used_at = used_at WHERE user_id = $1', [d.id]],
+    );
+    const line = `control: ${holdLine(control)} | pair: ${holdLine(probe)}`;
+    expect(control.waited && control.call === 'ok' && probe.waited, line).toBe(true);
+    expect({ call: probe.call, holder: isDatabaseError(probe.second) }, line).toEqual({ call: 'ok', holder: false });
+  }, 90_000);
+
+  it("changing a custom role's rights takes its holders before the role (the order of giving the role)", async () => {
+    const unitId = await createUnit('ZZR');
+    const base = (await system((tx) => tx.role.findUniqueOrThrow({ where: { key: 'AST' }, select: { id: true } }))).id;
+    /** A custom role held by P in the hotel. */
+    const heldRole = async () => {
+      const roleId = newId();
+      const made = await createRole(await sa(), roleId, {
+        name: `R9F Rolle ${roleId.slice(-8)}`,
+        basedOnRoleId: base,
+        permissionKeys: ['technology.ticket_view'],
+      });
+      const holder = await createUser();
+      await system((tx) =>
+        tx.roleAssignment.create({
+          data: { id: newId(), userId: holder, roleId, scopeType: 'UNIT', scopeUnitId: unitId, assignedById: superAdmin },
+        }),
+      );
+      clearGrantCache();
+      return { roleId, version: made.version, holder };
+    };
+    const keys = ['technology.ticket_view', 'notices.read'];
+    const c = await heldRole();
+    const control = await holdThen(
+      [LOCK_USER, [c.holder]],
+      async () => setRolePermissions(await sa(), c.roleId, { version: c.version, permissionKeys: keys }),
+      null,
+    );
+    const d = await heldRole();
+    const ctx = await sa();
+    const probe = await holdThen(
+      [LOCK_USER, [d.holder]],
+      () => setRolePermissions(ctx, d.roleId, { version: d.version, permissionKeys: keys }),
+      ['SELECT 1 AS locked FROM roles WHERE id = $1 FOR SHARE', [d.roleId]],
+    );
+    const line = `control: ${holdLine(control)} | pair: ${holdLine(probe)}`;
+    expect(control.waited && control.call === 'ok' && probe.waited, line).toBe(true);
+    expect({ call: probe.call, holder: isDatabaseError(probe.second) }, line).toEqual({ call: 'ok', holder: false });
+  }, 90_000);
 });

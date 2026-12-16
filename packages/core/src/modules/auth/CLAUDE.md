@@ -143,3 +143,9 @@ Starting a view with a hotel turns only "this person's rights cannot be built" (
 ## Review 08 fixes, part 4 (3 Dec 2026)
 
 F-21: `completePasswordReset` locks the person before it writes the password row, the order of a password sign-in (review 07, F-16). Probe P-PW (changed: the real reset is the call, the holder plays the sign-in).
+
+## Review 09 fixes, part 4 (16 Dec 2026; F-09, decision 7)
+
+- A wrong password takes the person's lock before it writes the password row (the failed attempt), as a correct one does: at the limit it also writes the account (`locked_until`), and against a password change (the person, then the password row) the two met in a deadlock. Review 08 had reported it and the round dropped it.
+- `completeInvitationWithPassword` takes the person's lock before it uses the link and writes the password, as `completePasswordReset` does: the invitation's mail (`sendAccountMail`) takes the person, then closes the earlier link, and the two met in a deadlock.
+- Tests: `review-09-fixes.test.ts` (part 4, each with `holdThen`).

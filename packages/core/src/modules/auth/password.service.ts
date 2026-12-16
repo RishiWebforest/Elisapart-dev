@@ -138,6 +138,10 @@ export async function signInWithPassword(input: PasswordSignInInput): Promise<Si
       return { error: await failedAttempt(tx, email, user?.id ?? null, input.client, now) };
     }
     if (!(await verifyPassword(user.passwordCredential.hash, input.password))) {
+      // Review 09, F-09 (decision 7): the person before the password row, as on a correct password (review 07, F-16)
+      // and in a password change: at the limit the account row is written too (`locked_until`), and the two orders
+      // met in a deadlock.
+      await lockPerson(tx, user.id);
       await tx.passwordCredential.update({ where: { userId: user.id }, data: { failedAttempts: { increment: 1 }, lastFailedAt: now } });
       return { error: await failedAttempt(tx, email, user.id, input.client, now) };
     }

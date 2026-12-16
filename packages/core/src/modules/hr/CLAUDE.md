@@ -87,7 +87,7 @@ The personnel types are seeded by their codes (`STARTER_PERSONNEL_TYPES` in `pla
 | RE-4: the person's open tasks are listed on the substitute's Home; "Take over" makes the substitute responsible (it stays after the return) and is noted as an item | `myRepresentations`, `takeOverTask` | `NOT_FOUND`, `INVALID_STATE` |
 | RS-1, RS-2: when a representation that ran ends with something taken over, the person gets a return summary, shown before Home until confirmed; one reminder `returnSummary.remindAfterHours` after it was first shown | `close`, `myReturnSummary`, `acknowledgeReturnSummary`, `runRepresentationTick` | – |
 
-Lock order: the employee, then the person (`deactivate` → `endSessionsOf`); a task row, then reading its representation (`takeOverTask`); the substitute's account, then the representation row, before it is closed, ended, extended or started (review 06 F-10, review 07 F-04).
+Lock order: the employee, then the person (`deactivate` → `endSessionsOf`; since review 09 the deactivation takes the head rows, then the person and the people of their representations lowest id first, then ends the heads: see "Review 09 fixes"); the representation (shared), then the task row (`takeOverTask`, since review 08 F-21; it read the representation after the task before); the substitute's account, then the representation row, before it is closed, ended, extended or started (review 06 F-10, review 07 F-04).
 
 The record page shows the parts through `conditionsOf` (`record.ts`), with the employee already visible to the reader. The list shows today's working-time model.
 
@@ -253,7 +253,7 @@ Migration `review_06_fixes`: working conditions, salaries and bank details are r
 ## Review 08 fixes, part 4 (3 Dec 2026)
 
 - F-07 (decision 6): `deactivateNow` asks the exit date's area check (`holdsBeyond`, then `assertUserVisible` with `admin.users_manage`), and `deactivate` reads and ends the person's assignments, heads, roles, shifts and representations in every hotel (`acrossHotels` in `shared.ts`, the scope switch of `assignmentSpan`, approved for one leaving person's rows).
-- F-21: `deactivate` takes the person and the people of their representations (`lockPersonAndSubstitutes`, highest id first) after the heads and before any role or right; withdrawing a head that ties its profiles to another head takes the person first; `takeOverTask` takes the representation (shared) before the task.
+- F-21: `deactivate` takes the person and the people of their representations (`lockPersonAndSubstitutes`, highest id first; lowest id first since review 09, F-09) after the heads and before any role or right; withdrawing a head that ties its profiles to another head takes the person first; `takeOverTask` takes the representation (shared) before the task.
 - F-19 (regression of review 07): when a head is set, a profile counts as held only when it runs at the head's start without an end; one that ended earlier today is given again, one that ends later leaves the profile waiting for the admins.
 - F-20: a deactivated record refuses the person's own document upload (`INVALID_STATE`).
 - Tests: probes P-DN, P-LX, P-MR, P-HP, P-OU; `review-08-fixes.test.ts` (part 4: the tie move and the take-over with `holdThen`).
@@ -261,3 +261,5 @@ Migration `review_06_fixes`: working conditions, salaries and bank details are r
 ## Review 09 fixes (16 Dec 2026)
 
 - Part 0, F-06 (fixes decision 1): the substitute picker (`substituteCandidates`, ADM-24) lists the hotel's own people first (a role in this hotel), then the accounts whose role over several hotels covers it, each by name, 30 in all; a search finds everyone. Group-wide accounts (the Super Admins) work in every hotel by `worksInUnit`, so they stay offered, after the colleagues. Probe P9-SP (`review-09-c.test.ts`).
+
+- Part 4, F-09 (decision 7): the person's lock takes the lowest id first everywhere. `lockPersonAndSubstitutes` sorts lowest first (review 08 had chosen highest first, which met the rights page, the principal then the substitute, in a deadlock: probe P9-LD; P-MR plays the new order). `deactivate` takes the person's head rows first without writing them (`lockHeadRows` in `heads.ts`, the order of switching a department off), then the person and the people of their representations, and only then ends the heads: ending a head writes the account row (its rights version), which took the person's lock before the others (probe P9-HD, whose head now has the higher id). Tests: probes P9-LD, P9-HD (`review-09-c.test.ts`), P-MR (`review-08-e.test.ts`).

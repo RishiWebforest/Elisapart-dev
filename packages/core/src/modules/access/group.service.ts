@@ -311,14 +311,11 @@ export async function changeHotelDirector(
     const same = before.find((a) => a.userId === target.id && a.acting === input.acting && a.validFrom <= at && !a.validTo && !a.endedAt);
     if (same) throw new AppError('INVALID_STATE', 409, 'This person already is the hotel director there.');
 
+    // Review 09, F-09 (decision 7): the directors before and the new one, lowest id first, before any role is ended or
+    // given (ending one writes that person's account row through the rights-version trigger; giving one locks the
+    // new director): the order every other writer of two people's rows takes.
+    for (const userId of [...new Set([...before.map((assignment) => assignment.userId), target.id])].sort()) await lockPerson(tx, userId);
     for (const assignment of before) await endAssignmentTx(tx, ctx, assignment.userId, assignment.id, at, 'Hotel director changed');
-    // Review 08, F-22 (X-21): as on the rights page, a last role ended now ends the person's representations there.
-    if (at <= ctx.now)
-      await endWhereGone(
-        tx,
-        ctx,
-        before.map((assignment) => assignment.userId),
-      );
     const started = await assignRoleTx(
       tx,
       ctx,
@@ -328,6 +325,15 @@ export async function changeHotelDirector(
       { roleId: role.id, scopeType: 'UNIT', scopeUnitId: unit.id, acting: input.acting },
       { from: at },
     );
+    // Review 08, F-22 (X-21): as on the rights page, a last role ended now ends the person's representations there.
+    // Review 09, F-04 (decision 5): asked after the new role is given, so a director whose own role only changes
+    // between acting and permanent holds a role throughout and keeps their representations and fixed substitutes.
+    if (at <= ctx.now)
+      await endWhereGone(
+        tx,
+        ctx,
+        before.map((assignment) => assignment.userId),
+      );
     return { started, ended: before.length };
   });
 }

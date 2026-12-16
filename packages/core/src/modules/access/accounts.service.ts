@@ -458,7 +458,7 @@ export async function deactivateAccount(
   return withScope(scopeOf(ctx), async (tx) => {
     await assertUserVisible(tx, ctx, MANAGE, userId, 'write');
     // Lock, then read (platform/locks.ts): two changes to one account see each other. Review 08, F-21: with the people
-    // of the person's representations, highest id first (`lockPersonAndSubstitutes`).
+    // of the person's representations, lowest id first since review 09 (`lockPersonAndSubstitutes`).
     const { lockPersonAndSubstitutes } = await import('../hr/representation.service');
     await lockPersonAndSubstitutes(tx, userId);
     const reason = input.reason.trim();

@@ -23,7 +23,7 @@ import { endSessionsOf } from '../auth/tokens.service';
 import { detailOf, forChange, loadVisible, type EmployeeDetail } from './employees.service';
 import { acrossHotels, invalidState, lockEmployee, notFound, validation } from './shared';
 import { endRepresentationsWhereGone, lockPersonAndSubstitutes } from './representation.service';
-import { endHeads } from './heads';
+import { endHeads, lockHeadRows } from './heads';
 import { futureShiftCount, releaseShiftsOf } from '../roster/leavers';
 
 const CREATE = 'hr.employee_create';
@@ -395,15 +395,17 @@ async function deactivate(
   // Review 08, F-07 (decision 6): what follows reads and ends the person's assignments, heads, roles and
   // representations in every hotel, not only those of the actor's scope (`acrossHotels`, for this one person).
   await acrossHotels(tx, async () => {
-    // F-12: a deactivated person heads no department any more. Review 07, F-16: first, before the roles, in the
-    // order of switching a department off (the head row, then the person and the roles its profiles are): the
-    // two met in a deadlock when the heads ended last.
-    await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated', now);
+    // F-12: a deactivated person heads no department any more. Review 07, F-16: the head rows first, before the
+    // roles, in the order of switching a department off (the head row, then the person and the roles its profiles
+    // are): the two met in a deadlock when the heads ended last.
+    await lockHeadRows(tx, employeeId, berlinDate(now));
     // Review 08, F-21 (decision 10): then the person (and the people of their representations), before any role or
     // right is written: every change of a role writes the account row through the rights-version trigger, so a writer
-    // that changed a role first met the rights page in the opposite order. After the heads, which keep the order of
-    // switching a department off (review 07, F-16).
+    // that changed a role first met the rights page in the opposite order. Review 09, F-09 (decision 7): before the
+    // heads end, too: ending one writes the account row (its rights version), which took the person's lock before
+    // the people of their representations, out of the lowest-first order.
     if (user) await lockPersonAndSubstitutes(tx, user.id);
+    await endHeads(tx, { employeeId }, berlinDate(now), by.actor, 'deactivated', now);
     // Review 08, F-01 (decision 2): the draft shifts go, in every hotel (plan decision 3): from today for
     // "deactivate now", after the exit day for the job (anything left since the exit was set).
     await releaseShiftsOf(tx, employeeId, {

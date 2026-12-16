@@ -243,6 +243,9 @@ export async function completeInvitationWithPassword(input: LinkInput & { passwo
     const token = await openToken(tx, input.token, now, 'INVITATION');
     if (!token) throw invalidLink();
     await assertNewPassword(tx, input.password, input.passwordRepeat);
+    // Review 09, F-09 (decision 7): the person before the link and the password row, as the reset does (review 08,
+    // F-21) and as the invitation's mail does (the person, then the earlier link it closes).
+    await lockPerson(tx, token.userId);
     await useToken(tx, token.id, now);
     await setPassword(tx, token.userId, input.password, now);
     const user = await tx.user.update({ where: { id: token.userId }, data: { status: 'ACTIVE' } });

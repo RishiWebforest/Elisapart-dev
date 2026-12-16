@@ -243,55 +243,51 @@ describe('P-MR two people who stand in for each other, deactivated at the same m
   };
   // Review 09 decision 7: the person's lock takes the lowest id first everywhere, so the holder plays that order (P1, the
   // lower id, then P2); review 08's holder played "highest first" (P2, then P1). The expectation is unchanged.
-  // KNOWN-ISSUE: review 09, F-09 (P-MR)
-  it.fails(
-    "P-MR deterministic: the holder takes P1's account row (lowest id first); deactivateAccount(P1) waits; the holder then takes P2's; and up to 8 rounds of both at once",
-    async () => {
-      const ctx = await sa();
-      // Control: the holder commits without the second lock.
-      const c = await mutual();
-      const control = await holdThen(
-        [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [c.p1]],
-        () => deactivateAccount(ctx, c.p1, { reason: REASON }),
-        null,
-      );
-      const cState = await statuses(c);
-      // Probe, deterministic.
-      const d = await mutual();
-      const probe = await holdThen(
-        [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [d.p1]],
-        () => deactivateAccount(ctx, d.p1, { reason: REASON }),
-        [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [d.p2]],
-      );
-      const dState = await statuses(d);
-      // Real calls: both deactivations at once.
-      const outcomes: string[] = [];
-      let dbRounds = 0;
-      let rounds = 0;
-      for (; rounds < 8;) {
-        const m = await mutual();
-        const both = await Promise.all([
-          answer(deactivateAccount(ctx, m.p1, { reason: REASON })),
-          answer(deactivateAccount(ctx, m.p2, { reason: REASON })),
-        ]);
-        rounds += 1;
-        outcomes.push(both.join(' + '));
-        if (both.some(isDbError)) {
-          dbRounds += 1;
-          break;
-        }
+  // Unmarked in the review 09 fix round, part 4 (`lockPersonAndSubstitutes` lowest id first).
+  it("P-MR deterministic: the holder takes P1's account row (lowest id first); deactivateAccount(P1) waits; the holder then takes P2's; and up to 8 rounds of both at once", async () => {
+    const ctx = await sa();
+    // Control: the holder commits without the second lock.
+    const c = await mutual();
+    const control = await holdThen(
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [c.p1]],
+      () => deactivateAccount(ctx, c.p1, { reason: REASON }),
+      null,
+    );
+    const cState = await statuses(c);
+    // Probe, deterministic.
+    const d = await mutual();
+    const probe = await holdThen(
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [d.p1]],
+      () => deactivateAccount(ctx, d.p1, { reason: REASON }),
+      [`SELECT 1 AS locked FROM users WHERE id = $1 FOR NO KEY UPDATE`, [d.p2]],
+    );
+    const dState = await statuses(d);
+    // Real calls: both deactivations at once.
+    const outcomes: string[] = [];
+    let dbRounds = 0;
+    let rounds = 0;
+    for (; rounds < 8;) {
+      const m = await mutual();
+      const both = await Promise.all([
+        answer(deactivateAccount(ctx, m.p1, { reason: REASON })),
+        answer(deactivateAccount(ctx, m.p2, { reason: REASON })),
+      ]);
+      rounds += 1;
+      outcomes.push(both.join(' + '));
+      if (both.some(isDbError)) {
+        dbRounds += 1;
+        break;
       }
-      const obs = `ids: P1 < P2=${d.p1 < d.p2} | control (no second lock): ${holdLine(control)} ${cState} | probe (holder: P1, then P2): ${holdLine(probe)} ${dState} | real calls: rounds=${rounds} roundsWithDbError=${dbRounds} outcomes=${JSON.stringify([...new Set(outcomes)])}`;
-      out(`P-MR ${obs}`);
-      expect(control.waited && control.call === 'ok' && probe.waited && d.p1 < d.p2, `control ${obs}`).toBe(true);
-      expect({ call: isDbError(probe.call), holder: isDbError(probe.second), realRounds: dbRounds }, `P-MR ${obs}`).toEqual({
-        call: false,
-        holder: false,
-        realRounds: 0,
-      });
-    },
-    120_000,
-  );
+    }
+    const obs = `ids: P1 < P2=${d.p1 < d.p2} | control (no second lock): ${holdLine(control)} ${cState} | probe (holder: P1, then P2): ${holdLine(probe)} ${dState} | real calls: rounds=${rounds} roundsWithDbError=${dbRounds} outcomes=${JSON.stringify([...new Set(outcomes)])}`;
+    out(`P-MR ${obs}`);
+    expect(control.waited && control.call === 'ok' && probe.waited && d.p1 < d.p2, `control ${obs}`).toBe(true);
+    expect({ call: isDbError(probe.call), holder: isDbError(probe.second), realRounds: dbRounds }, `P-MR ${obs}`).toEqual({
+      call: false,
+      holder: false,
+      realRounds: 0,
+    });
+  }, 120_000);
 });
 
 // ── P-EX ─────────────────────────────────────────────────────────────────

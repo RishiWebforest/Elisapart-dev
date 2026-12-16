@@ -3,7 +3,7 @@
 // (non-sensitive) permissions that starts from a profile. Roles are never deleted, only deactivated.
 import { isUniqueViolation } from '../../db/conflicts';
 import { withScope, type Tx } from '../../db/scope';
-import { lockRole } from '../../platform/locks';
+import { lockPerson, lockRole } from '../../platform/locks';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
 import { permissionByKey, PROTECTED_FIELDS } from '../../platform/rights/catalogue';
@@ -305,6 +305,12 @@ export async function setRolePermissions(
   input: { version: number; permissionKeys: string[] },
 ): Promise<RoleDetail> {
   return withScope(scopeOf(ctx), async (tx) => {
+    // Review 09, F-09 (decision 7): the people before the role. A change of the role's rights writes the account row of
+    // everyone who ever held it (the rights-version trigger on `role_permissions`), and giving the role takes the
+    // person, then the role (shared): so the holders first, lowest id first, then the role. Someone given the role
+    // between this read and the role's lock is written without their lock, after their giving has committed.
+    const holders = await tx.roleAssignment.findMany({ where: { roleId }, select: { userId: true }, distinct: ['userId'] });
+    for (const userId of holders.map((row) => row.userId).sort()) await lockPerson(tx, userId);
     // Lock, then read: of two changes with the same version one counts, the other is told of the conflict.
     await lockRole(tx, roleId, 'exclusive');
     const role = await customRole(tx, ctx, roleId, input.version);

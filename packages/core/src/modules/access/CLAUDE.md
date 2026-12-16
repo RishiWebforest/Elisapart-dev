@@ -152,6 +152,15 @@ Review 06 fixes, part 5 (F-17, RE-5): a role with sensitive rights given for a t
 
 ## Review 08 fixes, part 4 (3 Dec 2026)
 
-- F-21: `deactivateAccount` locks the person and the people of their representations, highest id first (`lockPersonAndSubstitutes` in `hr/representation.service.ts`), so two people who stand in for each other, deactivated at once, take each other's accounts in one order. `runSensitiveGrantReminders` locks the person before it marks the role.
+- F-21: `deactivateAccount` locks the person and the people of their representations, highest id first (lowest id first since review 09; `lockPersonAndSubstitutes` in `hr/representation.service.ts`), so two people who stand in for each other, deactivated at once, take each other's accounts in one order. `runSensitiveGrantReminders` locks the person before it marks the role.
 - F-22 (X-21): `setGroupManager` and `changeHotelDirector` end a last role through the one way representations and fixed substitutes end (`endRepresentationsWhereGone`), as `endRoleAssignment` does, when the role ends now.
 - Tests: probes P-MR, P-GS; `review-08-fixes.test.ts` (part 4: the reminder mark with `holdThen`).
+
+## Review 09 fixes, part 4 (16 Dec 2026)
+
+- F-04 (decision 5): `changeHotelDirector` gives the new role before it asks who is gone (`endWhereGone`), so a director whose own role only changes between acting and permanent holds a role throughout and keeps their representations, fixed substitutes and taken-over tasks; no return summary is written. A director replaced by someone else is still gone. Probe P9-AD.
+- F-09 (decision 7), the person's lock lowest id first:
+  - `changeHotelDirector` locks the directors before and the new one, lowest id first, after the hotel and before any role is ended or given (ending one writes that person's account row through the rights-version trigger; giving one locks the new director).
+  - `setRolePermissions` locks everyone who ever held the role, lowest id first, before the role (exclusive): a change of the role's rights writes all their account rows through the trigger on `role_permissions`, and giving the role takes the person, then the role. Review 09 suspected the pair; reproduced with the hold (a deadlock), then fixed.
+  - `runSensitiveGrantReminders` reads the rights and roles it will remind of, then locks all their people lowest id first, before it marks any (one transaction marks several people's rows; the right's mark used to come before the person's lock: probe P9-SG).
+- Tests: probes P9-AD, P9-SG (`review-09-c.test.ts`); `review-09-fixes.test.ts` (part 4: Group structure, the custom role, each with `holdThen`).
