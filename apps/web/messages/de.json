@@ -4804,6 +4804,7 @@
     "error-no-times": "Dieses Schichtmodell hat noch keine Zeiten.",
     "error-not-on-day": "Diese Uhrzeit gibt es an dem Tag nicht: die Uhr wird eine Stunde vorgestellt.",
     "error-not-in-hotel": "Die Person arbeitet an diesem Tag nicht in diesem Hotel.",
+    "error-removed": "Diese Schicht wurde entfernt. Lege sie als neue Schicht an.",
     "error-too-long": "Eine Schicht dauert höchstens 24 Stunden.",
     "february-2026": "Februar 2026",
     "go-to-time-settings": "Zu den Zeit-Einstellungen",

@@ -4804,6 +4804,7 @@
     "error-no-times": "This shift model has no times yet.",
     "error-not-on-day": "This time does not exist on that day: the clocks go forward an hour.",
     "error-not-in-hotel": "The person does not work in this hotel on this day.",
+    "error-removed": "This shift was removed. Add it as a new shift.",
     "error-too-long": "A shift lasts at most 24 hours.",
     "february-2026": "February 2026",
     "go-to-time-settings": "Go to time settings",

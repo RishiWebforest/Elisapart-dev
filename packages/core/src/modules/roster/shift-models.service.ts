@@ -72,7 +72,8 @@ export function existsOn(day: string, time: string): boolean {
 
 /**
  * Review 08, F-14: the moment a clock time stands for on a Berlin day. A time the clock jumps over (spring) counts from
- * the first minute after the jump, so an end never falls before its start; a time that happens twice is its first.
+ * the first minute after the jump, so an end never falls before its start; a time that happens twice is its first
+ * (`berlinDayTime`, since review 09 F-05).
  */
 export function momentOf(day: string, time: string): Date {
   if (existsOn(day, time)) return berlinDayTime(day, time);

@@ -1,6 +1,6 @@
 // Review 09 fixes (docs/plans/review-09-fixes.md): the tests of each part beside the review's probes
 // (`review-09-a.test.ts` to `-c`). Hotels ZZK (part 2, leavers), ZZL (part 2, after the start), ZZM (part 2, one
-// department).
+// department), ZZO (part 3, a removed shift's id).
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   acknowledgeShiftChange,
@@ -30,7 +30,8 @@ import {
   type ShiftInput,
 } from '../src';
 import { shiftChangeAccess } from '../src/modules/roster/confirmation.service';
-import { berlinDayTime } from '../src/platform/dates';
+import { shiftMinutes } from '../src/modules/roster/shift-models.service';
+import { berlinDayTime, berlinTime } from '../src/platform/dates';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { deliverNotifications } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
@@ -310,4 +311,66 @@ describe('review 09 fixes, part 2: one department per confirmation (F-08, fixes 
     expect(await seen(h1)).toEqual({ week: 0, adm06: 0, dh01: 0, access: 'NOT_FOUND' });
     expect(await seen(h2)).toEqual({ week: 1, adm06: 1, dh01: 1, access: 'ok' });
   }, 90_000);
+});
+
+describe("review 09 fixes, part 3: a removed shift's id is not used again (F-02, decision 3)", () => {
+  it('a new shift under the id of a removed published shift is refused; a new id works; the same id twice still answers the shift', async () => {
+    const H = await makeHotel('ZZO', 1);
+    const p = await staff(H);
+    const m = nextMonday();
+    const made = await saveShift(await sa(), newId(), shiftIn(H, p.employeeId, plus(m, 2)));
+    // X-19: the same id again without a version answers the shift as it is.
+    const again = await saveShift(await sa(), made.shift.id, shiftIn(H, p.employeeId, plus(m, 2)));
+    expect(again.shift.version).toBe(made.shift.version);
+    await publishAs(await sa(), H, m);
+    expect(await answer(removeShift(await sa(), made.shift.id, { version: made.shift.version }))).toBe('ok');
+    // Under its id, on its own day or another: refused, and nothing is written.
+    const before = (await weekOf(H, m)).version;
+    expect(await answer(saveShift(await sa(), made.shift.id, shiftIn(H, p.employeeId, plus(m, 2))))).toBe('INVALID_STATE:id.removed');
+    expect(await answer(saveShift(await sa(), made.shift.id, shiftIn(H, p.employeeId, plus(m, 3))))).toBe('INVALID_STATE:id.removed');
+    expect((await weekOf(H, m)).version).toBe(before);
+    // A new id is the way: the next publication sends the removal and the addition.
+    expect(await answer(saveShift(await sa(), newId(), shiftIn(H, p.employeeId, plus(m, 3))))).toBe('ok');
+    expect(await answer(publishAs(await sa(), H, m))).toBe('ok');
+    const kinds = await system((tx) =>
+      tx.shiftChange.findMany({
+        where: { employeeId: p.employeeId, rosterVersion: { versionNo: 2 } },
+        select: { kind: true, shiftKey: true },
+      }),
+    );
+    expect(kinds.find((r) => r.shiftKey === made.shift.id)?.kind).toBe('REMOVED');
+    expect(kinds.filter((r) => r.kind === 'ADDED')).toHaveLength(1);
+    // A draft never published holds no published key: removed, its id may be used again.
+    const draft = await saveShift(await sa(), newId(), shiftIn(H, p.employeeId, plus(m, 4)));
+    await removeShift(await sa(), draft.shift.id, { version: draft.shift.version });
+    expect(await answer(saveShift(await sa(), draft.shift.id, shiftIn(H, p.employeeId, plus(m, 4))))).toBe('ok');
+  }, 60_000);
+});
+
+describe('review 09 fixes, part 3: a time that happens twice in October is its first occurrence (F-05, decision 6)', () => {
+  it('berlinDayTime on both clock-change nights, and the real minutes of shifts across the October hour', () => {
+    const instant = (d: string, t: string) => berlinDayTime(d, t).toISOString();
+    // October: 02:00 to 02:59 come twice; the first is summer time (UTC+2).
+    expect(instant('2027-10-31', '01:30')).toBe('2027-10-30T23:30:00.000Z');
+    expect(instant('2027-10-31', '02:00')).toBe('2027-10-31T00:00:00.000Z');
+    expect(instant('2027-10-31', '02:30')).toBe('2027-10-31T00:30:00.000Z');
+    expect(instant('2027-10-31', '02:59')).toBe('2027-10-31T00:59:00.000Z');
+    expect(instant('2027-10-31', '03:00')).toBe('2027-10-31T02:00:00.000Z');
+    expect(instant('2026-10-25', '02:30')).toBe('2026-10-25T00:30:00.000Z');
+    // March: 02:00 to 02:59 do not happen; the answer is as before and shows another time, so callers refuse it.
+    expect(instant('2027-03-28', '01:59')).toBe('2027-03-28T00:59:00.000Z');
+    expect(instant('2027-03-28', '02:30')).toBe('2027-03-28T01:30:00.000Z');
+    expect(berlinTime(berlinDayTime('2027-03-28', '02:30'))).toBe('03:30');
+    expect(instant('2027-03-28', '03:00')).toBe('2027-03-28T01:00:00.000Z');
+    // Ordinary days, summer and winter.
+    expect(instant('2027-06-15', '12:00')).toBe('2027-06-15T10:00:00.000Z');
+    expect(instant('2027-01-15', '12:00')).toBe('2027-01-15T11:00:00.000Z');
+    // Shifts: 01:30 to 02:30 is one real hour; 18:00 to 02:30 the next morning eight and a half; 01:30 to 03:30 three;
+    // the night shifts across the two changes as review 08 fixed them.
+    expect(shiftMinutes('2027-10-31', '01:30', '02:30', false)).toBe(60);
+    expect(shiftMinutes('2027-10-30', '18:00', '02:30', true)).toBe(510);
+    expect(shiftMinutes('2027-10-31', '01:30', '03:30', false)).toBe(180);
+    expect(shiftMinutes('2027-10-30', '22:00', '06:00', true)).toBe(540);
+    expect(shiftMinutes('2027-03-27', '22:00', '06:00', true)).toBe(420);
+  });
 });

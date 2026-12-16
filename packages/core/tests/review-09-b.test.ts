@@ -148,133 +148,129 @@ afterAll(async () => {
 // ── P9-RA ────────────────────────────────────────────────────────────────
 
 describe('P9-RA a shift removed and added again under the same id still moves it, and the week gets stuck', () => {
-  // KNOWN-ISSUE: review 09, F-02 (P9-RA)
-  it.fails(
-    'P9-RA K published on Wednesday; on Monday 09:00 removed and saved again under K on Tuesday; published on Wednesday 10:00',
-    async () => {
-      const H = hotelRA;
-      const dir = () => as(H.director);
-      const late = { startTime: '14:00', endTime: '22:00' };
-      // Control: the re-add takes a new id.
-      const mc = nextMonday();
-      const pc = await person(H);
-      const kc = await saveShift(await dir(), newId(), shiftIn(H, pc, plus(mc, 2), late));
-      await publishAs(await dir(), H, mc);
-      const cMonday = await at(H.director, berlinDayTime(mc, '09:00'));
-      const cRemove = await answer(removeShift(cMonday, kc.shift.id, { version: kc.shift.version }));
-      const cAdd = await answer(saveShift(cMonday, newId(), shiftIn(H, pc, plus(mc, 1), late)));
-      const cPublish = await answer(publishAs(await at(H.director, berlinDayTime(plus(mc, 2), '10:00')), H, mc));
+  // Review 09 fixes, part 3 (decision 3): the re-add under K is refused (`INVALID_STATE` `id.removed`), and the week
+  // publishes the removal. The control (a new id) is as the review wrote it.
+  it('P9-RA K published on Wednesday; on Monday 09:00 removed and saved again under K on Tuesday; published on Wednesday 10:00', async () => {
+    const H = hotelRA;
+    const dir = () => as(H.director);
+    const late = { startTime: '14:00', endTime: '22:00' };
+    // Control: the re-add takes a new id.
+    const mc = nextMonday();
+    const pc = await person(H);
+    const kc = await saveShift(await dir(), newId(), shiftIn(H, pc, plus(mc, 2), late));
+    await publishAs(await dir(), H, mc);
+    const cMonday = await at(H.director, berlinDayTime(mc, '09:00'));
+    const cRemove = await answer(removeShift(cMonday, kc.shift.id, { version: kc.shift.version }));
+    const cAdd = await answer(saveShift(cMonday, newId(), shiftIn(H, pc, plus(mc, 1), late)));
+    const cPublish = await answer(publishAs(await at(H.director, berlinDayTime(plus(mc, 2), '10:00')), H, mc));
 
-      // Probe: the re-add sends K again, without a version.
-      const m = nextMonday();
-      const p = await person(H);
-      const k = await saveShift(await dir(), newId(), shiftIn(H, p, plus(m, 2), late));
-      await publishAs(await dir(), H, m);
-      const monday = await at(H.director, berlinDayTime(m, '09:00'));
-      const removed = await answer(removeShift(monday, k.shift.id, { version: k.shift.version }));
-      const readded = await saveShift(monday, k.shift.id, shiftIn(H, p, plus(m, 1), late)).then(
-        (r) => `ok id=K day=${r.shift.shiftDate}`,
-        code,
-      );
-      const wednesday = await at(H.director, berlinDayTime(plus(m, 2), '10:00'));
-      const published = await answer(publishAs(wednesday, H, m));
-      const draftK = (await shiftsIn(H, m)).find((r) => r.id === k.shift.id);
-      const removeAtWed = draftK ? await answer(removeShift(wednesday, k.shift.id, { version: draftK.version })) : 'no draft K';
-      const publishedAgain = await answer(publishAs(wednesday, H, m));
-      const latestVersion = (await weekOf(H, m)).latestVersionNo;
+    // Probe: the re-add sends K again, without a version.
+    const m = nextMonday();
+    const p = await person(H);
+    const k = await saveShift(await dir(), newId(), shiftIn(H, p, plus(m, 2), late));
+    await publishAs(await dir(), H, m);
+    const monday = await at(H.director, berlinDayTime(m, '09:00'));
+    const removed = await answer(removeShift(monday, k.shift.id, { version: k.shift.version }));
+    const readded = await saveShift(monday, k.shift.id, shiftIn(H, p, plus(m, 1), late)).then(
+      (r) => `ok id=K day=${r.shift.shiftDate}`,
+      code,
+    );
+    const wednesday = await at(H.director, berlinDayTime(plus(m, 2), '10:00'));
+    const published = await answer(publishAs(wednesday, H, m));
+    const draftK = (await shiftsIn(H, m)).find((r) => r.id === k.shift.id);
+    const removeAtWed = draftK ? await answer(removeShift(wednesday, k.shift.id, { version: draftK.version })) : 'no draft K';
+    const publishedAgain = await answer(publishAs(wednesday, H, m));
+    const latestVersion = (await weekOf(H, m)).latestVersionNo;
 
-      // Variant (print only): K on Tuesday, removed on Monday and added again under K on Thursday; published on Wednesday.
-      const mv = nextMonday();
-      const pv = await person(H);
-      const kv = await saveShift(await dir(), newId(), shiftIn(H, pv, plus(mv, 1), late));
-      await publishAs(await dir(), H, mv);
-      const vMonday = await at(H.director, berlinDayTime(mv, '09:00'));
-      const vRemoved = await answer(removeShift(vMonday, kv.shift.id, { version: kv.shift.version }));
-      const vAdded = await answer(saveShift(vMonday, kv.shift.id, shiftIn(H, pv, plus(mv, 3), late)));
-      const vPublished = await publishAs(await at(H.director, berlinDayTime(plus(mv, 2), '10:00')), H, mv).then(
-        (rows) => `ok v${rows[0]?.versionNo}`,
-        code,
-      );
-      const vLatest = (await latestOf(H, mv)).filter((r) => r.shiftKey === kv.shift.id).map((r) => r.shiftDate.toISOString().slice(0, 10));
-      const vDraft = (await shiftsIn(H, mv)).filter((r) => r.id === kv.shift.id).map((r) => r.shiftDate.toISOString().slice(0, 10));
-      const vChange = await system((tx) =>
-        tx.shiftChange.findMany({
-          where: { shiftKey: kv.shift.id, rosterVersion: { versionNo: 2 } },
-          select: { kind: true, changedFields: true, requiresAcknowledgment: true },
-        }),
-      );
+    // Variant (print only): K on Tuesday, removed on Monday and added again under K on Thursday; published on Wednesday.
+    const mv = nextMonday();
+    const pv = await person(H);
+    const kv = await saveShift(await dir(), newId(), shiftIn(H, pv, plus(mv, 1), late));
+    await publishAs(await dir(), H, mv);
+    const vMonday = await at(H.director, berlinDayTime(mv, '09:00'));
+    const vRemoved = await answer(removeShift(vMonday, kv.shift.id, { version: kv.shift.version }));
+    const vAdded = await answer(saveShift(vMonday, kv.shift.id, shiftIn(H, pv, plus(mv, 3), late)));
+    const vPublished = await publishAs(await at(H.director, berlinDayTime(plus(mv, 2), '10:00')), H, mv).then(
+      (rows) => `ok v${rows[0]?.versionNo}`,
+      code,
+    );
+    const vLatest = (await latestOf(H, mv)).filter((r) => r.shiftKey === kv.shift.id).map((r) => r.shiftDate.toISOString().slice(0, 10));
+    const vDraft = (await shiftsIn(H, mv)).filter((r) => r.id === kv.shift.id).map((r) => r.shiftDate.toISOString().slice(0, 10));
+    const vChange = await system((tx) =>
+      tx.shiftChange.findMany({
+        where: { shiftKey: kv.shift.id, rosterVersion: { versionNo: 2 } },
+        select: { kind: true, changedFields: true, requiresAcknowledgment: true },
+      }),
+    );
 
-      const obs = `control (re-add with a new id on Tuesday): remove at Mon 09:00=${cRemove} add=${cAdd} publish at Wed 10:00=${cPublish} | probe: K on Wed ${plus(m, 2)} published; at Mon 09:00 removeShift(K)=${removed} saveShift(K, Tue ${plus(m, 1)}, no version)=${readded} | publish at Wed 10:00=${published} | removeShift(K) at Wed=${removeAtWed} | publish again at Wed=${publishedAgain} | latest version=${latestVersion} | variant: K on Tue ${plus(mv, 1)}; Mon remove=${vRemoved} re-add K on Thu ${plus(mv, 3)}=${vAdded}; Wed publish=${vPublished}; latest version holds K on ${vLatest.join(',') || 'no day'}; draft K on ${vDraft.join(',') || 'no day'}; v2 change of K=${JSON.stringify(vChange)}`;
-      out(`P9-RA ${obs}`);
-      expect(cRemove === 'ok' && cAdd === 'ok' && cPublish === 'ok' && removed === 'ok' && readded.startsWith('ok'), `control ${obs}`).toBe(
-        true,
-      );
-      expect({ publishIsDbError: isDbError(published) }, `P9-RA ${obs}`).toEqual({ publishIsDbError: false });
-    },
-    90_000,
-  );
+    const obs = `control (re-add with a new id on Tuesday): remove at Mon 09:00=${cRemove} add=${cAdd} publish at Wed 10:00=${cPublish} | probe: K on Wed ${plus(m, 2)} published; at Mon 09:00 removeShift(K)=${removed} saveShift(K, Tue ${plus(m, 1)}, no version)=${readded} | publish at Wed 10:00=${published} | removeShift(K) at Wed=${removeAtWed} | publish again at Wed=${publishedAgain} | latest version=${latestVersion} | variant: K on Tue ${plus(mv, 1)}; Mon remove=${vRemoved} re-add K on Thu ${plus(mv, 3)}=${vAdded}; Wed publish=${vPublished}; latest version holds K on ${vLatest.join(',') || 'no day'}; draft K on ${vDraft.join(',') || 'no day'}; v2 change of K=${JSON.stringify(vChange)}`;
+    out(`P9-RA ${obs}`);
+    expect(cRemove === 'ok' && cAdd === 'ok' && cPublish === 'ok' && removed === 'ok', `control ${obs}`).toBe(true);
+    expect({ readded, published, publishIsDbError: isDbError(published), vAdded }, `P9-RA ${obs}`).toEqual({
+      readded: 'INVALID_STATE:id.removed',
+      published: 'ok',
+      publishIsDbError: false,
+      vAdded: 'INVALID_STATE:id.removed',
+    });
+  }, 90_000);
 });
 
 // ── P9-OC ────────────────────────────────────────────────────────────────
 
 describe('P9-OC the hour that happens twice in October is taken as its second occurrence', () => {
-  // KNOWN-ISSUE: review 09, F-05 (P9-OC)
-  it.fails(
-    'P9-OC momentOf and shiftMinutes on 2027-10-31; a night shift 2027-10-30 18:00-02:30 saved and published on 2027-10-20',
-    async () => {
-      const H = hotelOC;
-      const iso = (d: Date) => d.toISOString();
-      const pure = {
-        moment0230: iso(momentOf('2027-10-31', '02:30')),
-        minutes0130to0230: shiftMinutes('2027-10-31', '01:30', '02:30', false),
-        night1800to0230: shiftMinutes('2027-10-30', '18:00', '02:30', true),
-      };
-      const pureControl = { moment0130: iso(momentOf('2027-10-31', '01:30')), moment0330: iso(momentOf('2027-10-31', '03:30')) };
-      // Database: now 2027-10-20 12:00 Berlin; the people entered long before.
-      const ctx = await at(H.director, berlinDayTime('2027-10-20', '12:00'));
-      const p = await person(H, '2026-01-05');
-      const q = await person(H, '2026-01-05');
-      const night = await saveShift(
-        ctx,
-        newId(),
-        shiftIn(H, p, '2027-10-30', { startTime: '18:00', endTime: '02:30', endsNextDay: true }),
-      ).then(
-        (r) => ({ answer: 'ok', minutes: r.shift.plannedMinutes, id: r.shift.id }),
-        (error: unknown) => ({ answer: code(error), minutes: -1, id: '' }),
-      );
-      const control = await saveShift(
-        ctx,
-        newId(),
-        shiftIn(H, q, '2027-10-30', { startTime: '22:00', endTime: '06:00', endsNextDay: true }),
-      ).then(
-        (r) => ({ answer: 'ok', minutes: r.shift.plannedMinutes }),
-        (error: unknown) => ({ answer: code(error), minutes: -1 }),
-      );
-      const published = await answer(publishAs(ctx, H, '2027-10-25'));
-      const row = (await latestOf(H, '2027-10-25')).find((r) => r.shiftKey === night.id);
-      const end = row ? iso(row.plannedEndAt) : 'missing';
-      const start = row ? iso(row.plannedStartAt) : 'missing';
-      const obs = `pure: momentOf(2027-10-31, 02:30)=${pure.moment0230} (expected 2027-10-31T00:30:00.000Z) shiftMinutes(31st, 01:30-02:30)=${pure.minutes0130to0230} (expected 60) shiftMinutes(30th, 18:00-02:30 +1)=${pure.night1800to0230} (expected 510) | control pure: momentOf(01:30)=${pureControl.moment0130} momentOf(03:30)=${pureControl.moment0330} | database (now 2027-10-20 12:00): save 18:00-02:30 (+1)=${night.answer} plannedMinutes=${night.minutes} | control 22:00-06:00 (+1)=${control.answer} plannedMinutes=${control.minutes} | publish week 2027-10-25=${published} published planned_start_at=${start} planned_end_at=${end} (expected 2027-10-31T00:30:00.000Z)`;
-      out(`P9-OC ${obs}`);
-      expect(
-        pureControl.moment0130 === '2027-10-30T23:30:00.000Z' &&
-          pureControl.moment0330 === '2027-10-31T02:30:00.000Z' &&
-          control.answer === 'ok' &&
-          control.minutes === 540 &&
-          night.answer === 'ok' &&
-          published === 'ok',
-        `control ${obs}`,
-      ).toBe(true);
-      expect({ ...pure, plannedMinutes: night.minutes, plannedEndAt: end }, `P9-OC ${obs}`).toEqual({
-        moment0230: '2027-10-31T00:30:00.000Z',
-        minutes0130to0230: 60,
-        night1800to0230: 510,
-        plannedMinutes: 510,
-        plannedEndAt: '2027-10-31T00:30:00.000Z',
-      });
-    },
-    60_000,
-  );
+  // Review 09 fixes, part 3 (decision 6): fixed in `berlinDayTime`; unmarked.
+  it('P9-OC momentOf and shiftMinutes on 2027-10-31; a night shift 2027-10-30 18:00-02:30 saved and published on 2027-10-20', async () => {
+    const H = hotelOC;
+    const iso = (d: Date) => d.toISOString();
+    const pure = {
+      moment0230: iso(momentOf('2027-10-31', '02:30')),
+      minutes0130to0230: shiftMinutes('2027-10-31', '01:30', '02:30', false),
+      night1800to0230: shiftMinutes('2027-10-30', '18:00', '02:30', true),
+    };
+    const pureControl = { moment0130: iso(momentOf('2027-10-31', '01:30')), moment0330: iso(momentOf('2027-10-31', '03:30')) };
+    // Database: now 2027-10-20 12:00 Berlin; the people entered long before.
+    const ctx = await at(H.director, berlinDayTime('2027-10-20', '12:00'));
+    const p = await person(H, '2026-01-05');
+    const q = await person(H, '2026-01-05');
+    const night = await saveShift(
+      ctx,
+      newId(),
+      shiftIn(H, p, '2027-10-30', { startTime: '18:00', endTime: '02:30', endsNextDay: true }),
+    ).then(
+      (r) => ({ answer: 'ok', minutes: r.shift.plannedMinutes, id: r.shift.id }),
+      (error: unknown) => ({ answer: code(error), minutes: -1, id: '' }),
+    );
+    const control = await saveShift(
+      ctx,
+      newId(),
+      shiftIn(H, q, '2027-10-30', { startTime: '22:00', endTime: '06:00', endsNextDay: true }),
+    ).then(
+      (r) => ({ answer: 'ok', minutes: r.shift.plannedMinutes }),
+      (error: unknown) => ({ answer: code(error), minutes: -1 }),
+    );
+    const published = await answer(publishAs(ctx, H, '2027-10-25'));
+    const row = (await latestOf(H, '2027-10-25')).find((r) => r.shiftKey === night.id);
+    const end = row ? iso(row.plannedEndAt) : 'missing';
+    const start = row ? iso(row.plannedStartAt) : 'missing';
+    const obs = `pure: momentOf(2027-10-31, 02:30)=${pure.moment0230} (expected 2027-10-31T00:30:00.000Z) shiftMinutes(31st, 01:30-02:30)=${pure.minutes0130to0230} (expected 60) shiftMinutes(30th, 18:00-02:30 +1)=${pure.night1800to0230} (expected 510) | control pure: momentOf(01:30)=${pureControl.moment0130} momentOf(03:30)=${pureControl.moment0330} | database (now 2027-10-20 12:00): save 18:00-02:30 (+1)=${night.answer} plannedMinutes=${night.minutes} | control 22:00-06:00 (+1)=${control.answer} plannedMinutes=${control.minutes} | publish week 2027-10-25=${published} published planned_start_at=${start} planned_end_at=${end} (expected 2027-10-31T00:30:00.000Z)`;
+    out(`P9-OC ${obs}`);
+    expect(
+      pureControl.moment0130 === '2027-10-30T23:30:00.000Z' &&
+        pureControl.moment0330 === '2027-10-31T02:30:00.000Z' &&
+        control.answer === 'ok' &&
+        control.minutes === 540 &&
+        night.answer === 'ok' &&
+        published === 'ok',
+      `control ${obs}`,
+    ).toBe(true);
+    expect({ ...pure, plannedMinutes: night.minutes, plannedEndAt: end }, `P9-OC ${obs}`).toEqual({
+      moment0230: '2027-10-31T00:30:00.000Z',
+      minutes0130to0230: 60,
+      night1800to0230: 510,
+      plannedMinutes: 510,
+      plannedEndAt: '2027-10-31T00:30:00.000Z',
+    });
+  }, 60_000);
 });
 
 // ── P9-CI ────────────────────────────────────────────────────────────────

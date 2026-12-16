@@ -47,7 +47,7 @@ A task has a due day (`dueOn`, optional when changed, required in the new-task f
 | Day and time | That moment | false | That moment |
 | Nothing | null | true | Never |
 
-A clock time that does not exist on its day (02:00 to 02:59 on the night the clocks go forward) is refused: `VALIDATION_ERROR` 400, field `dueTime`, reason `no_such_time` (rule DT-1, slice 2a; review 03 F-08). A time in the hour that comes twice in autumn is accepted; one of its two moments is stored.
+A clock time that does not exist on its day (02:00 to 02:59 on the night the clocks go forward) is refused: `VALIDATION_ERROR` 400, field `dueTime`, reason `no_such_time` (rule DT-1, slice 2a; review 03 F-08). A time in the hour that comes twice in autumn is accepted; its first moment (summer time) is stored (`berlinDayTime`, since review 09 fixes, part 3).
 
 Overdue is derived, never stored: open or in progress, and `dueAt <= now`. A task whose time has passed leaves "today" for "overdue" the same day. A time of 00:00 belongs to the day it is entered for (`allDay` tells it apart from "by the end of the day before"). A time without a day is refused (`VALIDATION_ERROR` 400, field `dueTime`, reason `needs_day`). The history records `dueOn` and `dueTime` as separate fields.
 

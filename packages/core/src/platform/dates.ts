@@ -62,13 +62,22 @@ export function berlinDayEnd(day: string): Date {
   return berlinDayStart(nextDay(day));
 }
 
-/** The instant a Berlin clock shows `time` (HH:mm) on a calendar day (YYYY-MM-DD). */
+/**
+ * The instant a Berlin clock shows `time` (HH:mm) on a calendar day (YYYY-MM-DD). A time the clock shows twice (02:00
+ * to 02:59 on the last Sunday of October) is its first occurrence, in summer time (rule DT-1; review 09, F-05,
+ * decision 6). A time the clock jumps over (the last Sunday of March) has no instant: the answer then shows another
+ * time, which is how callers tell (`berlinTime(berlinDayTime(day, time)) !== time`).
+ */
 export function berlinDayTime(day: string, time: string): Date {
   const [hours, minutes] = time.split(':').map(Number);
   const asUtc = dateOnly(day).getTime() + ((hours ?? 0) * 60 + (minutes ?? 0)) * 60_000;
   // As in berlinDayStart: the offset of the UTC guess, corrected once for the hours around a clock change.
   const first = new Date(asUtc - berlinOffsetMinutes(new Date(asUtc)) * 60_000);
-  return new Date(asUtc - berlinOffsetMinutes(first) * 60_000);
+  const found = new Date(asUtc - berlinOffsetMinutes(first) * 60_000);
+  // In the hour that comes twice that lands on the second occurrence (winter time). One hour earlier the clock showed
+  // the same time when the offset there is one hour more: then that is the first occurrence.
+  const hourBefore = new Date(found.getTime() - 3_600_000);
+  return berlinOffsetMinutes(hourBefore) - berlinOffsetMinutes(found) === 60 ? hourBefore : found;
 }
 
 /** The Berlin clock time of an instant, as HH:mm. */

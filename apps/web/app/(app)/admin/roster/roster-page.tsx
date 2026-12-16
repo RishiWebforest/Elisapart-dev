@@ -215,6 +215,9 @@ export function RosterPage({
       }
       if (form || Object.keys(fields).length > 0) return { form, fields };
     }
+    // Review 09, F-02: the screens always make a new id, so this reads only for a request from elsewhere.
+    if (error instanceof ApiError && error.code === 'INVALID_STATE' && error.details.some((d) => d.code === 'removed'))
+      return { form: t('error-removed'), fields: {} };
     if (error instanceof ApiError && error.code === 'INVALID_STATE') return { form: t('past-week-read-only'), fields: {} };
     return hrErrors(error, say, shared);
   };

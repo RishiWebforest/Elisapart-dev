@@ -39,6 +39,11 @@ const invalid = (field: string, code: string, message: string) =>
 const conflict = () => new AppError('VERSION_CONFLICT', 409, 'Someone else changed this in the meantime. Please reload.');
 const weekOver = () => new AppError('INVALID_STATE', 409, 'This week is over; its roster stays as it was planned.');
 const dayOver = () => new AppError('INVALID_STATE', 409, 'This day has passed; its published shifts stay as they were published.');
+/** Review 09, F-02 (decision 3): the id of a published shift that was removed. */
+const removedKey = () =>
+  new AppError('INVALID_STATE', 409, 'This shift was removed; add a new one.', [
+    { field: 'id', code: 'removed', message: 'A removed shift is not added again under its id' },
+  ]);
 
 const addDays = (day: string, days: number) => dayOf(new Date(dateOnly(day).getTime() + days * DAY));
 /** The Monday of the week a day lies in (OQ-12). */
@@ -613,7 +618,7 @@ export async function checkShiftFacts(
  * ADM-03: makes a draft shift, or changes one (R-1, R-3 to R-7). The person works in the hotel that day; the model,
  * if named, is usable there and gives its name; the department is the person's unless another of the hotel is
  * named; a home-office day needs the person's home-office right. The same id again without a version answers the
- * shift as it is (X-19).
+ * shift as it is (X-19). The id of a published shift that was removed is not used again (review 09, F-02).
  */
 export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput): Promise<{ shift: RosterShift; weekVersion: number }> {
   if (ctx.viewAs) throw readOnly();
@@ -636,6 +641,11 @@ export async function saveShift(ctx: AuthContext, id: string, input: ShiftInput)
       return { shift: shiftOf(existing), weekVersion: week.version };
     }
     if (!existing && input.version !== undefined) throw notFound();
+    // Review 09, F-02 (decision 3): a published shift keeps its key for good, so a new shift under the key of one that
+    // was removed would be a move under the same id (and could put one key in two weeks). Published rows are never
+    // changed or deleted, so this read needs no lock. The screens always make a new id.
+    if (!existing && (await tx.publishedShift.findFirst({ where: { unitId: input.unitId, shiftKey: id }, select: { id: true } })))
+      throw removedKey();
     // Review 08, F-06 (decision 5): a shift keeps its day and its person, as on the screens; a move is a removal
     // and an addition. So a change never leaves its week, and never lands on a day that has passed by the next
     // publication.
