@@ -79,6 +79,8 @@ export interface RepresentationPage {
 const nameOf = (user: { id: string; displayName: string }): PersonRef => ({ userId: user.id, name: user.displayName });
 const dayOf = (date: Date) => date.toISOString().slice(0, 10);
 const people = { select: { id: true, displayName: true } } as const;
+/** How many people the substitute picker offers at once (ADM-24); a search finds the others. */
+const PICKER_SIZE = 30;
 
 /** RE-1, RE-6, review 05 F-06: an internal, active colleague of the hotel for the whole period. */
 const worksIn = (tx: Tx, userId: string, unitId: string, from: Date, until: Date | null = null) =>
@@ -209,26 +211,39 @@ export async function substituteCandidates(ctx: AuthContext, employeeId: string,
     await authorize(tx, ctx, MANAGE, { unitId, access: 'write' });
     // F-36: the picker offers only whom the server accepts: an active internal colleague of the hotel
     // today (F-06), not the person, not the reader (decision 5c).
-    const rows = await tx.user.findMany({
-      where: {
-        status: 'ACTIVE',
-        kind: 'INTERNAL',
-        id: { notIn: [ctx.principal.userId, ...(user ? [user.id] : [])] },
-        // Review 07, F-17: a role that ends on a later day counts, as in `worksIn` (`openAssignment`).
-        roleAssignments: {
-          some: {
-            ...openAssignment(ctx.now),
-            OR: [{ scopeUnitId: unitId }, { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE', 'UNIT_GROUP'] } }],
-          },
+    // Review 09, F-06 (fixes decision 1): the hotel's own people first (a role in this hotel), then those whose
+    // role over several hotels covers it, each by name, 30 in all. Accounts with group-wide roles (the Super
+    // Admins among them) also work in the hotel by `worksIn`, but they no longer push a colleague of the hotel off
+    // the list; a search finds everyone, as before.
+    const excluded = [ctx.principal.userId, ...(user ? [user.id] : [])];
+    const ask = (reach: Record<string, unknown>, notIn: string[], take: number) =>
+      tx.user.findMany({
+        where: {
+          status: 'ACTIVE',
+          kind: 'INTERNAL',
+          id: { notIn },
+          // Review 07, F-17: a role that ends on a later day counts, as in `worksIn` (`openAssignment`).
+          roleAssignments: { some: { ...openAssignment(ctx.now), ...reach } },
+          ...(q ? { displayName: { contains: q, mode: 'insensitive' as const } } : {}),
         },
-        ...(q ? { displayName: { contains: q, mode: 'insensitive' as const } } : {}),
-      },
-      orderBy: { displayName: 'asc' },
-      take: 30,
-      ...people,
-    });
+        orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
+        take,
+        ...people,
+      });
     const accepted: PersonRef[] = [];
-    for (const row of rows) if (await worksIn(tx, row.id, unitId, ctx.now)) accepted.push(nameOf(row));
+    const own = await ask({ scopeUnitId: unitId }, excluded, PICKER_SIZE);
+    for (const row of own) if (await worksIn(tx, row.id, unitId, ctx.now)) accepted.push(nameOf(row));
+    if (accepted.length < PICKER_SIZE) {
+      const wide = await ask(
+        { scopeType: { in: ['ALL_HOTELS', 'GROUP_WIDE', 'UNIT_GROUP'] } },
+        [...excluded, ...own.map((row) => row.id)],
+        PICKER_SIZE,
+      );
+      for (const row of wide) {
+        if (accepted.length >= PICKER_SIZE) break;
+        if (await worksIn(tx, row.id, unitId, ctx.now)) accepted.push(nameOf(row));
+      }
+    }
     return accepted;
   });
 }

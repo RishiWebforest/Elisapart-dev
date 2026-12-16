@@ -320,13 +320,18 @@ describe('review 07 fixes, part 3: the reported points of F-17', () => {
     const p = await withAccount([['EMP', unitA]]);
     const colleague = await createUser();
     await assignRole(colleague, 'EMP', unitA);
+    // Review 09, F-13 (part 0): the apartments picker hands out people 30 at a time by name, so the test finds its
+    // colleague by a name of its own, not on a first page that other files' accounts can fill.
+    const name = `Kollege F17 ${newId().slice(-8)}`;
+    await system((tx) => tx.user.update({ where: { id: colleague }, data: { displayName: name } }));
     const role = await system((tx) =>
       tx.roleAssignment.findFirstOrThrow({ where: { userId: colleague, scopeUnitId: unitA }, select: { id: true } }),
     );
     await endRoleAssignment(await sa(), colleague, role.id, { endOn: day(30) });
     clearGrantCache();
+    // Review 09, F-06: the substitute picker lists the hotel's own people first, so no search is needed.
     expect((await substituteCandidates(await sa(), p.id, null)).map((row) => row.userId)).toContain(colleague);
-    expect((await locationChoices(await sa(), unitA, null)).people.map((row) => row.userId)).toContain(colleague);
+    expect((await locationChoices(await sa(), unitA, name)).people.map((row) => row.userId)).toContain(colleague);
   });
 });
 

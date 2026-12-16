@@ -257,3 +257,7 @@ Migration `review_06_fixes`: working conditions, salaries and bank details are r
 - F-19 (regression of review 07): when a head is set, a profile counts as held only when it runs at the head's start without an end; one that ended earlier today is given again, one that ends later leaves the profile waiting for the admins.
 - F-20: a deactivated record refuses the person's own document upload (`INVALID_STATE`).
 - Tests: probes P-DN, P-LX, P-MR, P-HP, P-OU; `review-08-fixes.test.ts` (part 4: the tie move and the take-over with `holdThen`).
+
+## Review 09 fixes (16 Dec 2026)
+
+- Part 0, F-06 (fixes decision 1): the substitute picker (`substituteCandidates`, ADM-24) lists the hotel's own people first (a role in this hotel), then the accounts whose role over several hotels covers it, each by name, 30 in all; a search finds everyone. Group-wide accounts (the Super Admins) work in every hotel by `worksInUnit`, so they stay offered, after the colleagues. Probe P9-SP (`review-09-c.test.ts`).
