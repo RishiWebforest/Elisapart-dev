@@ -274,7 +274,8 @@ No deprecated, end-of-life or outdated packages (Rishi, 17 Nov 2026). Every pack
 | prisma, @prisma/* | 7.10 | 8.0 release candidate | 8 is not released yet | Prisma 8 is stable |
 | @types/node | 24 | 26 | Matches the Node version we run (24 LTS) | We move to the next Node LTS |
 | picomatch (accepted advisory) | 4.0.7 | 4.0.7 | GHSA-fc5q-39xc-vjpf (ReDoS, high) has no patched version. Reached only through lint and test tools; patterns come from our own config, never from users. Ignored by ID in `pnpm-workspace.yaml` (`auditConfig`), so every other advisory still fails the audit | A patched picomatch is released; then remove the entry |
-| minimatch (override) | 11.0 | 11.0 | Forced up for GHSA-g3hv-75wg-m249 under typescript-eslint, which still asks for ^10 (`overrides` in `pnpm-workspace.yaml`) | typescript-eslint's range includes 11; then remove the override |
+| minimatch (override) | 11.0.13 | 11.0.13 | Forced up for GHSA-g3hv-75wg-m249 under typescript-eslint, which still asks for ^10, and to 11.0.10 or newer for GHSA-3924-r96c-gp9w (16 Dec 2026) (`overrides` in `pnpm-workspace.yaml`) | typescript-eslint's range includes 11.0.10; then remove the override |
+| cross-spawn (override) | 7.1.2 | 7.1.2 | Forced up for three advisories (one critical, two high; command and argument injection on Windows only) under ESLint, typescript-eslint and the Prisma tools, which ask for ^7.0 (`overrides` in `pnpm-workspace.yaml`, 16 Dec 2026) | Those packages' own lock or range reaches 7.1.1; then remove the override |
 | effect (override) | 3.22 | 3.22 | Forced up for GHSA-7589-6fvf-x4pw (ReDoS, high) under `@prisma/config`, which pins 3.20 (`overrides` in `pnpm-workspace.yaml`). Reached only by the Prisma command line reading our own config | Prisma's own pin includes the fix; then remove the override |
 
 - **Runtime:** Node 24 LTS (`.nvmrc`, `engines`). pnpm 12, installed with npm: corepack can't run pnpm 12 and leaves Node from version 25.
