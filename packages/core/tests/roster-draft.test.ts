@@ -22,6 +22,7 @@ import {
   type ShiftInput,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
+import { holdLine, holdThen } from '../src/testing/hold';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, readerOfTwoHotels, system } from './helpers';
 
 const day = dayFromToday;
@@ -255,15 +256,25 @@ describe('the draft of a week (R-1 to R-7)', () => {
     );
   });
 
+  // Review 09 fixes, part 5 (F-13): the hold holds both people, so both saves wait and are let go together into the
+  // first shift of a week that does not exist yet.
   it('two first shifts of a new week at the same moment make one week', async () => {
     const people = [await person(), await person()];
     const shiftDate = day(15);
     const ctx = await as(director);
-    await Promise.all(people.map((p) => saveShift(ctx, newId(), shift(p, { shiftDate }))));
+    let answers: string[] = [];
+    const held = await holdThen(
+      ['SELECT 1 FROM employees WHERE id = ANY($1::uuid[]) FOR NO KEY UPDATE', [people]],
+      async () => {
+        answers = await Promise.all(people.map((p) => answer(saveShift(ctx, newId(), shift(p, { shiftDate })))));
+      },
+      null,
+      2,
+    );
     const weeks = await system((tx) =>
       tx.rosterWeek.count({ where: { unitId: unitA, weekStart: new Date(`${mondayOf(shiftDate)}T00:00:00Z`) } }),
     );
-    expect(weeks).toBe(1);
+    expect({ waited: held.waited, answers, weeks }, holdLine(held)).toEqual({ waited: true, answers: ['ok', 'ok'], weeks: 1 });
   });
 });
 

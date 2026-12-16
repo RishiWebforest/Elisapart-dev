@@ -74,7 +74,12 @@ export async function createUserWithPassword(
 }
 
 /** Gives a user a standard or seeded role in one unit (or group-wide for SA with `unitId` omitted). */
-export async function assignRole(userId: string, roleKey: string, unitId?: string): Promise<void> {
+/**
+ * A role for a test account, from now (the database's clock), or from `options.validFrom` for a test that sets
+ * the clock to a fixed day (review 09 fixes, part 5: a role given at the real time does not exist on a fixed day
+ * once the real clock has passed it).
+ */
+export async function assignRole(userId: string, roleKey: string, unitId?: string, options: { validFrom?: Date } = {}): Promise<void> {
   await system(async (tx) => {
     const role = await tx.role.findUniqueOrThrow({ where: { key: roleKey } });
     await tx.roleAssignment.create({
@@ -86,6 +91,7 @@ export async function assignRole(userId: string, roleKey: string, unitId?: strin
         scopeUnitId: unitId ?? null,
         reason: unitId ? null : 'test',
         assignedById: userId,
+        ...(options.validFrom ? { validFrom: options.validFrom } : {}),
       },
     });
   });

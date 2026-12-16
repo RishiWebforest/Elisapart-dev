@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { clearGrantCache, disconnectDb, normalIban } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { CLIENT_MODELS, CLIENT_PEOPLE, clientIban, seedClientHotel } from '../scripts/demo-client-data';
-import { assignRole, createUnit, createUser, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
 
 const count = <T>(items: readonly T[], key: (item: T) => string) =>
   items.reduce<Record<string, number>>((all, item) => ({ ...all, [key(item)]: (all[key(item)] ?? 0) + 1 }), {});
@@ -100,6 +100,32 @@ describe('the client demo: invented people shaped like the export', () => {
         await system((tx) => tx.shiftChange.count({ where: { unitId: hotel, requiresAcknowledgment: true, acknowledgedAt: null } })),
       ).toBe(1);
       expect(await system((tx) => tx.rosterDraftComment.count({ where: { unitId: hotel } }))).toBe(1);
+      // Review 09 fixes, part 5 (F-13): Roster & Time went live through the go-live service (review 08, F-10): both
+      // modules in production, approved for today with the demo's note, and the approval's history line.
+      const live = await system((tx) =>
+        tx.unitModule.findMany({ where: { unitId: hotel, module: { in: ['roster', 'time'] } }, select: { module: true, stage: true } }),
+      );
+      const approvals = await system((tx) =>
+        tx.goLiveRecord.findMany({
+          where: { unitId: hotel, module: { in: ['roster', 'time'] } },
+          select: { module: true, effectiveDate: true, note: true },
+        }),
+      );
+      const history = await system((tx) =>
+        tx.auditEntry.findMany({ where: { unitId: hotel, entityType: 'GoLiveRecord', action: 'APPROVE' }, select: { changes: true } }),
+      );
+      const rowsApproved = history.flatMap((entry) =>
+        (entry.changes as { field: string; new: unknown }[]).filter((change) => change.field === 'row').map((change) => change.new),
+      );
+      expect({
+        stages: Object.fromEntries(live.map((row) => [row.module, row.stage])),
+        approvals: approvals.map((row) => `${row.module} ${row.effectiveDate.toISOString().slice(0, 10)} ${row.note}`).sort(),
+        historyLine: rowsApproved.includes('roster-time'),
+      }).toEqual({
+        stages: { roster: 'PRODUCTION', time: 'PRODUCTION' },
+        approvals: [`roster ${dayFromToday(0)} Vorführung: Dienstplan`, `time ${dayFromToday(0)} Vorführung: Dienstplan`],
+        historyLine: true,
+      });
     });
   });
 });

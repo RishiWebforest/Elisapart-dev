@@ -278,6 +278,39 @@ test('a department head reads the draft of their department and comments; the pl
     await sheet.getByLabel('Modell').selectOption({ label: 'Früh (06:30–14:30)' });
     await sheet.getByRole('button', { name: 'Speichern' }).click();
     await expect(page.locator('[data-roster-person="Laura Akte"] [data-shift="06:30-14:30"]')).toBeVisible();
+    // Review 09 fixes, part 5 (F-13): a person of another department with a shift in the same week, made by this flow,
+    // so "only the people of the department Uwe heads" can fail also when the flow runs alone.
+    const origin = { origin: new URL(page.url()).origin };
+    const run = Date.now().toString(36).slice(-5).toUpperCase();
+    const otherDepartment = await page.request.put(`/api/v1/admin/departments/${v7()}`, {
+      headers: origin,
+      data: { code: `HW${run}`, name: `Hauswirtschaft ${run}`, unitId: hotel },
+    });
+    expect(otherDepartment.status()).toBe(201);
+    const [rezeption] = await systemRows<{ id: string }>(
+      `SELECT id FROM master_values WHERE list_key = 'employee-function' AND unit_id IS NULL AND label = 'Rezeption'`,
+    );
+    const otherId = v7();
+    const otherPerson = await page.request.put(`/api/v1/admin/employees/${otherId}`, {
+      headers: origin,
+      data: {
+        employeeNumber: `HW-${run}`,
+        firstName: 'Ole',
+        lastName: `Andere ${run}`,
+        email: `ole-${run.toLowerCase()}@example.test`,
+        phone: '+49 331 555 3999',
+        entryDate: '2026-01-01',
+        unitId: hotel,
+        unitDepartmentId: (await otherDepartment.json()).data.inUnit.unitDepartmentId,
+        functionValueId: rezeption?.id,
+      },
+    });
+    expect(otherPerson.status()).toBe(201);
+    const otherShift = await page.request.put(`/api/v1/admin/roster/shifts/${v7()}`, {
+      headers: origin,
+      data: { unitId: hotel, employeeId: otherId, shiftDate: week, startTime: '08:00', endTime: '16:00', endsNextDay: false },
+    });
+    expect(otherShift.ok()).toBe(true);
 
     // The head: menu "Abteilung", the draft read only, a comment.
     const context = await browser.newContext({ viewport: { width: 1440, height: 1024 }, locale: 'de-DE' });
@@ -293,6 +326,7 @@ test('a department head reads the draft of their department and comments; the pl
     const count = await rows.count();
     expect(count).toBeGreaterThan(0);
     for (let n = 0; n < count; n += 1) await expect(rows.nth(n)).toContainText(department?.name ?? '');
+    await expect(head.locator(`[data-head-person="Ole Andere ${run}"]`)).toHaveCount(0);
     await head.getByLabel('Dein Kommentar zum Entwurf').fill('Montag bitte zu zweit besetzen.');
     await head.getByRole('button', { name: 'Kommentar senden' }).click();
     await expect(head.locator('[data-draft-comments]').getByText('Montag bitte zu zweit besetzen.')).toBeVisible();

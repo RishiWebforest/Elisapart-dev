@@ -1,10 +1,14 @@
 // Review 09 fixes (docs/plans/review-09-fixes.md): the tests of each part beside the review's probes
 // (`review-09-a.test.ts` to `-c`). Hotels ZZK (part 2, leavers), ZZL (part 2, after the start), ZZM (part 2, one
-// department), ZZO (part 3, a removed shift's id), ZZP to ZZS (part 4, lock orders).
+// department), ZZO (part 3, a removed shift's id), ZZP to ZZS (part 4, lock orders), ZZT to ZZZ and ZXW (part 5, fixes of
+// review 08 that no test reached).
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   acknowledgeShiftChange,
+  shiftModelApplyCandidates,
+  addAssignment,
   AppError,
+  applyShiftModel,
   buildAuthContext,
   cancelExit,
   changeHotelDirector,
@@ -13,14 +17,18 @@ import {
   createDepartment,
   createEmployee,
   createRole,
+  deactivateNow,
   departmentOverview,
   disconnectDb,
+  draftAgainstPublished,
   getEmployee,
+  grantRight,
   linkAccount,
   myOpenShiftChanges,
   myRoster,
   myShift,
   newId,
+  offboardingOf,
   publishWeeks,
   removeShift,
   rosterAcknowledgments,
@@ -78,6 +86,8 @@ const sa = () => as(superAdmin);
 
 async function makeHotel(code: string, departments: number): Promise<Hotel> {
   const unitId = await createUnit(code);
+  // A hotel made after the Super Admin's rights were cached is not among them yet.
+  clearGrantCache();
   await moduleLive(unitId, ['roster', 'time'], superAdmin);
   const deps: string[] = [];
   for (let i = 0; i < departments; i += 1) {
@@ -510,4 +520,210 @@ describe("review 09 fixes, part 4: the person's lock first, lowest id first, on 
     expect(control.waited && control.call === 'ok' && probe.waited, line).toBe(true);
     expect({ call: probe.call, holder: isDatabaseError(probe.second) }, line).toEqual({ call: 'ok', holder: false });
   }, 90_000);
+});
+
+describe('review 09 fixes, part 5: fixes of review 08 that no test reached (F-13)', () => {
+  /** A person whose home is A, who also works in B from 10 days ago; their account holds a role in A only. */
+  async function inTwoHotels(a: Hotel, b: Hotel) {
+    const p = await staff(a);
+    await addAssignment(await sa(), p.employeeId, newId(), {
+      unitId: b.unitId,
+      unitDepartmentId: b.deps[0] as string,
+      functionValueId: functionId,
+      effectiveFrom: day(-10),
+    });
+    clearGrantCache();
+    return p;
+  }
+  /** The director of A alone (sees nothing of B), with `admin.users_manage` given by hand in A for "deactivate now". */
+  async function directorOf(a: Hotel, usersManage = false) {
+    const director = await createUser();
+    await assignRole(director, 'LA', a.unitId);
+    clearGrantCache();
+    if (usersManage)
+      await grantRight(await sa(), { stepUpAt: new Date() }, director, newId(), {
+        permissionKey: 'admin.users_manage',
+        effect: 'GRANT',
+        scopeType: 'UNIT',
+        scopeUnitId: a.unitId,
+        recordScope: 'ALL',
+        validTo: day(20),
+        reason: 'Review 09 fixes, part 5',
+      });
+    clearGrantCache();
+    return director;
+  }
+  const draftDays = async (employeeId: string, hotel: Hotel) =>
+    (
+      await system((tx) =>
+        tx.shift.findMany({ where: { employeeId, unitId: hotel.unitId }, orderBy: { shiftDate: 'asc' }, select: { shiftDate: true } }),
+      )
+    ).map((row) => row.shiftDate.toISOString().slice(0, 10));
+
+  it("an exit set by the home hotel's director removes the drafts in the other hotel and counts what is still published there", async () => {
+    const a = await makeHotel('ZZT', 1);
+    const b = await makeHotel('ZZU', 1);
+    const p = await inTwoHotels(a, b);
+    const director = await directorOf(a);
+    const m = nextMonday();
+    await saveShift(await sa(), newId(), shiftIn(b, p.employeeId, m));
+    await saveShift(await sa(), newId(), shiftIn(b, p.employeeId, plus(m, 3)));
+    await publishAs(await sa(), b, m);
+    await saveShift(await sa(), newId(), shiftIn(a, p.employeeId, plus(m, 3)));
+    // The director of A sees nothing of B: no week, no shift.
+    const seesB = await answer(rosterWeek(await as(director), b.unitId, m));
+    const exit = await answer(
+      setExitDate(await as(director), p.employeeId, { version: await version(p.employeeId), exitDate: plus(m, 1) }),
+    );
+    const count = (await offboardingOf(await as(director), p.employeeId)).checks.find((check) => check.key === 'shifts')?.count;
+    expect({ seesB, exit, a: await draftDays(p.employeeId, a), b: await draftDays(p.employeeId, b), count }).toEqual({
+      seesB: 'UNIT_OUT_OF_SCOPE',
+      exit: 'ok',
+      a: [],
+      // The exit day itself is a working day; the shift after it goes from B's draft.
+      b: [m],
+      // Published in B and not yet published as removed: still counted for the director of A.
+      count: 1,
+    });
+  });
+
+  it('"deactivate now" by the home hotel\'s director ends the head and the shifts in the other hotel', async () => {
+    const a = await makeHotel('ZZV', 1);
+    const b = await makeHotel('ZZW', 1);
+    const p = await inTwoHotels(a, b);
+    const director = await directorOf(a, true);
+    // Head of B's department, set by B's director: a director may not give profiles, so the account gets no role in B
+    // and stays in the area of A's director (the area check lets the call through).
+    const directorB = await directorOf(b);
+    const headed = await setDepartmentHead(await as(directorB), newId(), {
+      unitDepartmentId: b.deps[0] as string,
+      employeeId: p.employeeId,
+      effectiveFrom: day(0),
+    });
+    const m = nextMonday();
+    await saveShift(await sa(), newId(), shiftIn(b, p.employeeId, plus(m, 2)));
+    const done = await answer(deactivateNow(await as(director), p.employeeId, { version: await version(p.employeeId), reason: 'Probe' }));
+    const heads = await system((tx) => tx.departmentHead.findMany({ where: { employeeId: p.employeeId }, select: { effectiveTo: true } }));
+    expect({
+      profilesPending: headed.profilesPending,
+      done,
+      headsInB: heads.length,
+      headEnded: heads.every((row) => row.effectiveTo !== null),
+      b: await draftDays(p.employeeId, b),
+    }).toEqual({ profilesPending: true, done: 'ok', headsInB: 1, headEnded: true, b: [] });
+  });
+
+  it('a head compares draft and published for the departments they head only', async () => {
+    const h = await makeHotel('ZZX', 2);
+    const [front, house] = h.deps as [string, string];
+    const theHead = await head(h, front);
+    const f = await staff(h, front);
+    const o = await staff(h, house);
+    const m = nextMonday();
+    const fs = await saveShift(await sa(), newId(), shiftIn(h, f.employeeId, plus(m, 1), { unitDepartmentId: front }));
+    const os = await saveShift(await sa(), newId(), shiftIn(h, o.employeeId, plus(m, 1), { unitDepartmentId: house }));
+    await publishAs(await sa(), h, m);
+    await saveShift(await sa(), fs.shift.id, {
+      ...shiftIn(h, f.employeeId, plus(m, 1), { unitDepartmentId: front, startTime: '07:00' }),
+      version: fs.shift.version,
+    });
+    await saveShift(await sa(), os.shift.id, {
+      ...shiftIn(h, o.employeeId, plus(m, 1), { unitDepartmentId: house, startTime: '07:00' }),
+      version: os.shift.version,
+    });
+    const people = async (ctx: AuthContext) => (await draftAgainstPublished(ctx, h.unitId, m)).changes.map((c) => c.employeeId).sort();
+    expect({ head: await people(await as(theHead.account)), admin: await people(await sa()) }).toEqual({
+      head: [f.employeeId],
+      admin: [f.employeeId, o.employeeId].sort(),
+    });
+  });
+
+  it('a model application under an id another hotel used answers "not found"; a new id applies', async () => {
+    const a = await makeHotel('ZZY', 1);
+    const b = await makeHotel('ZZZ', 1);
+    const frueh = (
+      await system((tx) =>
+        tx.masterValue.findFirstOrThrow({ where: { listKey: 'shift-model', unitId: null, label: 'Früh' }, select: { id: true } }),
+      )
+    ).id;
+    const m = nextMonday();
+    const drafted = async (hotel: Hotel) => {
+      const p = await staff(hotel);
+      return (
+        await saveShift(
+          await sa(),
+          newId(),
+          shiftIn(hotel, p.employeeId, plus(m, 2), { shiftModelValueId: frueh, startTime: '07:00', endTime: '15:00' }),
+        )
+      ).shift;
+    };
+    const inA = await drafted(a);
+    const inB = await drafted(b);
+    const id = newId();
+    const apply = async (hotel: Hotel, shift: { id: string; version: number }, applicationId: string) =>
+      answer(
+        applyShiftModel(await sa(), applicationId, {
+          unitId: hotel.unitId,
+          valueId: frueh,
+          shifts: [{ id: shift.id, version: shift.version }],
+        }),
+      );
+    expect({
+      a: await apply(a, inA, id),
+      bSameId: await apply(b, inB, id),
+      bNewId: await apply(b, inB, newId()),
+    }).toEqual({ a: 'ok', bSameId: 'NOT_FOUND', bNewId: 'ok' });
+  });
+
+  // X-21 (review 09, F-13): the leaver of probe P-RX loses the shift before "apply" sees it, so the probe no longer
+  // reaches "works in this hotel" there; a draft written before the fix (straight into the table) does.
+  it('"apply" asks "works in this hotel": a leaver\'s draft from before the fix is not offered and is refused', async () => {
+    const h = await makeHotel('ZXW', 1);
+    const leaver = await staff(h);
+    const colleague = await staff(h);
+    const frueh = (
+      await system((tx) =>
+        tx.masterValue.findFirstOrThrow({ where: { listKey: 'shift-model', unitId: null, label: 'Früh' }, select: { id: true } }),
+      )
+    ).id;
+    const m = nextMonday();
+    const off = { shiftModelValueId: frueh, startTime: '07:00', endTime: '15:00' };
+    const theirs = (await saveShift(await sa(), newId(), shiftIn(h, colleague.employeeId, plus(m, 2), off))).shift;
+    await setExitDate(await sa(), leaver.employeeId, { version: await version(leaver.employeeId), exitDate: m });
+    const week = await weekOf(h, m);
+    const legacy = newId();
+    await system((tx) =>
+      tx.shift.create({
+        data: {
+          id: legacy,
+          unitId: h.unitId,
+          rosterWeekId: week.id,
+          shiftKey: legacy,
+          employeeId: leaver.employeeId,
+          shiftDate: new Date(`${plus(m, 2)}T00:00:00Z`),
+          startTime: '07:00',
+          endTime: '15:00',
+          endsNextDay: false,
+          plannedMinutes: 480,
+          shiftModelValueId: frueh,
+          shiftModelName: 'Früh',
+          unitDepartmentId: h.deps[0] as string,
+          createdById: superAdmin,
+          updatedById: superAdmin,
+        },
+      }),
+    );
+    const offered = (await shiftModelApplyCandidates(await sa(), frueh, h.unitId)).candidates.map((row) => row.id);
+    const apply = async (shifts: { id: string; version: number }[]) =>
+      answer(applyShiftModel(await sa(), newId(), { unitId: h.unitId, valueId: frueh, shifts }));
+    expect({
+      offeredTheirs: offered.includes(theirs.id),
+      offeredLegacy: offered.includes(legacy),
+      both: await apply([
+        { id: theirs.id, version: theirs.version },
+        { id: legacy, version: 1 },
+      ]),
+      theirs: await apply([{ id: theirs.id, version: theirs.version }]),
+    }).toEqual({ offeredTheirs: true, offeredLegacy: false, both: 'VALIDATION_ERROR:employeeId.not_in_hotel', theirs: 'ok' });
+  });
 });

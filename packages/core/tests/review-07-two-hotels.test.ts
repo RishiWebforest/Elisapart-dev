@@ -8,8 +8,12 @@
 // hand, so those rows can fail; the onboarding item is a real one; the functions the review named are asked too
 // (a personnel document read and changed, finishing onboarding, "deactivate now", cancelling an exit, reactivation,
 // ending and extending a representation, a fixed substitute, the substitute picker); and in B every row must be
-// allowed for the readers, so no row is one that cannot fail. The payroll office's certificate is not asked: no
-// director may file it in either hotel, so it says nothing about readers of two hotels.
+// allowed for the readers, so no row is one that cannot fail.
+// Review 09 fixes, part 5 (F-13): the exit and "deactivate now" are asked for people whose account holds a role in
+// hotel B only, so the area check over the account lets both readers through and only the home-hotel rule refuses
+// them in A (with the account in A the area check refused them as well, so the row could not fail on that rule).
+// The payroll office's certificate is asked too, with `payroll.documents_upload` given by hand in hotel B and the
+// module switched on in both hotels.
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -20,6 +24,7 @@ import {
   deactivateNow,
   endRepresentation,
   extendRepresentation,
+  fileCertificate,
   finishOnboarding,
   grantRight,
   personnelDocument,
@@ -53,7 +58,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { scanUploads } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, readerOfTwoHotels, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, readerOfTwoHotels, system } from './helpers';
 
 const day = dayFromToday;
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 160)}`);
@@ -80,7 +85,7 @@ function iban(n: number): string {
 }
 
 /** A person whose home is `home`, who also works in the other hotel, with an account, a salary and bank details. */
-async function personHomedIn(home: 'A' | 'B', options: { accountInOther?: boolean } = {}) {
+async function personHomedIn(home: 'A' | 'B', options: { accountInOther?: boolean; accountOnlyInB?: boolean } = {}) {
   counter += 1;
   const [unitId, unitDepartmentId, other, otherDepartment] = home === 'A' ? [unitA, depA, unitB, depB] : [unitB, depB, unitA, depA];
   const input: CreateEmployeeInput = {
@@ -102,9 +107,12 @@ async function personHomedIn(home: 'A' | 'B', options: { accountInOther?: boolea
     effectiveFrom: day(-10),
   });
   const account = await createUser();
-  await assignRole(account, 'EMP', unitId);
-  // Review 08: an account with a role only in the home hotel, for the rows the area check of the exit decides.
-  if (options.accountInOther !== false) await assignRole(account, 'EMP', other);
+  if (options.accountOnlyInB) await assignRole(account, 'EMP', unitB);
+  else {
+    await assignRole(account, 'EMP', unitId);
+    // Review 08: an account with a role only in the home hotel, for the rows the area check of the exit decides.
+    if (options.accountInOther !== false) await assignRole(account, 'EMP', other);
+  }
   await linkAccount(await sa(), employee.id, { version: (await getEmployee(await sa(), employee.id)).version, userId: account });
   await changeSalary(await sa(), employee.id, newId(), { effectiveFrom: day(-200), monthlyGrossCents: 310_000 });
   await changeBank(await sa(), employee.id, newId(), { accountHolder: 'Zora Zweihaus', iban: iban(800 + counter) });
@@ -200,9 +208,11 @@ async function writes(reader: string, home: 'A' | 'B'): Promise<Record<string, s
   const fileChange = await personHomedIn(home);
   const onboarding = await personHomedIn(home);
   const finishing = await personHomedIn(home);
-  // The exit's rows: an account with a role only in the home hotel, so the exit's area check does not decide.
-  const exit = await personHomedIn(home, { accountInOther: false });
-  const deactivate = await personHomedIn(home, { accountInOther: false });
+  // The exit's rows (review 09 fixes, part 5): an account with a role in B only, which both readers may manage, so
+  // the area check lets them through and in A only the home-hotel rule refuses.
+  const exit = await personHomedIn(home, { accountOnlyInB: true });
+  const deactivate = await personHomedIn(home, { accountOnlyInB: true });
+  const certificate = await personHomedIn(home);
   const cancel = await personHomedIn(home, { accountInOther: false });
   const reactivate = await personHomedIn(home, { accountInOther: false });
   const representation = await personHomedIn(home);
@@ -256,11 +266,12 @@ async function writes(reader: string, home: 'A' | 'B'): Promise<Record<string, s
         coversTasksAndApprovals: true,
       }),
     ),
+    certificate: await answer(fileCertificate(await ctx(), certificate.id, newId())),
   };
 }
 
 /** Review 08, F-08 (decision 7): the rights of salary, bank details and accounts, given by hand in hotel B. */
-const HAND_GIVEN = ['hr.salary_view', 'hr.salary_edit', 'hr.bank_view', 'hr.bank_edit', 'admin.users_manage'];
+const HAND_GIVEN = ['hr.salary_view', 'hr.salary_edit', 'hr.bank_view', 'hr.bank_edit', 'admin.users_manage', 'payroll.documents_upload'];
 async function giveHandRights(userId: string) {
   for (const key of HAND_GIVEN)
     await grantRight(await sa(), { stepUpAt: new Date() }, userId, newId(), {
@@ -305,6 +316,9 @@ beforeAll(async () => {
   const department = await createDepartment(await sa(), newId(), { code: `Z${tag}`.toUpperCase().slice(0, 10), name: `Zweihaus ${tag}` });
   depA = (await setUnitDepartment(await sa(), unitA, department.id, true)).inUnit?.unitDepartmentId as string;
   depB = (await setUnitDepartment(await sa(), unitB, department.id, true)).inUnit?.unitDepartmentId as string;
+  // The certificate's module (live from step 9), switched on for the test in both hotels.
+  await moduleLive(unitA, ['payroll'], superAdmin);
+  await moduleLive(unitB, ['payroll'], superAdmin);
   personnelType = (
     await system((tx) =>
       tx.masterValue.findFirstOrThrow({
@@ -347,11 +361,24 @@ describe('readers of two hotels in salary, bank details, the personnel file, onb
     const twoOnA = await writes(twoHotels, 'A');
     expect(outcome(twoOnA)).toEqual(outcome(await writes(oneHotel, 'A')));
     for (const [what, value] of Object.entries(twoOnA)) expect(refusals, `${what}: ${value}`).toContain(value);
+    // Review 09 fixes, part 5: in A the exit and "deactivate now" are refused by the home-hotel rule itself.
+    expect({ exit: twoOnA.exit, 'deactivate now': twoOnA['deactivate now'] }).toEqual({
+      exit: 'RECORD_OUT_OF_SCOPE',
+      'deactivate now': 'RECORD_OUT_OF_SCOPE',
+    });
     // Control: in B both readers may do the same, and every row passes the rights check (review 08, F-08): an
     // answer past it (a checklist still open, say) is not a refusal.
     const twoOnB = await writes(twoHotels, 'B');
     expect(outcome(twoOnB)).toEqual(outcome(await writes(oneHotel, 'B')));
     for (const [what, value] of Object.entries(twoOnB)) expect(refusals, `${what}: ${value}`).not.toContain(value);
-    expect(twoOnB).toMatchObject({ salary: 'ok', bank: 'ok', 'personnel document': 'ok', exit: 'ok', representation: 'ok' });
+    expect(twoOnB).toMatchObject({
+      salary: 'ok',
+      bank: 'ok',
+      'personnel document': 'ok',
+      exit: 'ok',
+      'deactivate now': 'ok',
+      representation: 'ok',
+      certificate: 'ok',
+    });
   });
 });

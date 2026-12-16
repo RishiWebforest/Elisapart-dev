@@ -30,6 +30,7 @@ import {
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { deliverNotifications } from '../src/testing';
+import { holdLine, holdThen } from '../src/testing/hold';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const code = (error: unknown) => {
@@ -135,7 +136,19 @@ describe('copy (R-15)', () => {
     await saveShift(await as(director), newId(), shift(a.employeeId, plus(target, 2), { startTime: '10:00', endTime: '18:00' }));
     const id = newId();
     const input = { unitId: unit, sourceWeekStart: source, targetWeekStart: target, scope: 'WEEK' as const };
-    const [result, again] = await Promise.all([copyShifts(await as(director), id, input), copyShifts(await as(director), id, input)]);
+    // Review 09 fixes, part 5 (F-13): both copies wait on the held target week and are let go together.
+    const ctx = await as(director);
+    let both: Awaited<ReturnType<typeof copyShifts>>[] = [];
+    const held = await holdThen(
+      ['SELECT 1 FROM roster_weeks WHERE id = $1 FOR UPDATE', [(await weekOf(target)).id]],
+      async () => {
+        both = await Promise.all([copyShifts(ctx, id, input), copyShifts(ctx, id, input)]);
+      },
+      null,
+      2,
+    );
+    expect({ waited: held.waited, call: held.call }, holdLine(held)).toEqual({ waited: true, call: 'ok' });
+    const [result, again] = both as [Awaited<ReturnType<typeof copyShifts>>, Awaited<ReturnType<typeof copyShifts>>];
     expect(again).toEqual(result);
     expect([result.created, result.skipped, result.marked]).toEqual([2, 1, 0]);
     expect(result.people.find((p) => p.employeeId === a.employeeId)?.reasons).toEqual(['same_day']);
@@ -279,10 +292,21 @@ describe('undo (R-16)', () => {
         targetWeekStart: target,
         scope: 'WEEK',
       });
-      const answers = await Promise.all([
-        answer(undoMassUpdate(await as(director), copy.id)),
-        answer(saveShift(await as(director), newId(), shift(a.employeeId, plus(target, 3)))),
-      ]);
+      // Review 09 fixes, part 5 (F-13): both wait on the held target week and are let go together.
+      const ctx = await as(director);
+      let answers: string[] = [];
+      const held = await holdThen(
+        ['SELECT 1 FROM roster_weeks WHERE id = $1 FOR UPDATE', [(await weekOf(target)).id]],
+        async () => {
+          answers = await Promise.all([
+            answer(undoMassUpdate(ctx, copy.id)),
+            answer(saveShift(ctx, newId(), shift(a.employeeId, plus(target, 3)))),
+          ]);
+        },
+        null,
+        2,
+      );
+      expect(held.waited, holdLine(held)).toBe(true);
       expect(answers.filter((value) => value.startsWith('non-app-error'))).toEqual([]);
       expect(answers[1]).toBe('ok');
       const left = await shiftsIn(target);
@@ -403,7 +427,19 @@ describe('department heads (R-17, decision 10) and the print (R-18)', () => {
     expect(draft.undo).toBeNull();
     const id = newId();
     const comment = { unitId: unit, weekStart: monday, unitDepartmentId: depFront, body: 'Bitte Montag früher besetzen.' };
-    const [one, two] = await Promise.all([commentDraft(await as(head), id, comment), commentDraft(await as(head), id, comment)]);
+    // Review 09 fixes, part 5 (F-13): the held week stops both at the comment's link to it; they are let go together.
+    const headCtx = await as(head);
+    let pair: Awaited<ReturnType<typeof commentDraft>>[] = [];
+    const held = await holdThen(
+      ['SELECT 1 FROM roster_weeks WHERE id = $1 FOR UPDATE', [(await weekOf(monday)).id]],
+      async () => {
+        pair = await Promise.all([commentDraft(headCtx, id, comment), commentDraft(headCtx, id, comment)]);
+      },
+      null,
+      2,
+    );
+    expect({ waited: held.waited, call: held.call }, holdLine(held)).toEqual({ waited: true, call: 'ok' });
+    const [one, two] = pair as [Awaited<ReturnType<typeof commentDraft>>, Awaited<ReturnType<typeof commentDraft>>];
     expect(two.id).toBe(one.id);
     expect(await system((tx) => tx.rosterDraftComment.count({ where: { id } }))).toBe(1);
     expect(await answer(commentDraft(await as(head), newId(), { ...comment, unitDepartmentId: depHouse }))).toBe('NOT_FOUND');

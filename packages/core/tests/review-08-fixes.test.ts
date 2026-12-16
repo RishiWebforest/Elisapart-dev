@@ -71,7 +71,7 @@ let counter = 0;
 const sa = () => as(superAdmin);
 
 /** An employee of hotel A with an account (EMP in A); with `alsoB`, also assigned to hotel B. */
-async function staff(alsoB = false) {
+async function staff(alsoB = false, entryDate = dayFromToday(-100)) {
   counter += 1;
   const account = await createUser();
   await assignRole(account, 'EMP', unitA);
@@ -81,7 +81,7 @@ async function staff(alsoB = false) {
     lastName: `Geht ${counter}`,
     email: `ql-${newId()}@example.test`,
     phone: '+49 331 555 8282',
-    entryDate: dayFromToday(-100),
+    entryDate,
     unitId: unitA,
     unitDepartmentId: depA,
     functionValueId: functionId,
@@ -404,20 +404,25 @@ describe('review 08 fixes, part 3: the tools and the clock change (F-05, F-11 to
     expect({ applied, start: row.startTime }).toEqual({ applied: 'VERSION_CONFLICT', start: '12:00' });
   });
 
+  // Review 09 fixes, part 5 (F-13): the nights of 2027 are tested with the clock set before them (`beforeTheNights`) and
+  // people who started on a fixed day, so the tests do not stop working once those dates have passed.
+  const beforeTheNights = () => at(superAdmin, new Date('2027-03-01T12:00:00+01:00'));
+  const startedBefore = '2026-11-02';
+
   it('F-14: night shifts across the clock change count their real minutes', async () => {
-    const p = await staff();
+    const p = await staff(false, startedBefore);
     const spring = await saveShift(
-      await sa(),
+      await beforeTheNights(),
       newId(),
       shift(unitA, p.employeeId, '2027-03-27', { startTime: '22:00', endTime: '06:00', endsNextDay: true }),
     );
     const autumn = await saveShift(
-      await sa(),
+      await beforeTheNights(),
       newId(),
       shift(unitA, p.employeeId, '2027-10-30', { startTime: '22:00', endTime: '06:00', endsNextDay: true }),
     );
     const normal = await saveShift(
-      await sa(),
+      await beforeTheNights(),
       newId(),
       shift(unitA, p.employeeId, '2027-03-20', { startTime: '22:00', endTime: '06:00', endsNextDay: true }),
     );
@@ -425,12 +430,12 @@ describe('review 08 fixes, part 3: the tools and the clock change (F-05, F-11 to
   });
 
   it('F-14: a time that does not exist on its day is refused by the drawer, skipped by a copy and not offered by "apply"', async () => {
-    const p = await staff();
+    const p = await staff(false, startedBefore);
     const drawer = await answer(
-      saveShift(await sa(), newId(), shift(unitA, p.employeeId, '2027-03-28', { startTime: '02:30', endTime: '08:00' })),
+      saveShift(await beforeTheNights(), newId(), shift(unitA, p.employeeId, '2027-03-28', { startTime: '02:30', endTime: '08:00' })),
     );
-    await saveShift(await sa(), newId(), shift(unitA, p.employeeId, '2027-03-21', { startTime: '02:30', endTime: '08:00' }));
-    const copied = await copyShifts(await sa(), newId(), {
+    await saveShift(await beforeTheNights(), newId(), shift(unitA, p.employeeId, '2027-03-21', { startTime: '02:30', endTime: '08:00' }));
+    const copied = await copyShifts(await beforeTheNights(), newId(), {
       unitId: unitA,
       sourceWeekStart: '2027-03-15',
       targetWeekStart: '2027-03-22',
@@ -439,14 +444,18 @@ describe('review 08 fixes, part 3: the tools and the clock change (F-05, F-11 to
     });
     const model = await movedModel('Nacht', { startTime: '02:30', endTime: '10:30' });
     const s1 = await saveShift(
-      await sa(),
+      await beforeTheNights(),
       newId(),
       shift(unitA, p.employeeId, '2027-03-28', { shiftModelValueId: model.id, startTime: '11:00', endTime: '19:00' }),
     );
     await model.move();
-    const offered = await shiftModelApplyCandidates(await sa(), model.id, unitA);
+    const offered = await shiftModelApplyCandidates(await beforeTheNights(), model.id, unitA);
     const applied = await answer(
-      applyShiftModel(await sa(), newId(), { unitId: unitA, valueId: model.id, shifts: [{ id: s1.shift.id, version: s1.shift.version }] }),
+      applyShiftModel(await beforeTheNights(), newId(), {
+        unitId: unitA,
+        valueId: model.id,
+        shifts: [{ id: s1.shift.id, version: s1.shift.version }],
+      }),
     );
     expect({
       drawer,
@@ -657,8 +666,14 @@ describe('review 08 fixes, part 6: every way of writing a shift, and the same mo
     return { p, m, change };
   }
 
+  // Review 09 fixes, part 5 (F-13): the hold waits until both confirmations wait, and the test checks what two
+  // confirmations without the lock would get wrong: the change's version moves once, the week's history has one line.
   it('a confirmation sent twice at the same moment: both wait for the held change, both answer, one confirmation', async () => {
-    const { p, change } = await openChange();
+    const { p, m, change } = await openChange();
+    const week = await weekOf(unitA, m);
+    const confirmedLines = () =>
+      system((tx) => tx.auditEntry.count({ where: { entityType: 'RosterWeek', entityId: week.id, action: 'APPROVE' } }));
+    const linesBefore = await confirmedLines();
     let answers: string[] = [];
     const held = await holdThen(
       ['SELECT 1 FROM shift_changes WHERE id = $1 FOR UPDATE', [change.id]],
@@ -667,17 +682,32 @@ describe('review 08 fixes, part 6: every way of writing a shift, and the same mo
         answers = await Promise.all([answer(acknowledgeShiftChange(ctx, change.id)), answer(acknowledgeShiftChange(ctx, change.id))]);
       },
       null,
+      2,
     );
     const row = await system((tx) =>
       tx.shiftChange.findUniqueOrThrow({ where: { id: change.id }, select: { acknowledgedAt: true, version: true } }),
     );
-    expect({ waited: held.waited, answers, confirmed: row.acknowledgedAt !== null }, holdLine(held)).toEqual({
+    expect(
+      {
+        waited: held.waited,
+        answers,
+        confirmed: row.acknowledgedAt !== null,
+        versionMoved: row.version - change.version,
+        lines: (await confirmedLines()) - linesBefore,
+      },
+      holdLine(held),
+    ).toEqual({
       waited: true,
       answers: ['ok', 'ok'],
       confirmed: true,
+      versionMoved: 1,
+      lines: 1,
     });
   });
 
+  // Review 09 fixes, part 5 (F-13): the holder plays the publication, the week first, then a row the publication needs
+  // and that the waiting draft change must not hold yet: the shift it publishes. A draft change that took its shift
+  // before the week would hold it, and the two would meet in a deadlock.
   it('a draft change against a publication of its week: the change waits for the week, then saves', async () => {
     const p = await staff();
     const m = nextMonday();
@@ -690,15 +720,19 @@ describe('review 08 fixes, part 6: every way of writing a shift, and the same mo
           ...shift(unitA, p.employeeId, plus(m, 2), { startTime: '09:00' }),
           version: s1.shift.version,
         }),
-      ['UPDATE roster_weeks SET version = version + 1 WHERE id = $1', [week.id]],
+      ['SELECT 1 FROM shifts WHERE id = $1 FOR UPDATE', [s1.shift.id]],
     );
-    expect({ waited: held.waited, call: held.call, holder: isDatabaseError(held.second) }, holdLine(held)).toEqual({
+    const saved = await system((tx) => tx.shift.findUniqueOrThrow({ where: { id: s1.shift.id }, select: { startTime: true } }));
+    expect({ waited: held.waited, call: held.call, holder: held.second, startTime: saved.startTime }, holdLine(held)).toEqual({
       waited: true,
       call: 'ok',
-      holder: false,
+      holder: 'ok rows=1',
+      startTime: '09:00',
     });
   });
 
+  // Review 09 fixes, part 5 (F-13): the hold waits until both publications wait on the week, so they are let go together
+  // (one after the other would give the same answers without any lock).
   it('two publications of one week at the same moment: one publishes, the other answers "changed meanwhile"', async () => {
     const p = await staff();
     const m = nextMonday();
@@ -713,6 +747,7 @@ describe('review 08 fixes, part 6: every way of writing a shift, and the same mo
         answers = await Promise.all([answer(publishWeeks(ctx, newId(), asked)), answer(publishWeeks(ctx, newId(), asked))]);
       },
       null,
+      2,
     );
     const versions = await system((tx) => tx.rosterVersion.count({ where: { rosterWeekId: week.id } }));
     expect({ waited: held.waited, answers: [...answers].sort(), versions }, holdLine(held)).toEqual({

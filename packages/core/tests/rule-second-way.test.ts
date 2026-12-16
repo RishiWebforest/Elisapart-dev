@@ -548,13 +548,15 @@ describe('X-21: a second way runs what the first way runs', () => {
     'src/modules/roster/leavers.ts#releaseShiftsOf.run':
       "a leaver's draft shifts removed at the exit, deactivation and an assignment's end: `review-08-fixes.test.ts` (part 1)",
     'src/modules/roster/publication.service.ts#publishOne':
-      'the one way a version is published; a leaver\'s draft is left out: `review-08-fixes.test.ts` (part 6, "every way of writing a shift"), probe P-RL-c',
-    'src/modules/roster/tools.service.ts#applyShiftModel': "an applied model runs the drawer's checks: probe P-RX (with its control)",
+      'the one way a version is published; a leaver\'s draft is left out: `review-08-fixes.test.ts` (part 6, "every way of writing a shift": the leaver\'s draft written before the fix reaches the check)',
+    'src/modules/roster/tools.service.ts#applyShiftModel':
+      'an applied model runs the drawer\'s checks: `review-09-fixes.test.ts` (part 5, "apply asks works in this hotel": a leaver\'s draft written before the fix), probe P-RX for the rest',
     'src/modules/roster/tools.service.ts#copyShifts':
       'a copy runs the drawer\'s checks: `review-08-fixes.test.ts` (part 6, "every way of writing a shift"; part 3, the clock change)',
     'src/modules/roster/tools.service.ts#undoMassUpdate':
       'undo restores only what its mass change made or changed, in weeks not over: probes P-RE, P-RU',
-    'src/modules/roster/week.service.ts#removeShift': "the drawer's removal (a person who left may lose a shift; nothing to check)",
+    'src/modules/roster/week.service.ts#removeShift':
+      'the drawer\'s removal (a person who left may lose a shift; nothing to check): `roster-draft.test.ts` ("a removed shift is in the history"), probe P-RD (editing as it is removed)',
     'src/modules/roster/week.service.ts#saveShift':
       'the first way, the drawer: `review-08-fixes.test.ts` (part 6, "every way of writing a shift"), probes P-RL-a, P-RL-b',
     'src/platform/files/attach.ts#attachFile': 'the one way a file joins a record (X-20): row "use the existing file"',

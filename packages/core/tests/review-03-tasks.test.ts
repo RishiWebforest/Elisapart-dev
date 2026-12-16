@@ -560,11 +560,15 @@ describe('review 03, tasks: the borders of "today", "upcoming" and "overdue"', (
   const D1 = '2027-03-28';
   const T0 = berlinDayTime(D, '10:00');
 
+  // Review 09 fixes, part 5 (F-13): the clock is set (`at`: the rights built on the real clock, then the fixed time)
+  // and the assignee's role starts on a fixed day before it, so the test keeps working once 27 March 2027 has passed.
+  const at = async (userId: string, now: Date) => ({ ...(await as(userId)), now });
+
   it('at every instant each open task is in exactly one of the three tabs, and "overdue" is what the row says', async () => {
     const person = await createUser();
-    await assignRole(person, 'EMP', unitA);
+    await assignRole(person, 'EMP', unitA, { validFrom: new Date('2026-01-01T00:00:00Z') });
     const make = async (label: string, dueOn: string | null, dueTime: string | null = null) =>
-      [label, (await createTask(await as(ben, T0), newId(), task({ assigneeUserId: person, title: label, dueOn, dueTime }))).id] as const;
+      [label, (await createTask(await at(ben, T0), newId(), task({ assigneeUserId: person, title: label, dueOn, dueTime }))).id] as const;
     const made = new Map<string, string>([
       await make('none', null),
       await make('today', D),
@@ -580,7 +584,7 @@ describe('review 03, tasks: the borders of "today", "upcoming" and "overdue"', (
     const tabsAt = async (now: Date) => {
       const result: Record<string, string[]> = {};
       for (const tab of ['today', 'upcoming', 'overdue'] as const) {
-        const list = await listTasks(await as(person, now), { tab, limit: 100 });
+        const list = await listTasks(await at(person, now), { tab, limit: 100 });
         expect(list.counts[tab], `${tab} count at ${now.toISOString()}`).toBe(list.items.length);
         for (const item of list.items) expect(item.overdue, `${item.title} at ${now.toISOString()}`).toBe(tab === 'overdue');
         result[tab] = list.items.map((item) => label.get(item.id) as string).sort();

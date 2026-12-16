@@ -97,7 +97,9 @@ describe('lists: "more" on the lists that grow without end', () => {
     const support = await createUser({ kind: 'SUPPORT' });
     const role = await system((tx) => tx.role.findFirstOrThrow({ where: { key: 'SUP' }, select: { id: true } }));
     const mine: string[] = [];
-    const base = Date.parse('2031-05-01T08:00:00Z');
+    // Review 09 fixes, part 5 (F-13): five years after the real today (on the hour), not a fixed day in 2031 that other
+    // files' real-time accesses would one day pass.
+    const base = Math.floor((Date.now() + 5 * 365 * 86_400_000) / 3_600_000) * 3_600_000;
     await system(async (tx) => {
       for (let n = 0; n < 45; n += 1) {
         const id = newId();
@@ -122,7 +124,7 @@ describe('lists: "more" on the lists that grow without end', () => {
       }
     });
     try {
-      // Starts in 2031: these are the newest of the history, whatever other files left behind.
+      // Starts five years ahead: these are the newest of the history, whatever other files left behind.
       const first = await supportAccess(await sa());
       const past = first.grants.filter((g) => g.state === 'ENDED' || g.state === 'EXPIRED');
       expect(past).toHaveLength(20);

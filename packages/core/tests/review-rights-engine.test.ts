@@ -241,8 +241,12 @@ describe('validity boundaries', () => {
     expect(await holdsAt(revoked, T)).toBe(false);
   });
 
+  // Review 09 fixes, part 5 (F-13): the next two grant on a clock set before the days they name (the rights are
+  // built on the real clock), so they keep working once those days have passed.
+  const beforeTheDays = async () => ({ ...(await buildAuthContext(superAdmin)), now: new Date('2027-01-01T10:00:00Z') });
+
   it('"valid until <day>" is stored as the start of the next Berlin day, also on both clock-change days', async () => {
-    const sa = await buildAuthContext(superAdmin);
+    const sa = await beforeTheDays();
     for (const [day, end] of [
       ['2027-01-15', '2027-01-15T23:00:00.000Z'], // winter: midnight Berlin is 23:00 UTC
       ['2027-03-28', '2027-03-28T22:00:00.000Z'], // clocks go forward that night: the next midnight is summer time
@@ -270,7 +274,7 @@ describe('validity boundaries', () => {
   });
 
   it('"valid from <day>" starts at Berlin midnight, not UTC midnight, also on a clock-change day', async () => {
-    const sa = await buildAuthContext(superAdmin);
+    const sa = await beforeTheDays();
     for (const [day, start] of [
       ['2027-03-28', '2027-03-27T23:00:00.000Z'], // midnight is still winter time
       ['2027-10-31', '2027-10-30T22:00:00.000Z'], // midnight is still summer time

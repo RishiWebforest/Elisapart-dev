@@ -28,6 +28,7 @@ import {
 import { fireDueReminders } from '../src/platform/notifications/reminders.service';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { deliverNotifications } from '../src/testing';
+import { holdLine, holdThen } from '../src/testing/hold';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, readerOfTwoHotels, system } from './helpers';
 
 const code = (error: unknown) => {
@@ -174,8 +175,19 @@ describe('the first publication (R-8, R-13) and what employees read (R-2, R-20)'
     const week = await weekOf(monday);
     const id = newId();
     const input = { unitId: unitA, weeks: [{ weekId: week.id, version: week.version }] };
-    const [first, again] = await Promise.all([publishWeeks(await as(director), id, input), publishWeeks(await as(director), id, input)]);
-    expect(first).toEqual(again);
+    // Review 09 fixes, part 5 (F-13): both wait on the held week and are let go together.
+    const ctx = await as(director);
+    let twice: unknown[] = [];
+    const heldTwice = await holdThen(
+      ['SELECT 1 FROM roster_weeks WHERE id = $1 FOR UPDATE', [week.id]],
+      async () => {
+        twice = await Promise.all([publishWeeks(ctx, id, input), publishWeeks(ctx, id, input)]);
+      },
+      null,
+      2,
+    );
+    expect({ waited: heldTwice.waited, call: heldTwice.call }, holdLine(heldTwice)).toEqual({ waited: true, call: 'ok' });
+    expect(twice[0]).toEqual(twice[1]);
     expect(await system((tx) => tx.rosterVersion.count({ where: { rosterWeekId: week.id } }))).toBe(1);
     expect(await answer(publishWeeks(await as(director), newId(), input))).toBe('VERSION_CONFLICT');
     expect(await answer(publish(monday))).toBe('NOTHING_TO_PUBLISH');
@@ -183,11 +195,19 @@ describe('the first publication (R-8, R-13) and what employees read (R-2, R-20)'
     await saveShift(await as(director), newId(), shift(carl.employeeId, plus(monday, 2)));
     const now = await weekOf(monday);
     const both = { unitId: unitA, weeks: [{ weekId: now.id, version: now.version }] };
-    const answers = await Promise.all([
-      answer(publishWeeks(await as(director), newId(), both)),
-      answer(publishWeeks(await as(director), newId(), both)),
-    ]);
-    expect(answers.sort()).toEqual(['VERSION_CONFLICT', 'ok']);
+    let answers: string[] = [];
+    const held = await holdThen(
+      ['SELECT 1 FROM roster_weeks WHERE id = $1 FOR UPDATE', [now.id]],
+      async () => {
+        answers = await Promise.all([answer(publishWeeks(ctx, newId(), both)), answer(publishWeeks(ctx, newId(), both))]);
+      },
+      null,
+      2,
+    );
+    expect({ waited: held.waited, answers: [...answers].sort() }, holdLine(held)).toEqual({
+      waited: true,
+      answers: ['VERSION_CONFLICT', 'ok'],
+    });
     expect((await weekOf(monday)).latestVersionNo).toBe(2);
   });
 

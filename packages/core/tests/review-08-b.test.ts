@@ -91,7 +91,7 @@ async function makeHotel(code: string): Promise<Hotel> {
   const dep = (await setUnitDepartment(await sa(), unitId, frontId, true)).inUnit?.unitDepartmentId as string;
   return { unitId, director, dep };
 }
-async function person(hotel: Hotel, last?: string) {
+async function person(hotel: Hotel, last?: string, entryDate = day(-100)) {
   counter += 1;
   const employee = await createEmployee(await sa(), newId(), {
     employeeNumber: `ZR8B-${tag}-${counter}`,
@@ -99,7 +99,7 @@ async function person(hotel: Hotel, last?: string) {
     lastName: last ?? `Acht B ${counter}`,
     email: `zr8b-${newId()}@example.test`,
     phone: '+49 331 555 9801',
-    entryDate: day(-100),
+    entryDate,
     unitId: hotel.unitId,
     unitDepartmentId: hotel.dep,
     functionValueId: functionId,
@@ -432,7 +432,9 @@ describe('P-RT the spring-forward night (DT-1)', () => {
     const night = { shiftDate: '2027-03-28', startTime: '02:30', endTime: '03:15', endsNextDay: false };
     const times = plannedTimes(night);
     const pureOk = times.end.getTime() > times.start.getTime();
-    const p = await person(G);
+    // Review 09 fixes, part 5 (F-13): the person starts on a fixed day before the clock, not 100 days before the real
+    // today, so the control does not fail once that lies after 21 March 2027 (a declared change of the set-up only).
+    const p = await person(G, undefined, '2026-11-02');
     const ctx = await at(G.director, new Date('2027-03-20T12:00:00+01:00'));
     // Control: the same shift on 2027-03-21 (a normal night).
     const cTimes = plannedTimes({ ...night, shiftDate: '2027-03-21' });

@@ -2,6 +2,9 @@
 // holds the first row, the call is seen waiting on a lock, then the holder takes the second row. Plain
 // `Promise.all` may let the two run one after the other and prove nothing. Taken from the probes of review 08
 // (P-LX, P-PW, P-MR). Tests only: it connects as the owner.
+// Review 09 fixes, part 5 (F-13): a call that makes several requests (two confirmations, two publications) names how
+// many must wait (`waiters`), and only sessions held up by the holder count, directly or behind another waiting
+// session; a session of something else waiting on a lock does not.
 import pg from 'pg';
 import { systemScope, withScope } from '../db/scope';
 import { isAppError } from '../platform/errors';
@@ -38,22 +41,27 @@ async function plainOwner<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
 }
 
 // Asked as the app role: pg_stat_activity shows another role's wait only to a superuser, and every session of the
-// app runs as the app role.
-const waitingOnLocks = async () =>
+// app runs as the app role. Counts the sessions the holder holds up: blocked by it, or by a session it holds up.
+const waitingOn = async (holderPid: number) =>
   (
     await withScope(
-      systemScope('testing: who waits on a lock'),
+      systemScope('testing: who waits on the holder'),
       (tx) =>
-        tx.$queryRaw<
-          { n: number }[]
-        >`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        tx.$queryRaw<{ n: number }[]>`
+          WITH RECURSIVE held(pid) AS (
+            SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND ${holderPid}::int = ANY(pg_blocking_pids(pid))
+            UNION
+            SELECT a.pid FROM pg_stat_activity a JOIN held h ON h.pid = ANY(pg_blocking_pids(a.pid))
+            WHERE a.datname = current_database()
+          )
+          SELECT count(*)::int AS n FROM held`,
     )
   )[0]?.n ?? 0;
 
 const dbError = (e: { code?: string; message?: string }) => `db-error ${e.code} ${e.message?.replace(/\s+/g, ' ').slice(0, 120)}`;
 
 export interface HoldResult {
-  /** Whether PostgreSQL showed the call waiting on a lock before the holder's second step. */
+  /** Whether PostgreSQL showed the call waiting on the holder (as many sessions as `waiters`) before its second step. */
   waited: boolean;
   first: string;
   call: string;
@@ -61,16 +69,18 @@ export interface HoldResult {
 }
 
 /**
- * The holder (owner, system scope, statement limit 20 s) runs `first`; the call starts; once PostgreSQL shows it
- * waiting on a lock (at most 5 s), the holder runs `second` (or nothing: the control), then commits (rolls back
- * after an error). The call's answer is awaited after that, at most 30 s.
+ * The holder (owner, system scope, statement limit 20 s) runs `first`; the call starts; once PostgreSQL shows
+ * `waiters` sessions held up by the holder (at most 5 s), the holder runs `second` (or nothing: the control), then
+ * commits (rolls back after an error). The call's answer is awaited after that, at most 30 s.
  */
 export async function holdThen(
   first: [string, unknown[]],
   call: () => Promise<unknown>,
   second: [string, unknown[]] | null,
+  waiters = 1,
 ): Promise<HoldResult> {
   return plainOwner(async (holder) => {
+    const holderPid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid ?? 0;
     let waited = false;
     let firstAnswer = 'not run';
     let secondAnswer = second ? 'not run' : 'none (commit)';
@@ -90,7 +100,7 @@ export async function holdThen(
           settled = true;
         });
       for (let tries = 0; tries < 500 && !waited && !settled; tries += 1) {
-        if ((await waitingOnLocks()) >= 1) waited = true;
+        if ((await waitingOn(holderPid)) >= waiters) waited = true;
         else await pause(10);
       }
       if (second) secondAnswer = await holder.query(second[0], second[1]).then((r) => `ok rows=${r.rowCount}`, dbError);
