@@ -8,6 +8,7 @@ import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, House, MapPin }
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
+import type { ReactNode } from 'react';
 import { PageHeader } from '@/components/admin/page-header';
 import { SHIFT_COLOUR_HEX } from '@/components/roster/shift-colour';
 import { Alert } from '@/components/ui/alert';
@@ -18,7 +19,18 @@ const DAY_MS = 86_400_000;
 const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 const colourOf = (colour: string | null) => SHIFT_COLOUR_HEX[(colour ?? 'grey') as keyof typeof SHIFT_COLOUR_HEX] ?? SHIFT_COLOUR_HEX.grey;
 
-export function MyRoster({ view, thisWeek, today }: { view: MyRosterView; thisWeek: string; today: string }) {
+export function MyRoster({
+  view,
+  thisWeek,
+  today,
+  tabs,
+}: {
+  view: MyRosterView;
+  thisWeek: string;
+  today: string;
+  /** The tab row of "Dienstplan & Zeit" (step 6, part 2), drawn by the page. */
+  tabs?: ReactNode;
+}) {
   const t = useTranslations('myroster');
   const tNav = useTranslations('nav');
   const locale = useLocale();
@@ -69,6 +81,7 @@ export function MyRoster({ view, thisWeek, today }: { view: MyRosterView; thisWe
   return (
     <div className="flex flex-col gap-5">
       <PageHeader title={tNav('roster-time')} subtitle={t('subtitle', { week: view.isoWeek, from, to })} />
+      {tabs}
       <div className="flex flex-wrap items-center gap-2">
         <nav aria-label={t('week-navigation')} className="flex items-center gap-1">
           <Link

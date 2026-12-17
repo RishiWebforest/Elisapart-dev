@@ -327,5 +327,33 @@ export async function setStatusAtKiosk(k: KioskContext, id: string, input: Kiosk
   );
 }
 
+export interface KioskStatusLabel {
+  id: string;
+  label: string;
+  labelEn: string | null;
+}
+
+/**
+ * T-33 (slice 2c-1): the temporary statuses KIO-02 offers on the phone of a hotel: the active central values of the
+ * list `presence-status` and the hotel's own, in the list's order. The words on a form, as `pickMasterValues` (PK-1);
+ * the list is short, so the phone gets it whole when its page loads. A value switched off meanwhile is refused when
+ * chosen (`assertValueUsable`).
+ */
+export async function kioskStatusLabels(unitId: string): Promise<KioskStatusLabel[]> {
+  if (!isUuid(unitId)) return [];
+  const rows = await withScope({ kind: 'units', unitIds: [unitId] }, (tx) =>
+    tx.masterValue.findMany({
+      where: { listKey: 'presence-status', active: true, OR: [{ unitId: null }, { unitId }] },
+      orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }, { id: 'asc' }],
+      take: 50,
+      select: { id: true, label: true, labels: true },
+    }),
+  );
+  return rows.map((row) => {
+    const en = (row.labels as { en?: unknown } | null)?.en;
+    return { id: row.id, label: row.label, labelEn: typeof en === 'string' && en.trim() ? en : null };
+  });
+}
+
 /** Whether an entry counts at `at` (open, and not a temporary status past its end). */
 export const statusCounts = (row: Pick<StatusRow, 'endedAt' | 'endsAt'>, at: Date) => row.endedAt === null && stillOpen(row, at);

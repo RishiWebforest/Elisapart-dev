@@ -104,6 +104,23 @@ export function formatHours(minutes: number): string {
   return new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 }).format(minutes / 60);
 }
 
+/**
+ * The next moment a clock time (HH:mm) shows in the hotel's time zone: today if still ahead, else tomorrow. EMP-04's
+ * "back at" and "ends at": a return at 00:30 typed at 22:00 means tomorrow.
+ */
+export function nextClockTime(clock: string, now = new Date(), timeZone = TIME_ZONE): { at: Date; tomorrow: boolean } {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone }).format(now);
+  const at = fromFieldValue(`${today}T${clock}`, timeZone);
+  if (at.getTime() > now.getTime()) return { at, tomorrow: false };
+  const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  return { at: fromFieldValue(`${tomorrow}T${clock}`, timeZone), tomorrow: true };
+}
+
+/** Minutes as hours to one decimal, "3,1" (EMP-04's time worked so far; the decimal comma in every language). */
+export function formatHoursTenths(minutes: number): string {
+  return new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(minutes / 60);
+}
+
 /** A number of days with up to one or two decimals, "5,5". */
 export function formatDays(days: number): string {
   return new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 }).format(days);

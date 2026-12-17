@@ -23,11 +23,20 @@ export {
   VISIBILITIES,
   endStatus,
   endStatusFor,
+  kioskStatusLabels,
   setStatus,
   setStatusAtKiosk,
   setStatusFor,
 } from './presence.service';
-export type { KioskStatusInput, StatusForInput, StatusInput, StatusKind, StatusView, Visibility } from './presence.service';
+export type {
+  KioskStatusInput,
+  KioskStatusLabel,
+  StatusForInput,
+  StatusInput,
+  StatusKind,
+  StatusView,
+  Visibility,
+} from './presence.service';
 export { runTimeTick } from './tick';
 export {
   DISPLAY_LOCALES,

@@ -2,12 +2,15 @@
 // KIO-01 PIN pad (frames 47:169 base, 47:296 wrong PIN, 47:470 PIN entry paused) and KIO-02 actions (82:2786 base,
 // 82:2971 already in service, 82:3157 forgotten pause, 82:3356 late beyond tolerance, 82:3544 no shift planned).
 // One screen on purpose: the ticket a right PIN gives is kept only here, in memory, never in the address or the
-// phone's storage, and is dropped when the phone returns to its pad (T-28). "Set status" comes with part 2, the
-// offline states with part 4.
-import { Check, CircleCheck, Clock, Info, LogOut, TriangleAlert, X, type LucideIcon } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+// phone's storage, and is dropped when the phone returns to its pad (T-28). "Status setzen" (part 2, T-33, decision
+// 4; no frame): quick choices without typing, "Außer Haus" with the return and who sees it, or a temporary status
+// from the hotel's list with its end; one press, then back as after a button. The offline states come with part 4.
+import { Check, CircleCheck, Clock, DoorOpen, Hourglass, Info, LogOut, TriangleAlert, User, X, type LucideIcon } from 'lucide-react';
+import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { initials } from '@/components/history/entry-text';
 import { KioskFrame } from '@/components/kiosk/kiosk-frame';
+import { LiveStatusDot } from '@/components/time/live-status-dot';
 import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatTime } from '@/lib/format';
@@ -15,12 +18,16 @@ import { newId } from '@/lib/ids';
 
 type Action = 'WORK_START' | 'WORK_END' | 'PAUSE_START' | 'PAUSE_END';
 type State = 'OFF' | 'IN_SERVICE' | 'PAUSE';
+type Visibility = 'LEADERSHIP_ONLY' | 'ALL_EMPLOYEES';
+/** The step of "Status setzen": which status, then when it ends. */
+type StatusStep = { step: 'choose' } | { step: 'out-of-house' } | { step: 'temporary'; labelValueId: string; label: string };
 
 interface Device {
   hotel: string;
   name: string;
   idleReturnSeconds: number;
   pinLength: number;
+  statusLabels: { id: string; label: string; labelEn: string | null }[];
 }
 interface Person {
   ticket: string;
@@ -67,14 +74,8 @@ const RECORDED: Record<Action, 'recorded-work-start' | 'recorded-work-end' | 're
   PAUSE_START: 'recorded-pause-start',
   PAUSE_END: 'recorded-pause-end',
 };
-
-const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join('');
+/** The quick choices of a return or an end, in minutes; null: open (no return named, no end). */
+const IN_MINUTES = [30, 60, 120, null] as const;
 
 /** Seconds left until a moment, counted by the second. */
 function useSecondsUntil(until: number | null): number {
@@ -99,6 +100,7 @@ function useSecondsUntil(until: number | null): number {
 
 export function KioskApp({ device }: { device: Device }) {
   const t = useTranslations('kiosk');
+  const locale = useLocale();
   const [pin, setPin] = useState('');
   const [problem, setProblem] = useState<{ text: string; wrong?: boolean } | null>(null);
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
@@ -106,8 +108,13 @@ export function KioskApp({ device }: { device: Device }) {
   const [done, setDone] = useState<{ action: Action; result: Result } | null>(null);
   const [busy, setBusy] = useState(false);
   const [returnAt, setReturnAt] = useState<number | null>(null);
+  const [status, setStatus] = useState<StatusStep | null>(null);
+  const [visibility, setVisibility] = useState<Visibility>('LEADERSHIP_ONLY');
+  const [statusDone, setStatusDone] = useState<{ text: string; detail: string } | null>(null);
   /** The id of a press not yet answered: sent again unchanged, so a press is never counted twice (X-19). */
   const pending = useRef<{ action: Action; id: string } | null>(null);
+  /** The same for a status: the same choice again goes with the same id. */
+  const pendingStatus = useRef<{ choice: string; id: string } | null>(null);
 
   const pausedFor = useSecondsUntil(pausedUntil);
   const returnIn = useSecondsUntil(returnAt);
@@ -116,9 +123,13 @@ export function KioskApp({ device }: { device: Device }) {
   const toPad = useCallback((text?: string) => {
     setPerson(null);
     setDone(null);
+    setStatus(null);
+    setStatusDone(null);
+    setVisibility('LEADERSHIP_ONLY');
     setPin('');
     setReturnAt(null);
     pending.current = null;
+    pendingStatus.current = null;
     setProblem(text ? { text } : null);
   }, []);
 
@@ -152,6 +163,9 @@ export function KioskApp({ device }: { device: Device }) {
           return setProblem({ text: t('module-off') });
         case 'KIOSK_TICKET_EXPIRED':
           return toPad(t('pin-again'));
+        case 'VALIDATION_ERROR':
+          // Only "Status setzen" can be refused this way here: a status switched off since the page loaded.
+          return setProblem({ text: t('status-not-available') });
         default: {
           const refusal = STATE_REFUSALS[error.code];
           return setProblem({ text: refusal ? t(refusal) : t('something-went-wrong') });
@@ -201,6 +215,41 @@ export function KioskApp({ device }: { device: Device }) {
       }
     },
     [person, busy, device.idleReturnSeconds, failed],
+  );
+
+  /** T-33: one status with its quick choice; then the phone shows what was set and returns to the pad. */
+  const sendStatus = useCallback(
+    async (minutes: number | null) => {
+      if (!person || busy || !status || status.step === 'choose') return;
+      const kind = status.step === 'out-of-house' ? 'OUT_OF_HOUSE' : 'TEMPORARY';
+      const body =
+        kind === 'OUT_OF_HOUSE'
+          ? { ticket: person.ticket, kind, returnInMinutes: minutes, visibility }
+          : { ticket: person.ticket, kind, labelValueId: status.step === 'temporary' ? status.labelValueId : null, endsInMinutes: minutes };
+      const choice = JSON.stringify({ ...body, ticket: undefined });
+      if (pendingStatus.current?.choice !== choice) pendingStatus.current = { choice, id: newId() };
+      const { id } = pendingStatus.current;
+      setBusy(true);
+      setProblem(null);
+      try {
+        await api(`/kiosk/status/${id}`, { body });
+        pendingStatus.current = null;
+        const name = status.step === 'temporary' ? status.label : t('out-of-house');
+        const until = minutes === null ? null : formatTime(new Date(Date.now() + minutes * 60_000));
+        const detail = until
+          ? t(kind === 'OUT_OF_HOUSE' ? 'back-around' : 'status-until', { time: until })
+          : t(kind === 'OUT_OF_HOUSE' ? 'return-open' : 'no-end');
+        setStatusDone({ text: t('status-set', { status: name }), detail });
+        setStatus(null);
+        setReturnAt(Date.now() + device.idleReturnSeconds * 1000);
+      } catch (error) {
+        if (error instanceof ApiError) pendingStatus.current = null;
+        failed(error);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [person, busy, status, visibility, device.idleReturnSeconds, failed, t],
   );
 
   const key = useCallback(
@@ -274,8 +323,18 @@ export function KioskApp({ device }: { device: Device }) {
     );
 
   const shift = person.plannedShift;
-  const allowed = done ? [] : ALLOWED[person.state];
+  // After one press or one status the phone only shows what was done, then returns to the pad.
+  const finished = done !== null || statusDone !== null;
+  const allowed = finished ? [] : ALLOWED[person.state];
   const stateLabel = ({ OFF: 'state-off', IN_SERVICE: 'state-in-service', PAUSE: 'state-pause' } as const)[person.state];
+  const dot = ({ OFF: 'off', IN_SERVICE: 'in-service', PAUSE: 'pause' } as const)[person.state];
+  const labelOf = (value: Device['statusLabels'][number]) => (locale === 'en' && value.labelEn ? value.labelEn : value.label);
+  const big = 'flex w-full items-center justify-center gap-3 rounded-md py-4 text-lg font-semibold transition-opacity';
+  const outline = 'border border-border-control bg-surface text-fg';
+  const choiceLabel = (minutes: number | null) =>
+    minutes === null
+      ? t(status?.step === 'out-of-house' ? 'return-open' : 'no-end')
+      : t(({ 30: 'in-30-minutes', 60: 'in-1-hour', 120: 'in-2-hours' } as const)[minutes as 30 | 60 | 120]);
   return (
     <KioskFrame {...frame} className="gap-2">
       <div className="flex items-center gap-3 py-6">
@@ -286,18 +345,7 @@ export function KioskApp({ device }: { device: Device }) {
           <p className="truncate text-sm font-medium text-fg">{person.name}</p>
           {person.department ? <p className="truncate text-xs text-fg-muted">{person.department}</p> : null}
         </div>
-        <span className="flex shrink-0 items-center gap-2 text-sm text-fg">
-          <span
-            aria-hidden
-            className={cn(
-              'size-2.5 rounded-full',
-              person.state === 'IN_SERVICE' && 'bg-status-active-fg',
-              person.state === 'PAUSE' && 'border-2 border-status-active-fg',
-              person.state === 'OFF' && 'bg-fg-subtle',
-            )}
-          />
-          {t(stateLabel)}
-        </span>
+        <LiveStatusDot status={dot} label={t(stateLabel)} />
       </div>
       <p className="text-sm text-fg-muted">
         {shift
@@ -311,23 +359,21 @@ export function KioskApp({ device }: { device: Device }) {
           : t('no-shift-planned-today')}
       </p>
 
-      {done ? (
+      {status ? null : done ? (
         <>
-          <div role="status" className="flex items-start gap-3 rounded-md border border-border bg-surface p-3 shadow-sm">
-            <CircleCheck aria-hidden className="mt-0.5 size-5 shrink-0 text-status-success-fg" />
-            <div className="flex flex-1 flex-col">
-              <p className="text-sm font-medium text-fg">{t(RECORDED[done.action], { time: formatTime(new Date(done.result.at)) })}</p>
-              <p className="text-sm text-fg-muted">{t('reception-device-server-time')}</p>
-            </div>
-            <button type="button" onClick={() => toPad()} aria-label={t('back-to-pin')} className="rounded-sm p-1 text-fg hover:bg-muted">
-              <X aria-hidden className="size-5" />
-            </button>
-          </div>
+          <Done
+            title={t(RECORDED[done.action], { time: formatTime(new Date(done.result.at)) })}
+            text={t('reception-device-server-time')}
+            closeLabel={t('back-to-pin')}
+            onClose={() => toPad()}
+          />
           {done.result.pauseClosed ? <Warning text={t('pause-end-was-missing')} /> : null}
           {done.action === 'WORK_START' && done.result.lateBeyondTolerance ? (
             <Warning text={t('minutes-after-planned-start', { count: done.result.lateMinutes })} />
           ) : null}
         </>
+      ) : statusDone ? (
+        <Done title={statusDone.text} text={statusDone.detail} closeLabel={t('back-to-pin')} onClose={() => toPad()} />
       ) : person.state !== 'OFF' && person.sinceAt ? (
         <Note
           title={t(person.state === 'PAUSE' ? 'in-pause-since' : 'in-service-since', { time: formatTime(new Date(person.sinceAt)) })}
@@ -343,31 +389,122 @@ export function KioskApp({ device }: { device: Device }) {
         </p>
       ) : null}
 
-      <div className="flex flex-col gap-2">
-        {BUTTONS.map(({ action, label, Icon, tone }) => {
-          const enabled = allowed.includes(action);
-          return (
+      {status?.step === 'choose' ? (
+        <div className="flex flex-col gap-2" data-kiosk-status="choose">
+          <Note title={t('set-status')} text={t('status-choose-hint')} />
+          <button type="button" disabled={busy} onClick={() => setStatus({ step: 'out-of-house' })} className={cn(big, outline)}>
+            <DoorOpen aria-hidden className="size-6" />
+            {t('out-of-house')}
+          </button>
+          {device.statusLabels.map((value) => (
             <button
-              key={action}
+              key={value.id}
               type="button"
-              disabled={!enabled || busy}
-              onClick={() => void press(action)}
-              className={cn(
-                'flex w-full items-center justify-center gap-3 rounded-md py-4 text-lg font-semibold transition-opacity',
-                enabled ? tone : 'bg-muted text-fg-subtle',
-                busy && enabled && 'opacity-70',
-              )}
+              disabled={busy}
+              onClick={() => setStatus({ step: 'temporary', labelValueId: value.id, label: labelOf(value) })}
+              className={cn(big, outline)}
             >
-              <Icon aria-hidden className="size-6" />
-              {t(label)}
+              <Hourglass aria-hidden className="size-6" />
+              {labelOf(value)}
             </button>
-          );
-        })}
-      </div>
+          ))}
+          <button type="button" onClick={() => setStatus(null)} className={cn(big, 'text-fg hover:bg-muted')}>
+            {t('back')}
+          </button>
+        </div>
+      ) : status ? (
+        <div className="flex flex-col gap-2" data-kiosk-status={status.step}>
+          <Note
+            title={status.step === 'out-of-house' ? t('out-of-house') : status.label}
+            text={t(status.step === 'out-of-house' ? 'back-in' : 'ends-in')}
+          />
+          {status.step === 'out-of-house' ? (
+            <div role="radiogroup" aria-label={t('return-visible-to')} className="grid grid-cols-2 gap-2">
+              {(['LEADERSHIP_ONLY', 'ALL_EMPLOYEES'] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={visibility === value}
+                  onClick={() => setVisibility(value)}
+                  className={cn(
+                    'rounded-md border px-3 py-3 text-sm font-medium',
+                    visibility === value ? 'border-secondary bg-secondary text-fg-on-brand' : 'border-border-control bg-surface text-fg',
+                  )}
+                >
+                  {t(value === 'ALL_EMPLOYEES' ? 'visible-all' : 'visible-leadership')}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="grid grid-cols-2 gap-2">
+            {IN_MINUTES.map((minutes) => (
+              <button
+                key={String(minutes)}
+                type="button"
+                disabled={busy}
+                onClick={() => void sendStatus(minutes)}
+                className={cn(big, 'bg-primary text-fg-on-action', busy && 'opacity-70')}
+              >
+                {choiceLabel(minutes)}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={() => setStatus({ step: 'choose' })} className={cn(big, 'text-fg hover:bg-muted')}>
+            {t('back')}
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {BUTTONS.map(({ action, label, Icon, tone }) => {
+            const enabled = allowed.includes(action);
+            return (
+              <button
+                key={action}
+                type="button"
+                disabled={!enabled || busy}
+                onClick={() => void press(action)}
+                className={cn(big, enabled ? tone : 'bg-muted text-fg-subtle', busy && enabled && 'opacity-70')}
+              >
+                <Icon aria-hidden className="size-6" />
+                {t(label)}
+              </button>
+            );
+          })}
+          {/* T-33: a status only while in service (a pause counts), and before anything else was done. */}
+          <button
+            type="button"
+            disabled={finished || person.state === 'OFF' || busy}
+            onClick={() => {
+              setProblem(null);
+              setStatus({ step: 'choose' });
+            }}
+            className={cn(big, !finished && person.state !== 'OFF' ? outline : 'bg-muted text-fg-subtle')}
+          >
+            <User aria-hidden className="size-6" />
+            {t('set-status')}
+          </button>
+        </div>
+      )}
       <p className="text-center text-xs text-fg-muted" aria-live="off">
         {t('back-to-pin-in', { seconds: returnIn })}
       </p>
     </KioskFrame>
+  );
+}
+
+function Done({ title, text, closeLabel, onClose }: { title: string; text: string; closeLabel: string; onClose: () => void }) {
+  return (
+    <div role="status" className="flex items-start gap-3 rounded-md border border-border bg-surface p-3 shadow-sm">
+      <CircleCheck aria-hidden className="mt-0.5 size-5 shrink-0 text-status-success-fg" />
+      <div className="flex flex-1 flex-col">
+        <p className="text-sm font-medium text-fg">{title}</p>
+        <p className="text-sm text-fg-muted">{text}</p>
+      </div>
+      <button type="button" onClick={onClose} aria-label={closeLabel} className="rounded-sm p-1 text-fg hover:bg-muted">
+        <X aria-hidden className="size-5" />
+      </button>
+    </div>
   );
 }
 

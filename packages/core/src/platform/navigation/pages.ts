@@ -43,6 +43,18 @@ export const PAGES: readonly PageDef[] = [
   { key: 'tasks', href: '/tasks', section: 'areas', module: 'tasks', right: 'tasks.view' },
   // EMP-02, EMP-03 (step 5, part 2): the person's published roster and their shifts.
   { key: 'roster-time', href: '/roster', section: 'areas', module: 'roster', right: 'roster.view_published' },
+  // EMP-08, EMP-04 (step 6, part 2): tabs of "Dienstplan & Zeit", each with its own right and the time module's stage.
+  // The colleagues stand before "Zeit & Status": the first page whose address fits wins.
+  {
+    key: 'time-colleagues',
+    href: '/time/colleagues',
+    section: 'areas',
+    module: 'time',
+    right: 'time.live_status_view',
+    hidden: true,
+    entry: 'roster-time',
+  },
+  { key: 'time-status', href: '/time', section: 'areas', module: 'time', right: 'time.clock_own', hidden: true, entry: 'roster-time' },
   // DH-01, DH-02 (step 5, part 3): a department head's overview and the draft of their department.
   {
     key: 'department',

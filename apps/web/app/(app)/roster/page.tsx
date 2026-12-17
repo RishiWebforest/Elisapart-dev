@@ -4,8 +4,10 @@
 import { berlinDate, isUuid, mondayOf, myRoster } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
+import { TimeTabs } from '@/components/time/time-tabs';
 import { orNotFound } from '@/server/admin-page';
 import { requirePage } from '@/server/pages';
+import { timeTabsFor } from '@/server/time-tabs';
 import { MyRoster } from './my-roster';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -31,5 +33,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
       return myRoster(ctx, { weekStart: mondayOf(asked), unitId: null });
     }
   });
-  return <MyRoster view={JSON.parse(JSON.stringify(view))} thisWeek={mondayOf(today)} today={today} />;
+  const tabs = await timeTabsFor(ctx, active);
+  return (
+    <MyRoster
+      view={JSON.parse(JSON.stringify(view))}
+      thisWeek={mondayOf(today)}
+      today={today}
+      tabs={<TimeTabs shown={tabs} current="/roster" />}
+    />
+  );
 }

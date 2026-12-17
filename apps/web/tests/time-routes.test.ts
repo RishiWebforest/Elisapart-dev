@@ -159,7 +159,8 @@ describe('T-7, T-12: the own phone', () => {
   it('GET /time/me shows the session; a pause twice at once is one; work end and home office without the right are refused', async () => {
     const before = await me(request('GET', '/api/v1/time/me', undefined, lauraCookie), none);
     expect(before.status).toBe(200);
-    expect(await dataOf<{ sessions: unknown[] }>(before)).toMatchObject({ sessions: [] });
+    // EMP-04 (slice 2c-1): an employee may set their own status, so "Status setzen" shows.
+    expect(await dataOf<{ sessions: unknown[] }>(before)).toMatchObject({ sessions: [], mayStatus: true });
     // Not in service: a pause is refused with what is true now.
     const early = await press(lauraCookie, { unitId: unit, action: 'PAUSE_START' });
     expect(early.status).toBe(409);

@@ -87,8 +87,8 @@ const SECTIONS: readonly Section[] = ['areas', 'administration', 'system', 'grou
 const ENTRIES: Record<string, { href: string; section: Section; label: string; Icon: LucideIcon; also?: readonly string[] }> = {
   home: { href: '/', section: 'areas', label: 'home', Icon: House },
   tasks: { href: '/tasks', section: 'areas', label: 'tasks', Icon: Check },
-  // EMP-02 (step 5, part 2): the person's roster.
-  'roster-time': { href: '/roster', section: 'areas', label: 'roster-time', Icon: CalendarDays },
+  // EMP-02 (step 5, part 2): the person's roster; its tabs EMP-04 and EMP-08 (step 6, part 2) keep it marked.
+  'roster-time': { href: '/roster', section: 'areas', label: 'roster-time', Icon: CalendarDays, also: ['/time'] },
   // DH-01 (step 5, part 3): the department head's overview and draft.
   department: { href: '/department', section: 'areas', label: 'department', Icon: UsersRound, also: ['/department/roster-draft'] },
   // COM-24 (slice 2f): closed records.

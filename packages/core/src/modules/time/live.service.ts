@@ -497,6 +497,8 @@ export interface MyTimeView {
   sessions: MySession[];
   shiftsToday: MyShift[];
   homeOffice: MyHomeOffice[];
+  /** Whether the person may set their own status in one of these hotels (EMP-04 shows "Status setzen" then). */
+  mayStatus: boolean;
 }
 
 /**
@@ -506,12 +508,14 @@ export interface MyTimeView {
 export async function myTime(ctx: AuthContext): Promise<MyTimeView> {
   const now = ctx.now;
   const employeeId = ctx.principal.employeeId;
-  if (!employeeId) return { at: now, sessions: [], shiftsToday: [], homeOffice: [] };
+  const empty: MyTimeView = { at: now, sessions: [], shiftsToday: [], homeOffice: [], mayStatus: false };
+  if (!employeeId) return empty;
   return withScope(scopeOf(ctx), async (tx) => {
     const units: string[] = [];
     for (const unitId of unitsWhere(ctx, 'time.clock_own').unitIds)
       if ((await moduleAvailability(tx, ctx, 'time', unitId)) === 'usable') units.push(unitId);
-    if (units.length === 0) return { at: now, sessions: [], shiftsToday: [], homeOffice: [] };
+    if (units.length === 0) return empty;
+    const mayStatus = unitsWhere(ctx, 'time.status_set_own').unitIds.some((unitId) => units.includes(unitId));
     const hotelNames = new Map(
       (await tx.unit.findMany({ where: { id: { in: units } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]),
     );
@@ -591,7 +595,7 @@ export async function myTime(ctx: AuthContext): Promise<MyTimeView> {
         });
       else homeOffice.push({ unitId, unitName, canStart: false, reason: 'NO_SHIFT', from: null, shift: null });
     }
-    return { at: now, sessions: mySessions, shiftsToday: shifts.map(mine), homeOffice };
+    return { at: now, sessions: mySessions, shiftsToday: shifts.map(mine), homeOffice, mayStatus };
   });
 }
 

@@ -1,5 +1,6 @@
 // Build step 6, part 1, slice 1c-2 (docs/plans/time-clock.md, T-3): what the admin screens read. ADM-18's PIN card
 // (`listPinStates`), ADM-20's PIN card (`pinCardOf`), the onboarding item "clock-in PIN" and the menu entry of ADM-18.
+// Part 2, slice 2c-1: EMP-04 and EMP-08 in the page list, EMP-04's "may set a status", KIO-02's status labels.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   accessToPath,
@@ -9,17 +10,23 @@ import {
   clearGrantCache,
   createDepartment,
   createEmployee,
+  createMasterValue,
+  deactivateMasterValue,
   deactivateNow,
   disconnectDb,
   getEmployee,
+  kioskStatusLabels,
+  linkAccount,
   listPinStates,
+  myTime,
   newId,
   onboardingOf,
+  pageForPath,
   pinCardOf,
   setUnitDepartment,
 } from '../src';
 import { stopSenderBoss } from '../src/platform/jobs';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 200)}`);
 const answer = (promise: Promise<unknown>) => promise.then(() => 'ok', code);
@@ -167,5 +174,73 @@ describe('ADM-18 in the menu (N-1)', () => {
     expect((await accessToPath(await as(employee), '/admin/time/settings', unitA)).access).toBe('no-access');
     // The other hotel's director: the time module is switched off there.
     expect((await accessToPath(await as(directorOff), '/admin/time/settings', unitOff)).access).toBe('module');
+  });
+});
+
+describe('EMP-04 and EMP-08, tabs of "Dienstplan & Zeit" (part 2, slice 2c-1)', () => {
+  it('are pages of the list under the roster entry, the colleagues found before "Zeit & Status"', () => {
+    expect(pageForPath('/time/colleagues')?.key).toBe('time-colleagues');
+    expect(pageForPath('/time')?.key).toBe('time-status');
+    expect(pageForPath('/admin/time/settings')?.key).toBe('time-settings');
+  });
+
+  it('open with their own right where the time module is usable, and keep "Dienstplan & Zeit" marked', async () => {
+    const staff = await as(employee);
+    expect(await accessToPath(staff, '/time', unitA)).toMatchObject({ page: 'time-status', entry: 'roster-time', access: 'ok' });
+    expect(await accessToPath(staff, '/time/colleagues', unitA)).toMatchObject({
+      page: 'time-colleagues',
+      entry: 'roster-time',
+      access: 'ok',
+    });
+    // The time module is switched off in the other hotel: "module not enabled", for both tabs.
+    const off = await as(directorOff);
+    expect((await accessToPath(off, '/time', unitOff)).access).toBe('module');
+    expect((await accessToPath(off, '/time/colleagues', unitOff)).access).toBe('module');
+    // Someone with no role anywhere has neither.
+    const stranger = await as(await createUser());
+    expect((await accessToPath(stranger, '/time', unitA)).access).toBe('no-access');
+    expect((await accessToPath(stranger, '/time/colleagues', unitA)).access).toBe('no-access');
+  });
+
+  it('EMP-04 says whether the person may set a status at all', async () => {
+    const admin = await as(superAdmin);
+    const linked = await person('Mara');
+    const account = await createUser();
+    await assignRole(account, 'EMP', unitA);
+    await linkAccount(admin, linked, { version: (await getEmployee(admin, linked)).version, userId: account });
+    clearGrantCache();
+    expect(await myTime(await as(account))).toMatchObject({ sessions: [], mayStatus: true });
+    // Without an employee record: nothing to show, and no status.
+    expect(await myTime(await as(director))).toMatchObject({ sessions: [], mayStatus: false });
+  });
+});
+
+describe('KIO-02 "Status setzen": the statuses the reception phone offers (T-33)', () => {
+  it("are the list's active central values and the hotel's own, not another hotel's, in the list's order", async () => {
+    const admin = await as(superAdmin);
+    const meeting = await system((tx) =>
+      tx.masterValue.findFirstOrThrow({ where: { listKey: 'presence-status', code: 'besprechung', unitId: null } }),
+    );
+    const own = await createMasterValue(admin, newId(), {
+      listKey: 'presence-status',
+      label: `Frühstücksdienst ${tag}`,
+      labelEn: `Breakfast duty ${tag}`,
+      unitId: unitA,
+      centralMappingId: meeting.id,
+    });
+    const other = await createMasterValue(admin, newId(), {
+      listKey: 'presence-status',
+      label: `Wäscherei ${tag}`,
+      unitId: unitOff,
+      centralMappingId: meeting.id,
+    });
+    const offered = await kioskStatusLabels(unitA);
+    expect(offered.map((value) => value.label)).toEqual(expect.arrayContaining(['Besprechung', 'Schulung', 'Außentermin', own.label]));
+    expect(offered.find((value) => value.id === own.id)).toEqual({ id: own.id, label: own.label, labelEn: `Breakfast duty ${tag}` });
+    expect(offered.map((value) => value.id)).not.toContain(other.id);
+    // A value switched off is not offered.
+    await deactivateMasterValue(admin, own.id, { version: own.version });
+    expect((await kioskStatusLabels(unitA)).map((value) => value.id)).not.toContain(own.id);
+    expect(await kioskStatusLabels('not-an-id')).toEqual([]);
   });
 });
