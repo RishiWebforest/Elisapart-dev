@@ -233,6 +233,7 @@ export * from './modules/hr';
 export * from './modules/locations';
 export * from './modules/roster';
 export * from './modules/tasks';
+export * from './modules/time';
 export { levelOf, PERMISSION_LEVELS, type PermissionLevel } from './platform/rights/catalogue';
 export {
   activateDueGoLives,

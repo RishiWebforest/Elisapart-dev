@@ -23,7 +23,13 @@ export type SecurityEventType =
   | 'VIEW_AS_STARTED'
   | 'VIEW_AS_ENDED'
   | 'SUPPORT_ACCESS_STARTED'
-  | 'SUPPORT_ACCESS_ENDED';
+  | 'SUPPORT_ACCESS_ENDED'
+  // Build step 6, part 1: the reception phone (the database enum has had them since the identity migration).
+  | 'KIOSK_REGISTERED'
+  | 'KIOSK_REPLACED'
+  | 'KIOSK_PIN_FAILED'
+  | 'KIOSK_PIN_PAUSED'
+  | 'KIOSK_PIN_ASSIGNED';
 
 /** Where a request came from; set by the route wrapper. */
 export interface ClientInfo {
@@ -37,6 +43,8 @@ export interface SecurityEventInput {
   emailAttempted?: string | null;
   sessionId?: string | null;
   deviceId?: string | null;
+  /** The reception phone the event happened on (build step 6). */
+  kioskDeviceId?: string | null;
   suspicious?: boolean;
   detail?: Record<string, unknown>;
   client?: ClientInfo;
@@ -54,6 +62,7 @@ export async function writeSecurityEvent(tx: Tx, input: SecurityEventInput): Pro
       emailAttempted: input.emailAttempted ?? null,
       sessionId: input.sessionId ?? null,
       deviceId: input.deviceId ?? null,
+      kioskDeviceId: input.kioskDeviceId ?? null,
       suspicious: input.suspicious ?? false,
       ip: input.client?.ip ?? null,
       userAgent: input.client?.userAgent ?? null,

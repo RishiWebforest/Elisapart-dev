@@ -25,6 +25,7 @@ import { acrossHotels, invalidState, lockEmployee, notFound, validation } from '
 import { endRepresentationsWhereGone, lockPersonAndSubstitutes } from './representation.service';
 import { endHeads, lockHeadRows } from './heads';
 import { futureShiftCount, releaseShiftsOf } from '../roster/leavers';
+import { revokePinOf } from '../time/shared';
 
 const CREATE = 'hr.employee_create';
 const OFFBOARD = 'hr.offboarding_manage';
@@ -466,6 +467,9 @@ async function deactivate(
       await endRepresentationsWhereGone(tx, user.id, now, by.actor);
     }
   });
+  // Build step 6, T-4: the clock-in PIN ends with the deactivation (after the person's lock, the order of `assignPin`).
+  // Until then it works on the exit day and for a last clock-out (whoWorks, review 09 section 12).
+  const pinRevoked = await revokePinOf(tx, employeeId, by.userId === SYSTEM_USER_ID ? null : by.userId, now);
   await tx.employee.update({
     where: { id: employeeId },
     data: { lifecycleStatus: 'DEACTIVATED', deactivatedAt: now, deactivationNote: note, version: { increment: 1 } },
@@ -476,7 +480,10 @@ async function deactivate(
     entityType: 'Employee',
     entityId: employeeId,
     action: 'STATUS_CHANGE',
-    changes: [{ field: 'status', old: employee.lifecycleStatus, new: 'DEACTIVATED' }],
+    changes: [
+      { field: 'status', old: employee.lifecycleStatus, new: 'DEACTIVATED' },
+      ...(pinRevoked ? [{ field: 'kioskPin', old: 'assigned', new: null }] : []),
+    ],
     reason: note ?? undefined,
   });
   return true;

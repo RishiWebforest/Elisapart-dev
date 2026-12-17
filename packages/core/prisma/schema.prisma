@@ -132,6 +132,11 @@ model Unit {
   rosterMassUpdateItems RosterMassUpdateItem[]
   rosterDraftComments   RosterDraftComment[]
 
+  kioskDevices     KioskDevice[]
+  clockEvents      ClockEvent[]
+  timeRecords      TimeRecord[]
+  timeRecordPauses TimeRecordPause[]
+
   @@map("units")
   @@schema("public")
 }
@@ -387,6 +392,14 @@ model User {
   rosterMassUpdatesMade   RosterMassUpdate[]   @relation("RosterMassUpdateBy")
   rosterMassUpdatesUndone RosterMassUpdate[]   @relation("RosterMassUpdateUndoneBy")
   rosterDraftComments     RosterDraftComment[]
+
+  kioskDevicesRegistered KioskDevice[] @relation("KioskDeviceRegisteredBy")
+  kioskDevicesRevoked    KioskDevice[] @relation("KioskDeviceRevokedBy")
+  kioskDevicesUpdated    KioskDevice[] @relation("KioskDeviceUpdatedBy")
+  kioskPinsAssigned      KioskPin[]    @relation("KioskPinAssignedBy")
+  kioskPinsRevoked       KioskPin[]    @relation("KioskPinRevokedBy")
+  clockEventsCreated     ClockEvent[]  @relation("ClockEventCreatedBy")
+  timeRecordsCreated     TimeRecord[]  @relation("TimeRecordCreatedBy")
 
   @@map("users")
   @@schema("public")
@@ -663,15 +676,16 @@ model SecurityEvent {
   suspicious     Boolean           @default(false)
   sessionId      String?           @map("session_id") @db.Uuid
   deviceId       String?           @map("device_id") @db.Uuid
-  /// FK to KioskDevice is added in step 6.
+  /// The reception phone (build step 6, part 1).
   kioskDeviceId  String?           @map("kiosk_device_id") @db.Uuid
   ip             String?           @db.Inet
   userAgent      String?           @map("user_agent")
   detail         Json              @default("{}")
 
-  user    User?    @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_user_id_fkey")
-  session Session? @relation(fields: [sessionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_session_id_fkey")
-  device  Device?  @relation(fields: [deviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_device_id_fkey")
+  user        User?        @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_user_id_fkey")
+  session     Session?     @relation(fields: [sessionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_session_id_fkey")
+  device      Device?      @relation(fields: [deviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_device_id_fkey")
+  kioskDevice KioskDevice? @relation(fields: [kioskDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "security_events_kiosk_device_id_fkey")
 
   @@id([id, occurredAt])
   @@index([userId, occurredAt(sort: Desc)], map: "security_events_user_idx")
@@ -1603,6 +1617,8 @@ model UnitDepartment {
 
   rosterDraftComments RosterDraftComment[]
 
+  timeRecords TimeRecord[]
+
   @@unique([unitId, departmentId], map: "unit_departments_unit_department_key")
   @@unique([unitId, id], map: "unit_departments_unit_id_id_key")
   @@map("unit_departments")
@@ -1662,6 +1678,10 @@ model Employee {
   personnelDocuments PersonnelDocument[]
 
   rosterMassUpdateItems RosterMassUpdateItem[]
+
+  kioskPins   KioskPin[]
+  clockEvents ClockEvent[]
+  timeRecords TimeRecord[]
 
   @@index([lastName, firstName], map: "employees_name_idx")
   @@map("employees")
@@ -4106,5 +4126,256 @@ model RosterDraftComment {
 
   @@index([rosterWeekId, unitDepartmentId, createdAt], map: "roster_draft_comments_week_idx")
   @@map("roster_draft_comments")
+  @@schema("public")
+}
+
+// ── Build step 6, part 1: the reception phone and clocking (docs/plans/time-clock.md) ──
+
+enum KioskDeviceStatus {
+  ACTIVE
+  REPLACED
+  REVOKED
+
+  @@map("kiosk_device_status")
+  @@schema("public")
+}
+
+enum KioskPinRevokeReason {
+  REASSIGNED
+  OFFBOARDED
+  COMPROMISED
+
+  @@map("kiosk_pin_revoke_reason")
+  @@schema("public")
+}
+
+enum ClockEventType {
+  WORK_START
+  WORK_END
+  PAUSE_START
+  PAUSE_END
+
+  @@map("clock_event_type")
+  @@schema("public")
+}
+
+enum ClockSource {
+  KIOSK
+  OWN_PHONE
+  HOME_OFFICE_PHONE
+  SYSTEM
+
+  @@map("clock_source")
+  @@schema("public")
+}
+
+enum ClockProcessing {
+  APPLIED
+  IGNORED_DUPLICATE_ACTION
+  CONFLICT
+
+  @@map("clock_processing")
+  @@schema("public")
+}
+
+enum ClockSystemReason {
+  FORGOTTEN_PAUSE_AUTO_CLOSE
+  STALE_SESSION_AUTO_CLOSE
+
+  @@map("clock_system_reason")
+  @@schema("public")
+}
+
+enum TimeSource {
+  KIOSK
+  OWN_PHONE
+  HOME_OFFICE_PHONE
+  SYSTEM
+  CORRECTION
+  ADMIN
+
+  @@map("time_source")
+  @@schema("public")
+}
+
+enum TimeAutoClosed {
+  NONE
+  FORGOTTEN_PAUSE
+  STALE_SESSION
+
+  @@map("time_auto_closed")
+  @@schema("public")
+}
+
+enum TimeVersionReason {
+  CLOCK_EVENT
+  CORRECTION_APPROVED
+  ADMIN_EDIT
+  OFFLINE_SYNC
+  STALE_SESSION_AUTO_CLOSE
+  VOIDED
+
+  @@map("time_version_reason")
+  @@schema("public")
+}
+
+/// A hotel's reception phone (T-1, T-2). The device key is kept only as its hash (protected field). Found by its key
+/// through `app.kiosk_device_for_token` before its hotel is known (decision 13). The app role cannot delete.
+model KioskDevice {
+  id                String            @id @db.Uuid
+  unitId            String            @map("unit_id") @db.Uuid
+  name              String
+  status            KioskDeviceStatus @default(ACTIVE)
+  tokenHash         Bytes             @unique(map: "kiosk_devices_token_hash_key") @map("token_hash")
+  registeredById    String            @map("registered_by_id") @db.Uuid
+  registeredAt      DateTime          @default(now()) @map("registered_at") @db.Timestamptz(6)
+  replacesDeviceId  String?           @map("replaces_device_id") @db.Uuid
+  idleReturnSeconds Int               @default(20) @map("idle_return_seconds")
+  displayLocale     String            @default("de") @map("display_locale")
+  lastSeenAt        DateTime?         @map("last_seen_at") @db.Timestamptz(6)
+  appVersion        String?           @map("app_version")
+  pinFailCount      Int               @default(0) @map("pin_fail_count")
+  pinPausedUntil    DateTime?         @map("pin_paused_until") @db.Timestamptz(6)
+  revokedAt         DateTime?         @map("revoked_at") @db.Timestamptz(6)
+  revokedById       String?           @map("revoked_by_id") @db.Uuid
+  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById       String?           @map("updated_by_id") @db.Uuid
+  version           Int               @default(1)
+
+  unit           Unit            @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_unit_id_fkey")
+  registeredBy   User            @relation("KioskDeviceRegisteredBy", fields: [registeredById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_registered_by_id_fkey")
+  revokedBy      User?           @relation("KioskDeviceRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_revoked_by_id_fkey")
+  updatedBy      User?           @relation("KioskDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_updated_by_id_fkey")
+  replaces       KioskDevice?    @relation("KioskDeviceReplaces", fields: [replacesDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_replaces_device_id_fkey")
+  replacedBy     KioskDevice[]   @relation("KioskDeviceReplaces")
+  clockEvents    ClockEvent[]
+  securityEvents SecurityEvent[]
+
+  @@index([unitId, status], map: "kiosk_devices_unit_idx")
+  @@map("kiosk_devices")
+  @@schema("public")
+}
+
+/// A person's clock-in PIN (T-3), for the whole group. Only the revocation is written after the insert (trigger
+/// `app.kiosk_pin_update`); one active PIN per digest and per person (partial unique indexes in the migration).
+model KioskPin {
+  id           String                @id @db.Uuid
+  employeeId   String                @map("employee_id") @db.Uuid
+  pinDigest    Bytes                 @map("pin_digest")
+  pepperKeyId  String                @map("pepper_key_id")
+  assignedById String                @map("assigned_by_id") @db.Uuid
+  assignedAt   DateTime              @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  revokedAt    DateTime?             @map("revoked_at") @db.Timestamptz(6)
+  revokedById  String?               @map("revoked_by_id") @db.Uuid
+  revokeReason KioskPinRevokeReason? @map("revoke_reason")
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_pins_employee_id_fkey")
+  assignedBy User     @relation("KioskPinAssignedBy", fields: [assignedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_pins_assigned_by_id_fkey")
+  revokedBy  User?    @relation("KioskPinRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_pins_revoked_by_id_fkey")
+
+  @@index([employeeId], map: "kiosk_pins_employee_idx")
+  @@map("kiosk_pins")
+  @@schema("public")
+}
+
+/// Every button pressed (append-only), unique by the id the device made (X-19).
+model ClockEvent {
+  id                 String             @id @db.Uuid
+  unitId             String             @map("unit_id") @db.Uuid
+  clientEventId      String             @unique(map: "clock_events_client_event_id_key") @map("client_event_id") @db.Uuid
+  employeeId         String             @map("employee_id") @db.Uuid
+  eventType          ClockEventType     @map("event_type")
+  source             ClockSource
+  kioskDeviceId      String?            @map("kiosk_device_id") @db.Uuid
+  occurredAt         DateTime           @map("occurred_at") @db.Timestamptz(6)
+  deviceRecordedAt   DateTime?          @map("device_recorded_at") @db.Timestamptz(6)
+  receivedAt         DateTime           @default(now()) @map("received_at") @db.Timestamptz(6)
+  capturedOffline    Boolean            @default(false) @map("captured_offline")
+  syncBatchId        String?            @map("sync_batch_id") @db.Uuid
+  clockSkewSeconds   Int?               @map("clock_skew_seconds")
+  pinVerifiedOffline Boolean            @default(false) @map("pin_verified_offline")
+  processing         ClockProcessing    @default(APPLIED)
+  systemReason       ClockSystemReason? @map("system_reason")
+  createdById        String?            @map("created_by_id") @db.Uuid
+
+  unit        Unit         @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_unit_id_fkey")
+  employee    Employee     @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_employee_id_fkey")
+  kioskDevice KioskDevice? @relation(fields: [kioskDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_kiosk_device_id_fkey")
+  createdBy   User?        @relation("ClockEventCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_created_by_id_fkey")
+  records     TimeRecord[]
+
+  @@index([employeeId, occurredAt], map: "clock_events_employee_idx")
+  @@index([unitId, occurredAt], map: "clock_events_unit_idx")
+  @@map("clock_events")
+  @@schema("public")
+}
+
+/// One version of a worked session (append-only; the current version is the highest `versionNo` of its `recordKey`,
+/// view `time_record_current` without voided ones). Belongs to the hotel where the work was done (OQ-11).
+model TimeRecord {
+  id                   String            @id @db.Uuid
+  recordKey            String            @map("record_key") @db.Uuid
+  versionNo            Int               @map("version_no")
+  unitId               String            @map("unit_id") @db.Uuid
+  employeeId           String            @map("employee_id") @db.Uuid
+  /// The work date: the day of the matched shift (it may have started the evening before), else the Berlin date of
+  /// the start (review 09, section 12, condition 2).
+  workDate             DateTime          @map("work_date") @db.Date
+  /// The matched shift's department as last published, else the person's department in the hotel that day
+  /// (review 09, section 12, condition 4).
+  unitDepartmentId     String?           @map("unit_department_id") @db.Uuid
+  shiftKey             String?           @map("shift_key") @db.Uuid
+  plannedStartAt       DateTime?         @map("planned_start_at") @db.Timestamptz(6)
+  plannedEndAt         DateTime?         @map("planned_end_at") @db.Timestamptz(6)
+  startAt              DateTime          @map("start_at") @db.Timestamptz(6)
+  endAt                DateTime?         @map("end_at") @db.Timestamptz(6)
+  isHomeOffice         Boolean           @default(false) @map("is_home_office")
+  startSource          TimeSource        @map("start_source")
+  endSource            TimeSource?       @map("end_source")
+  capturedOffline      Boolean           @default(false) @map("captured_offline")
+  noShiftPlanned       Boolean           @default(false) @map("no_shift_planned")
+  pauseMinutes         Int               @default(0) @map("pause_minutes")
+  workedMinutes        Int?              @map("worked_minutes")
+  lateMinutes          Int               @default(0) @map("late_minutes")
+  toleranceMinutes     Int               @map("tolerance_minutes")
+  lateBeyondTolerance  Boolean           @default(false) @map("late_beyond_tolerance")
+  autoClosed           TimeAutoClosed    @default(NONE) @map("auto_closed")
+  versionReason        TimeVersionReason @map("version_reason")
+  causedByClockEventId String?           @map("caused_by_clock_event_id") @db.Uuid
+  /// The correction that made this version (part 3 adds the foreign key).
+  causedByCorrectionId String?           @map("caused_by_correction_id") @db.Uuid
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById          String?           @map("created_by_id") @db.Uuid
+
+  unit               Unit              @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_unit_id_fkey")
+  employee           Employee          @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_employee_id_fkey")
+  unitDepartment     UnitDepartment?   @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_unit_department_id_fkey")
+  causedByClockEvent ClockEvent?       @relation(fields: [causedByClockEventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_caused_by_clock_event_id_fkey")
+  createdBy          User?             @relation("TimeRecordCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_created_by_id_fkey")
+  pauses             TimeRecordPause[]
+
+  @@unique([recordKey, versionNo], map: "time_records_key_version_key")
+  @@index([employeeId, workDate], map: "time_records_employee_idx")
+  @@index([unitId, workDate], map: "time_records_unit_idx")
+  @@map("time_records")
+  @@schema("public")
+}
+
+/// The pauses of one version row of a record, copied forward with each new version; inside the session (trigger).
+model TimeRecordPause {
+  id           String         @id @db.Uuid
+  unitId       String         @map("unit_id") @db.Uuid
+  timeRecordId String         @map("time_record_id") @db.Uuid
+  startAt      DateTime       @map("start_at") @db.Timestamptz(6)
+  endAt        DateTime?      @map("end_at") @db.Timestamptz(6)
+  startSource  TimeSource     @map("start_source")
+  endSource    TimeSource?    @map("end_source")
+  autoClosed   TimeAutoClosed @default(NONE) @map("auto_closed")
+
+  unit       Unit       @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_record_pauses_unit_id_fkey")
+  timeRecord TimeRecord @relation(fields: [timeRecordId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_record_pauses_time_record_id_fkey")
+
+  @@index([timeRecordId], map: "time_record_pauses_record_idx")
+  @@map("time_record_pauses")
   @@schema("public")
 }

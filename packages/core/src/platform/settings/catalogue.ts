@@ -593,6 +593,50 @@ export const ROSTER_SETTINGS = {
   }),
 } as const;
 
+/**
+ * Build step 6, part 1 (docs/plans/time-clock.md, T-3, T-5, T-9, T-10): the reception phone and clocking. The PIN's
+ * length and the lateness tolerance are central (the same for every hotel); the failures before the pad pauses, the
+ * pause and the window in which a clock-in still belongs to a shift may be set per hotel. The "Zeit" card of SA-20
+ * shows them (part 4, decision 9).
+ */
+export const TIME_CLOCK_SETTINGS = {
+  pinLength: defineSetting({
+    key: 'auth.kiosk.pinLength',
+    schema: z.number().int().min(4).max(8),
+    default: 4,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec TIME-14: a personal 4-digit PIN',
+  }),
+  maxPinFailures: defineSetting({
+    key: 'auth.kiosk.maxPinFailures',
+    schema: z.number().int().min(3).max(20),
+    default: 5,
+    overridePolicy: 'UNIT_ANY',
+    source: 'time-clock plan T-5: five wrong PINs in a row pause the pad',
+  }),
+  pinPauseSeconds: defineSetting({
+    key: 'auth.kiosk.pinPauseSeconds',
+    schema: z.number().int().min(10).max(3600),
+    default: 60,
+    overridePolicy: 'UNIT_ANY',
+    source: 'time-clock plan T-5: the pad pauses for a minute',
+  }),
+  toleranceMinutes: defineSetting({
+    key: 'time.lateness.toleranceMinutes',
+    schema: z.number().int().min(0).max(60),
+    default: 10,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec TIME-24: lateness counts from minute 11',
+  }),
+  matchWindowMinutes: defineSetting({
+    key: 'time.clock.matchWindowMinutes',
+    schema: z.number().int().min(15).max(720),
+    default: 180,
+    overridePolicy: 'UNIT_ANY',
+    source: 'time-clock plan decision 5: a clock-in up to 3 hours before a shift belongs to it',
+  }),
+} as const;
+
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
 export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = new Map(
   [
@@ -600,6 +644,7 @@ export const SETTINGS_BY_KEY: ReadonlyMap<string, SettingDefinition<unknown>> = 
     ...Object.values(ADMIN_SETTINGS),
     ...Object.values(HR_SETTINGS),
     ...Object.values(ROSTER_SETTINGS),
+    ...Object.values(TIME_CLOCK_SETTINGS),
     ...Object.values(RIGHTS_SETTINGS),
     ...Object.values(ABSENCE_SETTINGS),
     ...Object.values(NOTIFICATION_SETTINGS),

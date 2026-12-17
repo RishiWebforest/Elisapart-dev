@@ -32,6 +32,7 @@ import {
   listAccounts,
   listEmployees,
   listInterfaces,
+  listKioskDevices,
   listMasterValues,
   listArchive,
   listTasks,
@@ -52,6 +53,7 @@ import {
   recordComments,
   recordFiles,
   recordHistoryPage,
+  registerKioskDevice,
   RECORD_TYPE_NAMES,
   saveView,
   search,
@@ -526,6 +528,24 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
       return {
         word: marker,
         reads: [{ name: 'rosterAcknowledgments', run: (reading) => rosterAcknowledgments(reading, hotel.id, monday) }],
+      };
+    },
+  },
+  // Build step 6, part 1: a hotel's reception phones are listed with admin.kiosk_devices_manage in that hotel (a
+  // director's by profile: the reader's in hotel A only). No History panel opens a phone yet: a control-free read.
+  KioskDevice: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const id = newId();
+      await registerKioskDevice(await as(admin), id, {
+        unitId: hotel.id,
+        name: `Empfang ${marker}`,
+        idleReturnSeconds: 20,
+        displayLocale: 'de',
+      });
+      return {
+        word: marker,
+        reads: [{ name: 'listKioskDevices', run: (reading) => listKioskDevices(reading, hotel.id) }, history('KioskDevice', id, false)],
       };
     },
   },

@@ -117,7 +117,7 @@ Every change to one employee starts with `lockEmployee` (row lock on `employees`
 
 ## Not built yet (step 3, parts 2 and 3)
 
-The planned change of home hotel (UT-1, UT-2) with the move of the personnel file, moved out while building; the reminder before a sensitive right ends (RE-5); representation started by an approved absence (step 7). Time-clock PIN (step 6). Local departments of a hotel. A department head does not see more tasks: department tasks moved out (step 3, decision 4).
+The planned change of home hotel (UT-1, UT-2) with the move of the personnel file, moved out while building; the reminder before a sensitive right ends (RE-5); representation started by an approved absence (step 7). Local departments of a hotel. A department head does not see more tasks: department tasks moved out (step 3, decision 4).
 
 ## Tests
 
@@ -263,3 +263,8 @@ Migration `review_06_fixes`: working conditions, salaries and bank details are r
 - Part 0, F-06 (fixes decision 1): the substitute picker (`substituteCandidates`, ADM-24) lists the hotel's own people first (a role in this hotel), then the accounts whose role over several hotels covers it, each by name, 30 in all; a search finds everyone. Group-wide accounts (the Super Admins) work in every hotel by `worksInUnit`, so they stay offered, after the colleagues. Probe P9-SP (`review-09-c.test.ts`).
 
 - Part 4, F-09 (decision 7): the person's lock takes the lowest id first everywhere. `lockPersonAndSubstitutes` sorts lowest first (review 08 had chosen highest first, which met the rights page, the principal then the substitute, in a deadlock: probe P9-LD; P-MR plays the new order). `deactivate` takes the person's head rows first without writing them (`lockHeadRows` in `heads.ts`, the order of switching a department off), then the person and the people of their representations, and only then ends the heads: ending a head writes the account row (its rights version), which took the person's lock before the others (probe P9-HD, whose head now has the higher id). Tests: probes P9-LD, P9-HD (`review-09-c.test.ts`), P-MR (`review-08-e.test.ts`).
+
+## Build step 6, part 1: the clock-in PIN (17 Dec 2026)
+
+- T-4: `deactivate` ("deactivate now" and the job) revokes the person's clock-in PIN (`revokePinOf` from `modules/time/shared.ts`, reason `OFFBOARDED`), after the employee lock, the order of `assignPin`; the history entry of the deactivation names `kioskPin` when one was active. Until then the PIN works on the exit day and for a last clock-out (`whoWorks`; review 09, section 12).
+- The PIN itself is the time module's (`modules/time/CLAUDE.md`): `assignPin` writes its history on the employee (field `kioskPin`, never the PIN). The PIN card on ADM-20 and the onboarding item come with slice 1c.
