@@ -419,7 +419,12 @@ export function KioskApp({ device }: { device: Device }) {
             text={t(status.step === 'out-of-house' ? 'back-in' : 'ends-in')}
           />
           {status.step === 'out-of-house' ? (
-            <div role="radiogroup" aria-label={t('return-visible-to')} className="grid grid-cols-2 gap-2">
+            <p id="kiosk-return-visible-to" className="text-sm font-medium text-fg">
+              {t('return-visible-to')}
+            </p>
+          ) : null}
+          {status.step === 'out-of-house' ? (
+            <div role="radiogroup" aria-labelledby="kiosk-return-visible-to" className="grid grid-cols-2 gap-2">
               {(['LEADERSHIP_ONLY', 'ALL_EMPLOYEES'] as const).map((value) => (
                 <button
                   key={value}
