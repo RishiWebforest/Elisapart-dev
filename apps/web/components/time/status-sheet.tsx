@@ -93,7 +93,8 @@ export function StatusSheet({
         }
         if (Object.keys(next).length > 0) setErrors(next);
         else setProblem(t('error-generic'));
-      } else setProblem(t(error.code === 'NOT_IN_SERVICE' ? 'error-not-in-service' : 'error-generic'));
+      } else if (error.code === 'NOT_IN_SERVICE') setProblem(t(employeeId ? 'error-person-not-in-service' : 'error-not-in-service'));
+      else setProblem(t(error.code === 'PERMISSION_DENIED' ? 'error-permission' : 'error-generic'));
     } finally {
       setBusy(false);
     }

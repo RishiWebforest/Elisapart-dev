@@ -1,6 +1,7 @@
 // Build step 6, part 1, slice 1c-2 (docs/plans/time-clock.md, T-3): what the admin screens read. ADM-18's PIN card
 // (`listPinStates`), ADM-20's PIN card (`pinCardOf`), the onboarding item "clock-in PIN" and the menu entry of ADM-18.
-// Part 2, slice 2c-1: EMP-04 and EMP-08 in the page list, EMP-04's "may set a status", KIO-02's status labels.
+// Part 2, slice 2c-1: EMP-04 and EMP-08 in the page list, EMP-04's "may set a status", KIO-02's status labels. Slice
+// 2c-2: ADM-07 and the menu entry "Zeit & Abwesenheiten" with its tabs.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   accessToPath,
@@ -212,6 +213,34 @@ describe('EMP-04 and EMP-08, tabs of "Dienstplan & Zeit" (part 2, slice 2c-1)', 
     expect(await myTime(await as(account))).toMatchObject({ sessions: [], mayStatus: true });
     // Without an employee record: nothing to show, and no status.
     expect(await myTime(await as(director))).toMatchObject({ sessions: [], mayStatus: false });
+  });
+});
+
+describe('ADM-07 and the tabs of "Zeit & Abwesenheiten" (part 2, slice 2c-2)', () => {
+  it('are pages of the list under one menu entry, found before it', () => {
+    expect(pageForPath('/admin/time/live')?.key).toBe('time-live');
+    expect(pageForPath('/admin/time/settings')?.key).toBe('time-settings');
+    expect(pageForPath('/admin/time')?.key).toBe('time-admin');
+  });
+
+  it('the live board opens only for who sees the status details of the whole hotel (decision 2)', async () => {
+    expect(await accessToPath(await as(director), '/admin/time/live', unitA)).toMatchObject({
+      page: 'time-live',
+      entry: 'time-admin',
+      access: 'ok',
+    });
+    expect((await accessToPath(await as(director), '/admin/time', unitA)).access).toBe('ok');
+    // A department head holds the details for their departments only: not the board, and no phones or PINs.
+    const head = await createUser();
+    await assignRole(head, 'DH', unitA);
+    clearGrantCache();
+    expect((await accessToPath(await as(head), '/admin/time/live', unitA)).access).toBe('no-access');
+    expect((await accessToPath(await as(head), '/admin/time', unitA)).access).toBe('no-access');
+    expect((await accessToPath(await as(employee), '/admin/time/live', unitA)).access).toBe('no-access');
+    expect((await accessToPath(await as(employee), '/admin/time', unitA)).access).toBe('no-access');
+    // The time module is switched off in the other hotel.
+    expect((await accessToPath(await as(directorOff), '/admin/time/live', unitOff)).access).toBe('module');
+    expect((await accessToPath(await as(directorOff), '/admin/time', unitOff)).access).toBe('module');
   });
 });
 

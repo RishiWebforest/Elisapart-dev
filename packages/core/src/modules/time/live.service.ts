@@ -13,6 +13,7 @@ import { canReveal, protectedField } from '../../platform/rights/engine/fields';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
+import { visibleAssignments } from '../hr/employees.service';
 import { whoWorks } from '../roster/presence';
 import { stillOpen, type StatusRow } from './presence-store';
 import { clockedFor, publishedShifts, type PublishedShiftFacts } from './shifts';
@@ -161,6 +162,8 @@ export interface LiveRow {
   note: string | null;
   expectedReturnAt: Date | null;
   noteHidden: boolean;
+  /** Out of house: who the person let see the note and return (ADM-07 names it); null for any other status. */
+  visibility: 'ALL_EMPLOYEES' | 'LEADERSHIP_ONLY' | null;
   isMe: boolean;
 }
 
@@ -219,6 +222,7 @@ function rowOf(ctx: AuthContext, session: OpenSession, names: Names): LiveRow {
     note: revealed ? (status?.note ?? null) : null,
     expectedReturnAt: revealed ? (status?.expectedReturnAt ?? null) : null,
     noteHidden: hasNote && !revealed,
+    visibility: status?.kind === 'OUT_OF_HOUSE' ? status.visibility : null,
     isMe: session.employeeId === ctx.principal.employeeId,
   };
 }
@@ -313,6 +317,8 @@ export interface BoardRow extends Omit<LiveRow, 'status' | 'group' | 'sinceAt' |
   missingEnd: boolean;
   /** When the person was reminded (a missing start or end), if they were. */
   remindedAt: Date | null;
+  /** The number on the person's record, for "Anrufen", when the reader may see that record (E-1); else null. */
+  phone: string | null;
 }
 
 export interface LiveBoardView {
@@ -320,6 +326,10 @@ export interface LiveBoardView {
   at: Date;
   rows: BoardRow[];
   counts: Record<LiveGroup, number> & { planned: number; missingStart: number; missingEnd: number };
+  /** Whether the reader may set and end statuses here (T-14, "Status manuell setzen"); never while viewing as another person. */
+  mayStatus: boolean;
+  /** The hotel's settings the board names: when the reminders go out, and when the portal closes a session. */
+  settings: { missingStartMinutes: number; missingEndMinutes: number; maxOpenHours: number };
 }
 
 /**
@@ -375,6 +385,17 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
       [...sessions.map((s) => s.employeeId), ...waiting.map((s) => s.employeeId)],
       [...sessions.map((s) => s.unitDepartmentId), ...waiting.map((s) => s.unitDepartmentId)],
     );
+    // "Anrufen" (plan row 18): the number on the record, only for people whose record the reader may see (E-1).
+    const { visible } = await visibleAssignments(tx, ctx, [unitId]);
+    const phones = new Map(
+      (
+        await tx.employee.findMany({
+          where: { id: { in: [...names.people.keys()] }, assignments: { some: visible } },
+          select: { id: true, phone: true },
+        })
+      ).map((p) => [p.id, p.phone.trim() || null]),
+    );
+    const phoneOf = (employeeId: string) => phones.get(employeeId) ?? null;
     const rows: BoardRow[] = sessions.map((session) => {
       const row = rowOf(ctx, session, names);
       const shift = session.shiftKey ? shiftOf.get(session.shiftKey) : undefined;
@@ -397,6 +418,7 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         lateBeyondTolerance: session.lateBeyondTolerance,
         missingEnd,
         remindedAt: missingEnd ? remindedAt(session.shiftKey, MISSING_END, plannedEnd) : null,
+        phone: phoneOf(session.employeeId),
       };
     });
     for (const shift of waiting) {
@@ -417,6 +439,7 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         note: null,
         expectedReturnAt: null,
         noteHidden: false,
+        visibility: null,
         isMe: shift.employeeId === ctx.principal.employeeId,
         shift: { shiftKey: shift.shiftKey, startAt: shift.startAt, endAt: shift.endAt, modelName: shift.modelName },
         noShiftPlanned: false,
@@ -424,9 +447,12 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         lateBeyondTolerance: false,
         missingEnd: false,
         remindedAt: missing ? remindedAt(shift.shiftKey, MISSING_START, shift.startAt) : null,
+        phone: phoneOf(shift.employeeId),
       });
     }
     rows.sort(byName);
+    const mayStatus = !ctx.viewAs && (await can(tx, ctx, 'time.status_set_manual', { unitId, access: 'write' }));
+    const maxOpenHours = await getSetting(tx, TIME_CLOCK_SETTINGS.maxOpenHours, at);
     return {
       unitId,
       at: now,
@@ -437,6 +463,8 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         missingStart: rows.filter((r) => r.state === 'MISSING_START').length,
         missingEnd: rows.filter((r) => r.missingEnd).length,
       },
+      mayStatus,
+      settings: { missingStartMinutes: missingStart, missingEndMinutes, maxOpenHours },
     };
   });
 }

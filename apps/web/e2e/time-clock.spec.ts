@@ -58,6 +58,9 @@ async function timeSettings(page: Page) {
     await switched;
   }
   await page.getByRole('link', { name: 'Zeit & Abwesenheiten', exact: true }).first().click();
+  // Part 2: the entry opens its first tab, the live board; the settings are the tab "Einstellungen".
+  await expect(page.getByRole('heading', { name: 'Status im Haus', exact: true })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Zeit & Abwesenheiten' }).getByRole('link', { name: 'Einstellungen', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Zeit-Einstellungen', exact: true })).toBeVisible();
 }
 

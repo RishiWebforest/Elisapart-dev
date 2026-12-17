@@ -516,8 +516,20 @@ describe('T-15, T-29: who sees who is working (EMP-08)', () => {
     expect(row(asJonas, mia)).toMatchObject({ status: 'PAUSE', group: 'PAUSE', sinceAt: time(WED, '09:20') });
     expect(row(asJonas, tom)).toMatchObject({ status: 'TEMPORARY', group: 'IN_SERVICE', label: 'Besprechung', endsAt: time(WED, '11:00') });
     expect(row(asJonas, jonas)).toMatchObject({ status: 'IN_SERVICE', where: 'RECEPTION', deviceName: 'Rezeption', isMe: true });
-    expect(row(asJonas, laura)).toMatchObject({ status: 'OUT_OF_HOUSE', note: null, expectedReturnAt: null, noteHidden: true });
-    expect(row(asJonas, ole)).toMatchObject({ status: 'OUT_OF_HOUSE', note: 'Metro', expectedReturnAt: time(WED, '11:30') });
+    expect(row(asJonas, laura)).toMatchObject({
+      status: 'OUT_OF_HOUSE',
+      note: null,
+      expectedReturnAt: null,
+      noteHidden: true,
+      visibility: 'LEADERSHIP_ONLY',
+    });
+    expect(row(asJonas, ole)).toMatchObject({
+      status: 'OUT_OF_HOUSE',
+      note: 'Metro',
+      expectedReturnAt: time(WED, '11:30'),
+      visibility: 'ALL_EMPLOYEES',
+    });
+    expect(row(asJonas, tom)?.visibility).toBeNull();
     expect(asJonas.counts).toEqual({ IN_SERVICE: 2, PAUSE: 1, HOME_OFFICE: 0, OUT_OF_HOUSE: 2 });
     expect(JSON.stringify(asJonas)).not.toContain('Arzt');
     // The person, the head of their department and the director see the note; the head of another department does not.
@@ -578,6 +590,10 @@ describe('T-30: the live board (ADM-07)', () => {
     expect(row(e)).toMatchObject({ state: 'PLANNED', shift: { startAt: time(WED, '10:00') } });
     expect(row(f)).toMatchObject({ state: 'IN_SERVICE', lateMinutes: 20, lateBeyondTolerance: true });
     expect(board.counts).toEqual({ IN_SERVICE: 3, PAUSE: 0, HOME_OFFICE: 0, OUT_OF_HOUSE: 0, planned: 1, missingStart: 1, missingEnd: 0 });
+    // Slice 2c-2: the number to call (the director sees every record of the hotel), "Status manuell setzen", and the
+    // settings the page names.
+    expect(board.rows.every((r) => r.phone === '+49 331 555 7272')).toBe(true);
+    expect(board).toMatchObject({ mayStatus: true, settings: { missingStartMinutes: 10, missingEndMinutes: 30, maxOpenHours: 16 } });
     // 30 minutes after Ben's planned end he is still in.
     const later = await liveBoardOf(await at(C.director, time(WED, '12:30')), C.id);
     expect(later.rows.find((r) => r.employeeId === b.employeeId)).toMatchObject({ missingEnd: true });
@@ -602,6 +618,25 @@ describe('T-30: the live board (ADM-07)', () => {
     expect(await answer(colleaguesOf(await at(twoHotels, now), C.id))).toBe('ok');
     expect(await answer(liveBoardOf(await at(twoHotels, now), hotels.B.id))).toBe('ok');
     expect(await answer(liveBoardOf(await at(hotels.A.director, now), C.id))).toBe('UNIT_OUT_OF_SCOPE');
+    // Slice 2c-2: someone given the details for the whole hotel, without the right to the people's records or to set a
+    // status, opens the board with no number to call (E-1) and no "Status manuell setzen" (T-14).
+    const watcher = await createUser();
+    await assignRole(watcher, 'EMP', C.id);
+    await grantRight(await as(superAdmin), { stepUpAt: new Date() }, watcher, newId(), {
+      permissionKey: 'time.live_status_details_view',
+      effect: 'GRANT',
+      recordScope: 'ALL',
+      scopeType: 'UNIT',
+      scopeUnitId: C.id,
+      reason: 'time-presence test',
+    });
+    clearGrantCache();
+    const seen = await liveBoardOf(await at(watcher, now), C.id);
+    const full = await liveBoardOf(await at(C.director, now), C.id);
+    expect(seen.rows.map((r) => r.employeeId)).toEqual(full.rows.map((r) => r.employeeId));
+    expect(full.rows.some((r) => r.phone !== null)).toBe(true);
+    expect(seen.rows.every((r) => r.phone === null)).toBe(true);
+    expect(seen.mayStatus).toBe(false);
   });
 });
 

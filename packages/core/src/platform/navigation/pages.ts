@@ -28,10 +28,15 @@ export interface PageDef {
    * holds it for the whole hotel has the hotel's own pages for it (the roster editor).
    */
   departmentOnly?: boolean;
+  /**
+   * Build step 6, part 2 (ADM-07, decision 2): the mirror of `departmentOnly`. The right counts only with the scope
+   * "all records" of the hotel; a department head who holds it for their departments sees their people elsewhere (DH-01).
+   */
+  wholeUnit?: boolean;
   /** Further addresses that belong to this entry: it stays marked there, and they answer like it. */
   also?: readonly string[];
   /** The page opens with any one of these (the audit search: the central right, a hotel's, or "view as"). */
-  anyOf?: readonly Pick<PageDef, 'module' | 'right' | 'groupRight'>[];
+  anyOf?: readonly Pick<PageDef, 'module' | 'right' | 'groupRight' | 'wholeUnit'>[];
   /** Not an entry of the menu: a page reached from another one, guarded by its own right. */
   hidden?: boolean;
   /** The menu entry a hidden page belongs to (its name, the entry marked). */
@@ -118,14 +123,41 @@ export const PAGES: readonly PageDef[] = [
   // ADM-02 (step 5): the roster of the active hotel; its tabs are the shift models and (part 2) the
   // confirmations. It stands after its tabs: the first page whose address fits wins.
   { key: 'roster-admin', href: '/admin/roster', section: 'administration', module: 'roster', right: 'roster.edit' },
-  // ADM-18 (step 6, part 1): the hotel's time settings; in part 1 its reception phones and clock-in PINs. The live board
-  // and the records of later parts join this entry.
+  // ADM-07 (step 6, part 2): the live board, tab "Live-Status" of "Zeit & Abwesenheiten"; for who sees the status
+  // details of the whole hotel (decision 2).
+  {
+    key: 'time-live',
+    href: '/admin/time/live',
+    section: 'administration',
+    module: 'time',
+    right: 'time.live_status_details_view',
+    wholeUnit: true,
+    hidden: true,
+    entry: 'time-admin',
+  },
+  // ADM-18 (step 6, part 1): the hotel's time settings, tab "Einstellungen"; in part 1 its reception phones and
+  // clock-in PINs.
   {
     key: 'time-settings',
     href: '/admin/time/settings',
     section: 'administration',
     module: 'time',
     anyOf: [
+      { module: 'time', right: 'admin.kiosk_devices_manage' },
+      { module: 'time', right: 'hr.kiosk_pin_assign' },
+    ],
+    hidden: true,
+    entry: 'time-admin',
+  },
+  // "Zeit & Abwesenheiten" (step 6, part 2): opens the first of its tabs the reader may open. It stands after its tabs:
+  // the first page whose address fits wins. The records and corrections of part 3 add their rights here.
+  {
+    key: 'time-admin',
+    href: '/admin/time',
+    section: 'administration',
+    module: 'time',
+    anyOf: [
+      { module: 'time', right: 'time.live_status_details_view', wholeUnit: true },
       { module: 'time', right: 'admin.kiosk_devices_manage' },
       { module: 'time', right: 'hr.kiosk_pin_assign' },
     ],
@@ -262,6 +294,7 @@ function holdsIn(ctx: AuthContext, page: PageDef, unitId: string): boolean {
   const info = ctx.grants.units.get(unitId)?.get(page.right);
   if (!effective(info)) return false;
   if (page.departmentOnly) return info.scopes.includes('DEPARTMENT') && (ctx.headedDepartments.get(unitId)?.length ?? 0) > 0;
+  if (page.wholeUnit) return info.scopes.includes('ALL');
   if (!page.beyondOwn) return true;
   return info.scopes.includes('ALL') || (info.scopes.includes('DEPARTMENT') && (ctx.headedDepartments.get(unitId)?.length ?? 0) > 0);
 }

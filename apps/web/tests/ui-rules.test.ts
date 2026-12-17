@@ -1,6 +1,7 @@
 // The shared screen rules (AGENT.md §13), checked in the source so a new screen cannot drift from them:
 // U-1 dropdown arrow, U-2 one pager, U-3 filter rows that stay in place, U-4 rows that open,
-// U-5 create buttons, U-6 empty lists, U-7 search first, U-9 sorting, U-10 "more", U-11 date and time fields, U-12 bottom sheet, U-13 picker.
+// U-5 create buttons, U-6 empty lists, U-7 search first, U-9 sorting, U-10 "more", U-11 date and time fields, U-12 bottom sheet, U-13 picker,
+// U-15 figure tiles.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -172,6 +173,16 @@ describe('U-13: a person or a value is picked in the shared picker', () => {
 describe("U-11: dates and times are entered in the portal's own fields", () => {
   it("no screen uses the browser's date or time field, which follows the browser's language", () => {
     const offenders = files.filter((f) => /type=["'{]+\s*["']?(date|time|datetime-local|month|week)\b/.test(f.text)).map((f) => f.path);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('U-15: a figure in a tile is the shared KPI tile', () => {
+  it('no screen draws its own tile with a large figure', () => {
+    const offenders = files
+      .filter((f) => !f.path.endsWith('components/admin/kpi-tile.tsx'))
+      .filter((f) => /text-(2xl|3xl)[^"'`]*tabular-nums|tabular-nums[^"'`]*text-(2xl|3xl)/.test(f.text))
+      .map((f) => f.path);
     expect(offenders).toEqual([]);
   });
 });

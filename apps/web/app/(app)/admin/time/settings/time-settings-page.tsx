@@ -3,12 +3,13 @@
 // Reception phones (T-1, T-2): each with when it was registered, when it was last active, its language and idle
 // return; an active phone is changed (name, idle return, language) or revoked here, and a new one is registered on the
 // phone itself (KIO-03). PINs (T-3): the hotel's people, each with whether a PIN is active; a new PIN is shown once.
+// Part 2: the tab "Einstellungen" of "Zeit & Abwesenheiten", beside the live board (ADM-07).
 import type { KioskDeviceView, PinList } from '@elisapart/core';
 import { User } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Badge } from '@/components/admin/badge';
 import { selectClass, SheetFooter } from '@/components/admin/form';
 import { ListEmpty } from '@/components/admin/list-empty';
@@ -36,8 +37,11 @@ export function TimeSettingsPage({
   hotel,
   devices,
   pins,
+  tabs,
 }: {
   hotel: { id: string; name: string } | null;
+  /** The tab row of "Zeit & Abwesenheiten" (part 2). */
+  tabs?: ReactNode;
   /** Null: the reader does not manage reception phones in this hotel (the card is not shown). */
   devices: KioskDeviceView[] | null;
   /** Null: the reader gives no PINs in this hotel. */
@@ -124,6 +128,7 @@ export function TimeSettingsPage({
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t('time-settings')} subtitle={hotel ? hotel.name : t('choose-hotel')} />
+      {tabs}
       {hotel && devices ? (
         <Panel title={t('reception-devices')}>
           <p className="text-xs text-fg-muted">{t('clocking-with-a-pin-only')}</p>

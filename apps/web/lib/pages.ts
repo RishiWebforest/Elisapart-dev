@@ -11,6 +11,9 @@ const LABELS: Record<string, string> = {
   'master-data': 'master-data',
   rules: 'rules',
   audit: 'audit-support',
+  // Step 6, part 2: the entries of the time clock's pages, so a hotel whose time module is off says "not enabled".
+  'roster-time': 'roster-time',
+  'time-admin': 'time-absences',
 };
 
 export function pageLabel(key: string | null): string | null {

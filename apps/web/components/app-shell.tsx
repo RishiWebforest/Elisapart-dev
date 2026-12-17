@@ -102,8 +102,9 @@ const ENTRIES: Record<string, { href: string; section: Section; label: string; I
   apartments: { href: '/admin/apartments', section: 'administration', label: 'apartments', Icon: DoorOpen },
   // ADM-02, ADM-05 (step 5): the roster of the hotel and its shift models.
   'roster-admin': { href: '/admin/roster', section: 'administration', label: 'roster-admin', Icon: CalendarCog },
-  // ADM-18 (step 6, part 1): the hotel's time settings (reception phones, clock-in PINs).
-  'time-settings': { href: '/admin/time/settings', section: 'administration', label: 'time-absences', Icon: Clock },
+  // "Zeit & Abwesenheiten" (step 6): the live board ADM-07 (part 2) and the time settings ADM-18 (part 1: reception
+  // phones, clock-in PINs). It opens the first of its tabs the reader may open.
+  'time-admin': { href: '/admin/time', section: 'administration', label: 'time-absences', Icon: Clock },
   'hotel-settings': {
     href: '/admin/master-data',
     section: 'administration',

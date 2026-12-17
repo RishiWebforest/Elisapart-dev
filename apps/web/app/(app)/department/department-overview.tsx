@@ -1,19 +1,45 @@
 'use client';
-// DH-01 (build step 5, part 3; decision 10): what the built modules give a department head. Presence, illness and
-// vacation join with steps 6 and 7.
-import type { DepartmentOverview } from '@elisapart/core';
-import { CalendarClock, MessageSquare } from 'lucide-react';
+// DH-01 (build step 5, part 3; decision 10; frame 286:655): what the built modules give a department head. Step 6,
+// part 2 (T-31): today's people carry their live status, with the out-of-house note and return where the head may see
+// them (their departments, OQ-62); illness and vacation join with step 7.
+import type { DepartmentOverview, LiveRow } from '@elisapart/core';
+import { CalendarClock, MessageSquare, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { ListEmpty } from '@/components/admin/list-empty';
+import { ListRow } from '@/components/admin/list-row';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { SectionTabs } from '@/components/admin/section-tabs';
 import { Alert } from '@/components/ui/alert';
+import { formatTime } from '@/lib/format';
 
-export function DepartmentOverviewPage({ hotel, view }: { hotel: string | null; view: DepartmentOverview | null }) {
+const clock = (value: Date | string) => formatTime(new Date(value));
+
+export function DepartmentOverviewPage({
+  hotel,
+  view,
+  live = [],
+}: {
+  hotel: string | null;
+  view: DepartmentOverview | null;
+  /** T-31: the live status of today's people who are in service (none where the time clock is not used). */
+  live?: LiveRow[];
+}) {
   const t = useTranslations('departmenthead');
   const tNav = useTranslations('nav');
+  const liveOf = new Map(live.map((row) => [row.employeeId, row]));
+  // "Im Dienst seit 07:58", "Außer Haus seit 09:35 (Metro), zurück gegen 11:30" (frame 286:655).
+  const liveLine = (row: LiveRow | undefined): string | null => {
+    if (!row) return null;
+    const since = clock(row.sinceAt);
+    if (row.status === 'PAUSE') return t('live-pause', { time: since });
+    if (row.status === 'TEMPORARY') return t('live-temporary', { label: row.label ?? '', time: since });
+    if (row.status === 'HOME_OFFICE') return t('live-home-office', { time: since });
+    if (row.status !== 'OUT_OF_HOUSE') return t('live-in-service', { time: since });
+    const away = row.note ? t('live-out-of-house-note', { time: since, note: row.note }) : t('live-out-of-house', { time: since });
+    return row.expectedReturnAt ? `${away}, ${t('live-return', { time: clock(row.expectedReturnAt) })}` : away;
+  };
   const locale = useLocale();
   const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' });
   const tabs = [
@@ -75,16 +101,21 @@ export function DepartmentOverviewPage({ hotel, view }: { hotel: string | null; 
               {department.today.length === 0 ? (
                 <ListEmpty icon={CalendarClock} title={t('nobody-today')} />
               ) : (
-                <ul className="mt-1 grid gap-1 sm:grid-cols-2">
-                  {department.today.map((shift) => (
-                    <li key={`${shift.employeeId}-${shift.startTime}`} className="text-sm">
-                      {shift.name} ·{' '}
-                      <span className="tabular-nums">
-                        {shift.startTime}–{shift.endTime}
-                      </span>
-                      {shift.shiftModelName ? <span className="text-fg-muted"> · {shift.shiftModelName}</span> : null}
-                    </li>
-                  ))}
+                <ul className="mt-2 flex flex-col gap-2">
+                  {department.today.map((shift) => {
+                    const planned = [shift.shiftModelName, `${shift.startTime}–${shift.endTime}`].filter(Boolean).join(' ');
+                    const status = liveLine(liveOf.get(shift.employeeId));
+                    return (
+                      <ListRow
+                        key={`${shift.employeeId}-${shift.startTime}`}
+                        icon={<UserRound />}
+                        title={shift.name}
+                        meta={status ? `${status} · ${planned}` : planned}
+                        data-today-row={shift.name}
+                        data-live={liveOf.get(shift.employeeId)?.status}
+                      />
+                    );
+                  })}
                 </ul>
               )}
             </div>

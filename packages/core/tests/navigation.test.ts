@@ -72,8 +72,8 @@ describe('N-1: the menu of each profile', () => {
         'apartments',
         // Step 5: the roster; the Super Admin manages modules, so a hotel's stage does not hide it.
         'roster-admin',
-        // Step 6, part 1: the time settings (ADM-18) of a hotel that uses the time clock.
-        'time-settings',
+        // Step 6: "Zeit & Abwesenheiten" (part 2: its tabs, the live board and the settings) of a hotel that uses the time clock.
+        'time-admin',
         'hotel-settings',
         'hotels',
         'users',
@@ -87,8 +87,8 @@ describe('N-1: the menu of each profile', () => {
     const director = await accountWith('LA', live);
     expect(await menuOf(director)).toEqual({
       // The hotel's own settings (local master data) are the director's; the central lists are not.
-      // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026). Step 6: the time
-      // settings, by the phones and PINs rights of the profile.
+      // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026). Step 6: "Zeit &
+      // Abwesenheiten", by the live board's and the phones and PINs rights of the profile.
       menu: [
         'home',
         'tasks',
@@ -96,7 +96,7 @@ describe('N-1: the menu of each profile', () => {
         'documents',
         'employees',
         'apartments',
-        'time-settings',
+        'time-admin',
         'hotel-settings',
         'hotels',
         'interfaces',

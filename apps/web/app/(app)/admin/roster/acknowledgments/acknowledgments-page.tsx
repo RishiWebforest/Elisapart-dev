@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { Badge, type BadgeTone } from '@/components/admin/badge';
 import { selectClass } from '@/components/admin/form';
+import { KpiTile } from '@/components/admin/kpi-tile';
 import { ListEmpty } from '@/components/admin/list-empty';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
@@ -158,10 +159,7 @@ export function AcknowledgmentsPage({
             ['confirmed', view.counts.confirmed],
           ] as const
         ).map(([key, count]) => (
-          <div key={key} className="rounded-lg border border-border bg-surface p-4">
-            <p className="text-sm text-fg-muted">{t(`count-${key}`)}</p>
-            <p className="text-2xl font-semibold tabular-nums">{count}</p>
-          </div>
+          <KpiTile key={key} label={t(`count-${key}`)} value={count} />
         ))}
       </div>
       <Panel>
