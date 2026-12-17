@@ -1,6 +1,7 @@
-// The two cookies of the portal (foundation plan A-7). Both are httpOnly: scripts never see them.
+// The cookies of the portal (foundation plan A-7). All are httpOnly: scripts never see them.
 //   session: the signed-in session; ends with the session's absolute lifetime
 //   device:  recognises this browser at the next sign-in, so "new device" is only said once
+//   kiosk:   the key of a registered reception phone (build step 6); opens the kiosk routes only
 // On HTTPS they carry the __Host- prefix (Secure, no Domain, Path=/): another subdomain cannot set or
 // overwrite them. Plain http://localhost in development uses the names without the prefix.
 
@@ -84,4 +85,20 @@ export function textCookie(largeText: boolean): string {
 
 export function clearSessionCookie(): string[] {
   return [serialise(SESSION_COOKIE(), '', 0)];
+}
+
+/**
+ * Build step 6, T-1: the reception phone's key, set when an admin registers the phone. It opens the kiosk routes and
+ * nothing else (`kioskRoute` reads it, `route` never does); the kiosk routes read no session.
+ */
+export const KIOSK_COOKIE = () => name('ep_kiosk');
+
+/** The phone's key; sent again with each kiosk answer, so a phone in daily use never runs out. */
+export function kioskCookie(key: string): string {
+  return serialise(KIOSK_COOKIE(), key, DEVICE_MAX_AGE_SECONDS);
+}
+
+/** A key that opens nothing any more (the phone was replaced or revoked) is removed from the phone. */
+export function clearKioskCookie(): string[] {
+  return [serialise(KIOSK_COOKIE(), '', 0)];
 }

@@ -7,17 +7,22 @@ import {
   contextForSession,
   extendContext,
   captureError,
+  deviceNotRegistered,
   isAppError,
+  kioskContextOf,
+  kioskDeviceForKey,
   logger,
   newId,
   runWithContext,
   type AuthContext,
   type ClientInfo,
   type ErrorDetail,
+  type KioskContext,
+  type KioskDeviceSession,
   type SessionState,
 } from '@elisapart/core';
 import { z } from 'zod';
-import { clearSessionCookie, readCookie, SESSION_COOKIE } from './cookies';
+import { clearKioskCookie, clearSessionCookie, KIOSK_COOKIE, kioskCookie, readCookie, SESSION_COOKIE } from './cookies';
 
 /**
  * Who may call the route:
@@ -26,8 +31,10 @@ import { clearSessionCookie, readCookie, SESSION_COOKIE } from './cookies';
  * - 'session-restricted': also a session that may only set up its security (external account that
  *   needs a passkey and came in by password).
  * - 'session-any': also a locked session: the lock screen's own calls and sign-out.
+ * - 'kiosk': a registered reception phone, by its key alone (build step 6, T-1; use `kioskRoute`). No session is
+ *   read: a signed-in person opens no kiosk route, and the phone's key opens no other route.
  */
-export type Auth = 'public' | 'session' | 'session-restricted' | 'session-any';
+export type Auth = 'public' | 'session' | 'session-restricted' | 'session-any' | 'kiosk';
 
 type Params = Record<string, string | string[] | undefined>;
 
@@ -56,7 +63,9 @@ type AuthInput<A extends Auth> = A extends 'session'
   ? { session: SessionState; ctx: AuthContext }
   : A extends 'session-restricted' | 'session-any'
     ? { session: SessionState }
-    : object;
+    : A extends 'kiosk'
+      ? { device: KioskDeviceSession; kiosk: KioskContext }
+      : object;
 
 export type RouteInput<A extends Auth, B, Q, P> = AuthInput<A> & {
   request: Request;
@@ -204,8 +213,21 @@ const readOnlyView = () => new AppError('VIEW_AS_READ_ONLY', 403, 'Nothing can b
  */
 const viewEnded = () => new AppError('VIEW_AS_ENDED', 409, 'The view has ended. Nothing was changed.');
 
+/**
+ * T-1: the reception phone of the request, by the key in its kiosk cookie only. An unknown, replaced or revoked key
+ * answers `DEVICE_NOT_REGISTERED` (the cookie is then removed). The phone's requests run in its hotel, at this moment.
+ */
+async function resolveKiosk(request: Request, client: ClientInfo) {
+  const key = readCookie(request, KIOSK_COOKIE());
+  const now = new Date();
+  const device = await kioskDeviceForKey(key, now);
+  if (!device || !key) throw deviceNotRegistered();
+  extendContext({ unitId: device.unitId });
+  return { auth: { device, kiosk: kioskContextOf(device, now, client) }, cookies: [kioskCookie(key)] };
+}
+
 async function resolveSession(
-  auth: Exclude<Auth, 'public'>,
+  auth: Exclude<Auth, 'public' | 'kiosk'>,
   request: Request,
   client: ClientInfo,
   ownContext: boolean,
@@ -256,7 +278,10 @@ export function route<
           throw new AppError('ORIGIN_MISMATCH', 403, 'This request did not come from the portal.');
         }
         const client = clientInfo(request);
-        const auth = options.auth === 'public' ? {} : await resolveSession(options.auth, request, client, options.duringView === 'own');
+        let keep: string[] = [];
+        let auth: object = {};
+        if (options.auth === 'kiosk') ({ auth, cookies: keep } = await resolveKiosk(request, client));
+        else if (options.auth !== 'public') auth = await resolveSession(options.auth, request, client, options.duringView === 'own');
 
         const params = (await parse(options.params, async () => (await context?.params) ?? {}, 'params')) as Infer<P>;
         const query = (await parse(options.query, () => Object.fromEntries(new URL(request.url).searchParams), 'query')) as Infer<Q>;
@@ -269,14 +294,19 @@ export function route<
           return result;
         }
         const payload = result.meta ? { data: result.data, meta: result.meta } : { data: result.data };
-        return respond(result.status ?? 200, payload, requestId, result.cookies);
+        return respond(result.status ?? 200, payload, requestId, [...keep, ...(result.cookies ?? [])]);
       } catch (error) {
         const path = new URL(request.url).pathname;
         if (isAppError(error)) {
           const level = error.status >= 500 ? 'error' : 'warn';
           log[level]({ code: error.code, status: error.status }, error.message);
-          // "Signed out" also removes a cookie that no longer means anything.
-          const cookies = error.code === 'UNAUTHENTICATED' || error.code === 'UNLOCK_ATTEMPTS_EXHAUSTED' ? clearSessionCookie() : [];
+          // "Signed out" also removes a cookie that no longer means anything; so does a phone that is no longer registered.
+          const cookies =
+            error.code === 'UNAUTHENTICATED' || error.code === 'UNLOCK_ATTEMPTS_EXHAUSTED'
+              ? clearSessionCookie()
+              : error.code === 'DEVICE_NOT_REGISTERED' && options.auth === 'kiosk'
+                ? clearKioskCookie()
+                : [];
           // Slice 2h (ER-1, ER-2): a failure the portal answers with 5xx is kept, and names its reference.
           const kept = error.status >= 500 ? await captureError({ source: 'API', route: path, error }) : null;
           const details = kept ? [...error.details, { field: 'reference', code: kept.reference, message: kept.reference }] : error.details;
@@ -297,4 +327,16 @@ export function route<
       }
     });
   };
+}
+
+/**
+ * Build step 6 (decision 13): the routes of the reception phone. The handler gets the phone (`device`) and its
+ * context (`kiosk`: the phone, its hotel, the moment), never a session.
+ */
+export function kioskRoute<
+  B extends z.ZodType | undefined = undefined,
+  Q extends z.ZodType | undefined = undefined,
+  P extends z.ZodType | undefined = undefined,
+>(options: Omit<RouteOptions<'kiosk', B, Q, P>, 'auth' | 'duringView'>, handler: Handler<'kiosk', Infer<B>, Infer<Q>, Infer<P>>) {
+  return route<'kiosk', B, Q, P>({ ...options, auth: 'kiosk' }, handler);
 }

@@ -1,6 +1,6 @@
 # Module: time (the time clock, build step 6)
 
-Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is being built in slices: 1a data and services (17 Dec 2026), 1b routes, 1c screens, 1d browser flow and documents.
+Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is being built in slices: 1a data and services (17 Dec 2026), 1b routes (17 Dec 2026), 1c screens, 1d browser flow and documents.
 
 ## What it owns
 
@@ -35,6 +35,19 @@ Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13
 
 Each press writes its clock event and a new version of the record (`version_reason` `CLOCK_EVENT`, `caused_by_clock_event_id`), the pauses copied forward.
 
+## Routes (slice 1b)
+
+| Route | Who | Service |
+|---|---|---|
+| `POST /kiosk/devices/:id` | Signed in on the phone, `admin.kiosk_devices_manage` in the hotel | `registerKioskDevice`; the first time it sets the phone's key (`ep_kiosk`, http-only, 400 days, sent again with each kiosk answer) and the phone's language, and ends the admin's session on the phone (`signOut`). The same id again answers the phone (200) and sets nothing |
+| `GET /admin/kiosk-devices?unitId=` | `admin.kiosk_devices_manage` | `listKioskDevices` |
+| `PUT /admin/kiosk-devices/:id`, `POST /admin/kiosk-devices/:id/revoke` | `admin.kiosk_devices_manage` | `updateKioskDevice`, `revokeKioskDevice` (with the version) |
+| `POST /kiosk/identify` | The phone's key | `identify` |
+| `POST /kiosk/actions/:clientEventId` | The phone's key and a ticket | `clock` (the id is a UUID version 7 the phone made, X-4) |
+| `GET`, `POST /admin/employees/:id/kiosk-pin` | `hr.kiosk_pin_assign` in a hotel of the person | `pinStateOf`; `assignPin` (201, the PIN once) |
+
+The kiosk routes go through `kioskRoute()` (`apps/web/server/route.ts`): it reads the `ep_kiosk` cookie only, never a session, and finds the phone with `kioskDeviceForKey`; the handler gets `device` and `kiosk` (`kioskContextOf`, the phone's hotel at this moment). No key, or the key of a replaced or revoked phone, answers `DEVICE_NOT_REGISTERED` 401 and removes the cookie. `route()` never reads the kiosk cookie, so the key opens no other route (`apps/web/tests/kiosk-routes.test.ts` calls every session route with the key alone: all 401).
+
 ## Settings
 
 `auth.kiosk.pinLength` (4, central), `auth.kiosk.maxPinFailures` (5, per hotel), `auth.kiosk.pinPauseSeconds` (60, per hotel), `time.lateness.toleranceMinutes` (10, central), `time.clock.matchWindowMinutes` (180, per hotel). Read for the phone's hotel at the phone's time.
@@ -60,8 +73,8 @@ The phone's routes run in the phone's hotel only (scope: that one hotel, no pers
 
 ## Not built yet
 
-Part 1, slices 1b to 1d: `kioskRoute()` and the routes, the screens (KIO-01 to KIO-03, ADM-18's phones and PINs, the PIN card on ADM-20, the onboarding item), the browser flow, the reception phone guide. Parts 2 to 4: the own phone, statuses and the live board, reminders and the stale session, corrections and MAX facts, offline and holidays.
+Part 1, slices 1c and 1d: the screens (KIO-01 to KIO-03, ADM-18's phones and PINs, the PIN card on ADM-20, the onboarding item), the browser flow, the reception phone guide. Parts 2 to 4: the own phone, statuses and the live board, reminders and the stale session, corrections and MAX facts, offline and holidays.
 
 ## Tests
 
-`tests/time-clock.test.ts` (T-1 to T-11, the clock table, the exit day, two work starts at the same moment with `holdThen`); rows in `rule-reads.test.ts` (KioskDevice) and `registry.test.ts`.
+`tests/time-clock.test.ts` (T-1 to T-11, the clock table, the exit day, two work starts at the same moment with `holdThen`); rows in `rule-reads.test.ts` (KioskDevice), `registry.test.ts` and `rule-same-id.test.ts` (`kiosk/devices/:id`); `apps/web/tests/kiosk-routes.test.ts` (the routes: registering ends the session and sets the key, the key opens nothing else, a session opens no kiosk route, the PIN and the buttons, the same press twice at once, the pause after wrong PINs, a revoked phone, the PIN card).

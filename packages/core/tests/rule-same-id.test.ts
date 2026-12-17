@@ -52,6 +52,7 @@ import {
   commentDraft,
   copyShifts,
   publishWeeks,
+  registerKioskDevice,
   applyShiftModel,
   setShiftModelValues,
   savePushSubscription,
@@ -304,6 +305,20 @@ const rows: Row[] = [
       const shift = { shiftDate: dayFromToday(8), startTime: '06:30', endTime: '14:30', endsNextDay: false };
       await saveShift(await as(directorB), id, { unitId: unitB, employeeId: bertaEmployee, ...shift });
       return { id, again: async (same) => saveShift(await as(directorA), same, { unitId: unitA, employeeId: annaEmployee, ...shift }) };
+    },
+  },
+  {
+    // Step 6, part 1 (T-1): a reception phone of hotel A registered under the page's id; the same id again answers the
+    // phone without a key. A phone of hotel B under that id answers "not found" in A.
+    route: 'kiosk/devices/[id]',
+    table: 'kiosk_devices',
+    make: async (id, n) =>
+      registerKioskDevice(await as(directorA), id, { unitId: unitA, name: `Empfang ${n}`, idleReturnSeconds: 20, displayLocale: 'de' }),
+    foreign: async () => {
+      const id = newId();
+      const phone = { name: 'Empfang', idleReturnSeconds: 20, displayLocale: 'de' };
+      await registerKioskDevice(await as(directorB), id, { unitId: unitB, ...phone });
+      return { id, again: async (same) => registerKioskDevice(await as(directorA), same, { unitId: unitA, ...phone }) };
     },
   },
   {
@@ -943,6 +958,8 @@ const NOT_CREATE: Record<string, string> = {
   'admin/working-time-models/[id]': "a model's values",
   // Step 5: the times of a shift model (its master value is made through master-values/:id).
   'admin/shift-models/[id]': "a shift model's values",
+  // Step 6: a reception phone's name, idle return and language (the phone is made through kiosk/devices/:id).
+  'admin/kiosk-devices/[id]': "a reception phone's settings",
   'languages/[code]': 'a language by its code',
   'retention/periods/[category]': 'a period by its category',
 };
