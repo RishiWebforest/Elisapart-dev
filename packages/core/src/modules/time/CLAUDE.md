@@ -1,6 +1,6 @@
 # Module: time (the time clock, build step 6)
 
-Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is being built in slices: 1a data and services (17 Dec 2026), 1b routes (17 Dec 2026), 1c screens (17 Dec 2026: 1c-1 the phone's, 1c-2 the admin's), 1d browser flow and documents.
+Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is built (17 Dec 2026), in slices: 1a data and services, 1b routes, 1c screens (1c-1 the phone's, 1c-2 the admin's), 1d the browser flow and the hotel's guide (`docs/reception-phone-guide.md` in the workspace).
 
 ## What it owns
 
@@ -85,8 +85,8 @@ The phone's routes run in the phone's hotel only (scope: that one hotel, no pers
 
 ## Not built yet
 
-Part 1, slice 1d: the browser flow with screenshots against the frames, the reception phone guide. Parts 2 to 4: the own phone, statuses and the live board, reminders and the stale session, corrections and MAX facts, offline and holidays.
+Parts 2 to 4: the own phone, statuses and the live board, reminders and the stale session, corrections and MAX facts, offline and holidays.
 
 ## Tests
 
-`tests/time-clock.test.ts` (T-1 to T-11, the clock table, the exit day, two work starts at the same moment with `holdThen`); rows in `rule-reads.test.ts` (KioskDevice), `registry.test.ts` and `rule-same-id.test.ts` (`kiosk/devices/:id`); `tests/time-clock-admin.test.ts` (ADM-18's PIN list, ADM-20's PIN card, the onboarding item, the menu entry); `apps/web/tests/kiosk-routes.test.ts` (the routes: registering ends the session and sets the key, the key opens nothing else, a session opens no kiosk route, the PIN and the buttons, the same press twice at once, the pause after wrong PINs, a revoked phone, the PIN card, ADM-18's PIN list).
+`tests/time-clock.test.ts` (T-1 to T-11, the clock table, the exit day, two work starts at the same moment with `holdThen`); rows in `rule-reads.test.ts` (KioskDevice), `registry.test.ts` and `rule-same-id.test.ts` (`kiosk/devices/:id`); `tests/time-clock-admin.test.ts` (ADM-18's PIN list, ADM-20's PIN card, the onboarding item, the menu entry); `apps/web/tests/kiosk-routes.test.ts` (the routes: registering ends the session and sets the key, the key opens nothing else, a session opens no kiosk route, the PIN and the buttons, the same press twice at once, the pause after wrong PINs, a revoked phone, the PIN card, ADM-18's PIN list); browser flow `apps/web/e2e/time-clock.spec.ts` (a PIN given on ADM-18, the phone registered on KIO-03, a wrong PIN, then start, pause, pause end and end with the PIN typed again before each press, the record checked, the phone revoked on ADM-18 and refused at once).

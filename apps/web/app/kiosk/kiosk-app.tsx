@@ -6,7 +6,7 @@
 // offline states with part 4.
 import { Check, CircleCheck, Clock, Info, LogOut, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { KioskFrame } from '@/components/kiosk/kiosk-frame';
 import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -79,12 +79,18 @@ const initials = (name: string) =>
 /** Seconds left until a moment, counted by the second. */
 function useSecondsUntil(until: number | null): number {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
+  // Before the screen paints: the last tick may be from long before (the pad keeps no countdown), which showed a few
+  // seconds too many for a moment.
+  useLayoutEffect(() => {
     if (until === null) return undefined;
-    const timer = setInterval(() => {
+    const tick = () => {
       const now = Date.now();
       setNow(now);
-      if (now >= until) clearInterval(timer);
+      return now;
+    };
+    tick();
+    const timer = setInterval(() => {
+      if (tick() >= until) clearInterval(timer);
     }, 250);
     return () => clearInterval(timer);
   }, [until]);

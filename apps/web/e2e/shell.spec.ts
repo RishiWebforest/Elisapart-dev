@@ -71,8 +71,9 @@ test('the Super Admin on desktop: the sidebar in sections, and every entry opens
   for (const section of ['BEREICHE', 'ADMINISTRATION', 'SYSTEM']) await expect(menu.getByText(section, { exact: true })).toBeVisible();
   const names = await menu.getByRole('link').allInnerTexts();
   // Step 5: "Dienstplan" and "Dienstplan & Zeit" show once the roster is switched on in the hotel, which another
-  // flow does (hotels.spec).
-  const optional = (name: string) => name !== 'Dienstplan' && name !== 'Dienstplan & Zeit';
+  // flow does (hotels.spec); step 6: its module row switches the time clock on too, which adds "Zeit & Abwesenheiten"
+  // (time settings, ADM-18). Each entry that shows is still opened below.
+  const optional = (name: string) => !['Dienstplan', 'Dienstplan & Zeit', 'Zeit & Abwesenheiten'].includes(name);
   expect(names.map((name) => name.split('\n')[0] as string).filter(optional)).toEqual([
     'Home',
     'Aufgaben',
