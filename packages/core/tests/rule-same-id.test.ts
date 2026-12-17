@@ -53,6 +53,12 @@ import {
   copyShifts,
   publishWeeks,
   registerKioskDevice,
+  assignPin,
+  clock,
+  identify,
+  setStatus,
+  setStatusAtKiosk,
+  setStatusFor,
   applyShiftModel,
   setShiftModelValues,
   savePushSubscription,
@@ -98,6 +104,9 @@ let backupRun: string;
 /** Step 3: the employees linked to anna (hotel A) and berta (hotel B), and one department of hotel A per round to head. */
 let annaEmployee: string;
 let bertaEmployee: string;
+/** Step 6, part 2: each hotel's reception phone and the PIN of the person in service there (anna in A, berta in B). */
+const phones = new Map<string, { deviceId: string; pin: string }>();
+let besprechung: string;
 let departmentB: string;
 const headDepartments: string[] = [];
 /** Step 3, part 3: one employee with an account per round, to be represented. */
@@ -110,6 +119,14 @@ const commentMonday = (() => {
   day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
   return day.toISOString().slice(0, 10);
 })();
+
+/** Step 6, part 2: a status set on the hotel's reception phone by the person in service there, at the real moment. */
+async function atPhone(unitId: string, id: string) {
+  const phone = phones.get(unitId) as { deviceId: string; pin: string };
+  const kiosk = { deviceId: phone.deviceId, unitId, now: new Date() };
+  const { ticket } = await identify(kiosk, phone.pin);
+  return setStatusAtKiosk(kiosk, id, { ticket, kind: 'OUT_OF_HOUSE', returnInMinutes: 30 });
+}
 
 interface Row {
   /** The route under apps/web/app/api/v1 that takes the new id. */
@@ -319,6 +336,45 @@ const rows: Row[] = [
       const phone = { name: 'Empfang', idleReturnSeconds: 20, displayLocale: 'de' };
       await registerKioskDevice(await as(directorB), id, { unitId: unitB, ...phone });
       return { id, again: async (same) => registerKioskDevice(await as(directorA), same, { unitId: unitA, ...phone }) };
+    },
+  },
+  {
+    // Step 6, part 2 (T-13): anna's own status in hotel A, where she is in service; each round replaces the one before.
+    // berta's status in hotel B under that id answers "not found" to anna.
+    route: 'time/status/[id]',
+    table: 'presence_status_entries',
+    make: async (id, n) => setStatus(await as(anna), id, { unitId: unitA, kind: 'OUT_OF_HOUSE', note: `Probe ${n}` }),
+    foreign: async () => {
+      const id = newId();
+      await setStatus(await as(berta), id, { unitId: unitB, kind: 'OUT_OF_HOUSE' });
+      return { id, again: async (same) => setStatus(await as(anna), same, { unitId: unitA, kind: 'OUT_OF_HOUSE' }) };
+    },
+  },
+  {
+    // Step 6, part 2 (T-14): the director of hotel A sets a temporary status for anna.
+    route: 'admin/time/status/[id]',
+    table: 'presence_status_entries',
+    make: async (id) =>
+      setStatusFor(await as(directorA), id, { employeeId: annaEmployee, unitId: unitA, kind: 'TEMPORARY', labelValueId: besprechung }),
+    foreign: async () => {
+      const id = newId();
+      const status = { kind: 'TEMPORARY' as const, labelValueId: besprechung };
+      await setStatusFor(await as(directorB), id, { employeeId: bertaEmployee, unitId: unitB, ...status });
+      return {
+        id,
+        again: async (same) => setStatusFor(await as(directorA), same, { employeeId: annaEmployee, unitId: unitA, ...status }),
+      };
+    },
+  },
+  {
+    // Step 6, part 2 (T-33): anna's status on hotel A's reception phone after her PIN (each call types it again).
+    route: 'kiosk/status/[id]',
+    table: 'presence_status_entries',
+    make: async (id) => atPhone(unitA, id),
+    foreign: async () => {
+      const id = newId();
+      await atPhone(unitB, id);
+      return { id, again: async (same) => atPhone(unitA, same) };
     },
   },
   {
@@ -873,6 +929,21 @@ beforeAll(async () => {
   }
   bertaEmployee = await employeeOf(directorB, berta, unitB, departmentB, 'b');
   for (const unit of [unitA, unitB]) await moduleLive(unit, ['roster', 'time'], admin);
+  // Step 6, part 2: anna and berta in service at their hotel's reception phone, for the statuses.
+  for (const [unitId, director, employeeId] of [
+    [unitA, directorA, annaEmployee],
+    [unitB, directorB, bertaEmployee],
+  ] as const) {
+    const deviceId = newId();
+    await registerKioskDevice(await as(director), deviceId, { unitId, name: 'Rezeption', idleReturnSeconds: 20, displayLocale: 'de' });
+    const { pin } = await assignPin(await as(admin), employeeId);
+    phones.set(unitId, { deviceId, pin });
+    const kiosk = { deviceId, unitId, now: new Date() };
+    await clock(kiosk, newId(), { ticket: (await identify(kiosk, pin)).ticket, action: 'WORK_START' });
+  }
+  besprechung = (
+    await system((tx) => tx.masterValue.findFirstOrThrow({ where: { listKey: 'presence-status', code: 'besprechung', unitId: null } }))
+  ).id;
   // Review 08, F-11: a draft shift in each hotel's copy source week.
   await saveShift(await as(directorA), newId(), shiftFor(unitA, annaEmployee, plusDays(copySource, 1)));
   await saveShift(await as(directorB), newId(), shiftFor(unitB, bertaEmployee, plusDays(copySource, 1)));

@@ -1,6 +1,6 @@
 # Module: time (the time clock, build step 6)
 
-Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is built (17 Dec 2026), in slices: 1a data and services, 1b routes, 1c screens (1c-1 the phone's, 1c-2 the admin's), 1d the browser flow and the hotel's guide (`docs/reception-phone-guide.md` in the workspace). Part 2 (the own phone, live status and reminders; plan `../../../../../../docs/plans/time-clock-part2.md`, approved 17 Dec 2026) is being built: slice 2a (data and services) is built; 2b routes, 2c-1 staff screens, 2c-2 admin screens, 2d browser flow follow.
+Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is built (17 Dec 2026), in slices: 1a data and services, 1b routes, 1c screens (1c-1 the phone's, 1c-2 the admin's), 1d the browser flow and the hotel's guide (`docs/reception-phone-guide.md` in the workspace). Part 2 (the own phone, live status and reminders; plan `../../../../../../docs/plans/time-clock-part2.md`, approved 17 Dec 2026) is being built: slices 2a (data and services) and 2b (routes) are built; 2c-1 staff screens, 2c-2 admin screens, 2d browser flow follow.
 
 ## What it owns
 
@@ -72,6 +72,20 @@ Messages (group `time`, not mandatory, offered to who holds `time.clock_own`): `
 | `GET`, `POST /admin/employees/:id/kiosk-pin` | `hr.kiosk_pin_assign` in a hotel of the person | `pinStateOf`; `assignPin` (201, the PIN once) |
 | `GET /admin/kiosk-pins?unitId=` | `hr.kiosk_pin_assign` in the hotel | `listPinStates` (slice 1c-2): the hotel's people with a running or planned assignment, not deactivated, as far as the reader sees them (E-1), each with whether a PIN is active and since when. Not paged (a hotel's staff) |
 
+Part 2 (slice 2b):
+
+| Route | Who | Service |
+|---|---|---|
+| `GET /time/me` | Signed in (an empty view for someone who clocks nowhere) | `myTime` |
+| `POST /time/actions/:clientEventId` | `time.clock_own`; home-office start also `time.clock_home_office` | `clockOwn` (`{ unitId, action }`; the id a UUID version 7 the page made) |
+| `PUT /time/status/:id`, `POST /time/status/:id/end` | `time.status_set_own` | `setStatus` (`{ unitId, kind, labelValueId?, note?, expectedReturnAt?, visibility?, endsAt? }`), `endStatus` |
+| `GET /time/colleagues?unitId=` | `time.live_status_view` | `colleaguesOf` |
+| `GET /admin/time/live?unitId=` | `time.live_status_details_view` for the whole hotel | `liveBoardOf` |
+| `PUT /admin/time/status/:id`, `POST /admin/time/status/:id/end` | `time.status_set_manual` | `setStatusFor` (`{ employeeId, … }`), `endStatusFor` |
+| `POST /kiosk/status/:id` | The phone's key and a ticket | `setStatusAtKiosk` (`{ ticket, kind, labelValueId?, returnInMinutes?, visibility?, endsInMinutes? }`) |
+
+Input shapes are in `apps/web/server/time-schemas.ts`; what a person can get wrong is checked by the services. The three routes that make a status under a page's id have rows in `rule-same-id.test.ts`; the routes are tested in `apps/web/tests/time-routes.test.ts`.
+
 The kiosk routes go through `kioskRoute()` (`apps/web/server/route.ts`): it reads the `ep_kiosk` cookie only, never a session, and finds the phone with `kioskDeviceForKey`; the handler gets `device` and `kiosk` (`kioskContextOf`, the phone's hotel at this moment). No key, or the key of a replaced or revoked phone, answers `DEVICE_NOT_REGISTERED` 401 and removes the cookie. `route()` never reads the kiosk cookie, so the key opens no other route (`apps/web/tests/kiosk-routes.test.ts` calls every session route with the key alone: all 401).
 
 ## Screens (slice 1c)
@@ -116,7 +130,7 @@ The live reads (`openSessionsIn`, `colleaguesOf`, `liveBoardOf`, `myTime`) are a
 
 ## Not built yet
 
-Part 2's routes (2b) and screens (2c-1: EMP-04, EMP-08, KIO-02's "Status setzen"; 2c-2: ADM-07, DH-01's lines), parts 3 and 4: corrections and MAX facts, offline and holidays.
+Part 2's screens (2c-1: EMP-04, EMP-08, KIO-02's "Status setzen"; 2c-2: ADM-07, DH-01's lines), parts 3 and 4: corrections and MAX facts, offline and holidays.
 
 ## Tests
 
