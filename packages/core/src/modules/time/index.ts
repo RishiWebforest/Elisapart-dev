@@ -5,12 +5,13 @@ export {
   DISPLAY_LOCALES,
   kioskContextOf,
   kioskDeviceForKey,
+  kioskSetupOf,
   listKioskDevices,
   registerKioskDevice,
   revokeKioskDevice,
   updateKioskDevice,
 } from './devices.service';
-export type { DeviceInput, KioskDeviceSession, KioskDeviceView } from './devices.service';
+export type { DeviceInput, KioskDeviceSession, KioskDeviceView, KioskSetupHotel } from './devices.service';
 export { assignPin, pinStateOf } from './pins.service';
 export type { PinState } from './pins.service';
 export { assertTimeClockOn, revokePinOf } from './shared';

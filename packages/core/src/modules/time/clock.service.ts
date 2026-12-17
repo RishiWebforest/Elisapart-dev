@@ -47,6 +47,8 @@ export interface KioskPerson {
 }
 
 export interface ClockResult {
+  /** When the button was pressed, by the server's clock (the clock event's moment). */
+  at: Date;
   state: ClockState;
   sinceAt: Date | null;
   startAt: Date;
@@ -259,8 +261,9 @@ export async function identify(k: KioskContext, pin: string): Promise<KioskPerso
   throw pinNotRecognised();
 }
 
-function answerOf(version: RecordRow, open: RecordRow | null, pauseClosed: boolean): ClockResult {
+function answerOf(at: Date, version: RecordRow, open: RecordRow | null, pauseClosed: boolean): ClockResult {
   return {
+    at,
     ...stateOf(open),
     startAt: version.startAt,
     endAt: version.endAt,
@@ -278,7 +281,7 @@ function answerOf(version: RecordRow, open: RecordRow | null, pauseClosed: boole
  * "not found" when the id belongs to another person's event or one this phone's hotel cannot see.
  */
 async function resultOf(tx: Tx, clientEventId: string, employeeId: string): Promise<ClockResult | undefined> {
-  const event = await tx.clockEvent.findUnique({ where: { clientEventId }, select: { id: true, employeeId: true } });
+  const event = await tx.clockEvent.findUnique({ where: { clientEventId }, select: { id: true, employeeId: true, occurredAt: true } });
   if (!event) return undefined;
   const made =
     event.employeeId === employeeId
@@ -286,7 +289,12 @@ async function resultOf(tx: Tx, clientEventId: string, employeeId: string): Prom
       : null;
   if (!made) throw notFound();
   const version = await versionRow(tx, made.id);
-  return answerOf(version, version.endAt === null ? version : null, version.autoClosed === 'FORGOTTEN_PAUSE' && version.endAt !== null);
+  return answerOf(
+    event.occurredAt,
+    version,
+    version.endAt === null ? version : null,
+    version.autoClosed === 'FORGOTTEN_PAUSE' && version.endAt !== null,
+  );
 }
 
 /** Pause and work minutes: whole minutes of the session without its pauses (T-9); an open pause ends at `endAt`. */
@@ -381,7 +389,7 @@ export async function clock(k: KioskContext, clientEventId: string, input: Clock
         },
       });
       const version = await versionRow(tx, id);
-      return answerOf(version, version, false);
+      return answerOf(k.now, version, version, false);
     }
 
     if (!open) throw stateError('NOT_IN_SERVICE', 'You are not in service.', null);
@@ -459,7 +467,7 @@ export async function clock(k: KioskContext, clientEventId: string, input: Clock
         })),
       });
     const version = await versionRow(tx, id);
-    return answerOf(version, ending ? null : version, forgotten);
+    return answerOf(k.now, version, ending ? null : version, forgotten);
   }).catch(async (error: unknown) => {
     // X-19: the same id from another request at the same moment (another person's, or a hotel this phone cannot
     // see): the database refuses the second event; the answer is what a read would give.

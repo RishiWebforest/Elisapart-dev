@@ -6,10 +6,12 @@ import { withScope, type Tx } from '../../db/scope';
 import { writeAudit } from '../../platform/audit/audit.service';
 import { AppError } from '../../platform/errors';
 import { isUuid } from '../../platform/lists';
-import { authorize } from '../../platform/rights/engine/authorize';
+import { authorize, can, unitsWhere } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { sameIdAgain } from '../../platform/same-id';
+import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
+import { getSetting } from '../../platform/settings/settings.service';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
 import type { KioskContext } from './clock.service';
 import { deviceKeyHash, newDeviceKey } from './secrets';
@@ -280,6 +282,8 @@ export interface KioskDeviceSession {
   unitName: string;
   idleReturnSeconds: number;
   displayLocale: string;
+  /** `auth.kiosk.pinLength` for the phone's hotel: how many digits the pad takes. */
+  pinLength: number;
 }
 
 /**
@@ -321,6 +325,7 @@ export async function kioskDeviceForKey(key: string | null | undefined, now: Dat
       unitName: row.unit.name,
       idleReturnSeconds: row.idleReturnSeconds,
       displayLocale: row.displayLocale,
+      pinLength: await getSetting(tx, TIME_CLOCK_SETTINGS.pinLength, { unitId: found.unit_id, at: now }),
     };
   });
 }
@@ -331,3 +336,35 @@ export const kioskContextOf = (session: KioskDeviceSession, now: Date, client?: 
   now,
   ...(client ? { client } : {}),
 });
+
+export interface KioskSetupHotel {
+  unitId: string;
+  name: string;
+  /** The hotel's active phones, which a new phone may replace. */
+  phones: { id: string; name: string }[];
+}
+
+/**
+ * KIO-03: the hotels in which the signed-in admin may register this phone (the right in the hotel, the time module not
+ * switched off), each with its active phones. Empty: the admin may not set up a phone here.
+ */
+export async function kioskSetupOf(ctx: AuthContext): Promise<KioskSetupHotel[]> {
+  const { unitIds } = unitsWhere(ctx, MANAGE);
+  if (unitIds.length === 0) return [];
+  return withScope(scopeOf(ctx), async (tx) => {
+    const hotels = await tx.unit.findMany({
+      where: { id: { in: unitIds }, modules: { some: { module: 'time', stage: { not: 'OFF' } } } },
+      select: {
+        id: true,
+        name: true,
+        kioskDevices: { where: { status: 'ACTIVE' }, select: { id: true, name: true }, orderBy: { name: 'asc' } },
+      },
+      orderBy: { name: 'asc' },
+    });
+    const allowed: KioskSetupHotel[] = [];
+    for (const hotel of hotels)
+      if (await can(tx, ctx, MANAGE, { unitId: hotel.id, access: 'write' }))
+        allowed.push({ unitId: hotel.id, name: hotel.name, phones: hotel.kioskDevices });
+    return allowed;
+  });
+}
