@@ -25,6 +25,12 @@ export const WATCHED_MODELS: Record<string, string> = {
   // Review 08, decision 9 (F-18): the roster's shifts and published shifts.
   shift: 'shifts',
   publishedShift: 'published_shifts',
+  // Build step 6, part 2: a press and a status come from the reception phone, the own phone, an admin and the minute
+  // job; every way runs the one writer (`applyPress`, `writeStatus`).
+  clockEvent: 'clock_events',
+  timeRecord: 'time_records',
+  timeRecordPause: 'time_record_pauses',
+  presenceStatusEntry: 'presence_status_entries',
 };
 const WRITE_METHODS = new Set([
   'create',

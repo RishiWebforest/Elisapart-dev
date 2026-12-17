@@ -218,3 +218,10 @@ export const STARTER_SHIFT_MODELS: ReadonlyArray<{
   { code: 'spaet', de: 'Spät', en: 'Late', startTime: '14:00', endTime: '22:00', colour: 'teal' },
   { code: 'housekeeping', de: 'Housekeeping', en: 'Housekeeping', startTime: '08:00', endTime: '16:00', colour: 'green' },
 ];
+
+/** Build step 6, part 2 (TIME-19): the starter temporary statuses, written once as central values. */
+export const STARTER_PRESENCE_STATUSES: ReadonlyArray<{ code: string; de: string; en: string }> = [
+  { code: 'besprechung', de: 'Besprechung', en: 'Meeting' },
+  { code: 'schulung', de: 'Schulung', en: 'Training' },
+  { code: 'aussentermin', de: 'Außentermin', en: 'External appointment' },
+];

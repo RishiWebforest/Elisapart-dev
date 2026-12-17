@@ -8,6 +8,7 @@ import {
   expireSupportAccess,
   logger,
   runHrTick,
+  runTimeTick,
   runFanout,
   sendDueFor,
   scanBlob,
@@ -85,6 +86,8 @@ export const handlers: Record<QueueName, Handler> = {
   // RE-2, RS-1, RS-2: representations start and end at their times; return summaries are reminded.
   // Review 06, F-18: each part by itself; one that fails does not stop the others.
   [QUEUES.hrTick]: async () => runHrTick(),
+  // Build step 6, part 2 (T-16, T-17, T-32): statuses that ran out, forgotten sessions closed, clock reminders.
+  [QUEUES.timeTick]: async () => runTimeTick(),
   // NT-11: reminders, pushes and e-mails; each step runs whatever the others do.
   [QUEUES.notificationsTick]: async () => ({ ...(await runNotificationTick()) }),
 };

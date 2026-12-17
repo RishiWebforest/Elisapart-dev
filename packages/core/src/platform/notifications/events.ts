@@ -22,6 +22,8 @@ export const NOTIFICATION_GROUPS = {
   acknowledgments: { mandatory: true },
   // Build step 5, part 2: the roster's information (publications, adjusted shifts, the admins' alerts).
   roster: { mandatory: false },
+  // Build step 6, part 2: the time clock's reminders and the portal's closing of a forgotten session.
+  time: { mandatory: false },
   approvals: { mandatory: true },
   system: { mandatory: true },
 } as const;
@@ -33,7 +35,7 @@ type Text = Record<Locale, string>;
 export interface EventTypeDef {
   key: string;
   group: NotificationGroup;
-  module: 'platform' | 'admin' | 'tasks' | 'hr' | 'roster';
+  module: 'platform' | 'admin' | 'tasks' | 'hr' | 'roster' | 'time';
   /** Breaks the quiet period (NT-5, decision D-1): emergencies only, none in 2b. Fixed in code. */
   breaksQuietHours: boolean;
   /**
@@ -986,6 +988,52 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     line: both('{actor} hat den Entwurf für {department} kommentiert.', '{actor} commented on the draft for {department}.'),
     generic: both('Ein Kommentar zum Dienstplan-Entwurf', 'A comment on the roster draft'),
     values: { week: 'record', department: 'record' },
+  },
+  // ── Time clock (build step 6, part 2; T-16, T-17) ─────────────────────────
+  {
+    // To the person: a planned start passed without a clock-in (TIME-25). Skipped when they clocked meanwhile.
+    key: 'time.clock.missing-start',
+    group: 'time',
+    module: 'time',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Shift',
+    title: both('Dein Dienst hat um {time} begonnen', 'Your shift began at {time}'),
+    line: both(
+      '{where, select, home {Bitte im Home-Office einstempeln.} other {Bitte am Rezeptionsgerät einstempeln.}}',
+      '{where, select, home {Please clock in for home office.} other {Please clock in at the reception phone.}}',
+    ),
+    values: { time: 'record', where: 'record' },
+  },
+  {
+    // To the person: a planned end passed and the session is still open (TIME-25).
+    key: 'time.clock.missing-end',
+    group: 'time',
+    module: 'time',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'Shift',
+    title: both('Noch eingestempelt: Dienstende {time}', 'Still clocked in: shift ended {time}'),
+    line: both(
+      '{where, select, home {Bitte das Home-Office beenden.} other {Bitte am Rezeptionsgerät ausstempeln.}}',
+      '{where, select, home {Please end your home office.} other {Please clock out at the reception phone.}}',
+    ),
+    values: { time: 'record', where: 'record' },
+  },
+  {
+    // To the person: a session open longer than the limit was closed by the portal (decision 6, T-17).
+    key: 'time.session.auto-closed',
+    group: 'time',
+    module: 'time',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'TimeRecord',
+    title: both('Dein Dienst vom {date} wurde um {time} automatisch beendet', 'Your shift of {date} was ended at {time} by the portal'),
+    line: both('Stimmt die Zeit nicht, melde dich bei der Hotelleitung.', 'If the time is wrong, please tell the hotel management.'),
+    values: { date: 'record', time: 'record' },
   },
   // ── System ────────────────────────────────────────────────────────────────
   {

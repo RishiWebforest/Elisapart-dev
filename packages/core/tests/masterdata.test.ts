@@ -87,6 +87,8 @@ describe('master data: the lists', () => {
       'area-type',
       // Step 5: shift models.
       'shift-model',
+      // Step 6, part 2: the temporary statuses (Besprechung, Schulung, Außentermin).
+      'presence-status',
     ]);
     expect(view.lists[0]).toMatchObject({ storage: 'OWN_TABLE', screen: '/admin/employees?tab=departments', counts: null });
     expect(view.lists[1]).toMatchObject({ storage: 'GENERIC', allowsLocal: true, reviewLocal: true, screen: null });

@@ -66,6 +66,42 @@ export async function scheduleReminders(tx: Tx, series: ReminderSeries, now: Dat
   return rows.length;
 }
 
+/**
+ * One reminder about one moment of a record, planned once (build step 6, part 2: the clock reminders). Unlike a
+ * series, it supersedes nothing: a record may carry several (a shift's missing start and its missing end), and a
+ * reminder about a moment that changed is skipped when it fires (its module answers). Planned again for the same
+ * purpose and moment it does nothing; a moment already past fires at the next tick; inside the quiet period it
+ * waits for its end (RM-2). Returns whether a row was made.
+ */
+export async function planReminderOnce(
+  tx: Tx,
+  reminder: Omit<ReminderSeries, 'steps'> & { purpose: string; fireAt: Date },
+  now: Date,
+): Promise<boolean> {
+  const where = { entityType: reminder.entityType, entityId: reminder.entityId };
+  if (await tx.reminder.findFirst({ where: { ...where, purpose: reminder.purpose, anchorAt: reminder.anchorAt }, select: { id: true } }))
+    return false;
+  const last = await tx.reminder.aggregate({ where, _max: { generation: true } });
+  const { quiet } = await deliveryRules(tx, now);
+  const due = reminder.fireAt.getTime() < now.getTime() ? now : reminder.fireAt;
+  await tx.reminder.create({
+    data: {
+      id: newId(),
+      unitId: reminder.unitId,
+      entityType: reminder.entityType,
+      entityId: reminder.entityId,
+      template: reminder.template,
+      purpose: reminder.purpose,
+      position: 1,
+      anchorAt: reminder.anchorAt,
+      fireAt: inQuietPeriod(due, quiet) ? quietPeriodEnd(due, quiet) : due,
+      recipientUserId: reminder.recipientUserId,
+      generation: (last._max.generation ?? 0) + 1,
+    },
+  });
+  return true;
+}
+
 /** The record is finished (done, cancelled): its planned reminders will not come. */
 export async function cancelReminders(tx: Tx, entityType: RecordType, entityId: string, reason: string): Promise<number> {
   const done = await tx.reminder.updateMany({
@@ -108,6 +144,7 @@ async function sourceFor(entityType: string): Promise<ReminderSource | null> {
   if (entityType === 'File') return (await import('../files/file-reminders')).FILE_REMINDERS;
   if (entityType === 'Acknowledgment') return (await import('../acknowledgments/acknowledgments.service')).ACKNOWLEDGMENT_REMINDERS;
   if (entityType === 'ShiftChange') return (await import('../../modules/roster/confirmation.service')).SHIFT_CHANGE_REMINDERS;
+  if (entityType === 'Shift') return (await import('../../modules/time/reminders')).TIME_CLOCK_REMINDERS;
   return null;
 }
 

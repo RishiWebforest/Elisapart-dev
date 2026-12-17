@@ -69,6 +69,8 @@ export const QUEUES = {
   backupsMonitor: 'backups.monitor',
   /** Build step 3, part 3: every hour, onboarding and offboarding messages, deactivations after the exit, representations. */
   hrTick: 'hr.tick',
+  /** Build step 6, part 2: every minute, temporary statuses that ran out, forgotten sessions closed, clock reminders. */
+  timeTick: 'time.tick',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -97,6 +99,8 @@ export const SCHEDULES: ReadonlyArray<{ queue: QueueName; cron: string }> = [
   { queue: QUEUES.interfacesCheck, cron: '* * * * *' },
   { queue: QUEUES.backupsMonitor, cron: '10 * * * *' },
   { queue: QUEUES.hrTick, cron: '25 * * * *' },
+  // Every minute: a reminder 10 minutes after a planned start comes within a minute of its time.
+  { queue: QUEUES.timeTick, cron: '* * * * *' },
 ];
 
 export const JOB_TIMEZONE = 'Europe/Berlin';

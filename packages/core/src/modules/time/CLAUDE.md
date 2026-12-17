@@ -1,6 +1,6 @@
 # Module: time (the time clock, build step 6)
 
-Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is built (17 Dec 2026), in slices: 1a data and services, 1b routes, 1c screens (1c-1 the phone's, 1c-2 the admin's), 1d the browser flow and the hotel's guide (`docs/reception-phone-guide.md` in the workspace).
+Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is built (17 Dec 2026), in slices: 1a data and services, 1b routes, 1c screens (1c-1 the phone's, 1c-2 the admin's), 1d the browser flow and the hotel's guide (`docs/reception-phone-guide.md` in the workspace). Part 2 (the own phone, live status and reminders; plan `../../../../../../docs/plans/time-clock-part2.md`, approved 17 Dec 2026) is being built: slice 2a (data and services) is built; 2b routes, 2c-1 staff screens, 2c-2 admin screens, 2d browser flow follow.
 
 ## What it owns
 
@@ -11,6 +11,9 @@ Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13
 | `clock_events` | The phone's hotel (row-level security) | Every button pressed, append-only, unique by the id the phone made (`client_event_id`, X-19). Work start and end only from `KIOSK`, `HOME_OFFICE_PHONE` or `SYSTEM` (check) |
 | `time_records` | The hotel where the work was done (row-level security) | One row per version of a worked session (`record_key`, `version_no`); the current version is the highest (view `time_record_current`, without voided ones). Append-only. A record keeps its person and hotel across versions (trigger `app.time_record_same_record`) |
 | `time_record_pauses` | As its record | The pauses of one version row, copied forward with each new version; inside the session (trigger `app.time_pause_in_session`) |
+| `presence_status_entries` (part 2) | The session's hotel (row-level security) | A live status: out of house (note up to 200 characters, expected return, visibility `ALL_EMPLOYEES` or `LEADERSHIP_ONLY`) or temporary (a label from the master list `presence-status`, its text copied, an optional end). Names its session (`time_record_key`), who set it and how (`set_via` `EMPLOYEE`, `ADMIN`, `KIOSK`, the phone). One open entry per person and hotel (partial unique index where `ended_at` is null, as T-8). Only the end is written, once and together (`ended_at`, `ended_by_id` (null: the portal), `end_reason` `ENDED`, `REPLACED`, `WORK_END`, `RAN_OUT`); `label_value_id` may change (a master data merge moves it); anything else raises `PRESENCE_ENTRY_LOCKED` (trigger `app.presence_entry_update`). Never deleted. No audit entries: the table is the history |
+
+The index `time_records_open_idx` (hotel, start, where the end is empty) serves the live reads and the minute job.
 
 `app.kiosk_device_for_token(hash)` finds a phone by its key before its hotel is known (decision 13): it switches the scope to system for its one query and back, and answers the phone's id, hotel and status only. It is the only such function; do not add another without asking (`AGENT.md` §9).
 
@@ -34,6 +37,28 @@ Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13
 | T-11: work end with a pause still open closes the pause at the same moment (end source `SYSTEM`, marked `FORGOTTEN_PAUSE`, the record too); the correction comes with part 3 | `clock` | – |
 
 Each press writes its clock event and a new version of the record (`version_reason` `CLOCK_EVENT`, `caused_by_clock_event_id`), the pauses copied forward.
+
+## Rules (part 2, slice 2a)
+
+Every press goes through one writer, `applyPress` (X-21), which takes who is pressing: the reception phone (`KIOSK`, with the phone), the own phone (`OWN_PHONE`, the account), home office on the own phone (`HOME_OFFICE_PHONE`), or the portal (`SYSTEM` with a reason and its moment). `clock` (the phone, with the ticket), `clockOwn` (signed in) and `closeStaleSession` (the minute job) check their own way in, then call it. Work start and end come only from `KIOSK`, `HOME_OFFICE_PHONE` or `SYSTEM`.
+
+| Rule | Where | Error |
+|---|---|---|
+| T-7: pause start and end on the own phone with `time.clock_own` in the session's hotel (source `OWN_PHONE`, `created_by_id` the account); work start and end on the own phone are refused (home office excepted, T-12); a hotel outside the person's area answers "not found" (R-19); someone without an employee record is refused; the same press id twice is one press | `clockOwn` | `PERMISSION_DENIED` 403, `CLOCK_IN_REQUIRES_RECEPTION_DEVICE` 422, `NOT_FOUND` 404, the T-8 codes 409 |
+| T-12: home-office start on the own phone needs `time.clock_home_office` in the hotel at the moment of clocking (review 09 condition 6) and a home-office shift of the person in the latest publication, from `time.clock.matchWindowMinutes` before its start until its end; only home-office shifts match. The record is `is_home_office`, source `HOME_OFFICE_PHONE`, lateness as any start. Home-office end on the own phone ends only a home-office session (it needs `time.clock_own` only, so a right taken away during the session still lets it end); the reception phone ends any session | `clockOwn`, `applyPress` | `HOME_OFFICE_NOT_AUTHORISED` 403, `NOT_ROSTERED_HOME_OFFICE` 422, `CLOCK_IN_REQUIRES_RECEPTION_DEVICE` 422 |
+| T-13: a person sets out of house or a temporary status with `time.status_set_own`, only while in service in that hotel; a new status ends the one before (`REPLACED`); the person ends theirs (`ENDED`; ending twice answers the entry); work end ends it at the same moment (`WORK_END`, by the person's account, or null when the portal closes); visibility "leadership only" unless "all" is chosen. A field of the other kind is refused, not dropped | `setStatus`, `endStatus`, `applyPress` | `VALIDATION_ERROR` 400 (`kind.unknown`, `labelValueId.not_used`/`required`, `endsAt.not_used`/`after_now`, `note.length`/`not_used`, `expectedReturnAt.after_now`/`not_used`, `visibility.unknown`/`not_used`, the list's own codes for the label), `NOT_IN_SERVICE` 409, `NOT_FOUND` 404 |
+| T-14: who holds `time.status_set_manual` in the hotel sets or ends either status for someone in service there (`set_via` `ADMIN`) | `setStatusFor`, `endStatusFor` | `PERMISSION_DENIED` 403, `NOT_FOUND` 404 (another hotel), `NOT_IN_SERVICE` 409 |
+| T-33: "Status setzen" on the reception phone after the PIN, with quick choices (back in / ends in 1 to 1,440 minutes), no note; the PIN is the authority, as for a press (no right asked); the person's account, if any, is named as who set it | `setStatusAtKiosk` | `VALIDATION_ERROR` 400 (`returnIn.range`, `endsIn.range`), `KIOSK_TICKET_EXPIRED` 401, `NOT_IN_SERVICE` 409 |
+| T-32: a temporary status past its end counts as ended at once (every read takes the caller's moment); the next change or the minute job writes it as `RAN_OUT` at its end time, ended by nobody | `endOpenStatus`, `endRanOutStatuses` | – |
+| T-29: the live status: Pause while a pause is open; else the open status (out of house, or the temporary label, which stays in the In-Dienst or Home-Office group); else Home-Office in a home-office session; else Im Dienst | `liveOf` | – |
+| T-15: who holds `time.live_status_view` in a hotel sees the people in service there (name, status, since when, where: the phone's name or Home-Office); people who are off are not listed; when nobody is in, the next shift today. The out-of-house note and return show when the entry is for all (not in a view as another person), to the person, and with `time.live_status_details_view` (heads: their departments; protected field `time.status.outOfHouseNote`) | `colleaguesOf` | `UNIT_OUT_OF_SCOPE` 403 |
+| T-30: the live board of one hotel, for who holds `time.live_status_details_view` there for the whole hotel: everyone in service; everyone with a published shift today who works there that day and has not clocked (`PLANNED`, from start plus `missingStartMinutes` `MISSING_START`, with when the reminder was sent); sessions past their planned end plus `missingEndMinutes` (`missingEnd`); no shift planned and lateness marked; people done for the day drop off; counts | `liveBoardOf` | `PERMISSION_DENIED` 403 (also a department head), `UNIT_OUT_OF_SCOPE` 403 |
+| T-16: the minute job plans one reminder per shift and planned moment to the person's active account: "missing start" `missingStartMinutes` after a start within the last two hours without a clock-in; "missing end" `missingEndMinutes` after the end of a session still open and matched to the shift. Inside the quiet period it is planned at its end. Only where the time module is Live or in Pilot. When it fires, it is skipped (with the reason) unless it still applies: the shift still published at that time, the person still working there that day with an active account, the module usable for them, not clocked (start) or still in that session (end) | `planClockReminders`, `TIME_CLOCK_REMINDERS` | – |
+| T-17: a session open longer than `time.session.maxOpenHours` is closed by the minute job through `applyPress` (`SYSTEM`, `STALE_SESSION_AUTO_CLOSE`) at its planned end as last published, or at its start plus the limit without a shift, never before its last press; an open pause closes with it (`SYSTEM`, `STALE_SESSION`); the record is marked `STALE_SESSION`; an open status ends (`WORK_END`). The person's active account is told (`time.session.auto-closed`). Wherever the phone works (any stage but OFF) | `closeStaleSessions` | – |
+
+The minute job `time.tick` (`runTimeTick`, every minute) runs its three parts (statuses, stale sessions, reminders) each by itself: a part that fails is logged (`time.tick:<part>` in the error log) and the others still run. Each person or reminder is one transaction of its own, in the system scope.
+
+Messages (group `time`, not mandatory, offered to who holds `time.clock_own`): `time.clock.missing-start` and `time.clock.missing-end` on `Shift` (by its key), `time.session.auto-closed` on `TimeRecord` (by its record key). The fan-out sends them only to the person, where they clock their own time and the module is usable for them (`clockMessageAccess`). The link opens `/time`.
 
 ## Routes (slice 1b)
 
@@ -62,7 +87,9 @@ The onboarding item `kiosk-pin` ("Stempel-PIN vergeben", `hr` `checklistOf`): on
 
 ## Settings
 
-`auth.kiosk.pinLength` (4, central), `auth.kiosk.maxPinFailures` (5, per hotel), `auth.kiosk.pinPauseSeconds` (60, per hotel), `time.lateness.toleranceMinutes` (10, central), `time.clock.matchWindowMinutes` (180, per hotel). Read for the phone's hotel at the phone's time.
+`auth.kiosk.pinLength` (4, central), `auth.kiosk.maxPinFailures` (5, per hotel), `auth.kiosk.pinPauseSeconds` (60, per hotel), `time.lateness.toleranceMinutes` (10, central), `time.clock.matchWindowMinutes` (180, per hotel). Read for the phone's hotel at the phone's time. Part 2 (central): `time.reminders.missingStartMinutes` (10), `time.reminders.missingEndMinutes` (30), `time.session.maxOpenHours` (16).
+
+Master list `presence-status` (central, generic, hotels may add their own): Besprechung, Schulung, Außentermin, seeded once.
 
 ## Secrets
 
@@ -74,6 +101,8 @@ The onboarding item `kiosk-pin` ("Stempel-PIN vergeben", `hr` `checklistOf`): on
 - `clock`: the person (`lockEmployee`), then the person's record rows. A clock never takes a week or a shift.
 - `assignPin`: the person, then their PIN rows: the order of the deactivation (`hr` `deactivate` → `revokePinOf`).
 - Replacing a phone: the old phone's row, then the new row.
+- `clockOwn`, `setStatus`, `setStatusFor`, `setStatusAtKiosk`: the person (`lockEmployee`), then the session's record rows, then the person's status rows: the order of a press, which ends a status at work end. `endStatus` and `endStatusFor` read the entry for its person, lock the person, then read the entry again.
+- The minute job: one person (the stale close: the person's lock, then the session read again and still stale) or one reminder per transaction. It reads the candidates first in a transaction of its own and never holds two people at once.
 
 ## Readers
 
@@ -81,12 +110,14 @@ The phone's routes run in the phone's hotel only (scope: that one hotel, no pers
 
 ## Record types
 
-`KioskDevice` (its history: registered, renamed, replaced, revoked). `TimeRecord` joins with part 3, with its history and its reads. A PIN given or revoked is written on the employee (`Employee`, field `kioskPin`, never the PIN).
+`KioskDevice` (its history: registered, renamed, replaced, revoked). `TimeRecord` (part 2, by its record key: the auto-closed message; its history and its reads join with part 3). `PresenceStatusEntry` (its own table is its history). `Shift` (a published shift by its key: the clock reminders; no history of its own). A PIN given or revoked is written on the employee (`Employee`, field `kioskPin`, never the PIN).
+
+The live reads (`openSessionsIn`, `colleaguesOf`, `liveBoardOf`, `myTime`) are a query in TypeScript, not a database view: whether a temporary status has run out depends on the caller's moment.
 
 ## Not built yet
 
-Parts 2 to 4: the own phone, statuses and the live board, reminders and the stale session, corrections and MAX facts, offline and holidays.
+Part 2's routes (2b) and screens (2c-1: EMP-04, EMP-08, KIO-02's "Status setzen"; 2c-2: ADM-07, DH-01's lines), parts 3 and 4: corrections and MAX facts, offline and holidays.
 
 ## Tests
 
-`tests/time-clock.test.ts` (T-1 to T-11, the clock table, the exit day, two work starts at the same moment with `holdThen`); rows in `rule-reads.test.ts` (KioskDevice), `registry.test.ts` and `rule-same-id.test.ts` (`kiosk/devices/:id`); `tests/time-clock-admin.test.ts` (ADM-18's PIN list, ADM-20's PIN card, the onboarding item, the menu entry); `apps/web/tests/kiosk-routes.test.ts` (the routes: registering ends the session and sets the key, the key opens nothing else, a session opens no kiosk route, the PIN and the buttons, the same press twice at once, the pause after wrong PINs, a revoked phone, the PIN card, ADM-18's PIN list); browser flow `apps/web/e2e/time-clock.spec.ts` (a PIN given on ADM-18, the phone registered on KIO-03, a wrong PIN, then start, pause, pause end and end with the PIN typed again before each press, the record checked, the phone revoked on ADM-18 and refused at once).
+`tests/time-presence.test.ts` (part 2: T-7, T-12 to T-17, T-29 to T-33; the readers of two departments and two hotels; the minute job with a failing part; three same-moment cases with `holdThen`: an own-phone pause against work end at reception, two statuses, a status against the stale close); `tests/time-clock.test.ts` (T-1 to T-11, the clock table, the exit day, two work starts at the same moment with `holdThen`); rows in `rule-reads.test.ts` (KioskDevice; part 2: TimeRecord, PresenceStatusEntry, Shift), `rule-second-way.test.ts` (part 2: the writers of presses and statuses), `registry.test.ts` and `rule-same-id.test.ts` (`kiosk/devices/:id`); `tests/time-clock-admin.test.ts` (ADM-18's PIN list, ADM-20's PIN card, the onboarding item, the menu entry); `apps/web/tests/kiosk-routes.test.ts` (the routes: registering ends the session and sets the key, the key opens nothing else, a session opens no kiosk route, the PIN and the buttons, the same press twice at once, the pause after wrong PINs, a revoked phone, the PIN card, ADM-18's PIN list); browser flow `apps/web/e2e/time-clock.spec.ts` (a PIN given on ADM-18, the phone registered on KIO-03, a wrong PIN, then start, pause, pause end and end with the PIN typed again before each press, the record checked, the phone revoked on ADM-18 and refused at once).

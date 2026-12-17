@@ -10,8 +10,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   announceUpload,
   AppError,
+  assignPin,
   buildAuthContext,
   clearGrantCache,
+  clock,
+  colleaguesOf,
   createDepartment,
   createEmployee,
   createMasterValue,
@@ -29,6 +32,8 @@ import {
   getUnit,
   grantRight,
   groupStructure,
+  identify,
+  liveBoardOf,
   listAccounts,
   listEmployees,
   listInterfaces,
@@ -58,6 +63,7 @@ import {
   RECORD_TYPE_NAMES,
   saveView,
   search,
+  setStatusFor,
   setUnitDepartment,
   uploadContent,
   writeComment,
@@ -66,6 +72,7 @@ import {
   updateFile,
   updateUnit,
 } from '../src';
+import { berlinDayTime } from '../src/platform/dates';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { indexSearch, ownerPool, ownerQuery } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
@@ -552,7 +559,112 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
       };
     },
   },
+  // Build step 6, part 2: a session is read on the live board with time.live_status_details_view for the whole hotel
+  // (a director's by profile: the reader's in hotel A only). Who works there sees colleagues in service by name (T-15,
+  // like the published roster, R-2): that list is no read of this table. History and corrections come in part 3.
+  TimeRecord: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      await inService(hotel, marker);
+      return { word: marker, reads: [{ name: 'liveBoardOf', run: (reading) => liveBoardOf(reading, hotel.id) }] };
+    },
+  },
+  // The out-of-house note shows to who holds the details right (protected field time.status.outOfHouseNote): the
+  // reader's employee role in B lists the colleague, never the note.
+  PresenceStatusEntry: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const employeeId = await inService(hotel, `Status ${tag}`);
+      await setStatusFor(await as(admin), newId(), {
+        employeeId,
+        unitId: hotel.id,
+        kind: 'OUT_OF_HOUSE',
+        note: `Arzt ${marker}`,
+        visibility: 'LEADERSHIP_ONLY',
+      });
+      return {
+        word: marker,
+        reads: [
+          { name: 'colleaguesOf', run: (reading) => colleaguesOf(reading, hotel.id) },
+          { name: 'liveBoardOf', run: (reading) => liveBoardOf(reading, hotel.id) },
+        ],
+      };
+    },
+  },
+  // A published shift is a clock reminder's record (Shift, by its key): on the live board as "Dienst ab" on its day.
+  Shift: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const employeeId = newId();
+      await createEmployee(await as(hotel.director), employeeId, {
+        employeeNumber: `SH-${tag}-${(counter += 1)}`,
+        firstName: 'Silke',
+        lastName: marker,
+        email: `${marker.toLowerCase()}.sh@example.test`,
+        phone: '+49 331 555 0105',
+        entryDate: dayFromToday(-30),
+        unitId: hotel.id,
+        unitDepartmentId: hotel.unitDepartmentId,
+        functionValueId: functionId,
+      });
+      const day = dayFromToday(9);
+      const saved = await saveShift(await as(hotel.director), newId(), {
+        unitId: hotel.id,
+        employeeId,
+        shiftDate: day,
+        startTime: '08:00',
+        endTime: '16:00',
+        endsNextDay: false,
+      });
+      const week = await system((tx) =>
+        tx.shift.findUniqueOrThrow({ where: { id: saved.shift.id }, select: { week: { select: { id: true, version: true } } } }),
+      );
+      await publishWeeks(await as(hotel.director), newId(), {
+        unitId: hotel.id,
+        weeks: [{ weekId: week.week.id, version: week.week.version }],
+      });
+      return {
+        word: marker,
+        reads: [{ name: 'liveBoardOf', run: (reading) => liveBoardOf({ ...reading, now: berlinDayTime(day, '07:00') }, hotel.id) }],
+      };
+    },
+  },
 };
+
+/** One reception phone per hotel, for the time rows. */
+const phones = new Map<string, string>();
+
+/** A person of the hotel in service now, clocked in on the hotel's reception phone; returns the employee's id. */
+async function inService(hotel: Hotel, lastName: string): Promise<string> {
+  let deviceId = phones.get(hotel.id);
+  if (!deviceId) {
+    deviceId = newId();
+    await registerKioskDevice(await as(admin), deviceId, {
+      unitId: hotel.id,
+      name: 'Rezeption',
+      idleReturnSeconds: 20,
+      displayLocale: 'de',
+    });
+    phones.set(hotel.id, deviceId);
+  }
+  const employeeId = newId();
+  await createEmployee(await as(hotel.director), employeeId, {
+    employeeNumber: `TR-${tag}-${(counter += 1)}`,
+    firstName: 'Tilo',
+    lastName,
+    email: `tr-${newId()}@example.test`,
+    phone: '+49 331 555 0106',
+    entryDate: dayFromToday(-30),
+    unitId: hotel.id,
+    unitDepartmentId: hotel.unitDepartmentId,
+    functionValueId: functionId,
+  });
+  const { pin } = await assignPin(await as(admin), employeeId);
+  const kiosk = { deviceId, unitId: hotel.id, now: new Date() };
+  const seen = await identify(kiosk, pin);
+  await clock(kiosk, newId(), { ticket: seen.ticket, action: 'WORK_START' });
+  return employeeId;
+}
 
 async function hotel(code: string, departmentId: string): Promise<Hotel> {
   const id = await createUnit(code);

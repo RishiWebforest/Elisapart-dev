@@ -500,7 +500,7 @@ describe('X-21: a second way runs what the first way runs', () => {
   // Review 06, F-26 and review 07, F-07 (decision 6): the list of second ways is compared with the code, per
   // function. Every function that writes role assignments, rights given by hand, a role's rights, department
   // heads, representations, file links, document types, personnel documents, shifts or published shifts (review 08,
-  // decision 9), or deactivates someone, must
+  // decision 9), clock events, time records, their pauses or statuses (build step 6, part 2), or deactivates someone, must
   // be named here with the rows that cover it. A new function that does any of these fails this test until it
   // has its row. What the scan cannot see is in `tests/support/second-way-scan.ts` and AGENT.md §6.
   const WRITERS: Record<string, string> = {
@@ -559,6 +559,16 @@ describe('X-21: a second way runs what the first way runs', () => {
       'the drawer\'s removal (a person who left may lose a shift; nothing to check): `roster-draft.test.ts` ("a removed shift is in the history"), probe P-RD (editing as it is removed)',
     'src/modules/roster/week.service.ts#saveShift':
       'the first way, the drawer: `review-08-fixes.test.ts` (part 6, "every way of writing a shift"), probes P-RL-a, P-RL-b',
+    // Build step 6, part 2: presses and statuses. Every way (the reception phone, the own phone, an admin, the minute
+    // job) runs the one writer with the same state checks under the person's lock.
+    'src/modules/time/clock.service.ts#applyPress':
+      'the one writer of a press: the reception phone (`clock`), the own phone (`clockOwn`) and the minute job (`closeStaleSession`): `time-clock.test.ts`, `time-presence.test.ts` (T-7, T-12, T-17, "at the same moment")',
+    'src/modules/time/clock.service.ts#applyPress.event': "the press's clock event, written inside `applyPress`",
+    'src/modules/time/presence-store.ts#endOpenStatus':
+      'ends the open status (replaced, ended, work end; one past its end as run out): `time-presence.test.ts` (T-13, T-14, T-17, T-32)',
+    'src/modules/time/presence.service.ts#writeStatus':
+      'the one writer of a status: the person, an admin and the reception phone, only in service: `time-presence.test.ts` (T-13, T-14, T-33, "at the same moment")',
+    'src/modules/time/tick.ts#endRanOutStatuses': 'the minute job writes a status past its end as run out (T-32); it changes nothing else',
     'src/platform/files/attach.ts#attachFile': 'the one way a file joins a record (X-20): row "use the existing file"',
     'src/platform/files/attach.ts#detachLink': 'the one way a file leaves a record (X-20): row "a formal warning"',
     'src/platform/files/document-types.ts#setDocumentTypeRules':

@@ -86,8 +86,14 @@ export const RECORD_TYPES = {
   // Step 5, part 2: a person's shift change and its confirmation (messages, reminders).
   ShiftChange: { module: 'roster', owner: 'unit' },
   // Build step 6, part 1: a hotel's reception phone, for its history (registered, renamed, replaced, revoked).
-  // The time record joins with part 3, when its history and its reads are built.
   KioskDevice: { module: 'time', owner: 'unit' },
+  // Part 2: a worked session by its `record_key` (the message "closed by the portal"); its history joins with part 3.
+  TimeRecord: { module: 'time', owner: 'unit' },
+  // Part 2: a live status (out of house, a temporary status); the table itself is its history (set, ended, by whom).
+  PresenceStatusEntry: { module: 'time', owner: 'unit' },
+  // Part 2 (decision 7): a published shift by its `shift_key`, which stays the same across publications. The clock
+  // reminders hang on it; it has no history of its own.
+  Shift: { module: 'time', owner: 'unit' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

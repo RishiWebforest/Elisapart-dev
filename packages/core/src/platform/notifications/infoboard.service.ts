@@ -81,6 +81,9 @@ export function notificationHref(row: Pick<Row, 'eventTypeKey' | 'entityType' | 
     case 'roster':
       // Step 5, part 2: the week, the person's shift or the confirmations page, as the message names it.
       return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : null;
+    case 'time':
+      // Step 6, part 2: a clock reminder or a closed session opens "Zeit & Status" (EMP-04).
+      return typeof params.href === 'string' && params.href.startsWith('/') ? params.href : '/time';
     case 'hr':
       // Review 07, F-15: an employees message names its page (a department head's waiting access: the person's
       // rights page); one without opens nothing.

@@ -98,6 +98,17 @@ export const MASTER_LISTS: readonly MasterListDef[] = [
     reviewLocal: false,
     uses: [{ table: 'shifts', column: 'shift_model_value_id', noun: 'shifts' }],
   },
+  {
+    // Build step 6, part 2 (TIME-19): the temporary statuses a person may set ("Besprechung", "Schulung", …).
+    // A hotel may add its own; they are not reviewed by Central (a hotel's own word for a meeting room is expected).
+    key: 'presence-status',
+    label: { de: 'Vorübergehende Status', en: 'Temporary statuses' },
+    module: 'time',
+    storage: 'GENERIC',
+    allowsLocal: true,
+    reviewLocal: false,
+    uses: [{ table: 'presence_status_entries', column: 'label_value_id', noun: 'presence-statuses' }],
+  },
 ];
 
 export const masterList = (key: string): MasterListDef | undefined => MASTER_LISTS.find((list) => list.key === key);

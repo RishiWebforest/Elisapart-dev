@@ -2051,6 +2051,7 @@
     "entity-module-parallel-run": "Parallel run",
     "entity-permission-override": "Individual right",
     "entity-personnel-document": "Personnel document",
+    "entity-presence-status-entry": "Live status",
     "entity-problem-report": "Problem report",
     "entity-processor": "Processor",
     "entity-representation": "Representation",
@@ -2062,11 +2063,13 @@
     "entity-roster-week": "Roster week",
     "entity-saved-view": "Saved view",
     "entity-setting": "Setting",
+    "entity-shift": "Shift",
     "entity-shift-change": "Shift change",
     "entity-support-access-grant": "Support access",
     "entity-task": "Task",
     "entity-task-series": "Recurring task",
     "entity-template": "Template",
+    "entity-time-record": "Time record",
     "entity-unit": "Hotel",
     "entity-unit-department": "Department in the hotel",
     "entity-unit-module": "Hotel's module",
@@ -2520,7 +2523,8 @@
     "title": "Info Board",
     "today": "Today",
     "unread": "unread",
-    "yesterday": "Yesterday"
+    "yesterday": "Yesterday",
+    "group-time": "Time"
   },
   "interfaces": {
     "add-service": "Add service",
@@ -3001,7 +3005,10 @@
     "used-until": "{used} (until {date})",
     "value-central": "Central value",
     "value-local": "Local value · {hotel}",
-    "noun-personnel-documents": "{count, plural, one {# personnel document} other {# personnel documents}}"
+    "noun-personnel-documents": "{count, plural, one {# personnel document} other {# personnel documents}}",
+    "noun-presence-statuses": "{count, plural, one {# status entry} other {# status entries}}",
+    "noun-shifts": "{count, plural, one {# shift} other {# shifts}}",
+    "noun-locations": "{count, plural, one {# area} other {# areas}}"
   },
   "max": {
     "adjusted-after-close": "Adjusted after close",
@@ -3656,7 +3663,8 @@
     "save-failed": "That did not work. Please try again.",
     "subtitle": "Push and Info Board per event",
     "tasks-approvals": "Tasks & Approvals",
-    "title": "Notifications"
+    "title": "Notifications",
+    "group-time": "Time"
   },
   "offboarding": {
     "14-days-after-exit-until": "14 days after exit. Until then the person can retrieve their payroll documents; afterwards all data stays under the retention rules.",

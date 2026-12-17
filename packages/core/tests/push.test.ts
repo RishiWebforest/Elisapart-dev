@@ -159,6 +159,8 @@ describe('notification settings (COM-08, NT-3)', () => {
       { key: 'acknowledgments', mandatory: true, push: true },
       // Step 5, part 2: whoever reads the roster gets its information.
       { key: 'roster', mandatory: false, push: true },
+      // Step 6, part 2: whoever clocks their own time gets the clock reminders.
+      { key: 'time', mandatory: false, push: true },
     ]);
     expect(view.quietPeriod).toEqual({ start: '00:00', end: '00:00' });
     expect(view.bundle).toMatchObject({ intervalMinutes: 180, anchor: '06:00' });
@@ -177,6 +179,7 @@ describe('notification settings (COM-08, NT-3)', () => {
         { key: 'comments', push: true },
         { key: 'acknowledgments', push: true },
         { key: 'roster', push: true },
+        { key: 'time', push: true },
       ],
     });
   });
@@ -192,6 +195,7 @@ describe('notification settings (COM-08, NT-3)', () => {
       'comments',
       'acknowledgments',
       'roster',
+      'time',
     ]);
     const view = await buildViewAsContext(adminCtx, { id: newId(), targetUserId: cora });
     expect(await answer(changeNotificationSettings(view, { pushMode: 'BUNDLED' }))).toBe('VIEW_AS_READ_ONLY');

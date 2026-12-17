@@ -136,6 +136,7 @@ model Unit {
   clockEvents      ClockEvent[]
   timeRecords      TimeRecord[]
   timeRecordPauses TimeRecordPause[]
+  presenceEntries  PresenceStatusEntry[]
 
   @@map("units")
   @@schema("public")
@@ -393,13 +394,15 @@ model User {
   rosterMassUpdatesUndone RosterMassUpdate[]   @relation("RosterMassUpdateUndoneBy")
   rosterDraftComments     RosterDraftComment[]
 
-  kioskDevicesRegistered KioskDevice[] @relation("KioskDeviceRegisteredBy")
-  kioskDevicesRevoked    KioskDevice[] @relation("KioskDeviceRevokedBy")
-  kioskDevicesUpdated    KioskDevice[] @relation("KioskDeviceUpdatedBy")
-  kioskPinsAssigned      KioskPin[]    @relation("KioskPinAssignedBy")
-  kioskPinsRevoked       KioskPin[]    @relation("KioskPinRevokedBy")
-  clockEventsCreated     ClockEvent[]  @relation("ClockEventCreatedBy")
-  timeRecordsCreated     TimeRecord[]  @relation("TimeRecordCreatedBy")
+  kioskDevicesRegistered KioskDevice[]         @relation("KioskDeviceRegisteredBy")
+  kioskDevicesRevoked    KioskDevice[]         @relation("KioskDeviceRevokedBy")
+  kioskDevicesUpdated    KioskDevice[]         @relation("KioskDeviceUpdatedBy")
+  kioskPinsAssigned      KioskPin[]            @relation("KioskPinAssignedBy")
+  kioskPinsRevoked       KioskPin[]            @relation("KioskPinRevokedBy")
+  clockEventsCreated     ClockEvent[]          @relation("ClockEventCreatedBy")
+  timeRecordsCreated     TimeRecord[]          @relation("TimeRecordCreatedBy")
+  presenceEntriesSet     PresenceStatusEntry[] @relation("PresenceEntrySetBy")
+  presenceEntriesEnded   PresenceStatusEntry[] @relation("PresenceEntryEndedBy")
 
   @@map("users")
   @@schema("public")
@@ -1679,9 +1682,10 @@ model Employee {
 
   rosterMassUpdateItems RosterMassUpdateItem[]
 
-  kioskPins   KioskPin[]
-  clockEvents ClockEvent[]
-  timeRecords TimeRecord[]
+  kioskPins       KioskPin[]
+  clockEvents     ClockEvent[]
+  timeRecords     TimeRecord[]
+  presenceEntries PresenceStatusEntry[]
 
   @@index([lastName, firstName], map: "employees_name_idx")
   @@map("employees")
@@ -1896,10 +1900,11 @@ model MasterValue {
   documentType   DocumentType?
   filesOfType    File[]         @relation("FileDocumentType")
 
-  workingTimeModel   WorkingTimeModel?   @relation("WorkingTimeModelValue")
-  employeeTerms      EmployeeTerms[]     @relation("EmployeeTermsModel")
-  personnelDocuments PersonnelDocument[] @relation("PersonnelDocumentType")
-  locationsOfType    Location[]          @relation("LocationAreaType")
+  workingTimeModel   WorkingTimeModel?     @relation("WorkingTimeModelValue")
+  employeeTerms      EmployeeTerms[]       @relation("EmployeeTermsModel")
+  personnelDocuments PersonnelDocument[]   @relation("PersonnelDocumentType")
+  locationsOfType    Location[]            @relation("LocationAreaType")
+  presenceEntries    PresenceStatusEntry[] @relation("PresenceEntryLabel")
 
   @@index([unitId], map: "master_values_unit_idx")
   @@index([centralMappingId], map: "master_values_mapping_idx")
@@ -4242,14 +4247,15 @@ model KioskDevice {
   updatedById       String?           @map("updated_by_id") @db.Uuid
   version           Int               @default(1)
 
-  unit           Unit            @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_unit_id_fkey")
-  registeredBy   User            @relation("KioskDeviceRegisteredBy", fields: [registeredById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_registered_by_id_fkey")
-  revokedBy      User?           @relation("KioskDeviceRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_revoked_by_id_fkey")
-  updatedBy      User?           @relation("KioskDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_updated_by_id_fkey")
-  replaces       KioskDevice?    @relation("KioskDeviceReplaces", fields: [replacesDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_replaces_device_id_fkey")
-  replacedBy     KioskDevice[]   @relation("KioskDeviceReplaces")
-  clockEvents    ClockEvent[]
-  securityEvents SecurityEvent[]
+  unit            Unit                  @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_unit_id_fkey")
+  registeredBy    User                  @relation("KioskDeviceRegisteredBy", fields: [registeredById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_registered_by_id_fkey")
+  revokedBy       User?                 @relation("KioskDeviceRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_revoked_by_id_fkey")
+  updatedBy       User?                 @relation("KioskDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_updated_by_id_fkey")
+  replaces        KioskDevice?          @relation("KioskDeviceReplaces", fields: [replacesDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_replaces_device_id_fkey")
+  replacedBy      KioskDevice[]         @relation("KioskDeviceReplaces")
+  clockEvents     ClockEvent[]
+  presenceEntries PresenceStatusEntry[]
+  securityEvents  SecurityEvent[]
 
   @@index([unitId, status], map: "kiosk_devices_unit_idx")
   @@map("kiosk_devices")
@@ -4377,5 +4383,86 @@ model TimeRecordPause {
 
   @@index([timeRecordId], map: "time_record_pauses_record_idx")
   @@map("time_record_pauses")
+  @@schema("public")
+}
+
+// ── Build step 6, part 2: live statuses (docs/plans/time-clock-part2.md) ──
+
+enum PresenceStatusKind {
+  OUT_OF_HOUSE
+  TEMPORARY
+
+  @@map("presence_status_kind")
+  @@schema("public")
+}
+
+enum PresenceVisibility {
+  ALL_EMPLOYEES
+  LEADERSHIP_ONLY
+
+  @@map("presence_visibility")
+  @@schema("public")
+}
+
+enum PresenceSetVia {
+  EMPLOYEE
+  ADMIN
+  KIOSK
+
+  @@map("presence_set_via")
+  @@schema("public")
+}
+
+enum PresenceEndReason {
+  ENDED
+  REPLACED
+  WORK_END
+  RAN_OUT
+
+  @@map("presence_end_reason")
+  @@schema("public")
+}
+
+/// A person's live status beside the clocking (T-13, T-14): out of house (note, return, who may see them) or a
+/// temporary status (a label of the list `presence-status`, maybe an end). One open entry per person and hotel
+/// (partial unique index); only the end is written after the insert, once (trigger `app.presence_entry_update`).
+model PresenceStatusEntry {
+  id               String              @id @db.Uuid
+  unitId           String              @map("unit_id") @db.Uuid
+  employeeId       String              @map("employee_id") @db.Uuid
+  kind             PresenceStatusKind
+  labelValueId     String?             @map("label_value_id") @db.Uuid
+  /// The label's text as it was when set.
+  label            String?
+  /// Protected field `time.status.outOfHouseNote` (with `expectedReturnAt`).
+  note             String?
+  expectedReturnAt DateTime?           @map("expected_return_at") @db.Timestamptz(6)
+  visibility       PresenceVisibility?
+  startsAt         DateTime            @map("starts_at") @db.Timestamptz(6)
+  endsAt           DateTime?           @map("ends_at") @db.Timestamptz(6)
+  setById          String?             @map("set_by_id") @db.Uuid
+  setVia           PresenceSetVia      @map("set_via")
+  kioskDeviceId    String?             @map("kiosk_device_id") @db.Uuid
+  /// The session it belongs to (`time_records.record_key`).
+  timeRecordKey    String              @map("time_record_key") @db.Uuid
+  endedAt          DateTime?           @map("ended_at") @db.Timestamptz(6)
+  /// null: the portal ended it (run out, the stale session closed).
+  endedById        String?             @map("ended_by_id") @db.Uuid
+  endReason        PresenceEndReason?  @map("end_reason")
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version          Int                 @default(1)
+
+  unit        Unit         @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "presence_status_entries_unit_id_fkey")
+  employee    Employee     @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "presence_status_entries_employee_id_fkey")
+  labelValue  MasterValue? @relation("PresenceEntryLabel", fields: [labelValueId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "presence_status_entries_label_value_id_fkey")
+  setBy       User?        @relation("PresenceEntrySetBy", fields: [setById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "presence_status_entries_set_by_id_fkey")
+  endedBy     User?        @relation("PresenceEntryEndedBy", fields: [endedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "presence_status_entries_ended_by_id_fkey")
+  kioskDevice KioskDevice? @relation(fields: [kioskDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "presence_status_entries_kiosk_device_id_fkey")
+
+  @@index([employeeId, startsAt], map: "presence_status_entries_employee_idx")
+  @@index([timeRecordKey], map: "presence_status_entries_record_idx")
+  @@index([labelValueId], map: "presence_status_entries_label_idx")
+  @@map("presence_status_entries")
   @@schema("public")
 }

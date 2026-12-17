@@ -14,6 +14,7 @@ import {
   STARTER_AREA_TYPES,
   STARTER_DOCUMENT_TYPES,
   STARTER_PERSONNEL_TYPES,
+  STARTER_PRESENCE_STATUSES,
   STARTER_SHIFT_MODELS,
   STARTER_WORKING_TIME_MODELS,
 } from '../files/catalogue';
@@ -348,6 +349,18 @@ export async function seedCatalogue(ownerUrl: string): Promise<SeedResult> {
           model.endTime,
           model.colour,
         ]);
+      }
+    }
+
+    // Build step 6, part 2: the starter temporary statuses, written once; hotels add their own on ADM-79.
+    const presenceStatuses = await client.query(`SELECT count(*)::int AS n FROM master_values WHERE list_key = 'presence-status'`);
+    if ((presenceStatuses.rows[0] as { n: number } | undefined)?.n === 0) {
+      for (const [index, status] of STARTER_PRESENCE_STATUSES.entries()) {
+        await client.query(
+          `INSERT INTO master_values (id, list_key, unit_id, code, label, labels, is_local, review_status, sort_order, created_by_id, updated_by_id)
+           VALUES ($1, 'presence-status', NULL, $2, $3, $4::jsonb, false, 'NOT_REQUIRED', $5, $6, $6)`,
+          [newId(), status.code, status.de, JSON.stringify({ en: status.en }), (index + 1) * 10, SYSTEM_USER_ID],
+        );
       }
     }
 

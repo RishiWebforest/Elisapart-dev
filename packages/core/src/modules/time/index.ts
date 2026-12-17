@@ -1,6 +1,34 @@
-// The time clock (build step 6; docs/plans/time-clock.md). Part 1: the reception phone, PINs and clocking.
-export { CLOCK_ACTIONS, clock, deviceNotRegistered, identify, matchShift, openSession } from './clock.service';
-export type { ClockAction, ClockInput, ClockResult, ClockState, KioskContext, KioskPerson, PlannedShift } from './clock.service';
+// The time clock (build step 6; docs/plans/time-clock.md). Part 1: the reception phone, PINs and clocking. Part 2
+// (time-clock-part2.md): the own phone, live statuses, the live reads and the minute job.
+export { CLOCK_ACTIONS, OWN_ACTIONS, clock, clockOwn, deviceNotRegistered, identify, matchShift, openSession } from './clock.service';
+export type { ClockAction, ClockInput, ClockResult, ClockState, KioskContext, KioskPerson, OwnAction, PlannedShift } from './clock.service';
+export { colleaguesOf, liveBoardOf, myTime } from './live.service';
+export type {
+  BoardRow,
+  BoardState,
+  ColleaguesView,
+  LiveBoardView,
+  LiveGroup,
+  LiveRow,
+  LiveStatus,
+  MyHomeOffice,
+  MySession,
+  MyShift,
+  MyTimeView,
+  UpcomingShift,
+} from './live.service';
+export {
+  NOTE_MAX,
+  STATUS_KINDS,
+  VISIBILITIES,
+  endStatus,
+  endStatusFor,
+  setStatus,
+  setStatusAtKiosk,
+  setStatusFor,
+} from './presence.service';
+export type { KioskStatusInput, StatusForInput, StatusInput, StatusKind, StatusView, Visibility } from './presence.service';
+export { runTimeTick } from './tick';
 export {
   DISPLAY_LOCALES,
   kioskContextOf,

@@ -2051,6 +2051,7 @@
     "entity-module-parallel-run": "Parallelbetrieb",
     "entity-permission-override": "Einzelrecht",
     "entity-personnel-document": "Dokument der Personalakte",
+    "entity-presence-status-entry": "Live-Status",
     "entity-problem-report": "Problemmeldung",
     "entity-processor": "Auftragsverarbeiter",
     "entity-representation": "Vertretung",
@@ -2062,11 +2063,13 @@
     "entity-roster-week": "Dienstplanwoche",
     "entity-saved-view": "Gespeicherte Ansicht",
     "entity-setting": "Einstellung",
+    "entity-shift": "Schicht",
     "entity-shift-change": "Schichtänderung",
     "entity-support-access-grant": "Support-Zugang",
     "entity-task": "Aufgabe",
     "entity-task-series": "Wiederkehrende Aufgabe",
     "entity-template": "Vorlage",
+    "entity-time-record": "Zeiteintrag",
     "entity-unit": "Hotel",
     "entity-unit-department": "Abteilung im Hotel",
     "entity-unit-module": "Modul des Hotels",
@@ -2520,7 +2523,8 @@
     "title": "Info Board",
     "today": "Heute",
     "unread": "ungelesen",
-    "yesterday": "Gestern"
+    "yesterday": "Gestern",
+    "group-time": "Zeit"
   },
   "interfaces": {
     "add-service": "Dienst hinzufügen",
@@ -3001,7 +3005,10 @@
     "used-until": "{used} (bis {date})",
     "value-central": "Zentraler Wert",
     "value-local": "Lokaler Wert · {hotel}",
-    "noun-personnel-documents": "{count, plural, one {# Personalunterlage} other {# Personalunterlagen}}"
+    "noun-personnel-documents": "{count, plural, one {# Personalunterlage} other {# Personalunterlagen}}",
+    "noun-presence-statuses": "{count, plural, one {# Status-Eintrag} other {# Status-Einträge}}",
+    "noun-shifts": "{count, plural, one {# Schicht} other {# Schichten}}",
+    "noun-locations": "{count, plural, one {# Bereich} other {# Bereiche}}"
   },
   "max": {
     "adjusted-after-close": "Nach Abschluss angepasst",
@@ -3656,7 +3663,8 @@
     "save-failed": "Das hat nicht geklappt. Versuche es noch einmal.",
     "subtitle": "Push und Info Board je Ereignis",
     "tasks-approvals": "Aufgaben & Freigaben",
-    "title": "Benachrichtigungen"
+    "title": "Benachrichtigungen",
+    "group-time": "Zeit"
   },
   "offboarding": {
     "14-days-after-exit-until": "14 Tage nach dem Austritt. Bis dahin kann die Person ihre Lohndokumente abrufen; danach bleiben alle Daten nach den Aufbewahrungsregeln erhalten.",

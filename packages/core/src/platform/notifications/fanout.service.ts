@@ -47,6 +47,12 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       await shiftChangeAccess(ctx, job.recordId);
       return true;
     }
+    if (job.recordType === 'Shift' || job.recordType === 'TimeRecord') {
+      // Step 6, part 2: a clock reminder (a published shift by its key) or a session the portal closed (by its record
+      // key) goes to its person only, where they clock their own time (the module usable for them there).
+      const { clockMessageAccess } = await import('../../modules/time/live.service');
+      return clockMessageAccess(ctx, job.recordType, job.recordId);
+    }
     if (job.recordType === 'Employee') {
       // Step 3: whoever may open the employee record.
       const { getEmployee } = await import('../../modules/hr/employees.service');

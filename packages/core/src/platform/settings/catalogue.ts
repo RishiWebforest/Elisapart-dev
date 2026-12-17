@@ -635,6 +635,28 @@ export const TIME_CLOCK_SETTINGS = {
     overridePolicy: 'UNIT_ANY',
     source: 'time-clock plan decision 5: a clock-in up to 3 hours before a shift belongs to it',
   }),
+  // Part 2 (T-16, T-17): the clock reminders and the portal's closing of a forgotten session, the same for every hotel.
+  missingStartMinutes: defineSetting({
+    key: 'time.reminders.missingStartMinutes',
+    schema: z.number().int().min(1).max(240),
+    default: 10,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec TIME-25: a reminder 10 minutes after the planned start without clock-in',
+  }),
+  missingEndMinutes: defineSetting({
+    key: 'time.reminders.missingEndMinutes',
+    schema: z.number().int().min(1).max(240),
+    default: 30,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'spec TIME-25: a reminder 30 minutes after the planned end without clock-out',
+  }),
+  maxOpenHours: defineSetting({
+    key: 'time.session.maxOpenHours',
+    schema: z.number().int().min(4).max(24),
+    default: 16,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'time-clock plan decision 6: a session open over 16 hours is closed by the portal',
+  }),
 } as const;
 
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */
