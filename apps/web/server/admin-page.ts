@@ -25,3 +25,17 @@ export async function orNoAccess<T>(load: () => Promise<T>): Promise<T> {
     throw error;
   }
 }
+
+/**
+ * A part of a page shown only to who holds its own right (a card of ADM-18): a refusal (403) leaves it out; an unknown
+ * record still answers "not found".
+ */
+export async function orHidden<T>(load: () => Promise<T>): Promise<T | null> {
+  try {
+    return await load();
+  } catch (error) {
+    if (isAppError(error) && error.status === 403) return null;
+    if (isAppError(error) && error.status === 404) notFound();
+    throw error;
+  }
+}

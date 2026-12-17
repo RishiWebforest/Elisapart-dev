@@ -8,8 +8,18 @@ import { AppError } from '../../platform/errors';
  * Pilot the hotel tries it with its own people). Read in the caller's scope, which holds the hotel.
  */
 export async function assertTimeClockOn(tx: Tx, unitId: string): Promise<void> {
+  if (!(await timeClockOn(tx, unitId))) throw new AppError('MODULE_DISABLED', 409, 'The time clock is switched off for this hotel.');
+}
+
+/** Whether the hotel's time module is in any stage but OFF (the hotels that use the reception phone and PINs). */
+export async function timeClockOn(tx: Tx, unitId: string): Promise<boolean> {
   const row = await tx.unitModule.findFirst({ where: { unitId, module: 'time' }, select: { stage: true } });
-  if (!row || row.stage === 'OFF') throw new AppError('MODULE_DISABLED', 409, 'The time clock is switched off for this hotel.');
+  return Boolean(row && row.stage !== 'OFF');
+}
+
+/** Whether the person has an active clock-in PIN (the onboarding item, the PIN card). Never the PIN. */
+export async function hasActivePin(tx: Tx, employeeId: string): Promise<boolean> {
+  return (await tx.kioskPin.count({ where: { employeeId, revokedAt: null } })) > 0;
 }
 
 /**

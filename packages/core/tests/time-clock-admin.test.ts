@@ -1,0 +1,171 @@
+// Build step 6, part 1, slice 1c-2 (docs/plans/time-clock.md, T-3): what the admin screens read. ADM-18's PIN card
+// (`listPinStates`), ADM-20's PIN card (`pinCardOf`), the onboarding item "clock-in PIN" and the menu entry of ADM-18.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  accessToPath,
+  AppError,
+  assignPin,
+  buildAuthContext,
+  clearGrantCache,
+  createDepartment,
+  createEmployee,
+  deactivateNow,
+  disconnectDb,
+  getEmployee,
+  listPinStates,
+  newId,
+  onboardingOf,
+  pinCardOf,
+  setUnitDepartment,
+} from '../src';
+import { stopSenderBoss } from '../src/platform/jobs';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive } from './helpers';
+
+const code = (error: unknown) => (error instanceof AppError ? error.code : `non-app-error: ${String(error).slice(0, 200)}`);
+const answer = (promise: Promise<unknown>) => promise.then(() => 'ok', code);
+const tag = Date.now().toString(36).slice(-5);
+const as = (userId: string) => buildAuthContext(userId);
+let unitA: string;
+let unitOff: string;
+let superAdmin: string;
+let director: string;
+let directorOff: string;
+let employee: string;
+let depA: string;
+let depOff: string;
+let functionId: string;
+let counter = 0;
+
+/** A person whose home hotel is A (or the hotel without the time clock), from `entry` days from today. */
+async function person(firstName: string, home: 'A' | 'OFF' = 'A', entry = -30) {
+  counter += 1;
+  const made = await createEmployee(await as(superAdmin), newId(), {
+    employeeNumber: `TA-${tag}-${counter}`,
+    firstName,
+    lastName: `Pin ${tag}`,
+    email: `ta-${newId()}@example.test`,
+    phone: '+49 331 555 7272',
+    entryDate: dayFromToday(entry),
+    unitId: home === 'A' ? unitA : unitOff,
+    unitDepartmentId: home === 'A' ? depA : depOff,
+    functionValueId: functionId,
+  });
+  return made.id;
+}
+
+beforeAll(async () => {
+  functionId = (await functionValues(['Rezeption'])).Rezeption as string;
+  unitA = await createUnit('UPA');
+  unitOff = await createUnit('UPC');
+  superAdmin = await createUser();
+  await assignRole(superAdmin, 'SA');
+  director = await createUser();
+  await assignRole(director, 'LA', unitA);
+  directorOff = await createUser();
+  await assignRole(directorOff, 'LA', unitOff);
+  employee = await createUser();
+  await assignRole(employee, 'EMP', unitA);
+  clearGrantCache();
+  // Hotel A uses the time clock; the other hotel has the time module switched off (no row).
+  await moduleLive(unitA, ['roster', 'time'], superAdmin);
+  const department = await createDepartment(await as(superAdmin), newId(), {
+    code: `UP${tag}`.toUpperCase().slice(0, 10),
+    name: `Pin ${tag}`,
+  });
+  depA = (await setUnitDepartment(await as(superAdmin), unitA, department.id, true)).inUnit?.unitDepartmentId as string;
+  depOff = (await setUnitDepartment(await as(superAdmin), unitOff, department.id, true)).inUnit?.unitDepartmentId as string;
+});
+
+afterAll(async () => {
+  await stopSenderBoss();
+  await disconnectDb();
+});
+
+describe("ADM-18's PIN card (T-3)", () => {
+  it("lists the hotel's people with a running or planned assignment, each with whether a PIN is active; never a PIN", async () => {
+    const withPin = await person('Mira');
+    const without = await person('Nils');
+    const planned = await person('Olga', 'A', 10);
+    const leaver = await person('Paul');
+    const elsewhere = await person('Quirin', 'OFF');
+    const sa = await as(superAdmin);
+    const { pin } = await assignPin(sa, withPin);
+    const detail = await getEmployee(sa, leaver);
+    await deactivateNow(sa, leaver, { version: detail.version, reason: 'Test ADM-18' });
+
+    const list = await listPinStates(await as(director), unitA);
+    const ids = list.people.map((row) => row.employeeId);
+    expect(ids).toEqual(expect.arrayContaining([withPin, without, planned]));
+    expect(ids).not.toContain(leaver);
+    expect(ids).not.toContain(elsewhere);
+    expect(list.people.find((row) => row.employeeId === withPin)).toMatchObject({ active: true, firstName: 'Mira' });
+    expect(list.people.find((row) => row.employeeId === withPin)?.assignedAt).toBeInstanceOf(Date);
+    expect(list.people.find((row) => row.employeeId === without)).toMatchObject({ active: false, assignedAt: null });
+    expect(list.may.assign).toBe(true);
+    expect(JSON.stringify(list)).not.toMatch(/digest|pepper/i);
+    expect(JSON.stringify(list)).not.toContain(`"${pin}"`);
+    // Sorted by last name, then first name.
+    const ours = list.people.filter((row) => row.lastName === `Pin ${tag}`).map((row) => row.firstName);
+    expect(ours).toEqual([...ours].sort());
+  });
+
+  it('needs the PIN right in that hotel', async () => {
+    expect(await answer(listPinStates(await as(employee), unitA))).toBe('PERMISSION_DENIED');
+    expect(await answer(listPinStates(await as(directorOff), unitA))).toMatch(/UNIT_OUT_OF_SCOPE|PERMISSION_DENIED/);
+    expect(await answer(listPinStates(await as(director), 'not-an-id'))).toBe('NOT_FOUND');
+  });
+});
+
+describe("ADM-20's PIN card (T-3)", () => {
+  it('shows the state and the button to who gives PINs in a hotel of the person that uses the time clock', async () => {
+    const id = await person('Rosa');
+    const before = await pinCardOf(await as(director), id);
+    expect(before).toEqual({ active: false, assignedAt: null, assignedBy: null, mayAssign: true });
+    await assignPin(await as(director), id);
+    const after = await pinCardOf(await as(director), id);
+    expect(after).toMatchObject({ active: true, mayAssign: true });
+    expect(after?.assignedAt).toBeInstanceOf(Date);
+    expect(after?.assignedBy).toEqual(expect.any(String));
+    // An employee of the hotel gives no PINs: no card.
+    expect(await pinCardOf(await as(employee), id)).toBeNull();
+  });
+
+  it('no card where the hotel does not use the time clock; no button for a deactivated person', async () => {
+    const off = await person('Sven', 'OFF');
+    expect(await pinCardOf(await as(directorOff), off)).toBeNull();
+    expect(await pinCardOf(await as(superAdmin), off)).toBeNull();
+    const gone = await person('Tara');
+    const sa = await as(superAdmin);
+    await assignPin(sa, gone);
+    const detail = await getEmployee(sa, gone);
+    await deactivateNow(sa, gone, { version: detail.version, reason: 'Test ADM-20' });
+    // The deactivation revoked the PIN (T-4); the card says so and offers no new one.
+    expect(await pinCardOf(sa, gone)).toMatchObject({ active: false, mayAssign: false });
+  });
+});
+
+describe('Onboarding: the clock-in PIN item (ON-1, T-3)', () => {
+  it('is an item where the home hotel uses the time clock, done once a PIN is active, and may be marked "does not apply"', async () => {
+    const id = await person('Uwe', 'A', 5);
+    const sa = await as(superAdmin);
+    const item = async () => (await onboardingOf(sa, id)).items.find((entry) => entry.key === 'kiosk-pin');
+    expect(await item()).toMatchObject({ done: false, by: 'hotel', skippable: true, notApplicable: null });
+    await assignPin(sa, id);
+    expect(await item()).toMatchObject({ done: true });
+  });
+
+  it('is not an item where the home hotel does not use the time clock', async () => {
+    const id = await person('Vera', 'OFF', 5);
+    const onboarding = await onboardingOf(await as(superAdmin), id);
+    expect(onboarding.items.map((entry) => entry.key)).not.toContain('kiosk-pin');
+  });
+});
+
+describe('ADM-18 in the menu (N-1)', () => {
+  it('opens for who manages phones or gives PINs in a hotel that uses the time clock', async () => {
+    expect((await accessToPath(await as(director), '/admin/time/settings', unitA)).access).toBe('ok');
+    expect((await accessToPath(await as(employee), '/admin/time/settings', unitA)).access).toBe('no-access');
+    // The other hotel's director: the time module is switched off there.
+    expect((await accessToPath(await as(directorOff), '/admin/time/settings', unitOff)).access).toBe('module');
+  });
+});

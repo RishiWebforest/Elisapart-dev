@@ -24,6 +24,7 @@ import { GET as getPin, POST as postPin } from '../app/api/v1/admin/employees/[i
 import { POST as revokePhone } from '../app/api/v1/admin/kiosk-devices/[id]/revoke/route';
 import { PUT as putPhone } from '../app/api/v1/admin/kiosk-devices/[id]/route';
 import { GET as listPhones } from '../app/api/v1/admin/kiosk-devices/route';
+import { GET as listPins } from '../app/api/v1/admin/kiosk-pins/route';
 import { POST as press } from '../app/api/v1/kiosk/actions/[clientEventId]/route';
 import { POST as registerPhone } from '../app/api/v1/kiosk/devices/[id]/route';
 import { POST as identify } from '../app/api/v1/kiosk/identify/route';
@@ -350,5 +351,18 @@ describe('T-3: the PIN card', () => {
     expect(
       (await postPin(request('POST', `/api/v1/admin/employees/${nobody}/kiosk-pin`, {}, director), params({ id: nobody }))).status,
     ).toBe(404);
+  });
+
+  it("ADM-18's PIN card: the hotel's people with their PIN state, never a PIN; an employee is refused", async () => {
+    const director = await signedIn(directorEmail);
+    const path = `/api/v1/admin/kiosk-pins?unitId=${unit}`;
+    expect((await listPins(request('GET', path, undefined, staffCookie), none)).status).toBe(403);
+    const response = await listPins(request('GET', path, undefined, director), none);
+    expect(response.status).toBe(200);
+    const list = await dataOf<{ people: { employeeId: string; active: boolean }[]; may: { assign: boolean } }>(response);
+    expect(list.people.find((row) => row.employeeId === employeeId)).toMatchObject({ active: true });
+    expect(list.may.assign).toBe(true);
+    expect(JSON.stringify(list)).not.toContain(`"${pin}"`);
+    expect((await listPins(request('GET', '/api/v1/admin/kiosk-pins?unitId=nope', undefined, director), none)).status).toBe(400);
   });
 });

@@ -18,7 +18,7 @@ import {
 import { navigationFor } from '../src/platform/navigation/pages';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { countDueTasks } from '../src/modules/tasks/tasks.service';
-import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, moduleLive, system } from './helpers';
 
 let live: string; // a hotel where everything is live
 let testing: string; // a hotel whose Tasks module is still in Test
@@ -39,6 +39,12 @@ beforeAll(async () => {
   testing = await createUnit('XNB');
   await system((tx) => tx.unitModule.create({ data: { id: newId(), unitId: testing, module: 'tasks', stage: 'TEST' } }));
   superAdmin = await accountWith('SA');
+  // Step 6: the hotel uses the time clock, so its time settings (ADM-18) are in the menu whatever other test files switch
+  // on elsewhere.
+  await moduleLive(live, ['time'], superAdmin);
+  // Step 5: the roster live in a hotel of its own, which only the group-wide Super Admin reaches: the Super Admin's
+  // roster entries no longer depend on another test file having switched the roster on first (known issue of 17 Dec).
+  await moduleLive(await createUnit('XNC'), ['roster'], superAdmin);
   // A second lasting Super Admin, so the last-Super-Admin rule never decides a test here.
   await accountWith('SA');
 });
@@ -66,6 +72,8 @@ describe('N-1: the menu of each profile', () => {
         'apartments',
         // Step 5: the roster; the Super Admin manages modules, so a hotel's stage does not hide it.
         'roster-admin',
+        // Step 6, part 1: the time settings (ADM-18) of a hotel that uses the time clock.
+        'time-settings',
         'hotel-settings',
         'hotels',
         'users',
@@ -79,8 +87,21 @@ describe('N-1: the menu of each profile', () => {
     const director = await accountWith('LA', live);
     expect(await menuOf(director)).toEqual({
       // The hotel's own settings (local master data) are the director's; the central lists are not.
-      // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026).
-      menu: ['home', 'tasks', 'archive', 'documents', 'employees', 'apartments', 'hotel-settings', 'hotels', 'interfaces', 'audit'],
+      // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026). Step 6: the time
+      // settings, by the phones and PINs rights of the profile.
+      menu: [
+        'home',
+        'tasks',
+        'archive',
+        'documents',
+        'employees',
+        'apartments',
+        'time-settings',
+        'hotel-settings',
+        'hotels',
+        'interfaces',
+        'audit',
+      ],
       create: ['task'],
       createIn: { task: [live] },
     });

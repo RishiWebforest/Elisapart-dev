@@ -25,15 +25,18 @@ import { acrossHotels, invalidState, lockEmployee, notFound, validation } from '
 import { endRepresentationsWhereGone, lockPersonAndSubstitutes } from './representation.service';
 import { endHeads, lockHeadRows } from './heads';
 import { futureShiftCount, releaseShiftsOf } from '../roster/leavers';
-import { revokePinOf } from '../time/shared';
+import { hasActivePin, revokePinOf, timeClockOn } from '../time/shared';
 
 const CREATE = 'hr.employee_create';
 const OFFBOARD = 'hr.offboarding_manage';
 const SALARY_EDIT = 'hr.salary_edit';
 const USERS_MANAGE = 'admin.users_manage';
 
-/** ON-1: the items of the checklist. `document:<typeId>` for each personnel type required at onboarding. */
-export type OnboardingKey = 'account' | 'invitation' | 'role' | 'working-time' | 'leave' | 'salary' | `document:${string}`;
+/**
+ * ON-1: the items of the checklist. `document:<typeId>` for each personnel type required at onboarding; `kiosk-pin`
+ * (build step 6) only where the home hotel uses the time clock.
+ */
+export type OnboardingKey = 'account' | 'invitation' | 'role' | 'kiosk-pin' | 'working-time' | 'leave' | 'salary' | `document:${string}`;
 
 export interface OnboardingItem {
   key: OnboardingKey;
@@ -101,6 +104,8 @@ async function checklistOf(tx: Tx, employeeId: string, homeUnitId: string, now: 
       })
     ).map((row) => row.documentTypeId),
   );
+  // Build step 6 (T-3): a clock-in PIN, only where the home hotel uses the time clock (its module not OFF).
+  const pin = (await timeClockOn(tx, homeUnitId)) ? await hasActivePin(tx, employeeId) : null;
   return [
     { key: 'account', label: null, labelEn: null, done: user !== null, by: 'hotel', skippable: true },
     {
@@ -112,6 +117,7 @@ async function checklistOf(tx: Tx, employeeId: string, homeUnitId: string, now: 
       skippable: true,
     },
     { key: 'role', label: null, labelEn: null, done: role > 0, by: 'hotel', skippable: true },
+    ...(pin === null ? [] : [{ key: 'kiosk-pin' as const, label: null, labelEn: null, done: pin, by: 'hotel' as const, skippable: true }]),
     { key: 'working-time', label: null, labelEn: null, done: terms.length > 0, by: 'hotel', skippable: false },
     { key: 'leave', label: null, labelEn: null, done: terms.some((row) => Number(row.annualLeaveDays) > 0), by: 'hotel', skippable: false },
     { key: 'salary', label: null, labelEn: null, done: salaries > 0, by: 'central', skippable: false },

@@ -5,6 +5,7 @@
 import { useLocale, useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { selectClass } from '@/components/admin/form';
+import { DEFAULT_IDLE, DEVICE_LANGUAGES, IDLE_CHOICES } from '@/components/kiosk/device-choices';
 import { KioskFrame } from '@/components/kiosk/kiosk-frame';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -19,14 +20,6 @@ interface Hotel {
   phones: { id: string; name: string }[];
 }
 
-/** The choices for the idle return; the server accepts 5 to 120 seconds. */
-const IDLE_CHOICES = [10, 15, 20, 30, 45, 60, 90, 120];
-const DEFAULT_IDLE = 20;
-const LANGUAGES = [
-  { code: 'de', label: 'german' },
-  { code: 'en', label: 'english' },
-] as const;
-
 export function KioskSetupForm({ hotels }: { hotels: Hotel[] }) {
   const t = useTranslations('kiosk');
   const locale = useLocale();
@@ -35,7 +28,7 @@ export function KioskSetupForm({ hotels }: { hotels: Hotel[] }) {
   const [unitId, setUnitId] = useState(hotels[0]?.unitId ?? '');
   const [name, setName] = useState('');
   const [idle, setIdle] = useState(DEFAULT_IDLE);
-  const [language, setLanguage] = useState(LANGUAGES.some((l) => l.code === locale) ? locale : 'de');
+  const [language, setLanguage] = useState(DEVICE_LANGUAGES.some((l) => l.code === locale) ? locale : 'de');
   const [replaces, setReplaces] = useState('');
   const [busy, setBusy] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
@@ -130,7 +123,7 @@ export function KioskSetupForm({ hotels }: { hotels: Hotel[] }) {
         </Field>
         <Field label={t('device-language')} htmlFor="kiosk-language">
           <select id="kiosk-language" className={selectClass} value={language} onChange={(event) => setLanguage(event.target.value)}>
-            {LANGUAGES.map((l) => (
+            {DEVICE_LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>
                 {t(l.label)}
               </option>

@@ -267,4 +267,5 @@ Migration `review_06_fixes`: working conditions, salaries and bank details are r
 ## Build step 6, part 1: the clock-in PIN (17 Dec 2026)
 
 - T-4: `deactivate` ("deactivate now" and the job) revokes the person's clock-in PIN (`revokePinOf` from `modules/time/shared.ts`, reason `OFFBOARDED`), after the employee lock, the order of `assignPin`; the history entry of the deactivation names `kioskPin` when one was active. Until then the PIN works on the exit day and for a last clock-out (`whoWorks`; review 09, section 12).
-- The PIN itself is the time module's (`modules/time/CLAUDE.md`): `assignPin` writes its history on the employee (field `kioskPin`, never the PIN). The PIN card on ADM-20 and the onboarding item come with slice 1c.
+- The PIN itself is the time module's (`modules/time/CLAUDE.md`): `assignPin` writes its history on the employee (field `kioskPin`, never the PIN). The PIN card on ADM-20 (`pinCardOf`) came with slice 1c-2.
+- ON-1 (slice 1c-2): the checklist has the item `kiosk-pin` ("Stempel-PIN vergeben", by the hotel, may be marked "does not apply") only where the home hotel's time module is not OFF (`timeClockOn` in `modules/time/shared.ts`); it is done while the person has an active PIN (`hasActivePin`). A missing PIN keeps ON-3's "only the salary is missing" message back, like any other open item.

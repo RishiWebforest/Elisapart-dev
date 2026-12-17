@@ -106,6 +106,18 @@ export const PAGES: readonly PageDef[] = [
   // ADM-02 (step 5): the roster of the active hotel; its tabs are the shift models and (part 2) the
   // confirmations. It stands after its tabs: the first page whose address fits wins.
   { key: 'roster-admin', href: '/admin/roster', section: 'administration', module: 'roster', right: 'roster.edit' },
+  // ADM-18 (step 6, part 1): the hotel's time settings; in part 1 its reception phones and clock-in PINs. The live board
+  // and the records of later parts join this entry.
+  {
+    key: 'time-settings',
+    href: '/admin/time/settings',
+    section: 'administration',
+    module: 'time',
+    anyOf: [
+      { module: 'time', right: 'admin.kiosk_devices_manage' },
+      { module: 'time', right: 'hr.kiosk_pin_assign' },
+    ],
+  },
   // ADM-79: a hotel's own settings; in slice 2a its local master data.
   { key: 'hotel-settings', href: '/admin/master-data', section: 'administration', module: 'admin', right: 'admin.master_data_local' },
   {

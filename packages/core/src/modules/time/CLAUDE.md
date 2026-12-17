@@ -1,6 +1,6 @@
 # Module: time (the time clock, build step 6)
 
-Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is being built in slices: 1a data and services (17 Dec 2026), 1b routes (17 Dec 2026), 1c screens, 1d browser flow and documents.
+Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is being built in slices: 1a data and services (17 Dec 2026), 1b routes (17 Dec 2026), 1c screens (17 Dec 2026: 1c-1 the phone's, 1c-2 the admin's), 1d browser flow and documents.
 
 ## What it owns
 
@@ -45,8 +45,20 @@ Each press writes its clock event and a new version of the record (`version_reas
 | `POST /kiosk/identify` | The phone's key | `identify` |
 | `POST /kiosk/actions/:clientEventId` | The phone's key and a ticket | `clock` (the id is a UUID version 7 the phone made, X-4) |
 | `GET`, `POST /admin/employees/:id/kiosk-pin` | `hr.kiosk_pin_assign` in a hotel of the person | `pinStateOf`; `assignPin` (201, the PIN once) |
+| `GET /admin/kiosk-pins?unitId=` | `hr.kiosk_pin_assign` in the hotel | `listPinStates` (slice 1c-2): the hotel's people with a running or planned assignment, not deactivated, as far as the reader sees them (E-1), each with whether a PIN is active and since when. Not paged (a hotel's staff) |
 
 The kiosk routes go through `kioskRoute()` (`apps/web/server/route.ts`): it reads the `ep_kiosk` cookie only, never a session, and finds the phone with `kioskDeviceForKey`; the handler gets `device` and `kiosk` (`kioskContextOf`, the phone's hotel at this moment). No key, or the key of a replaced or revoked phone, answers `DEVICE_NOT_REGISTERED` 401 and removes the cookie. `route()` never reads the kiosk cookie, so the key opens no other route (`apps/web/tests/kiosk-routes.test.ts` calls every session route with the key alone: all 401).
+
+## Screens (slice 1c)
+
+| Screen | Address | Reads |
+|---|---|---|
+| KIO-01, KIO-02 (one page: the ticket stays in the page's memory) | `/kiosk` | `kioskDeviceForKey` (the phone, its hotel, name, idle return, language, pad length); then the kiosk routes |
+| KIO-03 | `/kiosk/setup` | Without a key: sign in first (T-1, no pairing code). Signed in: `kioskSetupOf` (the hotels where the admin may register a phone, time module not OFF, with their active phones). Registered: "Aktiv", then `/kiosk` |
+| ADM-18 (cards "Rezeptionsgeräte" and "PIN-Verwaltung") | `/admin/time/settings`, menu entry `time-settings` ("Zeit & Abwesenheiten"; module `time`, either right) | `listKioskDevices`, `listPinStates`; each card only with its own right in the active hotel |
+| ADM-20's PIN card | `/admin/employees/:id` (data tab) | `pinCardOf`: null (no card) unless the reader holds `hr.kiosk_pin_assign` in a hotel of the person whose time module is not OFF; `mayAssign` not during a view as another person nor for a deactivated person |
+
+The onboarding item `kiosk-pin` ("Stempel-PIN vergeben", `hr` `checklistOf`): only where the home hotel's time module is not OFF; done while a PIN is active; may be marked "does not apply" (someone who never clocks in at reception).
 
 ## Settings
 
@@ -65,7 +77,7 @@ The kiosk routes go through `kioskRoute()` (`apps/web/server/route.ts`): it read
 
 ## Readers
 
-The phone's routes run in the phone's hotel only (scope: that one hotel, no person): `identify` and `clock` see that hotel's records, shifts and assignments, and the group's people and PINs. "One open session per person" is therefore per hotel: a person in service in another hotel can start here (a check across hotels would need a new read across hotels, `AGENT.md` §9). `listKioskDevices` needs the right in the hotel (rule X-18, row in `rule-reads.test.ts`).
+The phone's routes run in the phone's hotel only (scope: that one hotel, no person): `identify` and `clock` see that hotel's records, shifts and assignments, and the group's people and PINs. "One open session per person" is therefore per hotel: a person in service in another hotel can start here (a check across hotels would need a new read across hotels, `AGENT.md` §9). Decided by Rishi, 17 Dec 2026, for now. `listKioskDevices` needs the right in the hotel (rule X-18, row in `rule-reads.test.ts`).
 
 ## Record types
 
@@ -73,8 +85,8 @@ The phone's routes run in the phone's hotel only (scope: that one hotel, no pers
 
 ## Not built yet
 
-Part 1, slices 1c and 1d: the screens (KIO-01 to KIO-03, ADM-18's phones and PINs, the PIN card on ADM-20, the onboarding item), the browser flow, the reception phone guide. Parts 2 to 4: the own phone, statuses and the live board, reminders and the stale session, corrections and MAX facts, offline and holidays.
+Part 1, slice 1d: the browser flow with screenshots against the frames, the reception phone guide. Parts 2 to 4: the own phone, statuses and the live board, reminders and the stale session, corrections and MAX facts, offline and holidays.
 
 ## Tests
 
-`tests/time-clock.test.ts` (T-1 to T-11, the clock table, the exit day, two work starts at the same moment with `holdThen`); rows in `rule-reads.test.ts` (KioskDevice), `registry.test.ts` and `rule-same-id.test.ts` (`kiosk/devices/:id`); `apps/web/tests/kiosk-routes.test.ts` (the routes: registering ends the session and sets the key, the key opens nothing else, a session opens no kiosk route, the PIN and the buttons, the same press twice at once, the pause after wrong PINs, a revoked phone, the PIN card).
+`tests/time-clock.test.ts` (T-1 to T-11, the clock table, the exit day, two work starts at the same moment with `holdThen`); rows in `rule-reads.test.ts` (KioskDevice), `registry.test.ts` and `rule-same-id.test.ts` (`kiosk/devices/:id`); `tests/time-clock-admin.test.ts` (ADM-18's PIN list, ADM-20's PIN card, the onboarding item, the menu entry); `apps/web/tests/kiosk-routes.test.ts` (the routes: registering ends the session and sets the key, the key opens nothing else, a session opens no kiosk route, the PIN and the buttons, the same press twice at once, the pause after wrong PINs, a revoked phone, the PIN card, ADM-18's PIN list).

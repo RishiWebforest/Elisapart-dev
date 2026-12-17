@@ -10,6 +10,7 @@ import type {
   Offboarding,
   Onboarding,
   PersonnelFile,
+  PinCard,
   RepresentationPage,
 } from '@elisapart/core';
 import Link from 'next/link';
@@ -30,10 +31,11 @@ import { DateField } from '@/components/ui/date-field';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { PickerField } from '@/components/ui/picker';
+import { AssignPin } from '@/components/time/assign-pin';
 import { ValuePickerField } from '@/components/masterdata/value-picker';
 import type { FormErrors, Say } from '@/lib/admin-errors';
 import { api, apiPage } from '@/lib/api';
-import { dayBefore, formatDay, todayInBerlin } from '@/lib/format';
+import { dayBefore, formatDate, formatDay, todayInBerlin } from '@/lib/format';
 import { hrErrors } from '@/lib/hr-errors';
 import { newId } from '@/lib/ids';
 import { STATUS_TONE, useStatusLabel } from '../employees-list';
@@ -69,6 +71,7 @@ export function EmployeeRecord({
   onboarding,
   offboarding,
   representation,
+  pin,
 }: {
   employee: EmployeeDetail;
   units: { id: string; shortName: string }[];
@@ -79,6 +82,8 @@ export function EmployeeRecord({
   offboarding?: Offboarding | null;
   /** ADM-24, when its tab is open. */
   representation?: RepresentationPage | null;
+  /** Build step 6 (T-3): the clock-in PIN card; null when the reader gives no PINs in the person's hotels. */
+  pin?: PinCard | null;
 }) {
   const t = useTranslations('employeerecord');
   const tEmployees = useTranslations('employees');
@@ -466,6 +471,23 @@ export function EmployeeRecord({
               </>
             )}
           </Panel>
+          {pin ? (
+            <Panel title={t('clockin-pin')}>
+              <div className="flex flex-wrap items-center justify-between gap-3" data-pin-card>
+                <div>
+                  <p className="text-sm font-medium">
+                    {pin.active && pin.assignedAt ? t('pin-active-since', { date: formatDate(new Date(pin.assignedAt)) }) : t('no-pin')}
+                  </p>
+                  <p className="text-xs text-fg-muted">
+                    {pin.active && pin.assignedBy ? t('pin-given-by', { name: pin.assignedBy }) : t('pin-hint')}
+                  </p>
+                </div>
+                {pin.mayAssign ? (
+                  <AssignPin employeeId={employee.id} name={name} active={pin.active} variant="outline" onDone={() => router.refresh()} />
+                ) : null}
+              </div>
+            </Panel>
+          ) : null}
         </div>
       </div>
 

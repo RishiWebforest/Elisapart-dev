@@ -33,6 +33,7 @@ import {
   listEmployees,
   listInterfaces,
   listKioskDevices,
+  listPinStates,
   listMasterValues,
   listArchive,
   listTasks,
@@ -266,6 +267,8 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
         reads: [
           { name: 'listEmployees', run: (ctx) => listEmployees(ctx, { q: marker, limit: 100 }) },
           { name: 'getEmployee', run: (ctx) => getEmployee(ctx, id) },
+          // Build step 6 (ADM-18's PIN card): the hotel's people with their PIN state.
+          { name: 'listPinStates', run: (ctx) => listPinStates(ctx, hotel.id) },
           { name: 'search', run: async (ctx) => (await search(ctx, { q: marker })).items },
           history('Employee', id),
         ],

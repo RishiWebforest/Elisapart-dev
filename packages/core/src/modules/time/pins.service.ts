@@ -15,9 +15,10 @@ import type { AuthContext } from '../../platform/rights/engine/types';
 import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
-import { loadVisible } from '../hr/employees.service';
+import { loadVisible, visibleAssignments } from '../hr/employees.service';
 import { lockEmployee } from '../hr/shared';
 import { PEPPER_KEY_ID, pinDigest, randomPin } from './secrets';
+import { timeClockOn } from './shared';
 
 const ASSIGN = 'hr.kiosk_pin_assign';
 /** How often a drawn PIN that is active for someone else is drawn again before giving up. */
@@ -34,16 +35,18 @@ async function findAsync<T>(items: readonly T[], test: (item: T) => Promise<bool
   return undefined;
 }
 
-/**
- * The hotel of the person (an assignment that runs or is planned: a PIN can be given before the first day) in which
- * the reader may assign a PIN, lowest id first; otherwise the refusal of the first.
- */
-async function hotelForPin(tx: Tx, ctx: AuthContext, employeeId: string, access: 'read' | 'write'): Promise<string> {
+/** The person's hotels with an assignment that runs or is planned (a PIN can be given before the first day), sorted. */
+async function hotelsOfPerson(tx: Tx, ctx: AuthContext, employeeId: string): Promise<string[]> {
   const employee = await loadVisible(tx, ctx, employeeId);
   const today = dateOnly(berlinDate(ctx.now));
-  const units = [
-    ...new Set(employee.assignments.filter((a) => a.effectiveTo === null || a.effectiveTo > today).map((a) => a.unitId)),
-  ].sort();
+  return [...new Set(employee.assignments.filter((a) => a.effectiveTo === null || a.effectiveTo > today).map((a) => a.unitId))].sort();
+}
+
+/**
+ * The hotel of the person in which the reader may assign a PIN, lowest id first; otherwise the refusal of the first.
+ */
+async function hotelForPin(tx: Tx, ctx: AuthContext, employeeId: string, access: 'read' | 'write'): Promise<string> {
+  const units = await hotelsOfPerson(tx, ctx, employeeId);
   // `can` only picks the hotel; `authorize` decides (it also refuses every change during a view as another person).
   const record = { subjectEmployeeId: employeeId };
   const unitId = (await findAsync(units, (id) => can(tx, ctx, ASSIGN, { unitId: id, access, record }))) ?? units[0];
@@ -65,6 +68,85 @@ export async function pinStateOf(ctx: AuthContext, employeeId: string): Promise<
   return withScope(scopeOf(ctx), async (tx) => {
     await hotelForPin(tx, ctx, employeeId, 'read');
     return stateOf(tx, employeeId);
+  });
+}
+
+export interface PinCard extends PinState {
+  /** The button "PIN vergeben" / "PIN neu vergeben" (not during a view as another person, not for a deactivated person). */
+  mayAssign: boolean;
+}
+
+/**
+ * ADM-20's PIN card for a person the reader already sees (E-1): null, and no card, when the reader holds
+ * `hr.kiosk_pin_assign` in none of the person's hotels that use the time clock (time module not OFF).
+ */
+export async function pinCardOf(ctx: AuthContext, employeeId: string): Promise<PinCard | null> {
+  if (!isUuid(employeeId)) return null;
+  return withScope(scopeOf(ctx), async (tx) => {
+    const record = { subjectEmployeeId: employeeId };
+    // A person the reader does not see (E-1) gets no card; the record page has answered "not found" before.
+    const units = await hotelsOfPerson(tx, ctx, employeeId).catch((error: unknown) => {
+      if (error instanceof AppError && error.code === 'NOT_FOUND') return [];
+      throw error;
+    });
+    const unitId = await findAsync(
+      units,
+      async (id) => (await timeClockOn(tx, id)) && (await can(tx, ctx, ASSIGN, { unitId: id, access: 'read', record })),
+    );
+    if (!unitId) return null;
+    const person = await tx.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { lifecycleStatus: true } });
+    const mayAssign =
+      !ctx.viewAs && person.lifecycleStatus !== 'DEACTIVATED' && (await can(tx, ctx, ASSIGN, { unitId, access: 'write', record }));
+    return { ...(await stateOf(tx, employeeId)), mayAssign };
+  });
+}
+
+export interface PinPerson {
+  employeeId: string;
+  firstName: string;
+  lastName: string;
+  active: boolean;
+  assignedAt: Date | null;
+}
+
+export interface PinList {
+  people: PinPerson[];
+  may: { assign: boolean };
+}
+
+/**
+ * ADM-18's PIN card: the people of the hotel with an assignment there that runs or is planned, not deactivated, each
+ * with whether a PIN is active and since when (never the PIN). Needs `hr.kiosk_pin_assign` in the hotel; the people are
+ * those the reader sees there (E-1). A hotel's staff is a short list: it is not paged.
+ */
+export async function listPinStates(ctx: AuthContext, unitId: string): Promise<PinList> {
+  if (!isUuid(unitId)) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
+  return withScope(scopeOf(ctx), async (tx) => {
+    await authorize(tx, ctx, ASSIGN, { unitId, access: 'read' });
+    const { visible } = await visibleAssignments(tx, ctx, [unitId]);
+    const today = dateOnly(berlinDate(ctx.now));
+    const here = { unitId, OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }] };
+    const rows = await tx.employee.findMany({
+      where: { lifecycleStatus: { not: 'DEACTIVATED' }, assignments: { some: { AND: [visible, here] } } },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        kioskPins: { where: { revokedAt: null }, select: { assignedAt: true }, take: 1 },
+      },
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+    });
+    const assign = !ctx.viewAs && (await can(tx, ctx, ASSIGN, { unitId, access: 'write' }));
+    return {
+      people: rows.map((row) => ({
+        employeeId: row.id,
+        firstName: row.firstName,
+        lastName: row.lastName,
+        active: row.kioskPins.length > 0,
+        assignedAt: row.kioskPins[0]?.assignedAt ?? null,
+      })),
+      may: { assign },
+    };
   });
 }
 

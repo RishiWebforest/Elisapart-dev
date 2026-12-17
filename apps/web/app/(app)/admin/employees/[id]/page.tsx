@@ -1,6 +1,6 @@
 // ADM-20 Employee record (/admin/employees/[id]): master data, hotels, linked account and history; with
 // `?tab=file` the personnel file (ADM-21).
-import { getEmployee, isUuid, offboardingOf, onboardingOf, personnelFile, representationOf } from '@elisapart/core';
+import { getEmployee, isUuid, offboardingOf, onboardingOf, personnelFile, pinCardOf, representationOf } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { notFound } from 'next/navigation';
@@ -26,6 +26,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const onboarding = tab === 'onboarding' ? await orNotFound(() => onboardingOf(ctx, id)) : null;
   const offboarding = tab === 'offboarding' ? await orNotFound(() => offboardingOf(ctx, id)) : null;
   const representation = tab === 'representation' ? await orNotFound(() => representationOf(ctx, id)) : null;
+  // Build step 6 (T-3): the clock-in PIN card on the data tab, for who gives PINs in a hotel of the person.
+  const pin = tab ? null : await pinCardOf(ctx, id);
   return (
     <EmployeeRecord
       employee={JSON.parse(JSON.stringify(employee))}
@@ -34,6 +36,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       onboarding={onboarding ? JSON.parse(JSON.stringify(onboarding)) : null}
       offboarding={offboarding ? JSON.parse(JSON.stringify(offboarding)) : null}
       representation={representation ? JSON.parse(JSON.stringify(representation)) : null}
+      pin={pin ? JSON.parse(JSON.stringify(pin)) : null}
     />
   );
 }
