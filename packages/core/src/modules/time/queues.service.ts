@@ -22,7 +22,7 @@ const DECIDE = 'time.correction_decide';
 const REQUEST_OWN = 'time.correction_request_own';
 
 /** The corrections of a hotel, per department for a head (DEPARTMENT), all for the management (ALL). */
-const CORRECTION_RULE: EntityRule = {
+export const CORRECTION_RULE: EntityRule = {
   unitField: 'unitId',
   departmentField: 'unitDepartmentId',
   subjectField: 'employeeId',
@@ -268,41 +268,60 @@ export interface CorrectionDetail {
 /** EMP-07 and ADM-10: one correction, to the person it is about, or to who may decide it; else "not found" (R-19). */
 export async function correctionDetail(ctx: AuthContext, id: string): Promise<CorrectionDetail> {
   if (!isUuid(id)) throw notFound();
-  return withScope(scopeOf(ctx), async (tx) => {
-    const c = await tx.correctionRequest.findUnique({ where: { id } });
-    if (!c) throw notFound();
-    const mine = ctx.principal.employeeId === c.employeeId;
-    const facts = {
-      ownerEmployeeIds: [c.employeeId],
-      subjectEmployeeId: c.employeeId,
-      departmentIds: c.unitDepartmentId ? [c.unitDepartmentId] : [],
-    };
-    const asked = mine && (await can(tx, ctx, REQUEST_OWN, { unitId: c.unitId, access: 'read', record: facts }));
-    const decides = !mine && (await can(tx, ctx, DECIDE, { unitId: c.unitId, access: 'read', record: facts }));
-    if (!asked && !decides) throw notFound();
-    const k = await contextOf(tx, [c]);
-    const current = c.recordKey
-      ? await tx.$queryRaw<{ id: string }[]>`SELECT id FROM time_record_current WHERE record_key = ${c.recordKey}::uuid`
-      : [];
-    const version = current[0] ? await versionRow(tx, current[0].id) : null;
-    const open = c.state === 'PENDING' && !ctx.viewAs;
-    return {
-      correction: rowOf(ctx, c, k, decides),
-      record: version
-        ? {
-            recordKey: version.recordKey,
-            versionNo: version.versionNo,
-            startAt: version.startAt,
-            endAt: version.endAt,
-            pauses: version.pauses.map((p) => ({ pauseKey: p.pauseKey, startAt: p.startAt, endAt: p.endAt })),
-          }
-        : null,
-      threshold: await getSetting(tx, TIME_CLOCK_SETTINGS.maxThreshold, { unitId: c.unitId, at: ctx.now }),
-      mine,
-      mayWithdraw: mine && open && c.origin === 'EMPLOYEE',
-      mayComplete: mine && open && isAutomatic(c) && c.completedAt === null,
-    };
-  });
+  return withScope(scopeOf(ctx), (tx) => detailIn(tx, ctx, id));
+}
+
+/** The file place's view (`CorrectionRequest/attachment`): open while the request waits; the deciders manage it. */
+export async function correctionForFiles(
+  tx: Tx,
+  ctx: AuthContext,
+  id: string,
+): Promise<{ unitId: string; label: string; href: string; open: boolean; manage: boolean }> {
+  if (!isUuid(id)) throw notFound();
+  const { correction } = await detailIn(tx, ctx, id);
+  return {
+    unitId: correction.unitId,
+    label: `${correction.number} · ${correction.name}`,
+    href: `/time/corrections/${id}`,
+    open: correction.state === 'PENDING',
+    manage: correction.mayDecide,
+  };
+}
+
+async function detailIn(tx: Tx, ctx: AuthContext, id: string): Promise<CorrectionDetail> {
+  const c = await tx.correctionRequest.findUnique({ where: { id } });
+  if (!c) throw notFound();
+  const mine = ctx.principal.employeeId === c.employeeId;
+  const facts = {
+    ownerEmployeeIds: [c.employeeId],
+    subjectEmployeeId: c.employeeId,
+    departmentIds: c.unitDepartmentId ? [c.unitDepartmentId] : [],
+  };
+  const asked = mine && (await can(tx, ctx, REQUEST_OWN, { unitId: c.unitId, access: 'read', record: facts }));
+  const decides = !mine && (await can(tx, ctx, DECIDE, { unitId: c.unitId, access: 'read', record: facts }));
+  if (!asked && !decides) throw notFound();
+  const k = await contextOf(tx, [c]);
+  const current = c.recordKey
+    ? await tx.$queryRaw<{ id: string }[]>`SELECT id FROM time_record_current WHERE record_key = ${c.recordKey}::uuid`
+    : [];
+  const version = current[0] ? await versionRow(tx, current[0].id) : null;
+  const open = c.state === 'PENDING' && !ctx.viewAs;
+  return {
+    correction: rowOf(ctx, c, k, decides),
+    record: version
+      ? {
+          recordKey: version.recordKey,
+          versionNo: version.versionNo,
+          startAt: version.startAt,
+          endAt: version.endAt,
+          pauses: version.pauses.map((p) => ({ pauseKey: p.pauseKey, startAt: p.startAt, endAt: p.endAt })),
+        }
+      : null,
+    threshold: await getSetting(tx, TIME_CLOCK_SETTINGS.maxThreshold, { unitId: c.unitId, at: ctx.now }),
+    mine,
+    mayWithdraw: mine && open && c.origin === 'EMPLOYEE',
+    mayComplete: mine && open && isAutomatic(c) && c.completedAt === null,
+  };
 }
 
 /** The fan-out's question for a correction's messages: may this person open its page? */

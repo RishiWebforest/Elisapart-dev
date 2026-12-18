@@ -66,7 +66,7 @@ const PAGE = 20;
 const COUNT_CAP = 200;
 const BATCH = 100;
 const SCAN_LIMIT = 1000;
-const RIGHTS = ['tasks.view', 'admin.settings_view', 'hr.employee_view', 'admin.users_view'] as const;
+const RIGHTS = ['tasks.view', 'admin.settings_view', 'hr.employee_view', 'admin.users_view', 'time.correction_decide'] as const;
 
 const invalid = (field: string, code: string, message: string) =>
   new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
@@ -192,6 +192,16 @@ async function openable(tx: Tx, ctx: AuthContext, kind: SearchKind, ids: string[
     case 'hotel': {
       for (const id of ids)
         if (await can(tx, ctx, 'admin.settings_view', { unitId: id, access: 'read' })) open.set(id, `/settings/hotels/${id}`);
+      return open;
+    }
+    case 'time-correction': {
+      // As the correction's page (ADM-10): who may decide it, with the record's department; never one's own (T-20).
+      const { CORRECTION_RULE } = await import('../../modules/time/queues.service');
+      const visible = await scopeFilter(tx, ctx, 'time.correction_decide', CORRECTION_RULE);
+      const me = ctx.principal.employeeId;
+      const where = { AND: [{ id: { in: ids } }, visible, ...(me ? [{ employeeId: { not: me } }] : [])] };
+      for (const row of await tx.correctionRequest.findMany({ where, select: { id: true } }))
+        open.set(row.id, `/time/corrections/${row.id}`);
       return open;
     }
     case 'file': {

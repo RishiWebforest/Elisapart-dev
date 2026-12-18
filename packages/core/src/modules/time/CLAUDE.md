@@ -179,6 +179,13 @@ Migration `20261219130000_time_corrections_admin`: the target `RECORD` (admin on
 | T-39: an open correction is a request in My Approvals (source `time.correction`, routed by the record's department, never to the person it is about), opened with the correction (a person's: asked by them; an automatic one: by nobody), closed by the decision (`APPROVED` or `REJECTED`, outcome `APPROVE`, `APPROVE_ADJUSTED`, `REJECT`, with the reason), cancelled by the withdrawal (`withdrawn`). An admin's change is written decided and opens none. In the correction's transaction, after its row (the person, the record, the correction, the approval) | `requestCorrection`, `openAutomaticCorrections`, `decideCorrection`, `withdrawCorrection` → `openCorrectionApproval`, `closeApproval`, `cancelApproval` | – |
 | The person is told (group `time`, to their active account; the fan-out lets through who may open the correction's page, `correctionMessageAccess`, or the record's, `clockMessageAccess`): an automatic request to complete (`time.correction.complete`, with the entry), the decision (`time.correction.decided`: approved or rejected with its reason; `max` `yes` where the approval's fact was written and its number reached the threshold), the management's change (`time.record.changed`, on the record, with the reason) | `tellPerson` | – |
 
+### Panels, files, export and search (slice 3b-2; `access.ts`)
+
+- History, comments and files ask the record's own read (RA-1, `platform/registry/access.ts`): `CorrectionRequest` by `correctionAccess` (the correction's page, `correctionDetail`), `TimeRecord` by its key with `timeRecordAccess` (`time.records_view`: the person's own, or ALL in the hotel; links to ADM-08's day sheet, else EMP-05), `PresenceStatusEntry` by `statusEntryAccess` (the person, or `time.live_status_details_view` with the session's department), `Shift` by its key with `shiftAccess` (`roster.view_published`). Panels on `CorrectionRequest` and `TimeRecord`.
+- File place `CorrectionRequest/attachment` (many, up to 5, retention `time-records`, photo or document first): open while the request waits; who may decide it manages the files (`correctionForFiles`).
+- The person export's part `work` has three sheets more: Zeiterfassung (every version of the person's records, with pauses, minutes and the mark), Zeitkorrekturen (number, day, origin, entry, values before and asked, reason, state, cause, approved value, decision) and Status (kind, label, note, visibility, from, until, how it ended).
+- Search kind `time-correction` (`correctionRow` in `platform/search/mappers.ts`): found by its number, the person's name and the reasons, by who may decide it (`time.correction_decide`; the department and "never one's own" checked again in `openable`, `CORRECTION_RULE`); opens `/time/corrections/:id`; decided or withdrawn ones count as archived. The person does not find their own correction in search (EMP-05 lists it). After the deploy: `pnpm search:reindex time-correction`.
+
 ### Reads (slice 3b-1; `timesheet.service.ts`, `queues.service.ts`)
 
 | Rule | Where | Error |
@@ -196,7 +203,7 @@ The phone's routes run in the phone's hotel only (scope: that one hotel, no pers
 
 ## Record types
 
-`KioskDevice` (its history: registered, renamed, replaced, revoked). `TimeRecord` (part 2, by its record key: the auto-closed message; its history and its reads join with part 3). `PresenceStatusEntry` (its own table is its history). `Shift` (a published shift by its key: the clock reminders; no history of its own). `CorrectionRequest` (part 3: its number, files, history, messages; readers from slice 3b). A PIN given or revoked is written on the employee (`Employee`, field `kioskPin`, never the PIN).
+`KioskDevice` (its history: registered, renamed, replaced, revoked). `TimeRecord` (part 2, by its record key: the auto-closed message; its history and its reads join with part 3). `PresenceStatusEntry` (its own table is its history). `Shift` (a published shift by its key: the clock reminders; no history of its own). `CorrectionRequest` (part 3: its number, files, history, messages, search; readers from slice 3b). A PIN given or revoked is written on the employee (`Employee`, field `kioskPin`, never the PIN).
 
 The live reads (`openSessionsIn`, `colleaguesOf`, `liveBoardOf`, `myTime`) are a query in TypeScript, not a database view: whether a temporary status has run out depends on the caller's moment.
 

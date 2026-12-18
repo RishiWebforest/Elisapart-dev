@@ -173,6 +173,25 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
         return { unitId: template.unit?.id ?? null, historyUnits, label: template.name, href: null, manage: template.may.edit };
       };
     }
+    // Step 6 part 3 (slice 3b-2; review 10 section 12, condition 6): the time module's records.
+    case 'CorrectionRequest':
+    case 'TimeRecord':
+    case 'PresenceStatusEntry':
+    case 'Shift': {
+      const access = await import('../../modules/time/access');
+      const answer =
+        type === 'CorrectionRequest'
+          ? access.correctionAccess
+          : type === 'TimeRecord'
+            ? access.timeRecordAccess
+            : type === 'PresenceStatusEntry'
+              ? access.statusEntryAccess
+              : access.shiftAccess;
+      return async (ctx, id) => {
+        const found = await answer(ctx, id);
+        return { unitId: found.unitId, historyUnits: [found.unitId], label: found.label, href: found.href, manage: found.manage };
+      };
+    }
     default:
       return null;
   }
@@ -194,4 +213,15 @@ export async function recordAccess(ctx: AuthContext, type: string, id: string): 
 }
 
 /** Whether a type has a History panel (and the other record panels). */
-export const HAS_PANELS: readonly RecordType[] = ['Task', 'Employee', 'MasterValue', 'Unit', 'User', 'File', 'Template'];
+export const HAS_PANELS: readonly RecordType[] = [
+  'Task',
+  'Employee',
+  'MasterValue',
+  'Unit',
+  'User',
+  'File',
+  'Template',
+  // Step 6 part 3: a correction (its history and files) and a time record (its history, by its key).
+  'CorrectionRequest',
+  'TimeRecord',
+];

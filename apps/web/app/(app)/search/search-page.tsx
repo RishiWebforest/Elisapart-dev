@@ -4,7 +4,7 @@
 // nothing typed yet, too short, no hits ("Reset filters"), archived hits only, a hit inside a document
 // with its sentence and "Open page N" (SE-7), search temporarily unavailable (SE-9).
 import type { SearchHit, SearchKind, SearchResult, SearchState } from '@elisapart/core';
-import { Archive, Building2, Check, CloudOff, Contact, FileText, SearchX, UserRound, type LucideIcon } from 'lucide-react';
+import { Archive, Building2, Check, ClockAlert, CloudOff, Contact, FileText, SearchX, UserRound, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
@@ -29,8 +29,15 @@ export interface SearchFilters {
   state: SearchState;
 }
 
-const KINDS: SearchKind[] = ['task', 'file', 'employee', 'account', 'hotel'];
-const ICONS: Record<SearchKind, LucideIcon> = { task: Check, file: FileText, employee: Contact, account: UserRound, hotel: Building2 };
+const KINDS: SearchKind[] = ['task', 'file', 'employee', 'account', 'hotel', 'time-correction'];
+const ICONS: Record<SearchKind, LucideIcon> = {
+  task: Check,
+  file: FileText,
+  employee: Contact,
+  account: UserRound,
+  hotel: Building2,
+  'time-correction': ClockAlert,
+};
 const PAUSE_MS = 350;
 
 const paramsOf = (filters: SearchFilters, cursor?: string) => {
@@ -63,6 +70,7 @@ function useLabels() {
     employee: t('kind-employee'),
     account: t('kind-account'),
     hotel: t('kind-hotel'),
+    'time-correction': t('kind-time-correction'),
   };
   const periods: Record<(typeof SEARCH_PERIODS)[number], string> = {
     '30d': t('period-30d'),

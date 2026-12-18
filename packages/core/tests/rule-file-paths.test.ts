@@ -34,7 +34,7 @@ import { FILE_PLACES } from '../src/platform/files/places';
 import { EICAR } from '../src/platform/files/scanner';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery, scanUploads } from '../src/testing';
-import { assignRole, createUnit, createUser, dayFromToday, functionValues, system } from './helpers';
+import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const pool = ownerPool();
 const as = (userId: string) => buildAuthContext(userId);
@@ -97,6 +97,45 @@ interface Fixture {
 }
 
 const fixtures: Record<string, Fixture> = {
+  // Step 6 part 3: a time correction waiting for a decision (a missing day, as the person asked it); the director
+  // decides it, so adds and removes its files.
+  'CorrectionRequest/attachment': {
+    record: async () => {
+      const employee = await createEmployee(await as(director), newId(), {
+        employeeNumber: `FK-${tag}-${next()}`,
+        firstName: 'Klara',
+        lastName: `Korrektur ${next()}`,
+        email: `klara-${newId()}@example.test`,
+        phone: '+49 331 555 0103',
+        entryDate: dayFromToday(-30),
+        unitId: unit,
+        unitDepartmentId: unitDepartment,
+        functionValueId: functionId,
+      });
+      const id = newId();
+      await system((tx) =>
+        tx.correctionRequest.create({
+          data: {
+            id,
+            unitId: unit,
+            number: `FP-COR-2099-${tag}${next()}`,
+            employeeId: employee.id,
+            workDate: new Date(`${dayFromToday(-2)}T00:00:00Z`),
+            unitDepartmentId: unitDepartment,
+            origin: 'EMPLOYEE',
+            target: 'MISSING_RECORD',
+            requestedValue: { startAt: '2026-01-01T08:00:00Z', endAt: '2026-01-01T16:00:00Z', pauses: [] },
+            reason: 'Vergessen',
+            requestedById: anna,
+          },
+        }),
+      );
+      return { id, by: director };
+    },
+    content: (virus) => pdf(virus),
+    fileName: 'beleg.pdf',
+    step: async () => null,
+  },
   'PersonnelDocument/file': {
     record: async () => {
       const employee = await createEmployee(await as(director), newId(), {
@@ -250,6 +289,8 @@ beforeAll(async () => {
   functionId = (await functionValues(['Rezeption'])).Rezeption as string;
   const department = await createDepartment(await as(admin), newId(), { code: `F${tag}`.toUpperCase().slice(0, 10), name: `Akte ${tag}` });
   unitDepartment = (await setUnitDepartment(await as(director), unit, department.id, true)).inUnit?.unitDepartmentId as string;
+  // Step 6 part 3: the time module, for the corrections' files.
+  await moduleLive(unit, ['time'], admin);
   checklistTemplate = newId();
   await createTemplate(await as(admin), checklistTemplate, {
     kind: 'CHECKLIST',

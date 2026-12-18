@@ -182,6 +182,21 @@ const PLACES: readonly FilePlace[] = [
     },
   },
   {
+    // Step 6 part 3 (EMP-06, 87:5802): a photo or document on a time correction (a note, a receipt), added by the person
+    // or who decides it while the request waits; the deciders manage them. Kept as time records are.
+    recordType: 'CorrectionRequest',
+    purpose: 'attachment',
+    many: true,
+    maxFiles: 5,
+    retentionCategory: 'time-records',
+    module: 'time',
+    defaultType: { image: 'photo', other: 'document' },
+    async load(tx, ctx, recordId) {
+      const { correctionForFiles } = await import('../../modules/time/queues.service');
+      return correctionForFiles(tx, ctx, recordId);
+    },
+  },
+  {
     // Slice 2e (CL-4): the photos of a checklist item, added by the task's responsible person while the
     // items may be answered; seen by whoever may see the task.
     recordType: 'ChecklistItem',

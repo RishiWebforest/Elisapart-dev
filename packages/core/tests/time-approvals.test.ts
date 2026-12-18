@@ -3,6 +3,7 @@
 // the head of the record's department), never to the person it is about (also an automatic one, asked by nobody);
 // closed by the decision, cancelled by the withdrawal. The person's messages: complete an automatic request, the
 // decision (with "−1 MAX-Punkt" from the threshold on), the management's change of their record.
+import { strFromU8, unzipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   AppError,
@@ -16,6 +17,7 @@ import {
   decideCorrection,
   disconnectDb,
   editRecord,
+  exportContent,
   getApproval,
   getEmployee,
   identify,
@@ -23,9 +25,12 @@ import {
   listApprovals,
   newId,
   publishWeeks,
+  recordHistoryPage,
   registerKioskDevice,
   requestCorrection,
+  requestPersonExport,
   saveShift,
+  search,
   setDepartmentHead,
   setUnitDepartment,
   withdrawCorrection,
@@ -34,7 +39,7 @@ import {
 } from '../src';
 import { berlinDayTime } from '../src/platform/dates';
 import { stopSenderBoss } from '../src/platform/jobs';
-import { ownerPool, ownerQuery } from '../src/testing';
+import { indexSearch, ownerPool, ownerQuery, runExports } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const pool = ownerPool();
@@ -323,5 +328,47 @@ describe('the person’s messages', () => {
     expect((await fanOut(now.recordKey, 'time.record.changed')).map((m) => [m.recipient_user_id, m.params.reason])).toEqual([
       [vera.account, 'Übergabe'],
     ]);
+  });
+});
+
+describe('Slice 3b-2: the panels, the person export and search', () => {
+  it('history only to who may open the page; the export’s time sheets; a correction found by its number', async () => {
+    const ida = await person('Ida');
+    const other = await person('Olaf');
+    await shift(ida.employeeId, '09:00', '17:00');
+    await press(ida, 'WORK_START', '09:00');
+    await press(ida, 'PAUSE_START', '12:00');
+    await press(ida, 'WORK_END', '17:00');
+    const record = await current(ida.employeeId);
+    const automatic = await system((tx) => tx.correctionRequest.findFirstOrThrow({ where: { recordKey: record.recordKey } }));
+    // The History panel asks the record's own read: the person and the management, never a colleague.
+    for (const [type, id] of [
+      ['CorrectionRequest', automatic.id],
+      ['TimeRecord', record.recordKey],
+    ] as const) {
+      expect(await answer(recordHistoryPage(await at(ida.account), type, id))).toBe('ok');
+      expect(await answer(recordHistoryPage(await at(director), type, id))).toBe('ok');
+      expect(await answer(recordHistoryPage(await at(other.account), type, id))).toBe('NOT_FOUND');
+    }
+    // The person export's part "work": the record's versions, the correction, by the person only.
+    const jobId = newId();
+    await requestPersonExport(await as(superAdmin), ida.account, jobId, { parts: ['work'], tableFormat: 'CSV', reason: 'Auskunft' });
+    await runExports();
+    const files = unzipSync(new Uint8Array((await exportContent(await as(superAdmin), jobId)).bytes));
+    const sheet = (name: string) => strFromU8(files[`tabellen/${name}.csv`] ?? new Uint8Array());
+    const records = sheet('Zeiterfassung');
+    expect(records).toContain(DAY);
+    expect(records).toContain('FORGOTTEN_PAUSE');
+    expect(sheet('Zeitkorrekturen')).toContain(automatic.number);
+    expect(sheet('Zeitkorrekturen')).toContain('SYSTEM_FORGOTTEN_PAUSE');
+    // Search finds it by its number for who may decide it; the colleague finds nothing.
+    await indexSearch();
+    const found = await search(await as(director), { q: automatic.number });
+    expect(found.items.map((i) => [i.id, i.kind, i.href])).toEqual([
+      [automatic.id, 'time-correction', `/time/corrections/${automatic.id}`],
+    ]);
+    expect(await answer(search(await as(other.account), { q: automatic.number }).then((r) => expect(r.items).toEqual([])))).toMatch(
+      /ok|PERMISSION_DENIED/,
+    );
   });
 });

@@ -583,6 +583,7 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
           { name: 'recordsCsv', run: async (reading) => (await recordsCsv(reading, hotel.id, done.month)).body.toString('utf8') },
           { name: 'recordDay', run: (reading) => recordDay(reading, done.recordKey) },
           { name: 'myRecords', run: (reading) => myRecords(reading, done.month), control: false },
+          history('TimeRecord', done.recordKey, false),
         ],
       };
     },
@@ -617,12 +618,15 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
       const marker = word(name);
       const done = await forgotPause(hotel, marker);
       const correction = await system((tx) => tx.correctionRequest.findFirstOrThrow({ where: { recordKey: done.recordKey } }));
+      await indexSearch();
       return {
         word: marker,
         reads: [
           { name: 'correctionsOf', run: (reading) => correctionsOf(reading, hotel.id, done.month) },
           { name: 'departmentCorrections', run: (reading) => departmentCorrections(reading, hotel.id, done.month) },
           { name: 'correctionDetail', run: (reading) => correctionDetail(reading, correction.id) },
+          { name: 'search', run: async (reading) => (await search(reading, { q: marker })).items },
+          history('CorrectionRequest', correction.id, false),
         ],
       };
     },

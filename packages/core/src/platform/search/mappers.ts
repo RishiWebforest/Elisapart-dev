@@ -7,7 +7,7 @@ import { dueOf } from '../../modules/tasks/due';
 import { berlinDate, dateOnly } from '../dates';
 import type { RecordType } from '../registry/record-types';
 
-export type SearchKind = 'task' | 'file' | 'employee' | 'account' | 'hotel';
+export type SearchKind = 'task' | 'file' | 'employee' | 'account' | 'hotel' | 'time-correction';
 
 export interface SearchRow {
   unitId: string | null;
@@ -230,6 +230,45 @@ async function hotelRow(tx: Tx, id: string): Promise<SearchRow | null> {
   };
 }
 
+/**
+ * Step 6 part 3 (slice 3b-2): a time correction, found by its number, the person and its reason by who may decide
+ * it (`time.correction_decide`; a head's department is checked again when it opens). The values are not written.
+ */
+async function correctionRow(tx: Tx, id: string): Promise<SearchRow | null> {
+  const c = await tx.correctionRequest.findUnique({
+    where: { id },
+    select: {
+      unitId: true,
+      number: true,
+      workDate: true,
+      reason: true,
+      decisionReason: true,
+      state: true,
+      decidedAt: true,
+      updatedAt: true,
+      employee: { select: { firstName: true, lastName: true } },
+      unit: { select: { shortName: true } },
+    },
+  });
+  if (!c) return null;
+  return {
+    unitId: c.unitId,
+    kind: 'time-correction',
+    module: 'time',
+    processNumber: c.number,
+    title: `${c.employee.firstName} ${c.employee.lastName} · ${c.workDate.toISOString().slice(0, 10).split('-').reverse().join('.')}`,
+    subtitle: c.unit.shortName,
+    body: words(c.reason, c.decisionReason),
+    statusKey: c.state,
+    // A decided or withdrawn correction is done: it shows with the archive (SE-6).
+    archivedAt: c.state === 'PENDING' ? null : (c.decidedAt ?? c.updatedAt),
+    occurredOn: c.workDate,
+    units: [c.unitId],
+    ownUserIds: [],
+    viewRight: 'time.correction_decide',
+  };
+}
+
 /** The record types search knows, with their kind (SE-2). A later module adds its type here. */
 export const SEARCH_MAPPERS: Partial<Record<RecordType, { kind: SearchKind; map: Mapper }>> = {
   Task: { kind: 'task', map: taskRow },
@@ -237,9 +276,10 @@ export const SEARCH_MAPPERS: Partial<Record<RecordType, { kind: SearchKind; map:
   Employee: { kind: 'employee', map: employeeRow },
   User: { kind: 'account', map: accountRow },
   Unit: { kind: 'hotel', map: hotelRow },
+  CorrectionRequest: { kind: 'time-correction', map: correctionRow },
 };
 
-export const SEARCH_KINDS: readonly SearchKind[] = ['task', 'file', 'employee', 'account', 'hotel'];
+export const SEARCH_KINDS: readonly SearchKind[] = ['task', 'file', 'employee', 'account', 'hotel', 'time-correction'];
 export const typeOfKind = (kind: SearchKind): RecordType =>
   (Object.entries(SEARCH_MAPPERS).find(([, entry]) => entry?.kind === kind)?.[0] ?? 'Task') as RecordType;
 export const isIndexed = (type: string): type is RecordType => Object.hasOwn(SEARCH_MAPPERS, type);
