@@ -3,7 +3,8 @@
 -- Part 2: 20261218100000_time_presence (live statuses; the index of open sessions).
 -- Review 10: 20261219110000_review_10_fixes_clock (the mark LATE_CLOCK_OUT).
 -- Part 3: 20261219120000_time_corrections (corrections, the MAX outbox, the pause key, the work day kept; the column
--- approval_requests.unit_department_id is in the migration).
+-- approval_requests.unit_department_id is in the migration); 20261219130000_time_corrections_admin (the target RECORD,
+-- the deferrable key to the resulting version).
 -- The record-type checks are in the migration (rule RT-2).
 
 -- ── Enums ──
@@ -18,7 +19,7 @@ CREATE TYPE time_auto_closed AS ENUM ('NONE', 'FORGOTTEN_PAUSE', 'STALE_SESSION'
 CREATE TYPE time_version_reason AS ENUM ('CLOCK_EVENT', 'CORRECTION_APPROVED', 'ADMIN_EDIT', 'OFFLINE_SYNC', 'STALE_SESSION_AUTO_CLOSE', 'VOIDED');
 CREATE TYPE correction_origin AS ENUM ('EMPLOYEE', 'SYSTEM_FORGOTTEN_PAUSE', 'SYSTEM_STALE_SESSION', 'SYSTEM_LATE_CLOCK_OUT', 'ADMIN');
 CREATE TYPE correction_target AS ENUM (
-  'WORK_START', 'WORK_END', 'PAUSE_START', 'PAUSE_END', 'ADD_PAUSE', 'REMOVE_PAUSE', 'MISSING_RECORD', 'REMOVE_RECORD');
+  'WORK_START', 'WORK_END', 'PAUSE_START', 'PAUSE_END', 'ADD_PAUSE', 'REMOVE_PAUSE', 'MISSING_RECORD', 'REMOVE_RECORD', 'RECORD');
 CREATE TYPE correction_state AS ENUM ('PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN');
 CREATE TYPE correction_cause AS ENUM ('EMPLOYEE', 'TECHNICAL', 'ADMIN');
 CREATE TYPE correction_decider_capacity AS ENUM ('ADMIN', 'DEPARTMENT_HEAD');
@@ -354,7 +355,7 @@ CREATE TABLE correction_requests (
   decided_at                timestamptz(6),
   decider_capacity          correction_decider_capacity,
   decision_reason           text                        CONSTRAINT correction_requests_decision_reason CHECK (decision_reason IS NULL OR length(btrim(decision_reason)) BETWEEN 1 AND 500),
-  resulting_version_id      uuid                        REFERENCES time_records (id),
+  resulting_version_id      uuid                        REFERENCES time_records (id) DEFERRABLE INITIALLY IMMEDIATE,
   employee_caused_ordinal   integer                     CONSTRAINT correction_requests_ordinal CHECK (employee_caused_ordinal IS NULL OR employee_caused_ordinal >= 1),
   proves_on_time            boolean                     NOT NULL DEFAULT false,
   is_prior_month_adjustment boolean                     NOT NULL DEFAULT false,
@@ -379,6 +380,7 @@ CREATE TABLE correction_requests (
     (state = 'APPROVED') = (cause IS NOT NULL AND approved_value IS NOT NULL AND resulting_version_id IS NOT NULL)),
   CONSTRAINT correction_requests_adjusted CHECK (
     state <> 'APPROVED' OR approved_value IS NOT DISTINCT FROM requested_value OR decision_reason IS NOT NULL),
+  CONSTRAINT correction_requests_record_admin CHECK (target::text <> 'RECORD' OR origin = 'ADMIN'),
   CONSTRAINT correction_requests_ordinal_cause CHECK (employee_caused_ordinal IS NULL OR (state = 'APPROVED' AND cause = 'EMPLOYEE'))
 );
 -- One open request per entry of a record: two would contradict each other.

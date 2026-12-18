@@ -59,6 +59,8 @@ export interface VersionMeta {
   statusEndedById?: string | null;
   /** The shift as last published, when the caller has read it already (undefined: read here when needed). */
   lastPublished?: PublishedShiftFacts | null;
+  /** The new version's id, when the caller named it already (an admin's change written decided, T-24). */
+  versionId?: string;
 }
 
 /** The content of a version as it stands, to change a part of it. */
@@ -161,7 +163,7 @@ export async function writeRecordVersion(
     same || meta.reason === 'VOIDED'
       ? { lateMinutes: previous?.lateMinutes ?? 0, lateBeyondTolerance: previous?.lateBeyondTolerance ?? false }
       : await latenessOf(tx, content);
-  const id = newId();
+  const id = meta.versionId ?? newId();
   await tx.timeRecord.create({
     data: {
       id,

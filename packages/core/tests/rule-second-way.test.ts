@@ -566,6 +566,16 @@ describe('X-21: a second way runs what the first way runs', () => {
       'ends the open status (replaced, ended, work end; one past its end as run out): `time-presence.test.ts` (T-13, T-14, T-17, T-32)',
     'src/modules/time/presence.service.ts#writeStatus':
       'the one writer of a status: the person, an admin and the reception phone, only in service: `time-presence.test.ts` (T-13, T-14, T-33, "at the same moment")',
+    // Part 3: a correction's life; every way runs the same checks under the person's lock, the record's new version
+    // through `writeRecordVersion`.
+    'src/modules/time/corrections.service.ts#completeCorrection':
+      'the person completes an automatic request (T-35): `time-corrections.test.ts`',
+    'src/modules/time/corrections.service.ts#decideCorrection':
+      'the one decision (T-20 to T-22), the version through `writeRecordVersion`: `time-corrections.test.ts`',
+    'src/modules/time/corrections.service.ts#editRecord':
+      "the admin's change (T-24), a correction decided in the same step, the version through `writeRecordVersion`: `time-corrections.test.ts`",
+    'src/modules/time/corrections.service.ts#requestCorrection': 'the person asks (T-18): `time-corrections.test.ts`',
+    'src/modules/time/corrections.service.ts#withdrawCorrection': 'the person withdraws (T-19): `time-corrections.test.ts`',
     // Part 3 (X-21): every version of a record, whoever writes it (a press through `applyPress`, an approved correction,
     // an admin's change), with the minutes, the lateness and the closing department worked out the same way.
     'src/modules/time/records.ts#writeRecordVersion':

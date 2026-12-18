@@ -1,5 +1,5 @@
 // The time clock (build step 6; docs/plans/time-clock.md). Part 1: the reception phone, PINs and clocking. Part 2
-// (time-clock-part2.md): the own phone, live statuses, the live reads and the minute job.
+// (time-clock-part2.md): the own phone, live statuses, the live reads and the minute job. Part 3: corrections.
 export { CLOCK_ACTIONS, OWN_ACTIONS, clock, clockOwn, deviceNotRegistered, identify, matchShift, openSession } from './clock.service';
 export type { ClockAction, ClockInput, ClockResult, ClockState, KioskContext, KioskPerson, OwnAction, PlannedShift } from './clock.service';
 export { colleaguesOf, liveBoardOf, myTime } from './live.service';
@@ -52,3 +52,26 @@ export type { DeviceInput, KioskDeviceSession, KioskDeviceView, KioskSetupHotel 
 export { assignPin, listPinStates, pinCardOf, pinStateOf } from './pins.service';
 export type { PinCard, PinList, PinPerson, PinState } from './pins.service';
 export { assertTimeClockOn, hasActivePin, revokePinOf, timeClockOn } from './shared';
+// Part 3 (time-clock-part3.md): corrections of time records.
+export {
+  CORRECTION_CAUSES,
+  CORRECTION_TARGETS,
+  DECISION_OUTCOMES,
+  completeCorrection,
+  decideCorrection,
+  editRecord,
+  requestCorrection,
+  withdrawCorrection,
+} from './corrections.service';
+export type {
+  CompleteInput,
+  CorrectionInput,
+  CorrectionView,
+  DecisionInput,
+  DecisionOutcome,
+  DecisionResult,
+  EditRecordInput,
+  EditResult,
+  RecordChanges,
+  RequestTarget,
+} from './corrections.service';

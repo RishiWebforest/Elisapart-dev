@@ -4507,6 +4507,8 @@ enum CorrectionTarget {
   REMOVE_PAUSE
   MISSING_RECORD
   REMOVE_RECORD
+  /// The admin's change of several entries at once (T-24).
+  RECORD
 
   @@map("correction_target")
   @@schema("public")

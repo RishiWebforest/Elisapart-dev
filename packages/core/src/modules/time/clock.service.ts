@@ -144,7 +144,7 @@ async function departmentName(tx: Tx, unitDepartmentId: string | null): Promise<
 }
 
 /** The person's department in the hotel on a day (their assignment's), for a clock-in without a shift (condition 4). */
-async function assignmentDepartment(tx: Tx, unitId: string, employeeId: string, day: string): Promise<string | null> {
+export async function assignmentDepartment(tx: Tx, unitId: string, employeeId: string, day: string): Promise<string | null> {
   const date = dateOnly(day);
   const row = await tx.employeeUnit.findFirst({
     where: { unitId, employeeId, effectiveFrom: { lte: date }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: date } }] },
@@ -154,7 +154,7 @@ async function assignmentDepartment(tx: Tx, unitId: string, employeeId: string, 
 }
 
 /** Whether the person works in the hotel on the work date: the matched shift's day, else today (condition 2). */
-async function worksOn(tx: Tx, unitId: string, employeeId: string, day: string): Promise<boolean> {
+export async function worksOn(tx: Tx, unitId: string, employeeId: string, day: string): Promise<boolean> {
   return (await whoWorks(tx, unitId, [employeeId], day, day))(employeeId, day);
 }
 
