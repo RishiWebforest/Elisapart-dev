@@ -245,6 +245,8 @@ describe('T-38: the hotel’s month and the day sheet', () => {
     expect(benRow).toMatchObject({ workDate: DAY, status: 'OK', pauseMinutes: 30, workedMinutes: 450 });
     expect(view.days.find((d) => d.employeeId === cleo.employeeId)).toMatchObject({ status: 'NO_TIME', recordKey: null });
     expect(view.people.map((p) => p.employeeId)).toEqual(expect.arrayContaining([ben.employeeId, cleo.employeeId]));
+    // Slice 3d-2: the director may change the records (T-24); the reader's own rows are named.
+    expect(view).toMatchObject({ mayEdit: true, selfEmployeeId: dir.principal.employeeId ?? null });
     const notes = await recordsOf(dir, unitId, MONTH, { notesOnly: true });
     expect(notes.days.some((d) => d.employeeId === ben.employeeId)).toBe(false);
     expect(notes.days.some((d) => d.employeeId === cleo.employeeId)).toBe(true);

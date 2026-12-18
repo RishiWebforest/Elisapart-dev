@@ -347,6 +347,10 @@ export interface HotelRecordsView {
   figures: MonthFigures;
   /** The people of the month, for the filter. */
   people: { employeeId: string; name: string }[];
+  /** Slice 3d-2: "Zeit ändern" and "Zeit erfassen" (T-24): the edit right in the hotel, not in a view as another person. */
+  mayEdit: boolean;
+  /** The reader's own employee record: their own rows are never changed by them. */
+  selfEmployeeId: string | null;
 }
 
 async function hotelDays(tx: Tx, ctx: AuthContext, unitId: string, month: string, filter: RecordsFilter): Promise<HotelRecordsView> {
@@ -363,7 +367,17 @@ async function hotelDays(tx: Tx, ctx: AuthContext, unitId: string, month: string
     (d) =>
       (!filter.employeeId || d.employeeId === filter.employeeId) && (!filter.notesOnly || (d.status !== 'OK' && d.status !== 'PLANNED')),
   );
-  return { unitId, month, at: ctx.now, days, figures: figuresOf(days, berlinDate(ctx.now)), people };
+  const mayEdit = !ctx.viewAs && (await can(tx, ctx, EDIT, { unitId, access: 'write' }));
+  return {
+    unitId,
+    month,
+    at: ctx.now,
+    days,
+    figures: figuresOf(days, berlinDate(ctx.now)),
+    people,
+    mayEdit,
+    selfEmployeeId: ctx.principal.employeeId ?? null,
+  };
 }
 
 /** T-38 (ADM-08): the hotel's month for who sees all its records; filters by person and "Nur mit Hinweisen". */

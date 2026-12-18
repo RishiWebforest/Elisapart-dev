@@ -234,6 +234,22 @@ describe('ADM-07 and the tabs of "Zeit & Abwesenheiten" (part 2, slice 2c-2)', (
     expect(pageForPath('/admin/time/live')?.key).toBe('time-live');
     expect(pageForPath('/admin/time/settings')?.key).toBe('time-settings');
     expect(pageForPath('/admin/time')?.key).toBe('time-admin');
+    // Part 3, slice 3d-2: ADM-08.
+    expect(pageForPath('/admin/time/records')?.key).toBe('time-records-admin');
+  });
+
+  it('ADM-08 opens only for who sees all records of the hotel (slice 3d-2)', async () => {
+    expect(await accessToPath(await as(director), '/admin/time/records', unitA)).toMatchObject({
+      page: 'time-records-admin',
+      entry: 'time-admin',
+      access: 'ok',
+    });
+    const head = await createUser();
+    await assignRole(head, 'DH', unitA);
+    clearGrantCache();
+    expect((await accessToPath(await as(head), '/admin/time/records', unitA)).access).toBe('no-access');
+    expect((await accessToPath(await as(employee), '/admin/time/records', unitA)).access).toBe('no-access');
+    expect((await accessToPath(await as(directorOff), '/admin/time/records', unitOff)).access).toBe('module');
   });
 
   it('the live board opens only for who sees the status details of the whole hotel (decision 2)', async () => {

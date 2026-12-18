@@ -19,7 +19,7 @@ import { DateField, TimeField } from '@/components/ui/date-field';
 import { api, ApiError } from '@/lib/api';
 import { isDay } from '@/lib/day-input';
 import { newId } from '@/lib/ids';
-import { correctionErrorKey } from './correction-errors';
+import { correctionErrorKey } from '@/components/time/correction-errors';
 
 type Target = 'WORK_START' | 'WORK_END' | 'PAUSE_START' | 'PAUSE_END' | 'ADD_PAUSE' | 'REMOVE_PAUSE' | 'REMOVE_RECORD' | 'MISSING_RECORD';
 

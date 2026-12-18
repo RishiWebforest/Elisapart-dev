@@ -20,5 +20,9 @@ export async function timeTabsFor(ctx: AuthContext, activeUnitId: string | null)
 /** "Zeit & Abwesenheiten": Live-Status (ADM-07) and Einstellungen (ADM-18); the records' tabs join with part 3. */
 export async function timeAdminTabsFor(ctx: AuthContext, activeUnitId: string | null): Promise<TimeAdminTabsShown> {
   const opens = opensIn(ctx, activeUnitId);
-  return { live: await opens('/admin/time/live'), settings: await opens('/admin/time/settings') };
+  return {
+    live: await opens('/admin/time/live'),
+    records: await opens('/admin/time/records'),
+    settings: await opens('/admin/time/settings'),
+  };
 }

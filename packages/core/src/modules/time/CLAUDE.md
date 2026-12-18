@@ -131,7 +131,7 @@ Part 2 (slice 2c-2):
 | ADM-18 | `/admin/time/settings`, page `time-settings` (now hidden, entry `time-admin`) | As in part 1, under the tab row |
 | DH-01 "Heute" (T-31) | `/department` | The page adds `colleaguesOf` for today's people where the head sees colleagues (`accessToPath('/time/colleagues')`): "Im Dienst seit 07:58", "Außer Haus seit 09:35 (Metro), zurück gegen 11:30" (the note only where `colleaguesOf` reveals it: the head's departments, OQ-62). The roster module does not read the time module (the time module reads the roster) |
 
-"Zeit & Abwesenheiten" has the tab row Live-Status · Einstellungen (`components/time/time-admin-tabs.tsx`, `timeAdminTabsFor` in `server/time-tabs.ts`; "Zeiterfassung" and "Korrekturen" join with part 3). ADM-07 asks the server again every minute while visible.
+"Zeit & Abwesenheiten" has the tab row Live-Status · Zeiterfassung (slice 3d-2) · Einstellungen (`components/time/time-admin-tabs.tsx`, `timeAdminTabsFor` in `server/time-tabs.ts`; "Korrekturen" joins with slice 3d-2). The menu entry opens the live board, else the records, else the settings. ADM-07 asks the server again every minute while visible.
 
 "Dienstplan & Zeit" has the tab row Dienstplan · Zeit & Status · Kollegen (`components/time/time-tabs.tsx`; each tab only where `accessToPath` answers `ok` for the hotel in the top bar, `server/time-tabs.ts`; no row with fewer than two tabs). The menu entry stays marked on `/time` (`also` in the shell). EMP-04 and EMP-08 ask the server again every minute while visible (`useRefreshEvery`, D-20). `LiveStatusDot` (`components/time/live-status-dot.tsx`, Figma 28:63) draws every live status, the reception phone's included.
 
@@ -142,6 +142,14 @@ Part 3 (slice 3d-1, the staff screens):
 | EMP-05 Meine Zeiten | `/time/records`, page `time-records` (hidden, entry `roster-time`; `time.records_view`), a tab of "Dienstplan & Zeit" | `myRecords` for `?month=` (default the Berlin month; no month after the current one): the figures to date, a card per day (plan, actual, pauses, hours, lateness, marks; each open correction a badge to its page, `DayRow.corrections`; a shift without time links to EMP-06 for that day) |
 | EMP-06 Korrektur beantragen | `/time/corrections/new?date=`, page `time-corrections` (hidden, entry `roster-time`; `time.correction_request_own` or `time.correction_decide`) | `myRecords` of the date's month, that day only: an entry of a record (start, end, a pause's start or end by its key, `DayRow.pauses`, add or remove a pause, remove the entry) or a missing day per hotel; `PUT /time/corrections/:id` under an id made by the page (renewed after a refusal); then EMP-07 |
 | EMP-07 Korrekturdetails | `/time/corrections/:id` | `correctionDetail`, `recordFiles`: the values side by side, reason, decision (with "−1 MAX-Punkt" where the approval's number reached the threshold and the fact counts), files, history; "Antrag zurückziehen" (`mayWithdraw`) and, for an automatic one, "Nachtragen" with a time and a reason (`mayComplete`) |
+
+Part 3 (slice 3d-2, the management's screens):
+
+| Screen | Address | Reads |
+|---|---|---|
+| ADM-08 Zeiterfassung | `/admin/time/records`, page `time-records-admin` (hidden, entry `time-admin`; `time.records_view` with `wholeUnit`), tab "Zeiterfassung" | `recordsOf` for the hotel in the top bar (`?hotel=` with "All hotels"), `?month=` (the last 13 months), `?person=`, `?notes=1`: three tiles, a row per person and day (phone: cards), "Export (CSV)" (`records.csv` with the same filters). A row opens the day sheet (`day-sheet.tsx`): `GET /admin/time/records/:recordKey` (every version, the corrections, `mayEdit`), "Zeit ändern" (start, end, the pauses as they shall be, remove the entry; cause chosen, never preset, D-4; reason) and, on a shift without a record, "Zeit erfassen" under a record key the page makes (`PUT /admin/time/records/:key`). `HotelRecordsView.mayEdit` (the edit right, not in a view as another person) and `selfEmployeeId` (one's own rows offer no change) |
+
+Errors of the correction screens map to `mytime` texts in one place, `components/time/correction-errors.ts` (a state error matches by its code). The texts of ADM-08 are in the namespace `timesheets` (`timerecords` holds texts taken from the frames earlier and is not read).
 
 Departures from the frames: the history opens with the history button (not a list in the page); a file is added on EMP-07 after sending (a file place needs the request's id); EMP-05's month-close states come with step 8. Deciding on the same page comes with slice 3d-2. The texts are in the namespace `mytime`; times typed as HH:MM are the day's moment, an end before the start the next day (`components/time/correction-values.ts`).
 

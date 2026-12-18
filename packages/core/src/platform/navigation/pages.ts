@@ -163,6 +163,18 @@ export const PAGES: readonly PageDef[] = [
     hidden: true,
     entry: 'time-admin',
   },
+  // ADM-08 (step 6, part 3, slice 3d-2): the hotel's month of time records, tab "Zeiterfassung"; for who sees all
+  // records of the hotel (T-38).
+  {
+    key: 'time-records-admin',
+    href: '/admin/time/records',
+    section: 'administration',
+    module: 'time',
+    right: 'time.records_view',
+    wholeUnit: true,
+    hidden: true,
+    entry: 'time-admin',
+  },
   // ADM-18 (step 6, part 1): the hotel's time settings, tab "Einstellungen"; in part 1 its reception phones and
   // clock-in PINs.
   {
@@ -186,6 +198,7 @@ export const PAGES: readonly PageDef[] = [
     module: 'time',
     anyOf: [
       { module: 'time', right: 'time.live_status_details_view', wholeUnit: true },
+      { module: 'time', right: 'time.records_view', wholeUnit: true },
       { module: 'time', right: 'admin.kiosk_devices_manage' },
       { module: 'time', right: 'hr.kiosk_pin_assign' },
     ],

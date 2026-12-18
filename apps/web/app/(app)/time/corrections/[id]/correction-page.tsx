@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button';
 import { TimeField } from '@/components/ui/date-field';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
-import { correctionErrorKey } from '../new/correction-errors';
+import { correctionErrorKey } from '@/components/time/correction-errors';
 
 const TONES: Record<string, BadgeTone> = { PENDING: 'info', APPROVED: 'success', REJECTED: 'danger', WITHDRAWN: 'neutral' };
 
