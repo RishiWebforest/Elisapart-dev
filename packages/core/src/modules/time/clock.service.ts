@@ -23,7 +23,7 @@ import { whoWorks } from '../roster/presence';
 import { endOpenStatus } from './presence-store';
 import { issueTicket, personOfTicket, pinDigest } from './secrets';
 import { assertTimeClockOn } from './shared';
-import { publishedShifts } from './shifts';
+import { publishedShiftByKey, publishedShifts } from './shifts';
 
 /** The phone a request came from, as `kioskRoute()` found it by its key. */
 export interface KioskContext {
@@ -259,8 +259,9 @@ export async function identify(k: KioskContext, pin: string): Promise<KioskPerso
     );
     if (!open && !(await worksOn(tx, k.unitId, person.id, match?.day ?? today))) return countWrongPin(tx, k, device);
     const shown = match ?? next;
+    // Review 10 F-12: an open record follows its shift's department as last published.
     const departmentId = open
-      ? open.unitDepartmentId
+      ? ((open.shiftKey ? (await publishedShiftByKey(tx, k.unitId, open.shiftKey))?.unitDepartmentId : null) ?? open.unitDepartmentId)
       : (shown?.unitDepartmentId ?? (await assignmentDepartment(tx, k.unitId, person.id, today)));
     const until = new Date(k.now.getTime() + (device.idle_return_seconds + TICKET_GRACE_SECONDS) * 1000);
     return {
@@ -426,7 +427,10 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
     const workDate = match?.day ?? berlinDate(at);
     if (!(await worksOn(tx, unitId, employeeId, workDate))) throw notAssigned();
     const tolerance = await getSetting(tx, TIME_CLOCK_SETTINGS.toleranceMinutes, settingsAt);
-    const late = match ? minutesBetween(match.startAt, at) : 0;
+    // Review 10 F-02 (decision 3): a shift that already has a session counts no lateness for a later one; the later
+    // session still belongs to the shift, for its hours and department.
+    const worked = match ? (await tx.timeRecord.count({ where: { unitId, employeeId, shiftKey: match.shiftKey } })) > 0 : false;
+    const late = match && !worked ? minutesBetween(match.startAt, at) : 0;
     const causedBy = await event();
     const id = newId();
     await tx.timeRecord.create({
@@ -470,6 +474,21 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
 
   const causedBy = await event();
   const stale = by.kind === 'SYSTEM';
+  // Review 10 F-12 (decision 7): the version that closes a record takes its shift's department as last published; an
+  // open record follows it in the live reads, a closed one keeps it.
+  const shiftNow = ending && open.shiftKey ? await publishedShiftByKey(tx, open.unitId, open.shiftKey) : null;
+  // Review 10 F-10 (decision 6, D-2): a clock-out by hand later than the planned end plus the missing-end reminder and
+  // the grace is marked, so part 3 offers a correction.
+  const plannedEnd = shiftNow?.endAt ?? open.plannedEndAt;
+  const lateOut =
+    ending &&
+    !stale &&
+    plannedEnd !== null &&
+    at.getTime() >
+      plannedEnd.getTime() +
+        ((await getSetting(tx, TIME_CLOCK_SETTINGS.missingEndMinutes, settingsAt)) +
+          (await getSetting(tx, TIME_CLOCK_SETTINGS.closeGraceMinutes, settingsAt))) *
+          60_000;
   // T-11: work end with a pause still open closes it at the same moment, marked; the correction comes with part 3.
   // T-17: the portal's closing closes it too, marked as the session is.
   const forgotten = ending && openPause !== null && !stale;
@@ -498,7 +517,7 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
       unitId: open.unitId,
       employeeId: open.employeeId,
       workDate: open.workDate,
-      unitDepartmentId: open.unitDepartmentId,
+      unitDepartmentId: shiftNow?.unitDepartmentId ?? open.unitDepartmentId,
       shiftKey: open.shiftKey,
       plannedStartAt: open.plannedStartAt,
       plannedEndAt: open.plannedEndAt,
@@ -514,7 +533,7 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
       versionNo: open.versionNo + 1,
       endAt: ending ? at : null,
       endSource: ending ? source : null,
-      autoClosed: stale ? 'STALE_SESSION' : forgotten ? 'FORGOTTEN_PAUSE' : open.autoClosed,
+      autoClosed: stale ? 'STALE_SESSION' : lateOut ? 'LATE_CLOCK_OUT' : forgotten ? 'FORGOTTEN_PAUSE' : open.autoClosed,
       pauseMinutes: sums.pauseMinutes,
       workedMinutes: sums.workedMinutes,
       versionReason: stale ? 'STALE_SESSION_AUTO_CLOSE' : 'CLOCK_EVENT',

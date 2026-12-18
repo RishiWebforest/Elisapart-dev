@@ -664,6 +664,14 @@ export const TIME_CLOCK_SETTINGS = {
     overridePolicy: 'CENTRAL_ONLY',
     source: 'time-clock plan decision 6: a session open over 16 hours is closed by the portal',
   }),
+  closeGraceMinutes: defineSetting({
+    key: 'time.session.closeGraceMinutes',
+    schema: z.number().int().min(15).max(720),
+    default: 120,
+    overridePolicy: 'CENTRAL_ONLY',
+    source:
+      'review 10 F-10, decision D-2: a session with a shift is closed at its planned end once the missing-end reminder plus this grace has passed; a later clock-out by hand is marked',
+  }),
 } as const;
 
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */

@@ -4207,6 +4207,7 @@ enum TimeAutoClosed {
   NONE
   FORGOTTEN_PAUSE
   STALE_SESSION
+  LATE_CLOCK_OUT
 
   @@map("time_auto_closed")
   @@schema("public")

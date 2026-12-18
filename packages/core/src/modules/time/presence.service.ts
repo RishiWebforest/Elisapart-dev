@@ -290,6 +290,10 @@ export async function setStatusAtKiosk(k: KioskContext, id: string, input: Kiosk
   if (!isUuid(id)) throw notFound();
   const ticket = personOfTicket(input.ticket, k.deviceId, k.now);
   const { employeeId } = ticket;
+  // T-13 (review 10 F-08): a field of the other kind is refused, not dropped, as on the own phone.
+  if (input.kind === 'TEMPORARY' && input.returnInMinutes != null) throw validation('returnInMinutes', 'not_used', 'Only for out of house');
+  if (input.kind === 'OUT_OF_HOUSE' && input.endsInMinutes != null)
+    throw validation('endsInMinutes', 'not_used', 'Only for a temporary status');
   const checked = checkInput(
     {
       unitId: k.unitId,

@@ -2,7 +2,7 @@
 // three parts run each by itself, as `hr.tick`'s do: a part that fails is logged and kept as an error; the others
 // still run. Each person or reminder is handled in a transaction of its own, in the system scope.
 import { Prisma } from '../../generated/prisma/client';
-import { systemScope, withScope } from '../../db/scope';
+import { systemScope, withScope, type Tx } from '../../db/scope';
 import { berlinTime, dayOf } from '../../platform/dates';
 import { captureError } from '../../platform/error-log/capture';
 import { logger } from '../../platform/logger';
@@ -34,6 +34,37 @@ export async function endRanOutStatuses(now: Date, only?: readonly string[]): Pr
   });
 }
 
+interface CloseLimits {
+  now: number;
+  maxOpenMs: number;
+  afterEndMs: number;
+}
+
+async function closeLimits(tx: Tx, unitId: string, now: Date): Promise<CloseLimits> {
+  const at = { unitId, at: now };
+  return {
+    now: now.getTime(),
+    maxOpenMs: (await getSetting(tx, TIME_CLOCK_SETTINGS.maxOpenHours, at)) * 3_600_000,
+    afterEndMs:
+      ((await getSetting(tx, TIME_CLOCK_SETTINGS.missingEndMinutes, at)) +
+        (await getSetting(tx, TIME_CLOCK_SETTINGS.closeGraceMinutes, at))) *
+      60_000,
+  };
+}
+
+/**
+ * When a forgotten session is closed, or null while it is not due (review 10 F-10, decision 6, D-2): a session with a
+ * planned end once that end plus the missing-end reminder and the grace has passed, at the planned end; one without
+ * at its start plus `maxOpenHours`, at that moment. Never before its last press.
+ */
+function closeAt(session: { startAt: Date; plannedEndAt: Date | null }, limits: CloseLimits, lastPress: number | null): Date | null {
+  const end = session.plannedEndAt?.getTime() ?? null;
+  const dueFrom = end !== null ? end + limits.afterEndMs : session.startAt.getTime() + limits.maxOpenMs;
+  if (limits.now <= dueFrom) return null;
+  const at = end ?? session.startAt.getTime() + limits.maxOpenMs;
+  return new Date(Math.max(lastPress ?? at, at));
+}
+
 /**
  * T-17 (decision 6): a session open longer than `time.session.maxOpenHours` is closed by the portal (X-21: through
  * `clock`'s write path) at its planned end as last published, or at its start plus the limit without a shift, never
@@ -42,12 +73,11 @@ export async function endRanOutStatuses(now: Date, only?: readonly string[]): Pr
  */
 export async function closeStaleSessions(now: Date, only?: readonly string[]): Promise<{ sessionsClosed: number }> {
   const stale = await withScope(systemScope('time: stale sessions'), async (tx) => {
-    const found: { unitId: string; employeeId: string; recordKey: string; limitHours: number }[] = [];
+    const found: { unitId: string; employeeId: string; recordKey: string }[] = [];
     for (const unitId of await timeHotels(tx, ['PRODUCTION', 'PILOT', 'TEST'], only)) {
-      const limitHours = await getSetting(tx, TIME_CLOCK_SETTINGS.maxOpenHours, { unitId, at: now });
+      const limits = await closeLimits(tx, unitId, now);
       for (const session of await openSessionsIn(tx, [unitId], now))
-        if (now.getTime() - session.startAt.getTime() > limitHours * 3_600_000)
-          found.push({ unitId, employeeId: session.employeeId, recordKey: session.recordKey, limitHours });
+        if (closeAt(session, limits, null) !== null) found.push({ unitId, employeeId: session.employeeId, recordKey: session.recordKey });
     }
     return found;
   });
@@ -58,15 +88,18 @@ export async function closeStaleSessions(now: Date, only?: readonly string[]): P
       // Looked at again under the person's lock: a press at the same moment may have ended it.
       const open = await openSession(tx, candidate.unitId, candidate.employeeId);
       if (open?.recordKey !== candidate.recordKey) return false;
-      const limitAt = open.startAt.getTime() + candidate.limitHours * 3_600_000;
-      if (now.getTime() <= limitAt) return false;
       const shift = open.shiftKey ? await publishedShiftByKey(tx, open.unitId, open.shiftKey) : null;
-      const plannedEnd = shift?.endAt ?? open.plannedEndAt;
       const lastPress = Math.max(
         open.startAt.getTime(),
         ...open.pauses.flatMap((p) => [p.startAt.getTime(), ...(p.endAt ? [p.endAt.getTime()] : [])]),
       );
-      const at = new Date(Math.max(lastPress, plannedEnd ? Math.min(plannedEnd.getTime(), limitAt) : limitAt));
+      const due = closeAt(
+        { startAt: open.startAt, plannedEndAt: shift?.endAt ?? open.plannedEndAt },
+        await closeLimits(tx, open.unitId, now),
+        lastPress,
+      );
+      if (due === null) return false;
+      const at = due;
       await closeStaleSession(tx, open.unitId, open.employeeId, at, now);
       const account = await tx.user.findFirst({ where: { employeeId: open.employeeId, status: 'ACTIVE' }, select: { id: true } });
       if (account)

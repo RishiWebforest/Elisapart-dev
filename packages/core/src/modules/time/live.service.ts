@@ -106,6 +106,16 @@ export async function openSessionsIn(
       })
     : [];
   const statusOf = new Map(statuses.filter((s) => stillOpen(s, now)).map((s) => [`${s.unitId}:${s.employeeId}`, s]));
+  // Review 10 F-12 (decision 7): an open record belongs to its shift's department as last published.
+  const keys = [...new Set(rows.flatMap((r) => (r.shift_key ? [r.shift_key] : [])))];
+  const shiftDepartment = new Map(
+    keys.length > 0
+      ? (await publishedShifts(tx, { unitIds: [...new Set(rows.map((r) => r.unit_id))], shiftKeys: keys })).map((f) => [
+          f.shiftKey,
+          f.unitDepartmentId,
+        ])
+      : [],
+  );
   return rows.map((r) => ({
     versionId: r.id,
     recordKey: r.record_key,
@@ -115,7 +125,7 @@ export async function openSessionsIn(
     isHomeOffice: r.is_home_office,
     startSource: r.start_source,
     deviceName: r.device_name,
-    unitDepartmentId: r.unit_department_id,
+    unitDepartmentId: (r.shift_key ? shiftDepartment.get(r.shift_key) : undefined) ?? r.unit_department_id,
     shiftKey: r.shift_key,
     plannedStartAt: r.planned_start_at,
     plannedEndAt: r.planned_end_at,

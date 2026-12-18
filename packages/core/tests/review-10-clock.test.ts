@@ -235,7 +235,7 @@ afterAll(async () => {
 // ── P10-LT, P10-LH ───────────────────────────────────────────────────────
 
 describe('P10-LT a second session of a shift already worked', () => {
-  it.fails('P10-LT is not counted late from the shift start (shift 06:00-14:00: 05:58-10:00, then again at 10:05)', async () => {
+  it('P10-LT is not counted late from the shift start (shift 06:00-14:00: 05:58-10:00, then again at 10:05)', async () => {
     const p = await person('Lena');
     await publishShifts(C, p.employeeId, [{ day: WED, start: '06:00', end: '14:00' }]);
     await press(p, 'WORK_START', time(WED, '05:58'));
@@ -261,22 +261,19 @@ describe('P10-LT a second session of a shift already worked', () => {
     expect({ late: first.lateMinutes, beyond: first.lateBeyondTolerance }).toEqual({ late: 0, beyond: false });
   });
 
-  it.fails(
-    'P10-LH a reception clock-in after a home-office session ended at reception is not counted late from the home-office shift',
-    async () => {
-      const p = await person('Hanna', C, { homeOffice: true });
-      const [shift] = await publishShifts(C, p.employeeId, [{ day: WED, start: '08:00', end: '16:00', homeOffice: true }]);
-      await own(p, 'HOME_OFFICE_START', time(WED, '08:00'));
-      await press(p, 'WORK_END', time(WED, '10:00'));
-      const second = await press(p, 'WORK_START', time(WED, '10:05'));
-      const records = await currentRecords(p.employeeId);
-      out(
-        `P10-LH records=${records.map((r) => `[homeOffice=${r.isHomeOffice} source=${r.startSource} shift=${r.shiftKey === shift?.key ? 'the home-office shift' : (r.shiftKey ?? 'none')} late=${r.lateMinutes} beyond=${r.lateBeyondTolerance}]`).join(' ')}`,
-      );
-      expect(records[0]?.isHomeOffice).toBe(true);
-      expect({ late: second.lateMinutes, beyond: second.lateBeyondTolerance }).toEqual({ late: 0, beyond: false });
-    },
-  );
+  it('P10-LH a reception clock-in after a home-office session ended at reception is not counted late from the home-office shift', async () => {
+    const p = await person('Hanna', C, { homeOffice: true });
+    const [shift] = await publishShifts(C, p.employeeId, [{ day: WED, start: '08:00', end: '16:00', homeOffice: true }]);
+    await own(p, 'HOME_OFFICE_START', time(WED, '08:00'));
+    await press(p, 'WORK_END', time(WED, '10:00'));
+    const second = await press(p, 'WORK_START', time(WED, '10:05'));
+    const records = await currentRecords(p.employeeId);
+    out(
+      `P10-LH records=${records.map((r) => `[homeOffice=${r.isHomeOffice} source=${r.startSource} shift=${r.shiftKey === shift?.key ? 'the home-office shift' : (r.shiftKey ?? 'none')} late=${r.lateMinutes} beyond=${r.lateBeyondTolerance}]`).join(' ')}`,
+    );
+    expect(records[0]?.isHomeOffice).toBe(true);
+    expect({ late: second.lateMinutes, beyond: second.lateBeyondTolerance }).toEqual({ late: 0, beyond: false });
+  });
 });
 
 // ── P10-EP ───────────────────────────────────────────────────────────────
@@ -316,7 +313,7 @@ describe("P10-EP a press whose moment is earlier than the person's last event", 
 // ── P10-KS ───────────────────────────────────────────────────────────────
 
 describe("P10-KS the reception phone's status call and a field of the other kind", () => {
-  it.fails('P10-KS refuses a temporary status with returnInMinutes (T-13: a field of the other kind is refused, not dropped)', async () => {
+  it('P10-KS refuses a temporary status with returnInMinutes (T-13: a field of the other kind is refused, not dropped)', async () => {
     const p = await person('Kira');
     await press(p, 'WORK_START', time(WED, '08:00'));
     const now = time(WED, '09:00');
@@ -393,7 +390,7 @@ describe('P10-DP a record and a shift moved to another department after the cloc
     });
   });
 
-  it.fails("P10-DP the note shows to the head of the shift's department as last published, not the clock-in's", async () => {
+  it("P10-DP the note shows to the head of the shift's department as last published, not the clock-in's", async () => {
     const read = async (userId: string) =>
       (await colleaguesOf(await at(userId, time(WED, '10:00')), C.id)).rows.find((r) => r.employeeId === p.employeeId);
     const house = await read(headHouse.account);

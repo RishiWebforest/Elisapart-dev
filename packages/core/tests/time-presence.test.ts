@@ -752,15 +752,16 @@ describe('T-16: the clock reminders', () => {
 
 describe('T-17: the portal closes a forgotten session', () => {
   const S = () => hotels.S;
-  it('at the planned end, with a pause open; the status ends; the person is told; the next clock-in works', async () => {
+  it('at the planned end once the reminder and the grace have passed (review 10 D-2), with a pause open; the status ends; the person is told; the next clock-in works', async () => {
     const p = await person('Sven', S());
     await publishShifts(S(), p.employeeId, [{ day: FRI, start: '08:00', end: '16:00' }]);
     await press(p, 'WORK_START', time(FRI, '08:00'), S());
     await setStatus(await at(p.account, time(FRI, '11:00')), newId(), { unitId: S().id, kind: 'OUT_OF_HOUSE', note: 'Lager' });
     await press(p, 'PAUSE_START', time(FRI, '12:00'), S());
-    await closeStaleSessions(time(FRI, '23:59'), [S().id]);
+    // 16:00 + 30 minutes (the reminder) + 120 (the grace): not before 18:30.
+    await closeStaleSessions(time(FRI, '18:30'), [S().id]);
     expect((await recordsOf(p.employeeId)).at(-1)?.endAt).toBeNull();
-    await closeStaleSessions(time(SAT, '00:01'), [S().id]);
+    await closeStaleSessions(time(FRI, '18:31'), [S().id]);
     const last = (await recordsOf(p.employeeId)).at(-1);
     expect(last).toMatchObject({
       endAt: time(FRI, '16:00'),
@@ -789,7 +790,7 @@ describe('T-17: the portal closes a forgotten session', () => {
     await press(p, 'WORK_END', time(SAT, '09:00'), S());
   });
 
-  it('without a shift at its start plus 16 hours; never before the last press', async () => {
+  it('without a shift at its start plus 16 hours; with one 2½ hours after its planned end; never before the last press', async () => {
     const free = await person('Uwe', S());
     const after = await person('Vera', S());
     await publishShifts(S(), after.employeeId, [{ day: THU, start: '08:00', end: '12:00' }]);
@@ -797,11 +798,13 @@ describe('T-17: the portal closes a forgotten session', () => {
     await press(after, 'WORK_START', time(THU, '08:00'), S());
     await press(after, 'PAUSE_START', time(THU, '13:00'), S());
     await press(after, 'PAUSE_END', time(THU, '14:00'), S());
+    await closeStaleSessions(time(THU, '14:30'), [S().id]);
+    expect((await recordsOf(after.employeeId)).at(-1)?.endAt).toBeNull();
+    await closeStaleSessions(time(THU, '14:31'), [S().id]);
+    expect((await recordsOf(after.employeeId)).at(-1)).toMatchObject({ endAt: time(THU, '14:00'), autoClosed: 'STALE_SESSION' });
+    expect((await recordsOf(free.employeeId)).at(-1)?.endAt).toBeNull();
     await closeStaleSessions(time(THU, '23:01'), [S().id]);
     expect((await recordsOf(free.employeeId)).at(-1)).toMatchObject({ endAt: time(THU, '23:00'), autoClosed: 'STALE_SESSION' });
-    expect((await recordsOf(after.employeeId)).at(-1)?.endAt).toBeNull();
-    await closeStaleSessions(time(FRI, '00:01'), [S().id]);
-    expect((await recordsOf(after.employeeId)).at(-1)).toMatchObject({ endAt: time(THU, '14:00'), autoClosed: 'STALE_SESSION' });
   });
 
   it('the minute job: a part that fails does not stop the others', async () => {

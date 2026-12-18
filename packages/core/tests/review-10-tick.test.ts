@@ -436,7 +436,7 @@ describe('P10-SP2 check: the same press id twice at the same moment is one press
 // ── P10-SS ───────────────────────────────────────────────────────────────
 
 describe('P10-SS shows: a forgotten clock-out is closed only maxOpenHours after the start', () => {
-  it('P10-SS shows: shifts 07:00-11:00 and 17:00-21:00, clocked in at 07:00, never out: at 16:55 nothing closes it', async () => {
+  it('P10-SS shifts 07:00-11:00 and 17:00-21:00, clocked in at 07:00, never out: by 16:55 the portal closed it at 11:00 (decision 6, D-2)', async () => {
     const D = hotels.D;
     const p = await person('Svea', D);
     await publishShifts(D, p.employeeId, [
@@ -445,16 +445,25 @@ describe('P10-SS shows: a forgotten clock-out is closed only maxOpenHours after 
     ]);
     await press(p, 'WORK_START', time(TUE, '07:00'), D);
     const run = await closeStaleSessions(time(TUE, '16:55'), [D.id]);
+    const closedRecord = await lastRecord(p.employeeId);
     const second = await answer(press(p, 'WORK_START', time(TUE, '16:55'), D));
-    const end = await answer(press(p, 'WORK_END', time(TUE, '16:56'), D));
-    const last = await lastRecord(p.employeeId);
-    out(
-      `P10-SS closeStaleSessions(Tue 16:55)=${JSON.stringify(run)} | WORK_START for the 17:00 shift at 16:55=${second} | ` +
-        `WORK_END at 16:56=${end} -> record ${describeRecord(last)} worked=${last?.workedMinutes} min (the morning shift ended 11:00)`,
-    );
-    expect(run.sessionsClosed).toBe(0);
-    expect(second).toBe('ALREADY_IN_SERVICE');
-    expect(end).toBe('ok');
-    expect(last?.autoClosed).toBe('NONE');
+    out(`P10-SS closeStaleSessions(Tue 16:55)=${JSON.stringify(run)} -> ${describeRecord(closedRecord)} | WORK_START at 16:55=${second}`);
+    expect(run.sessionsClosed).toBe(1);
+    expect(closedRecord).toMatchObject({ endAt: time(TUE, '11:00'), autoClosed: 'STALE_SESSION' });
+    expect(second).toBe('ok');
+  });
+
+  it('a clock-out by hand later than the planned end plus 30 + 120 minutes is marked LATE_CLOCK_OUT; up to then not (D-2)', async () => {
+    const D = hotels.D;
+    const onTime = await person('Olaf', D);
+    const late = await person('Lotte', D);
+    for (const q of [onTime, late]) {
+      await publishShifts(D, q.employeeId, [{ day: WED, start: '07:00', end: '11:00' }]);
+      await press(q, 'WORK_START', time(WED, '07:00'), D);
+    }
+    await press(onTime, 'WORK_END', time(WED, '13:30'), D);
+    await press(late, 'WORK_END', time(WED, '13:31'), D);
+    expect((await lastRecord(onTime.employeeId))?.autoClosed).toBe('NONE');
+    expect((await lastRecord(late.employeeId))?.autoClosed).toBe('LATE_CLOCK_OUT');
   });
 });
