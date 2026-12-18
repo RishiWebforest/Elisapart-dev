@@ -2849,7 +2849,7 @@
     "2-offline-clock-events-synchronised": "2 Offline-Buchungen synchronisiert – bitte prüfen",
     "call": "{name} anrufen",
     "choose-kind": "Welcher Status?",
-    "closes-after": "Bleibt der Dienst offen, schließt ihn das Portal nach {hours} Stunden mit dem geplanten Ende.",
+    "closes-at": "Bleibt der Dienst offen, beendet ihn das Portal um {time} und trägt das geplante Ende als Dienstende ein.",
     "continue": "Weiter",
     "department": "Abteilung",
     "employee": "Mitarbeiter",

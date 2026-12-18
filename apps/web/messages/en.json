@@ -2849,7 +2849,7 @@
     "2-offline-clock-events-synchronised": "2 offline clock events synchronised – please review",
     "call": "Call {name}",
     "choose-kind": "Which status?",
-    "closes-after": "If the shift stays open, the portal closes it after {hours} hours with the planned end.",
+    "closes-at": "If the shift stays open, the portal ends it at {time}, with the planned end as its end time.",
     "continue": "Continue",
     "department": "Department",
     "employee": "Employee",

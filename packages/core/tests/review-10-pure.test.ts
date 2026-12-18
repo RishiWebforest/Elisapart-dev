@@ -69,7 +69,7 @@ describe('P10-SC departmentScopeOf answers the headed departments for a scope sh
     expect({ dep, all }).toEqual({ dep: [DEP], all: null });
   });
 
-  it.fails("P10-SC ['OWN'], ['SUMMARY'] and no scope give no department", () => {
+  it("P10-SC ['OWN'], ['SUMMARY'] and no scope give no department", () => {
     const own = answerFor(['OWN']);
     const summary = answerFor(['SUMMARY']);
     const none = answerFor([]);

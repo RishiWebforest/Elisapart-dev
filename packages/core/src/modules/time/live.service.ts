@@ -339,7 +339,9 @@ export interface LiveBoardView {
   /** Whether the reader may set and end statuses here (T-14, "Status manuell setzen"); never while viewing as another person. */
   mayStatus: boolean;
   /** The hotel's settings the board names: when the reminders go out, and when the portal closes a session. */
-  settings: { missingStartMinutes: number; missingEndMinutes: number; maxOpenHours: number };
+  /** `closeGraceMinutes` (review 10 D-2): the portal closes a session with a planned end once that end plus the
+   * missing-end reminder and this grace has passed. */
+  settings: { missingStartMinutes: number; missingEndMinutes: number; maxOpenHours: number; closeGraceMinutes: number };
 }
 
 /**
@@ -464,6 +466,7 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
     rows.sort(byName);
     const mayStatus = !ctx.viewAs && (await can(tx, ctx, 'time.status_set_manual', { unitId, access: 'write' }));
     const maxOpenHours = await getSetting(tx, TIME_CLOCK_SETTINGS.maxOpenHours, at);
+    const closeGraceMinutes = await getSetting(tx, TIME_CLOCK_SETTINGS.closeGraceMinutes, at);
     return {
       unitId,
       at: now,
@@ -475,7 +478,7 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         missingEnd: rows.filter((r) => r.missingEnd).length,
       },
       mayStatus,
-      settings: { missingStartMinutes: missingStart, missingEndMinutes, maxOpenHours },
+      settings: { missingStartMinutes: missingStart, missingEndMinutes, maxOpenHours, closeGraceMinutes },
     };
   });
 }

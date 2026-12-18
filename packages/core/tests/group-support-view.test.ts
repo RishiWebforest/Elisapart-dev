@@ -103,6 +103,10 @@ beforeAll(async () => {
   await system((tx) =>
     tx.user.update({ where: { id: employee }, data: { firstName: 'Aaron', lastName: 'Aalbers', displayName: 'Aaron Aalbers' } }),
   );
+  // The director too (seen in the closing round of the review 10 fix round, 18 Dec 2026).
+  await system((tx) =>
+    tx.user.update({ where: { id: director }, data: { firstName: 'Aaron', lastName: 'Aaberg', displayName: 'Aaron Aaberg' } }),
+  );
   await assignRole(employee, 'EMP', unitA);
   // Roster and time are live in both hotels, so a missing right is the only reason for a refusal.
   await system(async (tx) => {

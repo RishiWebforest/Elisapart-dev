@@ -192,7 +192,15 @@ export function LiveBoard({
               {row.remindedAt
                 ? `${t('reminder-sent-end', { time: clock(row.remindedAt), minutes: view.settings.missingEndMinutes })} `
                 : null}
-              {t('closes-after', { hours: view.settings.maxOpenHours })}
+              {/* Review 10 D-2: the portal closes it at the planned end, once that end plus the reminder and the grace passed. */}
+              {t('closes-at', {
+                time: clock(
+                  new Date(
+                    new Date(row.shift?.endAt ?? at).getTime() +
+                      (view.settings.missingEndMinutes + view.settings.closeGraceMinutes) * 60_000,
+                  ),
+                ),
+              })}
             </p>
             {row.phone ? <CallLink phone={row.phone} name={row.name} className="mt-2" /> : null}
           </Alert>

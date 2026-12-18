@@ -7,7 +7,9 @@ import type { AuthContext } from '../../platform/rights/engine/types';
 export function departmentScopeOf(ctx: AuthContext, unitId: string, right: string): string[] | null {
   const scopes = ctx.grants.units.get(unitId)?.get(right)?.scopes ?? [];
   if (scopes.includes('ALL')) return null;
-  return ctx.headedDepartments?.get(unitId) ?? [];
+  // Review 09 decision 9, review 10 F-21: the headed departments only with the scope "department"; "own", "summary"
+  // or none reach no department.
+  return scopes.includes('DEPARTMENT') ? (ctx.headedDepartments?.get(unitId) ?? []) : [];
 }
 
 /** Whether a department is within such a scope. */

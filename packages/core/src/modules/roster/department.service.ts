@@ -28,12 +28,6 @@ const invalid = (field: string, code: string, message: string) =>
   new AppError('VALIDATION_ERROR', 400, 'Some fields are not valid.', [{ field, code, message }]);
 const addDays = (day: string, days: number) => dayOf(new Date(dateOnly(day).getTime() + days * DAY));
 
-/** The departments of a hotel the reader reaches with a right: all (scope ALL) or the ones they head. */
-function departmentScope(ctx: AuthContext, unitId: string, right: string): string[] | null {
-  const all = ctx.grants.units.get(unitId)?.get(right)?.scopes.includes('ALL') ?? false;
-  return all ? null : (ctx.headedDepartments?.get(unitId) ?? []);
-}
-
 async function departmentsOf(tx: Tx, unitId: string, scope: string[] | null) {
   const rows = await tx.unitDepartment.findMany({
     where: { unitId, active: true, ...(scope ? { id: { in: scope } } : {}) },
@@ -69,7 +63,7 @@ export async function departmentOverview(ctx: AuthContext, unitId: string): Prom
   if (!isUuid(unitId)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW_DRAFT, { unitId, access: 'read' });
-    const scope = departmentScope(ctx, unitId, VIEW_DRAFT);
+    const scope = departmentScopeOf(ctx, unitId, VIEW_DRAFT);
     const departments = await departmentsOf(tx, unitId, scope);
     const ids = departments.map((d) => d.id);
     const today = berlinDate(ctx.now);
@@ -178,7 +172,7 @@ export async function draftComments(ctx: AuthContext, unitId: string, weekStart:
   if (mondayOf(weekStart) !== weekStart) throw invalid('weekStart', 'not_monday', 'A Monday');
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, VIEW_DRAFT, { unitId, access: 'read' });
-    const scope = departmentScope(ctx, unitId, VIEW_DRAFT);
+    const scope = departmentScopeOf(ctx, unitId, VIEW_DRAFT);
     const week = await tx.rosterWeek.findUnique({ where: { unitId_weekStart: { unitId, weekStart: dateOnly(weekStart) } } });
     if (!week) return [];
     const rows = await tx.rosterDraftComment.findMany({
@@ -230,7 +224,7 @@ export async function commentDraft(
   if (body.length > 2000) throw invalid('body', 'too_long', 'At most 2,000 characters');
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, COMMENT, { unitId: input.unitId, access: 'write' });
-    const scope = departmentScope(ctx, input.unitId, COMMENT);
+    const scope = departmentScopeOf(ctx, input.unitId, COMMENT);
     if (scope !== null && !scope.includes(input.unitDepartmentId)) throw notFound();
     const department = await tx.unitDepartment.findFirst({
       where: { id: input.unitDepartmentId, unitId: input.unitId },
