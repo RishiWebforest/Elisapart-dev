@@ -23,18 +23,19 @@ PLAT-35 · COM-13 My Approvals, COM-14 Approval decision. Plan: `../../../../../
 | AP-6: who asked does not decide unless the source allows it (`ownAllowed`; the list-value review does) | the source | `OWN_REQUEST_NOT_ALLOWED` 403 |
 | AP-7: task reviews stay in My Tasks | – | – |
 | A request is read by who may decide its source, in any state | `getApproval` | `NOT_FOUND` 404 |
+| T-39 (step 6 part 3): a source `byDepartment` is listed, counted, opened and told by the record's department (`unit_department_id`): with the right for the whole hotel (ALL) every one, with DEPARTMENT those of the departments the reader heads today. A source `notToSubject` never reaches the person it is about (`subject_employee_id`), whoever asked: also one the portal opened (`openApproval` with no context: asked by nobody, the system as actor). The fan-out asks the same through `getApproval` (`mayDecide` with the request's place). The source `time.correction` is both | `decidable`, `mayDecide`, `openApproval` | `NOT_FOUND` 404 |
 
 ## Adding a source (a later module)
 
-1. An entry in `APPROVAL_SOURCES` (key, right, level, record type, `ownAllowed`).
+1. An entry in `APPROVAL_SOURCES` (key, right, level, record type, `ownAllowed`; `byDepartment` and `notToSubject` where it is routed by department and never to its person, with `unitDepartmentId` and `subjectEmployeeId` given to `openApproval`).
 2. In the module's own transactions: `openApproval` where the record starts to wait, `closeApproval` where it is decided (status and the module's word for the outcome), `cancelApproval` where it no longer waits.
-3. The right in the `anyOf` of the `approvals` page; the kind's text in `approvals.kind-…` and the filter in `approvals-list.tsx`; the drawer for the kind in `ApprovalDecision`.
+3. The right in the `anyOf` of the `approvals` page; the kind's text in `approvals.kind-…` and the filter in `approvals-list.tsx`; the drawer for the kind in `ApprovalDecision`; the kind's word in `KIND_OF` and in the text of `approvals.requested`.
 
 Lock order: the source's own locks first (a master list), then the request row (`openOf` takes it `FOR UPDATE`).
 
 ## Tests
 
-`packages/core/tests/approvals.test.ts` (5: written with the value, seen by who reviews, closed by the review, two reviews at once, deactivated and reactivated, the migration's statement), `packages/core/tests/masterdata.test.ts` (the review answers `ALREADY_DECIDED`), `apps/web/tests/approvals-routes.test.ts`, `apps/web/e2e/approvals.spec.ts`.
+`packages/core/tests/time-approvals.test.ts` (step 6 part 3: by department, never the person, told the same way, closed and cancelled), `packages/core/tests/approvals.test.ts` (5: written with the value, seen by who reviews, closed by the review, two reviews at once, deactivated and reactivated, the migration's statement), `packages/core/tests/masterdata.test.ts` (the review answers `ALREADY_DECIDED`), `apps/web/tests/approvals-routes.test.ts`, `apps/web/e2e/approvals.spec.ts`.
 
 ## Not built yet
 

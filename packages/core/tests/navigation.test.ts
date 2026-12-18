@@ -88,12 +88,14 @@ describe('N-1: the menu of each profile', () => {
     expect(await menuOf(director)).toEqual({
       // The hotel's own settings (local master data) are the director's; the central lists are not.
       // "Audit & Support" with the hotel's audit search (slice 2d, decision 8 of 25 Nov 2026). Step 6: "Zeit &
-      // Abwesenheiten", by the live board's and the phones and PINs rights of the profile.
+      // Abwesenheiten", by the live board's and the phones and PINs rights of the profile. Step 6 part 3: "Freigaben",
+      // the director deciding the hotel's time corrections (T-39).
       menu: [
         'home',
         'tasks',
         'archive',
         'documents',
+        'approvals',
         'employees',
         'apartments',
         'time-admin',

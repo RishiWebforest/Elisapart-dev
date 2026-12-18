@@ -1694,6 +1694,7 @@ model Employee {
   presenceEntries    PresenceStatusEntry[]
   correctionRequests CorrectionRequest[]
   timeMaxSignals     TimeMaxSignal[]
+  approvalsAbout     ApprovalRequest[]     @relation("ApprovalSubject")
 
   @@index([lastName, firstName], map: "employees_name_idx")
   @@map("employees")
@@ -2835,38 +2836,41 @@ enum ApprovalStatus {
 /// A thing waiting for a formal decision (AP-1 to AP-7, decision D-9): written with what makes it wait,
 /// closed by what decides it. One open request per record and kind.
 model ApprovalRequest {
-  id               String         @id @db.Uuid
-  unitId           String?        @map("unit_id") @db.Uuid
+  id                String         @id @db.Uuid
+  unitId            String?        @map("unit_id") @db.Uuid
   /// The department a request is routed by in My Approvals (step 6 part 3, T-39): a correction's record's.
-  unitDepartmentId String?        @map("unit_department_id") @db.Uuid
+  unitDepartmentId  String?        @map("unit_department_id") @db.Uuid
+  /// The person the request is about (T-39): never shown, counted or told to them (step 6 part 3, slice 3b-2).
+  subjectEmployeeId String?        @map("subject_employee_id") @db.Uuid
   /// The source that knows the record and its decision (`platform/approvals/sources.ts`).
-  source           String
-  entityType       String         @map("entity_type")
-  entityId         String         @map("entity_id") @db.Uuid
-  kind             String         @default("DECISION")
+  source            String
+  entityType        String         @map("entity_type")
+  entityId          String         @map("entity_id") @db.Uuid
+  kind              String         @default("DECISION")
   /// What the list shows (the value's name).
-  summary          String
-  requestedById    String?        @map("requested_by_id") @db.Uuid
-  requestedAt      DateTime       @default(now()) @map("requested_at") @db.Timestamptz(6)
-  dueAt            DateTime?      @map("due_at") @db.Timestamptz(6)
-  status           ApprovalStatus @default(FOR_APPROVAL)
+  summary           String
+  requestedById     String?        @map("requested_by_id") @db.Uuid
+  requestedAt       DateTime       @default(now()) @map("requested_at") @db.Timestamptz(6)
+  dueAt             DateTime?      @map("due_at") @db.Timestamptz(6)
+  status            ApprovalStatus @default(FOR_APPROVAL)
   /// The source's own word for the decision (MERGED, KEPT_LOCAL, ADOPTED for a list value).
-  outcome          String?
-  decidedById      String?        @map("decided_by_id") @db.Uuid
+  outcome           String?
+  decidedById       String?        @map("decided_by_id") @db.Uuid
   /// Substitutes (build step 3): for whom it was decided.
-  decidedForId     String?        @map("decided_for_id") @db.Uuid
-  decidedAt        DateTime?      @map("decided_at") @db.Timestamptz(6)
-  reason           String?
-  comment          String?
-  version          Int            @default(1)
-  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
+  decidedForId      String?        @map("decided_for_id") @db.Uuid
+  decidedAt         DateTime?      @map("decided_at") @db.Timestamptz(6)
+  reason            String?
+  comment           String?
+  version           Int            @default(1)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  unit           Unit?           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_unit_id_fkey")
-  unitDepartment UnitDepartment? @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_unit_department_id_fkey")
-  requestedBy    User?           @relation("ApprovalRequestedBy", fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_requested_by_id_fkey")
-  decidedBy      User?           @relation("ApprovalDecidedBy", fields: [decidedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_decided_by_id_fkey")
-  decidedFor     User?           @relation("ApprovalDecidedFor", fields: [decidedForId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_decided_for_id_fkey")
+  unit            Unit?           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_unit_id_fkey")
+  unitDepartment  UnitDepartment? @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_unit_department_id_fkey")
+  subjectEmployee Employee?       @relation("ApprovalSubject", fields: [subjectEmployeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_subject_employee_id_fkey")
+  requestedBy     User?           @relation("ApprovalRequestedBy", fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_requested_by_id_fkey")
+  decidedBy       User?           @relation("ApprovalDecidedBy", fields: [decidedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_decided_by_id_fkey")
+  decidedFor      User?           @relation("ApprovalDecidedFor", fields: [decidedForId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_decided_for_id_fkey")
 
   @@index([source, requestedAt(sort: Desc)], map: "approval_requests_open_idx")
   @@map("approval_requests")

@@ -23,7 +23,9 @@ import { sameIdAgain } from '../../platform/same-id';
 import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { lockEmployee } from '../hr/shared';
+import { cancelApproval, closeApproval } from '../../platform/approvals/approvals.service';
 import { correctionFact } from './automatic';
+import { openCorrectionApproval, tellPerson } from './correction-messages';
 import { assignmentDepartment, matchShift, worksOn } from './clock.service';
 import { contentOf, latenessFor, versionRow, writeRecordVersion, type PauseDraft, type RecordRow, type VersionContent } from './records';
 
@@ -415,6 +417,7 @@ export async function requestCorrection(ctx: AuthContext, id: string, input: Cor
       ],
       reason,
     });
+    await openCorrectionApproval(tx, ctx, row);
     return correctionViewOf(row);
   }).catch((error: unknown) => {
     if (openAlready(error)) throw alreadyRequested();
@@ -504,6 +507,7 @@ export async function withdrawCorrection(ctx: AuthContext, id: string, input: { 
       action: 'STATUS_CHANGE',
       changes: [{ field: 'state', old: 'PENDING', new: 'WITHDRAWN' }],
     });
+    await cancelApproval(tx, ctx, { entityType: 'CorrectionRequest', entityId: id, reason: 'withdrawn' });
     return correctionViewOf(updated);
   });
 }
@@ -595,11 +599,22 @@ async function writeApproved(
 const provesOnTime = (before: RecordRow | null, after: RecordRow) =>
   before !== null && before.lateBeyondTolerance && !after.lateBeyondTolerance && after.versionReason !== 'VOIDED';
 
-/** T-22, T-36: an approved employee-caused correction's MAX fact, with the threshold of the day. */
-async function employeeCausedFact(tx: Tx, c: CorrectionRequest, ordinal: number, now: Date): Promise<void> {
+/**
+ * T-22, T-36: an approved employee-caused correction's MAX fact, with the threshold of the day. Answers whether it
+ * costs a point (the fact written, and its number at the threshold or beyond): the message says so.
+ */
+async function employeeCausedFact(tx: Tx, c: CorrectionRequest, ordinal: number, now: Date): Promise<boolean> {
   const threshold = await getSetting(tx, TIME_CLOCK_SETTINGS.maxThreshold, { unitId: c.unitId, at: now });
-  await correctionFact(tx, c, ordinal, threshold, now);
+  return (await correctionFact(tx, c, ordinal, threshold, now)) && ordinal >= threshold;
 }
+
+const aboutOf = (c: Pick<CorrectionRequest, 'id' | 'employeeId' | 'unitId' | 'recordKey' | 'workDate'>) => ({
+  employeeId: c.employeeId,
+  unitId: c.unitId,
+  correctionId: c.id,
+  recordKey: c.recordKey,
+  workDate: c.workDate,
+});
 
 /** Who decides, with what capacity (T-20): the whole hotel (ALL) is the management, a department scope its head. */
 const capacityOf = (scopes: readonly string[]) => (scopes.includes('ALL') ? ('ADMIN' as const) : ('DEPARTMENT_HEAD' as const));
@@ -657,6 +672,14 @@ export async function decideCorrection(ctx: AuthContext, id: string, input: Deci
     if (input.outcome === 'REJECT') {
       const updated = await tx.correctionRequest.update({ where: { id }, data: { state: 'REJECTED', ...decided } });
       await audit([{ field: 'state', old: 'PENDING', new: 'REJECTED' }]);
+      await closeApproval(tx, ctx, { entityType: 'CorrectionRequest', entityId: id, status: 'REJECTED', outcome: 'REJECT', reason });
+      await tellPerson(
+        tx,
+        'time.correction.decided',
+        aboutOf(row),
+        { outcome: 'REJECT', reason: reason ?? '', max: 'no' },
+        ctx.principal.userId,
+      );
       return { correction: correctionViewOf(updated), recordVersionId: null };
     }
     const target = row.target as RequestTarget;
@@ -698,7 +721,15 @@ export async function decideCorrection(ctx: AuthContext, id: string, input: Deci
       { field: 'approvedValue', old: row.originalValue ?? null, new: updated.approvedValue },
     ]);
     await recordAudit(tx, ctx, version, row.number, current ? sessionJson(sessionOf(current)) : null, reason);
-    if (ordinal !== null) await employeeCausedFact(tx, updated, ordinal, ctx.now);
+    const counted = ordinal !== null && (await employeeCausedFact(tx, updated, ordinal, ctx.now));
+    await closeApproval(tx, ctx, { entityType: 'CorrectionRequest', entityId: id, status: 'APPROVED', outcome: input.outcome, reason });
+    await tellPerson(
+      tx,
+      'time.correction.decided',
+      aboutOf(updated),
+      { outcome: input.outcome, reason: reason ?? '', max: counted ? 'yes' : 'no' },
+      ctx.principal.userId,
+    );
     return { correction: correctionViewOf(updated), recordVersionId: version.id };
   });
 }
@@ -901,6 +932,7 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
     });
     await recordAudit(tx, ctx, written, number, before ? sessionJson(before) : null, reason);
     if (ordinal !== null) await employeeCausedFact(tx, row, ordinal, ctx.now);
+    await tellPerson(tx, 'time.record.changed', aboutOf({ ...row, recordKey: written.recordKey }), { reason }, ctx.principal.userId);
     return { correction: correctionViewOf(row), recordVersionId: written.id };
   });
 }

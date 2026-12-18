@@ -20,7 +20,7 @@ import { api, apiPage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDateTime } from '@/lib/format';
 
-const KINDS = ['masterdata.local-value'] as const;
+const KINDS = ['masterdata.local-value', 'time.correction'] as const;
 
 export function ApprovalsList({ initial, source, open }: { initial: ApprovalList; source: string | null; open: string | null }) {
   const t = useTranslations('approvals');
@@ -32,7 +32,8 @@ export function ApprovalsList({ initial, source, open }: { initial: ApprovalList
     const page = await apiPage<{ items: ApprovalRow[] }>(`/approvals?${params.toString()}`);
     return { data: page.data.items, meta: page.meta };
   });
-  const kindLabel = (key: string) => (key === 'masterdata.local-value' ? t('kind-local-value') : key);
+  const kindLabel = (key: string) =>
+    key === 'masterdata.local-value' ? t('kind-local-value') : key === 'time.correction' ? t('kind-time-correction') : key;
   const href = (key: string | null) => (key ? `/approvals?source=${encodeURIComponent(key)}` : '/approvals');
   const done = () => {
     setOpened(null);

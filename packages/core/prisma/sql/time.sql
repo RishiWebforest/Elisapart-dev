@@ -4,7 +4,8 @@
 -- Review 10: 20261219110000_review_10_fixes_clock (the mark LATE_CLOCK_OUT).
 -- Part 3: 20261219120000_time_corrections (corrections, the MAX outbox, the pause key, the work day kept; the column
 -- approval_requests.unit_department_id is in the migration); 20261219130000_time_corrections_admin (the target RECORD,
--- the deferrable key to the resulting version).
+-- the deferrable key to the resulting version); 20261219140000_time_corrections_approvals (approval_requests.subject_employee_id
+-- for My Approvals, T-39; the search kind 'time-correction').
 -- The record-type checks are in the migration (rule RT-2).
 
 -- ── Enums ──

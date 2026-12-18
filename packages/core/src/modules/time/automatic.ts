@@ -11,6 +11,7 @@ import { writeAudit } from '../../platform/audit/audit.service';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
 import { newId } from '../../platform/ids';
 import { allocateProcessNumber } from '../../platform/numbering/numbering.service';
+import { openCorrectionApproval, tellPerson } from './correction-messages';
 import type { RecordRow } from './records';
 import { timeClockOn } from './shared';
 
@@ -77,7 +78,7 @@ export async function openAutomaticCorrections(tx: Tx, version: RecordRow, now: 
       entityId: id,
       at: now,
     });
-    await tx.correctionRequest.create({
+    const row = await tx.correctionRequest.create({
       data: {
         id,
         unitId: version.unitId,
@@ -106,6 +107,15 @@ export async function openAutomaticCorrections(tx: Tx, version: RecordRow, now: 
         { field: 'target', old: null, new: mark.target },
       ],
     });
+    // T-39, T-35: it waits in My Approvals (asked by nobody), and the person is asked to complete it.
+    await openCorrectionApproval(tx, null, row);
+    await tellPerson(
+      tx,
+      'time.correction.complete',
+      { employeeId: row.employeeId, unitId: row.unitId, correctionId: id, recordKey: row.recordKey, workDate: row.workDate },
+      { target: mark.target },
+      null,
+    );
     opened += 1;
   }
   return opened;

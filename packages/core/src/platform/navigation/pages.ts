@@ -82,7 +82,11 @@ export const PAGES: readonly PageDef[] = [
     href: '/approvals',
     section: 'areas',
     module: 'platform',
-    anyOf: [{ module: 'admin', groupRight: 'admin.master_data_central' }],
+    anyOf: [
+      { module: 'admin', groupRight: 'admin.master_data_central' },
+      // Step 6 part 3 (T-39): time corrections, for the management and the heads given the right.
+      { module: 'time', right: 'time.correction_decide' },
+    ],
   },
   { key: 'employees', href: '/admin/employees', section: 'administration', module: 'hr', right: 'hr.employee_view', beyondOwn: true },
   // ADM-59, ADM-60 (step 4): the hotel's apartments and areas.

@@ -11,9 +11,10 @@ import { AppError } from '../errors';
 import { newId } from '../ids';
 import { isUuid } from '../lists';
 import { notify } from '../notifications/notify';
+import { SYSTEM_ACTOR } from '../actor';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
-import { APPROVAL_SOURCES, APPROVAL_SOURCE_KEYS, isApprovalSource, type ApprovalSourceKey } from './sources';
+import { APPROVAL_SOURCES, APPROVAL_SOURCE_KEYS, isApprovalSource, type ApprovalSource, type ApprovalSourceKey } from './sources';
 
 export type ApprovalStatus = 'FOR_APPROVAL' | 'APPROVED' | 'REJECTED' | 'RETURNED' | 'CANCELLED';
 
@@ -53,17 +54,38 @@ const holdsGroup = (ctx: AuthContext, right: string) => {
   const info = ctx.grants.group.get(right);
   return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
 };
-const holdsIn = (ctx: AuthContext, right: string, unitId: string) => {
+const scopesIn = (ctx: AuthContext, right: string, unitId: string): readonly string[] => {
   const info = ctx.grants.units.get(unitId)?.get(right);
-  return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+  return info !== undefined && info.missing.length === 0 ? info.scopes.filter((scope) => scope !== 'SUMMARY') : [];
 };
+const holdsIn = (ctx: AuthContext, right: string, unitId: string) => scopesIn(ctx, right, unitId).length > 0;
+
+/**
+ * T-39: in one hotel, which requests of a source routed by department the reader may decide: all with the right for the
+ * whole hotel, those of the departments they head today with DEPARTMENT; null: none.
+ */
+function departmentsIn(ctx: AuthContext, source: ApprovalSource, unitId: string): Record<string, unknown> | null {
+  const scopes = scopesIn(ctx, source.right, unitId);
+  if (scopes.includes('ALL')) return { unitId };
+  const headed = ctx.headedDepartments.get(unitId) ?? [];
+  return scopes.includes('DEPARTMENT') && headed.length > 0 ? { unitId, unitDepartmentId: { in: headed } } : null;
+}
+
+/** T-39: never the reader's own (a request without a subject is not excluded). */
+const notMine = (ctx: AuthContext) =>
+  ctx.principal.employeeId ? { OR: [{ subjectEmployeeId: null }, { subjectEmployeeId: { not: ctx.principal.employeeId } }] } : {};
 
 /** AP-2: the requests of a source the reader may decide, as a condition (null: none). */
 function decidable(ctx: AuthContext, key: ApprovalSourceKey) {
-  const source = APPROVAL_SOURCES[key];
+  const source: ApprovalSource = APPROVAL_SOURCES[key];
   if (source.level === 'group') return holdsGroup(ctx, source.right) ? { source: key } : null;
+  const own = source.notToSubject ? notMine(ctx) : {};
+  if (source.byDepartment) {
+    const branches = ctx.grants.unitIds.map((unitId) => departmentsIn(ctx, source, unitId)).filter((b) => b !== null);
+    return branches.length > 0 ? { AND: [{ source: key }, { OR: branches }, own] } : null;
+  }
   const units = ctx.grants.unitIds.filter((unitId) => holdsIn(ctx, source.right, unitId));
-  return units.length > 0 ? { source: key, unitId: { in: units } } : null;
+  return units.length > 0 ? { AND: [{ source: key }, { unitId: { in: units } }, own] } : null;
 }
 
 function mine(ctx: AuthContext, only?: string | null) {
@@ -72,12 +94,25 @@ function mine(ctx: AuthContext, only?: string | null) {
   return conditions.length > 0 ? { OR: conditions } : null;
 }
 
-/** May this person decide requests of this source in this hotel? (The fan-out asks too.) */
-export function mayDecide(ctx: AuthContext, key: string, unitId: string | null): boolean {
+/** Where a request stands, for `mayDecide`: its hotel, and for the sources that ask, its department and subject. */
+export interface ApprovalPlace {
+  unitId: string | null;
+  unitDepartmentId?: string | null;
+  subjectEmployeeId?: string | null;
+}
+
+/** May this person decide requests of this source there? (The fan-out asks too, through `getApproval`.) */
+export function mayDecide(ctx: AuthContext, key: string, place: ApprovalPlace): boolean {
   if (!isApprovalSource(key)) return false;
-  const source = APPROVAL_SOURCES[key];
+  const source: ApprovalSource = APPROVAL_SOURCES[key];
+  if (source.notToSubject && place.subjectEmployeeId && place.subjectEmployeeId === ctx.principal.employeeId) return false;
   if (source.level === 'group') return holdsGroup(ctx, source.right);
-  return unitId !== null && holdsIn(ctx, source.right, unitId);
+  if (place.unitId === null) return false;
+  if (!source.byDepartment) return holdsIn(ctx, source.right, place.unitId);
+  const scopes = scopesIn(ctx, source.right, place.unitId);
+  if (scopes.includes('ALL')) return true;
+  const headed = ctx.headedDepartments.get(place.unitId) ?? [];
+  return scopes.includes('DEPARTMENT') && !!place.unitDepartmentId && headed.includes(place.unitDepartmentId);
 }
 
 const include = {
@@ -106,13 +141,18 @@ export interface OpenApprovalInput {
   unitId: string | null;
   entityId: string;
   summary: string;
+  /** T-39: the record's department, for a source routed by department. */
+  unitDepartmentId?: string | null;
+  /** T-39: the person the request is about, for a source that never shows it to them. */
+  subjectEmployeeId?: string | null;
 }
 
 /**
  * AP-1: a request for a decision, in the caller's transaction; who may decide is told (AP-5,
- * `approvals.requested`). A record that already waits keeps its one open request.
+ * `approvals.requested`). A record that already waits keeps its one open request. `ctx` null: the portal opened it
+ * (an automatic correction, T-34), asked by nobody.
  */
-export async function openApproval(tx: Tx, ctx: AuthContext, input: OpenApprovalInput): Promise<string> {
+export async function openApproval(tx: Tx, ctx: AuthContext | null, input: OpenApprovalInput): Promise<string> {
   const source = APPROVAL_SOURCES[input.source];
   const open = await tx.approvalRequest.findFirst({
     where: { entityType: source.recordType, entityId: input.entityId, kind: 'DECISION', status: 'FOR_APPROVAL' },
@@ -120,6 +160,7 @@ export async function openApproval(tx: Tx, ctx: AuthContext, input: OpenApproval
   });
   if (open) return open.id;
   const id = newId();
+  const now = ctx?.now ?? new Date();
   await tx.approvalRequest.create({
     data: {
       id,
@@ -128,11 +169,13 @@ export async function openApproval(tx: Tx, ctx: AuthContext, input: OpenApproval
       entityType: source.recordType,
       entityId: input.entityId,
       summary: input.summary,
-      requestedById: ctx.principal.userId,
-      requestedAt: ctx.now,
+      unitDepartmentId: input.unitDepartmentId ?? null,
+      subjectEmployeeId: input.subjectEmployeeId ?? null,
+      requestedById: ctx?.principal.userId ?? null,
+      requestedAt: now,
     },
   });
-  await writeAudit(tx, actorOf(ctx, input.unitId), {
+  await writeAudit(tx, ctx ? actorOf(ctx, input.unitId) : SYSTEM_ACTOR, {
     unitId: input.unitId,
     module: 'platform',
     entityType: 'ApprovalRequest',
@@ -151,18 +194,21 @@ export async function openApproval(tx: Tx, ctx: AuthContext, input: OpenApproval
       source.level === 'group'
         ? { groupHolders: { right: source.right } }
         : { holders: { right: source.right, unitId: input.unitId as string } },
-    actorUserId: ctx.principal.userId,
+    actorUserId: ctx?.principal.userId ?? null,
     params: {
       summary: input.summary,
-      kind: input.source === 'masterdata.local-value' ? 'localValue' : 'other',
+      kind: KIND_OF[input.source],
       hotel: hotel?.shortName ?? '',
-      actor: ctx.principal.displayName,
+      actor: ctx?.principal.displayName ?? SYSTEM_ACTOR.label,
       href: `/approvals?open=${id}`,
     },
     dedupeKey: `approvals.requested:${id}`,
   });
   return id;
 }
+
+/** The word `approvals.requested` names each kind by. */
+const KIND_OF: Record<ApprovalSourceKey, string> = { 'masterdata.local-value': 'localValue', 'time.correction': 'timeCorrection' };
 
 /** The open request of a record, held for the rest of the transaction (two decisions: one waits). */
 async function openOf(tx: Tx, entityType: string, entityId: string): Promise<{ id: string; unitId: string | null } | null> {
@@ -312,7 +358,7 @@ export async function getApproval(ctx: AuthContext, id: string): Promise<Approva
   if (!isUuid(id)) throw notFound();
   return withScope(scopeOf(ctx), async (tx) => {
     const row = await loadRequest(tx, { id });
-    if (!row || !mayDecide(ctx, row.source, row.unitId)) throw notFound();
+    if (!row || !mayDecide(ctx, row.source, row)) throw notFound();
     return {
       ...rowOf(row),
       status: row.status,

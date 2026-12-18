@@ -76,6 +76,9 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 | `security.sign-in.suspicious` | `writeSecurityEvent` |
 | `masterdata.value.reviewed` | `reviewMasterValue` (hotel's `admin.master_data_local` holders and whoever added the value, once each) |
 | `time.kiosk.pin-paused` (review 10 D-1) | `identify` (modules/time), to holders of `admin.kiosk_devices_manage` in the phone's hotel |
+| `time.correction.complete` (step 6 part 3, T-34) | `openAutomaticCorrections` (modules/time), to the person's active account; record `CorrectionRequest` |
+| `time.correction.decided` (T-20, T-22) | `decideCorrection`, to the person; `outcome`, `reason`, `max` (`yes`: the approval costs a MAX point) |
+| `time.record.changed` (T-24) | `editRecord`, to the person; record `TimeRecord` by its key |
 | `tasks.task.due`, `tasks.task.overdue`, `system.push.test` | `fireDueReminders` (task reminders), `sendTestPush` (SA-11) |
 
 ## Tests

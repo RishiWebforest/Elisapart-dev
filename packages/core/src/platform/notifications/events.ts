@@ -675,11 +675,11 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     recordType: 'ApprovalRequest',
     title: both('Wartet auf Ihre Entscheidung: {summary}', 'Waiting for your decision: {summary}'),
     line: both(
-      '{kind, select, localValue {Neuer lokaler Wert von {hotel}} other {Eine Anfrage}}, von {actor}.',
-      '{kind, select, localValue {A new local value from {hotel}} other {A request}}, by {actor}.',
+      '{kind, select, localValue {Neuer lokaler Wert von {hotel}} timeCorrection {Zeitkorrektur in {hotel}} other {Eine Anfrage}}, von {actor}.',
+      '{kind, select, localValue {A new local value from {hotel}} timeCorrection {Time correction in {hotel}} other {A request}}, by {actor}.',
     ),
-    // The value's name today (a local list value). A module whose summary names a person says so here.
-    values: { summary: 'record' },
+    // A local list value's name, or (step 6 part 3) a time correction's person and day: a person's name, so treated as one.
+    values: { summary: 'person' },
   },
   // ── Privacy (slice 2g, DP-2, DP-4; the group "System", which cannot be switched off) ──────────
   {
@@ -1042,6 +1042,58 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     title: both('Dein Dienst vom {date} wurde um {time} automatisch beendet', 'Your shift of {date} was ended at {time} by the portal'),
     line: both('Stimmt die Zeit nicht, melde dich bei der Hotelleitung.', 'If the time is wrong, please tell the hotel management.'),
     values: { date: 'record', time: 'record' },
+  },
+  {
+    // Step 6 part 3 (T-34, T-35): to the person: the portal set a time (a forgotten pause end, a session it closed, a
+    // late clock-out); they complete it with the right time and a reason.
+    key: 'time.correction.complete',
+    group: 'time',
+    module: 'time',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'CorrectionRequest',
+    title: both(
+      'Bitte {target, select, PAUSE_END {Pausenende} other {Dienstende}} vom {date} nachtragen',
+      'Please add the {target, select, PAUSE_END {pause end} other {work end}} of {date}',
+    ),
+    line: both(
+      'Das Portal hat die Zeit gesetzt. Trage die richtige Zeit mit einem Grund nach.',
+      'The portal set the time. Add the right time with a reason.',
+    ),
+    values: { target: 'record', date: 'record' },
+  },
+  {
+    // Step 6 part 3 (T-20, T-22): to the person: their correction was decided; "zählt −1 MAX-Punkt" where it counts.
+    key: 'time.correction.decided',
+    group: 'time',
+    module: 'time',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'CorrectionRequest',
+    title: both(
+      'Deine Korrektur vom {date} wurde {outcome, select, REJECT {abgelehnt} other {genehmigt}}',
+      'Your correction of {date} was {outcome, select, REJECT {rejected} other {approved}}',
+    ),
+    line: both(
+      '{outcome, select, REJECT {Grund: {reason}} other {{max, select, yes {Zählt −1 MAX-Punkt.} other {Die Zeit ist geändert.}}}}',
+      '{outcome, select, REJECT {Reason: {reason}} other {{max, select, yes {Counts −1 MAX point.} other {The time is changed.}}}}',
+    ),
+    values: { date: 'record', outcome: 'record', reason: 'text', max: 'record' },
+  },
+  {
+    // Step 6 part 3 (T-24): to the person: the management changed their record directly.
+    key: 'time.record.changed',
+    group: 'time',
+    module: 'time',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'TimeRecord',
+    title: both('Die Hotelleitung hat deine Zeit vom {date} geändert', 'The management changed your time of {date}'),
+    line: both('Grund: {reason}', 'Reason: {reason}'),
+    values: { date: 'record', reason: 'text' },
   },
   {
     // To whoever manages the hotel's reception phones: too many wrong PINs paused the pad (review 10 F-01, D-1).

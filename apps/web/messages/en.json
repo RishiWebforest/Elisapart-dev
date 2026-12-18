@@ -580,6 +580,7 @@
     "kind-all": "All",
     "kind-filter": "Kind",
     "kind-local-value": "Local master data value",
+    "kind-time-correction": "Time correction",
     "my-approvals": "My approvals",
     "new-approvals-appear-here-at": "New approvals appear here at once and in the Info Board. Decided items are in the history of each record.",
     "no-longer-needed": "No longer needed",

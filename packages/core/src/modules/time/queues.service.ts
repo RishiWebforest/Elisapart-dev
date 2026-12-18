@@ -304,3 +304,14 @@ export async function correctionDetail(ctx: AuthContext, id: string): Promise<Co
     };
   });
 }
+
+/** The fan-out's question for a correction's messages: may this person open its page? */
+export async function correctionMessageAccess(ctx: AuthContext, id: string): Promise<boolean> {
+  try {
+    await correctionDetail(ctx, id);
+    return true;
+  } catch (error) {
+    if (error instanceof AppError) return false;
+    throw error;
+  }
+}
