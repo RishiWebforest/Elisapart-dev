@@ -186,7 +186,7 @@ describe('deadlines, versions, taking back (AK-4 to AK-6)', () => {
     expect(planned.filter((row) => row.purpose === 'due').length).toBeGreaterThanOrEqual(2);
     expect(planned.at(-1)).toEqual({ purpose: 'missed', recipient_user_id: director });
     // The deadline passes without a confirmation.
-    await fireDueReminders({ now: new Date(due.getTime() + 60_000) });
+    await fireDueReminders({ now: new Date(due.getTime() + 60_000), only: { entityType: 'Acknowledgment', entityId: id } });
     await deliverNotifications();
     const board = await infoBoard(await as(director));
     expect([...board.pinned, ...board.items].some((item) => item.event === 'acknowledgments.missed')).toBe(true);
