@@ -329,6 +329,8 @@ export interface BoardRow extends Omit<LiveRow, 'status' | 'group' | 'sinceAt' |
   remindedAt: Date | null;
   /** The number on the person's record, for "Anrufen", when the reader may see that record (E-1); else null. */
   phone: string | null;
+  /** Part 3 (slice 3d-2): the open session's record key ("Dienst beenden (Zeitkorrektur)"); null for a planned shift. */
+  recordKey: string | null;
 }
 
 export interface LiveBoardView {
@@ -338,6 +340,9 @@ export interface LiveBoardView {
   counts: Record<LiveGroup, number> & { planned: number; missingStart: number; missingEnd: number };
   /** Whether the reader may set and end statuses here (T-14, "Status manuell setzen"); never while viewing as another person. */
   mayStatus: boolean;
+  /** Part 3 (slice 3d-2): "Dienst beenden (Zeitkorrektur)" (T-24): the edit right in the hotel; never while viewing as
+   * another person. The reader's own session is refused by the service. */
+  mayEnd: boolean;
   /** The hotel's settings the board names: when the reminders go out, and when the portal closes a session. */
   /** `closeGraceMinutes` (review 10 D-2): the portal closes a session with a planned end once that end plus the
    * missing-end reminder and this grace has passed. */
@@ -432,6 +437,7 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         missingEnd,
         remindedAt: missingEnd ? remindedAt(session.shiftKey, MISSING_END, plannedEnd) : null,
         phone: phoneOf(session.employeeId),
+        recordKey: session.recordKey,
       };
     });
     for (const shift of waiting) {
@@ -461,10 +467,12 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         missingEnd: false,
         remindedAt: missing ? remindedAt(shift.shiftKey, MISSING_START, shift.startAt) : null,
         phone: phoneOf(shift.employeeId),
+        recordKey: null,
       });
     }
     rows.sort(byName);
     const mayStatus = !ctx.viewAs && (await can(tx, ctx, 'time.status_set_manual', { unitId, access: 'write' }));
+    const mayEnd = !ctx.viewAs && (await can(tx, ctx, 'time.records_edit', { unitId, access: 'write' }));
     const maxOpenHours = await getSetting(tx, TIME_CLOCK_SETTINGS.maxOpenHours, at);
     const closeGraceMinutes = await getSetting(tx, TIME_CLOCK_SETTINGS.closeGraceMinutes, at);
     return {
@@ -478,6 +486,7 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         missingEnd: rows.filter((r) => r.missingEnd).length,
       },
       mayStatus,
+      mayEnd,
       settings: { missingStartMinutes: missingStart, missingEndMinutes, maxOpenHours, closeGraceMinutes },
     };
   });

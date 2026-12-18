@@ -84,6 +84,19 @@ export const PAGES: readonly PageDef[] = [
     entry: 'roster-time',
   },
   { key: 'time-status', href: '/time', section: 'areas', module: 'time', right: 'time.clock_own', hidden: true, entry: 'roster-time' },
+  // DH-04 (step 6, part 3, slice 3d-2): the corrections of a head's departments, tab "Korrekturen" of "Abteilung"; with
+  // `time.correction_decide` for a department they head (given by hand, decision of 31 Oct 2026). It stands before the
+  // overview: the first page whose address fits wins.
+  {
+    key: 'department-corrections',
+    href: '/department/corrections',
+    section: 'areas',
+    module: 'time',
+    right: 'time.correction_decide',
+    departmentOnly: true,
+    hidden: true,
+    entry: 'department',
+  },
   // DH-01, DH-02 (step 5, part 3): a department head's overview and the draft of their department.
   {
     key: 'department',

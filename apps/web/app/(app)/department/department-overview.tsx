@@ -6,11 +6,11 @@ import type { DepartmentOverview, LiveRow } from '@elisapart/core';
 import { CalendarClock, MessageSquare, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
+import type { ReactNode } from 'react';
 import { ListEmpty } from '@/components/admin/list-empty';
 import { ListRow } from '@/components/admin/list-row';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
-import { SectionTabs } from '@/components/admin/section-tabs';
 import { Alert } from '@/components/ui/alert';
 import { formatTime } from '@/lib/format';
 
@@ -20,11 +20,14 @@ export function DepartmentOverviewPage({
   hotel,
   view,
   live = [],
+  tabs,
 }: {
   hotel: string | null;
   view: DepartmentOverview | null;
   /** T-31: the live status of today's people who are in service (none where the time clock is not used). */
   live?: LiveRow[];
+  /** The tab row of "Abteilung" (`DepartmentTabs`). */
+  tabs: ReactNode;
 }) {
   const t = useTranslations('departmenthead');
   const tNav = useTranslations('nav');
@@ -42,10 +45,6 @@ export function DepartmentOverviewPage({
   };
   const locale = useLocale();
   const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' });
-  const tabs = [
-    { href: '/department', label: t('overview') },
-    { href: '/department/roster-draft', label: t('draft') },
-  ];
   if (!view)
     return (
       <div className="flex flex-col gap-6">
@@ -59,7 +58,7 @@ export function DepartmentOverviewPage({
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={tNav('department')} subtitle={t('subtitle', { hotel: hotel ?? '', count: view.departments.length })} />
-      <SectionTabs label={tNav('department')} tabs={tabs} current="/department" />
+      {tabs}
       {view.drafts.length > 0 ? (
         <section className="flex flex-col gap-2" data-drafts>
           <h2 className="text-base font-semibold">{t('drafts-waiting')}</h2>

@@ -2903,7 +2903,12 @@
     "status-set": "{name}'s status set",
     "subtitle": "{hotel} · {weekday}, {date} · as of {time}",
     "title": "Status in house",
-    "where-home-office": "Home office"
+    "where-home-office": "Home office",
+    "end-session": "End shift (time correction)",
+    "end-session-save": "End shift",
+    "end-session-since": "On duty since {time}. An open break ends with the shift; the person gets a message.",
+    "end-session-at": "End of shift",
+    "session-ended": "Shift of {name} ended."
   },
   "locations": {
     "add-apartment": "Add apartment",
@@ -7419,7 +7424,8 @@
     "this-week": "This week",
     "today": "Today",
     "week-navigation": "Choose week",
-    "your-comment": "Your comment on the draft"
+    "your-comment": "Your comment on the draft",
+    "corrections": "Corrections"
   },
   "rosterprint": {
     "back": "Back to roster",
@@ -7614,7 +7620,7 @@
     "not-completed-hint": "The person has not added a time yet: approve with a time of your own or reject (the portal's time stays).",
     "automatic": "created automatically",
     "auto-reason": "automatic: {entry} missing",
-    "own-request": "Own request",
+    "own-request": "Own request: management decides",
     "max-point-title": "MAX effect: −1 point (correction no. {ordinal} in {month})",
     "max-so-far": "{name}: {count} employee-caused corrections in {month} so far. Cause technical or management → no effect.",
     "max-counts-title": "Counts for MAX: employee-caused correction no. {ordinal} in {month}",
@@ -7650,6 +7656,14 @@
     "automatic-only": "Automatic only",
     "show-all": "Show all",
     "footnote": "Only approved, employee-caused corrections count for MAX: from no. {threshold} in a calendar month, −1 point each. A rejection needs a reason. Department heads decide only for their department and only with the right.",
-    "decide-here": "Decide"
+    "decide-here": "Decide",
+    "department-title": "Department corrections",
+    "department-intro": "You decide the corrections of your department because the management gave you the right. Your own requests are always decided by the management.",
+    "decided-in": "Decided in {month}",
+    "decided-on": "decided on {date}",
+    "previous-month": "Previous month",
+    "next-month": "Next month",
+    "department-footnote": "Only approved, employee-caused corrections count for MAX: from no. {threshold} in a calendar month, −1 point each. A rejection needs a reason.",
+    "waiting-completion": "Waiting for completion"
   }
 }

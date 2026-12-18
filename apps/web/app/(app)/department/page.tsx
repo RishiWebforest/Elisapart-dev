@@ -6,7 +6,9 @@
 import { accessToPath, colleaguesOf, departmentOverview, type LiveRow } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
+import { DepartmentTabs } from '@/components/department/department-tabs';
 import { orNotFound } from '@/server/admin-page';
+import { departmentTabsFor, headedUnitOf } from '@/server/department-tabs';
 import { requirePage } from '@/server/pages';
 import { DepartmentOverviewPage } from './department-overview';
 
@@ -17,10 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function Page() {
   const { overview, ctx } = await requirePage();
-  // The active hotel if the person heads a department there, else the first one they head in.
-  const headed = [...(ctx.headedDepartments?.keys() ?? [])];
-  const active = overview.session.activeUnitId;
-  const unitId = active && headed.includes(active) ? active : headed[0];
+  const unitId = headedUnitOf(ctx, overview.session.activeUnitId);
   const unit = (overview.units ?? []).find((u) => u.id === unitId);
   const view = unitId ? await orNotFound(() => departmentOverview(ctx, unitId)) : null;
   // T-31: only where the head sees colleagues (the right and the time module's stage, as EMP-08), and only today's people.
@@ -34,6 +33,7 @@ export default async function Page() {
       hotel={unit ? unit.shortName : null}
       view={view ? JSON.parse(JSON.stringify(view)) : null}
       live={JSON.parse(JSON.stringify(live))}
+      tabs={<DepartmentTabs shown={await departmentTabsFor(ctx, unitId)} current="/department" />}
     />
   );
 }

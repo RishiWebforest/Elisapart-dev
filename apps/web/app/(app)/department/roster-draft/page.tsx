@@ -3,7 +3,9 @@
 import { berlinDate, draftComments, isUuid, mondayOf, rosterWeek } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
+import { DepartmentTabs } from '@/components/department/department-tabs';
 import { orNotFound } from '@/server/admin-page';
+import { departmentTabsFor, headedUnitOf } from '@/server/department-tabs';
 import { requirePage } from '@/server/pages';
 import { HeadDraft } from './head-draft';
 
@@ -17,9 +19,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export default async function Page({ searchParams }: { searchParams: Promise<{ week?: string; department?: string }> }) {
   const { week, department } = await searchParams;
   const { overview, ctx } = await requirePage();
-  const headed = [...(ctx.headedDepartments?.keys() ?? [])];
-  const active = overview.session.activeUnitId;
-  const unitId = active && headed.includes(active) ? active : headed[0];
+  const unitId = headedUnitOf(ctx, overview.session.activeUnitId);
   const today = berlinDate(new Date());
   // Without a week: the coming week, which is what heads comment on.
   const asked =
@@ -36,6 +36,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
       view={view ? JSON.parse(JSON.stringify(view)) : null}
       comments={JSON.parse(JSON.stringify(comments))}
       thisWeek={mondayOf(today)}
+      tabs={<DepartmentTabs shown={await departmentTabsFor(ctx, unitId)} current="/department/roster-draft" />}
     />
   );
 }

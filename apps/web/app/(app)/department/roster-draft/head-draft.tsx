@@ -7,12 +7,11 @@ import { CalendarDays, ChevronLeft, ChevronRight, MessageSquare } from 'lucide-r
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { selectClass, textareaClass } from '@/components/admin/form';
 import { ListEmpty } from '@/components/admin/list-empty';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
-import { SectionTabs } from '@/components/admin/section-tabs';
 import { SHIFT_COLOUR_HEX } from '@/components/roster/shift-colour';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -23,7 +22,17 @@ import { newId } from '@/lib/ids';
 const DAY_MS = 86_400_000;
 const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
-export function HeadDraft({ view, comments, thisWeek }: { view: RosterWeekView | null; comments: DraftComment[]; thisWeek: string }) {
+export function HeadDraft({
+  view,
+  comments,
+  thisWeek,
+  tabs,
+}: {
+  view: RosterWeekView | null;
+  comments: DraftComment[];
+  thisWeek: string;
+  tabs: ReactNode;
+}) {
   const t = useTranslations('departmenthead');
   const tNav = useTranslations('nav');
   const locale = useLocale();
@@ -35,10 +44,6 @@ export function HeadDraft({ view, comments, thisWeek }: { view: RosterWeekView |
   const [problem, setProblem] = useState<string | null>(null);
   const dayHead = new Intl.DateTimeFormat(locale, { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
   const asDate = (day: string) => new Date(`${day}T00:00:00Z`);
-  const tabs = [
-    { href: '/department', label: t('overview') },
-    { href: '/department/roster-draft', label: t('draft') },
-  ];
   if (!view)
     return (
       <div className="flex flex-col gap-6">
@@ -72,7 +77,7 @@ export function HeadDraft({ view, comments, thisWeek }: { view: RosterWeekView |
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={tNav('department')} subtitle={t('draft-subtitle', { week: view.isoWeek })} />
-      <SectionTabs label={tNav('department')} tabs={tabs} current="/department/roster-draft" />
+      {tabs}
       <nav aria-label={t('week-navigation')} className="flex items-center gap-1">
         <Link
           href={href(addDays(view.weekStart, -7))}

@@ -2903,7 +2903,12 @@
     "status-set": "Status von {name} gesetzt",
     "subtitle": "{hotel} · {weekday}, {date} · Stand {time}",
     "title": "Status im Haus",
-    "where-home-office": "Home-Office"
+    "where-home-office": "Home-Office",
+    "end-session": "Dienst beenden (Zeitkorrektur)",
+    "end-session-save": "Dienst beenden",
+    "end-session-since": "Im Dienst seit {time}. Eine offene Pause endet mit dem Dienst; die Person bekommt eine Nachricht.",
+    "end-session-at": "Dienstende",
+    "session-ended": "Dienst von {name} beendet."
   },
   "locations": {
     "add-apartment": "Apartment anlegen",
@@ -7419,7 +7424,8 @@
     "this-week": "Diese Woche",
     "today": "Heute",
     "week-navigation": "Woche wählen",
-    "your-comment": "Dein Kommentar zum Entwurf"
+    "your-comment": "Dein Kommentar zum Entwurf",
+    "corrections": "Korrekturen"
   },
   "rosterprint": {
     "back": "Zurück zum Dienstplan",
@@ -7614,7 +7620,7 @@
     "not-completed-hint": "Die Person hat noch keine Zeit nachgetragen: genehmige mit einer eigenen Zeit oder lehne ab (die Zeit des Portals bleibt).",
     "automatic": "automatisch erstellt",
     "auto-reason": "automatisch: {entry} fehlt",
-    "own-request": "Eigener Antrag",
+    "own-request": "Eigener Antrag: Hotelleitung",
     "max-point-title": "MAX-Wirkung: −1 Punkt ({ordinal}. Korrektur im {month})",
     "max-so-far": "{name}: bisher {count} mitarbeiterverursachte Korrekturen im {month}. Ursache technisch oder Hotelleitung → keine Wirkung.",
     "max-counts-title": "Zählt für MAX: {ordinal}. mitarbeiterverursachte Korrektur im {month}",
@@ -7650,6 +7656,14 @@
     "automatic-only": "Nur automatische",
     "show-all": "Alle zeigen",
     "footnote": "Nur genehmigte, mitarbeiterverursachte Korrekturen zählen für MAX: ab der {threshold}. im Kalendermonat je −1 Punkt. Eine Ablehnung braucht einen Grund. Abteilungsleitungen entscheiden nur für ihre Abteilung und nur mit dem Recht.",
-    "decide-here": "Entscheiden"
+    "decide-here": "Entscheiden",
+    "department-title": "Korrekturen der Abteilung",
+    "department-intro": "Du entscheidest Korrekturen deiner Abteilung, weil die Hotelleitung dir das Recht gegeben hat. Eigene Anträge entscheidet immer die Hotelleitung.",
+    "decided-in": "Entschieden im {month}",
+    "decided-on": "entschieden am {date}",
+    "previous-month": "Vormonat",
+    "next-month": "Nächster Monat",
+    "department-footnote": "Nur genehmigte, mitarbeiterverursachte Korrekturen zählen für MAX: ab der {threshold}. im Kalendermonat je −1 Punkt. Ablehnen braucht einen Grund.",
+    "waiting-completion": "Wartet auf Ergänzung"
   }
 }

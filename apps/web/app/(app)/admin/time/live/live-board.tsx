@@ -2,9 +2,10 @@
 // ADM-07 Live-Status (frames 187:16970 desktop, 187:17480 phone, 187:17982 missing clock-in, 187:18672 missing
 // clock-out; T-30, decision 2). One hotel: everyone in service, everyone with a published shift today who has not
 // clocked in yet ("Dienst ab 10:00"), and the missing clock-ins and clock-outs as warnings with the reminder's time.
-// Four tiles now; "Krank" comes with step 7. "Dienst beenden (Zeitkorrektur)" is part 3; "Anrufen" calls the number on
+// Four tiles now; "Krank" comes with step 7. "Anrufen" calls the number on
 // the person's record, shown only to who may see that record. "Status manuell setzen" (T-14) picks a person in service
-// and opens the status sheet of EMP-04 for them. "Nur Abweichungen zeigen" keeps the rows with something to look at
+// and opens the status sheet of EMP-04 for them; "Dienst beenden (Zeitkorrektur)" (part 3) ends a session someone forgot
+// to end (`end-session.tsx`). "Nur Abweichungen zeigen" keeps the rows with something to look at
 // (plan row 19). The page asks the server again every minute while it is visible (D-20).
 import type { BoardRow, LiveBoardView } from '@elisapart/core';
 import { ChevronRight, CircleCheck, Phone, UsersRound } from 'lucide-react';
@@ -29,6 +30,7 @@ import { listLoader, PickerField } from '@/components/ui/picker';
 import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate, formatTime, TIME_ZONE } from '@/lib/format';
+import { EndSessionSheet } from './end-session';
 
 const clock = (value: Date | string) => formatTime(new Date(value));
 /** Plan row 19: a missing start or end, lateness beyond tolerance, or a session without a planned shift. */
@@ -63,6 +65,7 @@ export function LiveBoard({
   const [open, setOpen] = useState<BoardRow | null>(null);
   const [manual, setManual] = useState(false);
   const [statusFor, setStatusFor] = useState<{ row: BoardRow; kind: StatusSheetKind } | null>(null);
+  const [ending, setEnding] = useState<(BoardRow & { recordKey: string }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -306,6 +309,11 @@ export function LiveBoard({
           row={open}
           text={textOf(open)}
           mayStatus={view.mayStatus}
+          mayEnd={view.mayEnd}
+          onEndSession={(row) => {
+            setOpen(null);
+            setEnding(row);
+          }}
           busy={busy}
           problem={problem}
           onClose={() => setOpen(null)}
@@ -323,6 +331,18 @@ export function LiveBoard({
           onContinue={(row, kind) => {
             setManual(false);
             setStatusFor({ row, kind });
+          }}
+        />
+      ) : null}
+      {ending ? (
+        <EndSessionSheet
+          row={ending}
+          unitId={view.unitId}
+          onClose={() => setEnding(null)}
+          onDone={(message) => {
+            setEnding(null);
+            setNotice(message);
+            router.refresh();
           }}
         />
       ) : null}
@@ -360,6 +380,8 @@ function RowSheet({
   row,
   text,
   mayStatus,
+  mayEnd,
+  onEndSession,
   busy,
   problem,
   onClose,
@@ -369,6 +391,8 @@ function RowSheet({
   row: BoardRow;
   text: RowText;
   mayStatus: boolean;
+  mayEnd: boolean;
+  onEndSession: (row: BoardRow & { recordKey: string }) => void;
   busy: boolean;
   problem: string | null;
   onClose: () => void;
@@ -404,6 +428,11 @@ function RowSheet({
           </div>
         ) : null}
         {mayStatus && !inService(row) ? <p className="text-sm text-fg-muted">{t('only-in-service')}</p> : null}
+        {mayEnd && row.recordKey && inService(row) && !row.isMe ? (
+          <Button variant="outline" onClick={() => onEndSession({ ...row, recordKey: row.recordKey as string })}>
+            {t('end-session')}
+          </Button>
+        ) : null}
         {row.phone ? <CallLink phone={row.phone} name={row.name} /> : null}
       </div>
     </BottomSheet>

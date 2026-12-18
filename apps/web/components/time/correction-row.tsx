@@ -1,6 +1,7 @@
 'use client';
 // One correction as a row of ADM-09 and DH-04 (T-40): who and which day, the original, what was asked ("— (noch nicht
-// ergänzt)" for an automatic one not completed), the reason, the state ("Eigener Antrag" for the reader's own), the
+// ergänzt)" for an automatic one not completed), the reason, the state ("Eigener Antrag: Hotelleitung" for the reader's
+// own, "Wartet auf Ergänzung" for an automatic one not completed), the
 // cause with the MAX point where it counts (T-22, T-36).
 import type { CorrectionRow } from '@elisapart/core';
 import { useLocale, useTranslations } from 'next-intl';
@@ -12,6 +13,8 @@ export interface CorrectionLine {
   who: string;
   original: string;
   requested: string;
+  /** What was approved (the requested value unless adjusted). */
+  approved: string;
   reason: string;
   state: string;
   cause: string;
@@ -45,8 +48,14 @@ export function useCorrectionText() {
       who: `${row.name} · ${day}`,
       original: original === '—' ? target : `${target} ${original}`,
       requested: asked ? valueText(row.requestedValue, tMine('pause')) : t('not-completed'),
+      approved: valueText(row.approvedValue ?? row.requestedValue, tMine('pause')),
       reason: row.reason ? `„${row.reason}“` : row.automatic ? t('auto-reason', { entry: target }) : '—',
-      state: row.own && row.state === 'PENDING' ? t('own-request') : tMine(STATE_KEY[row.state as keyof typeof STATE_KEY]),
+      state:
+        row.own && row.state === 'PENDING'
+          ? t('own-request')
+          : row.state === 'PENDING' && row.automatic && !asked
+            ? t('waiting-completion')
+            : tMine(STATE_KEY[row.state as keyof typeof STATE_KEY]),
       cause: row.cause ? `${tMine(CAUSE_KEY[row.cause])}${maxPoint ? ` · ${tMine('max-badge')}` : ''}` : '—',
     };
   };

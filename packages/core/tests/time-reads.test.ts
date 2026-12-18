@@ -5,6 +5,7 @@
 // and not decidable) and a correction's own page (the person, or who may decide it; anyone else "not found").
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  accessToPath,
   AppError,
   assignPin,
   buildAuthContext,
@@ -21,8 +22,10 @@ import {
   getEmployee,
   identify,
   linkAccount,
+  liveBoardOf,
   myRecords,
   newId,
+  pageForPath,
   publishWeeks,
   recordDay,
   recordsCsv,
@@ -354,6 +357,16 @@ describe('T-40: the queues, and a correction’s own page', () => {
     expect(rows.has(paul.employeeId)).toBe(false);
     expect(await answer(correctionsOf(await at(hanna.account), unitId, MONTH))).toBe('PERMISSION_DENIED');
     expect(await answer(departmentCorrections(await at(ole.account), unitId, MONTH))).toBe('PERMISSION_DENIED');
+    // Slice 3d-2: the tab "Korrekturen" of "Abteilung" opens for the head with the right, not for others nor for the
+    // director (who decides on ADM-09).
+    expect(pageForPath('/department/corrections')?.key).toBe('department-corrections');
+    expect(await accessToPath(await at(hanna.account), '/department/corrections', unitId)).toMatchObject({
+      page: 'department-corrections',
+      entry: 'department',
+      access: 'ok',
+    });
+    expect((await accessToPath(await at(ole.account), '/department/corrections', unitId)).access).toBe('no-access');
+    expect((await accessToPath(await at(director), '/department/corrections', unitId)).access).toBe('no-access');
     // The page: the person, with what they may do; the head of the department; the director; nobody else.
     const id = made.get(ole.employeeId) as string;
     const own = await correctionDetail(await at(ole.account), id);
@@ -364,5 +377,17 @@ describe('T-40: the queues, and a correction’s own page', () => {
     expect(await answer(correctionDetail(await at(paul.account), id))).toBe('NOT_FOUND');
     expect(await answer(correctionDetail(await at(hanna.account), made.get(paul.employeeId) as string))).toBe('NOT_FOUND');
     expect((await correctionDetail(await at(hanna.account), made.get(hanna.employeeId) as string)).mine).toBe(true);
+  });
+});
+
+describe('ADM-07 "Dienst beenden (Zeitkorrektur)" (slice 3d-2)', () => {
+  it('names the open session’s record and whether the reader may end it', async () => {
+    const vera = await person('Vera');
+    await shift(vera.employeeId, '08:00', '16:00');
+    await press(vera, 'WORK_START', '08:00');
+    const board = await liveBoardOf(await at(director), unitId);
+    const row = board.rows.find((r) => r.employeeId === vera.employeeId);
+    expect(row?.recordKey).toBe((await current(vera.employeeId)).recordKey);
+    expect(board.mayEnd).toBe(true);
   });
 });
