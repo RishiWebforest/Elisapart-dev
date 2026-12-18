@@ -23,8 +23,9 @@ import { sameIdAgain } from '../../platform/same-id';
 import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { lockEmployee } from '../hr/shared';
+import { correctionFact } from './automatic';
 import { assignmentDepartment, matchShift, worksOn } from './clock.service';
-import { contentOf, versionRow, writeRecordVersion, type PauseDraft, type RecordRow, type VersionContent } from './records';
+import { contentOf, latenessFor, versionRow, writeRecordVersion, type PauseDraft, type RecordRow, type VersionContent } from './records';
 
 const REQUEST_OWN = 'time.correction_request_own';
 const DECIDE = 'time.correction_decide';
@@ -587,6 +588,16 @@ async function writeApproved(
   return writeRecordVersion(tx, current, content, meta);
 }
 
+/** T-23: the correction brought a start late beyond the tolerance within it (a removal proves nothing). */
+const provesOnTime = (before: RecordRow | null, after: RecordRow) =>
+  before !== null && before.lateBeyondTolerance && !after.lateBeyondTolerance && after.versionReason !== 'VOIDED';
+
+/** T-22, T-36: an approved employee-caused correction's MAX fact, with the threshold of the day. */
+async function employeeCausedFact(tx: Tx, c: CorrectionRequest, ordinal: number, now: Date): Promise<void> {
+  const threshold = await getSetting(tx, TIME_CLOCK_SETTINGS.maxThreshold, { unitId: c.unitId, at: now });
+  await correctionFact(tx, c, ordinal, threshold, now);
+}
+
 /** Who decides, with what capacity (T-20): the whole hotel (ALL) is the management, a department scope its head. */
 const capacityOf = (scopes: readonly string[]) => (scopes.includes('ALL') ? ('ADMIN' as const) : ('DEPARTMENT_HEAD' as const));
 
@@ -673,6 +684,7 @@ export async function decideCorrection(ctx: AuthContext, id: string, input: Deci
         cause,
         resultingVersionId: version.id,
         employeeCausedOrdinal: ordinal,
+        provesOnTime: provesOnTime(current, version),
         recordKey: version.recordKey,
         ...decided,
       },
@@ -683,6 +695,7 @@ export async function decideCorrection(ctx: AuthContext, id: string, input: Deci
       { field: 'approvedValue', old: row.originalValue ?? null, new: updated.approvedValue },
     ]);
     await recordAudit(tx, ctx, version, row.number, current ? sessionJson(sessionOf(current)) : null, reason);
+    if (ordinal !== null) await employeeCausedFact(tx, updated, ordinal, ctx.now);
     return { correction: viewOf(updated), recordVersionId: version.id };
   });
 }
@@ -818,6 +831,12 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
     const cause = input.cause;
     const ordinal = cause === 'EMPLOYEE' ? await ordinalIn(tx, input.unitId, employeeId, dateOnly(facts.workDate)) : null;
     const value = remove ? {} : sessionJson(after);
+    // T-23: worked out before the version, as the writer will (the correction is written decided, so once).
+    const onTime =
+      current !== null &&
+      !remove &&
+      current.lateBeyondTolerance &&
+      !(await latenessFor(tx, current, { ...contentOf(current), startAt: after.startAt }, 'CORRECTION_APPROVED')).lateBeyondTolerance;
     // The correction is written decided, naming the version it makes (that key is checked at the commit).
     await tx.$executeRaw`SET CONSTRAINTS correction_requests_resulting_version_id_fkey DEFERRED`;
     const row = await tx.correctionRequest.create({
@@ -843,6 +862,7 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
         deciderCapacity: capacityOf(granted.scopes),
         resultingVersionId: versionId,
         employeeCausedOrdinal: ordinal,
+        provesOnTime: onTime,
         createdAt: ctx.now,
         updatedAt: ctx.now,
       },
@@ -877,6 +897,7 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
       reason,
     });
     await recordAudit(tx, ctx, written, number, before ? sessionJson(before) : null, reason);
+    if (ordinal !== null) await employeeCausedFact(tx, row, ordinal, ctx.now);
     return { correction: viewOf(row), recordVersionId: written.id };
   });
 }

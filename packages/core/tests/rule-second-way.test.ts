@@ -566,6 +566,14 @@ describe('X-21: a second way runs what the first way runs', () => {
       'ends the open status (replaced, ended, work end; one past its end as run out): `time-presence.test.ts` (T-13, T-14, T-17, T-32)',
     'src/modules/time/presence.service.ts#writeStatus':
       'the one writer of a status: the person, an admin and the reception phone, only in service: `time-presence.test.ts` (T-13, T-14, T-33, "at the same moment")',
+    // Part 3: what a record version sets off by itself, called only by `writeRecordVersion`, the decision and the
+    // minute job's catch-up, under the person's lock.
+    'src/modules/time/automatic.ts#correctionFact':
+      'the employee-caused MAX fact (T-22, T-36), from `decideCorrection` and `editRecord` only: `time-automatic.test.ts`',
+    'src/modules/time/automatic.ts#latenessFacts':
+      'the lateness facts and their withdrawal (T-23, T-36), from `writeRecordVersion` only: `time-automatic.test.ts`',
+    'src/modules/time/automatic.ts#openAutomaticCorrections':
+      'the automatic corrections (T-34), from `writeRecordVersion` and the catch-up `openMissedCorrections`, once per entry: `time-automatic.test.ts`',
     // Part 3: a correction's life; every way runs the same checks under the person's lock, the record's new version
     // through `writeRecordVersion`.
     'src/modules/time/corrections.service.ts#completeCorrection':

@@ -1,5 +1,5 @@
-// Build step 6, part 2 (docs/plans/time-clock-part2.md, T-16, T-17, T-32): the job `time.tick`, every minute. Its
-// three parts run each by itself, as `hr.tick`'s do: a part that fails is logged and kept as an error; the others
+// Build step 6, part 2 (docs/plans/time-clock-part2.md, T-16, T-17, T-32; part 3: T-34): the job `time.tick`, every
+// minute. Its four parts run each by itself, as `hr.tick`'s do: a part that fails is logged and kept as an error; the others
 // still run. Each person or reminder is handled in a transaction of its own, in the system scope.
 import { Prisma } from '../../generated/prisma/client';
 import { systemScope, withScope, type Tx } from '../../db/scope';
@@ -11,8 +11,10 @@ import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { lockEmployee } from '../hr/shared';
 import { closeStaleSession, openSession } from './clock.service';
+import { openAutomaticCorrections } from './automatic';
 import { openSessionsIn } from './live.service';
 import { planClockReminders, timeHotels } from './reminders';
+import { versionRow } from './records';
 import { publishedShiftByKey } from './shifts';
 
 /** `only`: the hotels a test works with, so it never acts on another test file's people. */
@@ -159,9 +161,61 @@ export async function closeSessionsOfSwitchedOff(unitId: string, now: Date): Pro
   }
 }
 
+/**
+ * T-34: opens the automatic corrections still missing: records marked (a forgotten pause, the portal's close, a late
+ * clock-out) before part 3, or while the hotel's time module was off. Only where the module is on. Each record in a
+ * transaction of its own (the person's lock, the current version read again); one that fails is logged and the others
+ * go on.
+ */
+export async function openMissedCorrections(now: Date, only?: readonly string[]): Promise<{ correctionsOpened: number }> {
+  const candidates = await withScope(systemScope('time: missed corrections'), async (tx) => {
+    const hotels = await timeHotels(tx, ['PRODUCTION', 'PILOT', 'TEST'], only);
+    if (hotels.length === 0) return [];
+    // The rule of `openAutomaticCorrections`, as a query: a mark without a request about its entry.
+    // Only marked rows are looked at; each must be its record's current version and not removed.
+    return tx.$queryRaw<{ unitId: string; employeeId: string; recordKey: string }[]>`
+      SELECT r.unit_id AS "unitId", r.employee_id AS "employeeId", r.record_key AS "recordKey"
+        FROM time_records r
+       WHERE r.unit_id = ANY(${hotels}::uuid[])
+         AND r.version_reason <> 'VOIDED'
+         AND NOT EXISTS (SELECT 1 FROM time_records n WHERE n.record_key = r.record_key AND n.version_no > r.version_no)
+         AND (
+           (r.end_at IS NOT NULL AND r.auto_closed IN ('STALE_SESSION', 'LATE_CLOCK_OUT')
+             AND NOT EXISTS (SELECT 1 FROM correction_requests c WHERE c.record_key = r.record_key AND c.pause_key IS NULL
+               AND (c.target IN ('WORK_END', 'RECORD', 'REMOVE_RECORD')
+                 OR c.origin IN ('SYSTEM_STALE_SESSION', 'SYSTEM_LATE_CLOCK_OUT'))))
+           OR EXISTS (SELECT 1 FROM time_record_pauses p WHERE p.time_record_id = r.id AND p.auto_closed = 'FORGOTTEN_PAUSE'
+             AND p.end_at IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM correction_requests c WHERE c.record_key = r.record_key
+               AND (c.target IN ('RECORD', 'REMOVE_RECORD') OR c.pause_key = p.pause_key)))
+         )
+       ORDER BY r.unit_id, r.start_at`;
+  });
+  let opened = 0;
+  for (const candidate of candidates) {
+    try {
+      opened += await withScope(systemScope('time: missed corrections'), async (tx) => {
+        await lockEmployee(tx, candidate.employeeId);
+        const current = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM time_record_current WHERE record_key = ${candidate.recordKey}::uuid`;
+        if (!current[0]) return 0;
+        return openAutomaticCorrections(tx, await versionRow(tx, current[0].id), now);
+      });
+    } catch (error) {
+      logger.error(
+        { job: 'time.tick', step: 'corrections', unitId: candidate.unitId, employeeId: candidate.employeeId, err: error },
+        'time: an automatic correction could not be opened',
+      );
+      await captureError({ source: 'JOB', route: 'time.tick:corrections', error });
+    }
+  }
+  return { correctionsOpened: opened };
+}
+
 const PARTS: Record<string, Part> = {
   statuses: endRanOutStatuses,
   staleSessions: closeStaleSessions,
+  corrections: openMissedCorrections,
   reminders: planClockReminders,
 };
 

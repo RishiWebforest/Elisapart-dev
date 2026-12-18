@@ -7,6 +7,7 @@
 import type { TimeAutoClosed, TimeSource, TimeVersionReason } from '../../generated/prisma/client';
 import type { Tx } from '../../db/scope';
 import { newId } from '../../platform/ids';
+import { latenessFacts, openAutomaticCorrections } from './automatic';
 import { endOpenStatus } from './presence-store';
 import { publishedShiftByKey, type PublishedShiftFacts } from './shifts';
 
@@ -124,8 +125,30 @@ async function latenessOf(tx: Tx, c: VersionContent): Promise<{ lateMinutes: num
 }
 
 /**
+ * The lateness a version gets: worked out again only when the start, the shift, the planned start or the tolerance
+ * changed; a removal (`VOIDED`) keeps the one before. Also asked before an admin's change is written (T-23).
+ */
+export async function latenessFor(
+  tx: Tx,
+  previous: RecordRow | null,
+  content: VersionContent,
+  reason: TimeVersionReason,
+): Promise<{ lateMinutes: number; lateBeyondTolerance: boolean }> {
+  const same =
+    previous !== null &&
+    previous.startAt.getTime() === content.startAt.getTime() &&
+    previous.shiftKey === content.shiftKey &&
+    previous.plannedStartAt?.getTime() === content.plannedStartAt?.getTime() &&
+    previous.toleranceMinutes === content.toleranceMinutes;
+  return same || reason === 'VOIDED'
+    ? { lateMinutes: previous?.lateMinutes ?? 0, lateBeyondTolerance: previous?.lateBeyondTolerance ?? false }
+    : latenessOf(tx, content);
+}
+
+/**
  * X-21: writes the next version of a record (`previous` null: its first). Returns the version written. A version that
- * ends a session ends its open pauses at the session's end and the person's open status in the hotel (T-13).
+ * ends a session ends its open pauses at the session's end and the person's open status in the hotel (T-13). Then it
+ * opens the automatic corrections the version's marks call for (T-34) and writes its lateness facts (T-23, T-36).
  */
 export async function writeRecordVersion(
   tx: Tx,
@@ -153,16 +176,7 @@ export async function writeRecordVersion(
     const shift = meta.lastPublished !== undefined ? meta.lastPublished : await publishedShiftByKey(tx, content.unitId, content.shiftKey);
     unitDepartmentId = shift?.unitDepartmentId ?? unitDepartmentId;
   }
-  const same =
-    previous !== null &&
-    previous.startAt.getTime() === content.startAt.getTime() &&
-    previous.shiftKey === content.shiftKey &&
-    previous.plannedStartAt?.getTime() === content.plannedStartAt?.getTime() &&
-    previous.toleranceMinutes === content.toleranceMinutes;
-  const lateness =
-    same || meta.reason === 'VOIDED'
-      ? { lateMinutes: previous?.lateMinutes ?? 0, lateBeyondTolerance: previous?.lateBeyondTolerance ?? false }
-      : await latenessOf(tx, content);
+  const lateness = await latenessFor(tx, previous, content, meta.reason);
   const id = meta.versionId ?? newId();
   await tx.timeRecord.create({
     data: {
@@ -218,5 +232,9 @@ export async function writeRecordVersion(
       'WORK_END',
       meta.statusEndedById !== undefined ? meta.statusEndedById : meta.createdById,
     );
-  return versionRow(tx, id);
+  const version = await versionRow(tx, id);
+  // T-34, T-23: the corrections its marks call for, and its lateness facts.
+  await openAutomaticCorrections(tx, version, meta.now);
+  await latenessFacts(tx, previous, version, meta.now);
+  return version;
 }
