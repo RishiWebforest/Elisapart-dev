@@ -9,7 +9,12 @@ const opensIn = (ctx: AuthContext, activeUnitId: string | null) => async (path: 
 
 export async function timeTabsFor(ctx: AuthContext, activeUnitId: string | null): Promise<TimeTabsShown> {
   const opens = opensIn(ctx, activeUnitId);
-  return { roster: await opens('/roster'), status: await opens('/time'), colleagues: await opens('/time/colleagues') };
+  return {
+    roster: await opens('/roster'),
+    status: await opens('/time'),
+    records: await opens('/time/records'),
+    colleagues: await opens('/time/colleagues'),
+  };
 }
 
 /** "Zeit & Abwesenheiten": Live-Status (ADM-07) and Einstellungen (ADM-18); the records' tabs join with part 3. */

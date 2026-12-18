@@ -214,6 +214,10 @@ describe('T-37: the person’s month', () => {
     const today = mine.days[1];
     expect(today).toMatchObject({ lateMinutes: 25, lateBeyondTolerance: true, openCorrections: 1, pauseMinutes: 240 });
     expect(today?.marks).toEqual(expect.arrayContaining(['LATE', 'FORGOTTEN_PAUSE']));
+    // Slice 3d-1: the open correction (the forgotten pause's end, to complete) and the pause by its key.
+    expect(today?.corrections).toEqual([expect.objectContaining({ target: 'PAUSE_END', automatic: true, toComplete: true })]);
+    expect(today?.pauses).toEqual([expect.objectContaining({ startAt: t('12:00'), endAt: t('16:00') })]);
+    expect(today?.pauses[0]?.pauseKey).toEqual(expect.any(String));
     const planned = mine.days[0]?.plannedMinutes as number;
     expect(planned).toBeGreaterThan(0);
     // To date: two planned shifts, the worked minutes of the day; the day ahead does not count.

@@ -39,7 +39,26 @@ export interface DayRow {
   lateBeyondTolerance: boolean;
   marks: DayMark[];
   openCorrections: number;
+  /** Slice 3d-1: the open corrections of the day (EMP-05 links to them). */
+  corrections: DayCorrection[];
+  /** Slice 3d-1: the record's pauses by their key (EMP-06 names a pause by it). */
+  pauses: DayPause[];
   status: DayStatus;
+}
+
+export interface DayCorrection {
+  id: string;
+  number: string;
+  target: string;
+  automatic: boolean;
+  /** An automatic request the person has not completed yet. */
+  toComplete: boolean;
+}
+
+export interface DayPause {
+  pauseKey: string;
+  startAt: Date;
+  endAt: Date | null;
 }
 
 /** "Bis heute" (decision 2): the published shifts and the worked minutes of the days up to today. */
@@ -132,13 +151,38 @@ async function daysOf(
       workDate: { gte: from, lte: to },
       ...(employees ? { employeeId: { in: employees } } : {}),
     },
-    select: { recordKey: true, employeeId: true, unitId: true, workDate: true },
+    select: {
+      id: true,
+      number: true,
+      target: true,
+      origin: true,
+      completedAt: true,
+      recordKey: true,
+      employeeId: true,
+      unitId: true,
+      workDate: true,
+    },
+    orderBy: { createdAt: 'asc' },
   });
-  const openOn = new Map<string, number>();
+  const openOn = new Map<string, DayCorrection[]>();
   for (const c of open) {
     const key = c.recordKey ?? `${c.unitId}|${c.employeeId}|${dayOf(c.workDate)}`;
-    openOn.set(key, (openOn.get(key) ?? 0) + 1);
+    const automatic = c.origin.startsWith('SYSTEM_');
+    openOn.set(key, [
+      ...(openOn.get(key) ?? []),
+      { id: c.id, number: c.number, target: c.target, automatic, toComplete: automatic && c.completedAt === null },
+    ]);
   }
+  const pauseRows = records.length
+    ? await tx.timeRecordPause.findMany({
+        where: { timeRecordId: { in: records.map((r) => r.id) } },
+        orderBy: { startAt: 'asc' },
+        select: { timeRecordId: true, pauseKey: true, startAt: true, endAt: true },
+      })
+    : [];
+  const pausesOf = new Map<string, DayPause[]>();
+  for (const p of pauseRows)
+    pausesOf.set(p.timeRecordId, [...(pausesOf.get(p.timeRecordId) ?? []), { pauseKey: p.pauseKey, startAt: p.startAt, endAt: p.endAt }]);
   const people = [...new Set([...records.map((r) => r.employee_id), ...shifts.map((s) => s.employeeId)])];
   const departments = [
     ...new Set([...records.map((r) => r.unit_department_id), ...shifts.map((s) => s.unitDepartmentId)].filter((d): d is string => !!d)),
@@ -167,7 +211,8 @@ async function daysOf(
   for (const r of records) {
     const shift = r.shift_key ? shiftOf.get(r.shift_key) : undefined;
     const marks = marksOf(r);
-    const openCorrections = openOn.get(r.record_key) ?? 0;
+    const corrections = openOn.get(r.record_key) ?? [];
+    const openCorrections = corrections.length;
     rows.push({
       unitId: r.unit_id,
       employeeId: r.employee_id,
@@ -195,13 +240,16 @@ async function daysOf(
       lateBeyondTolerance: r.late_beyond_tolerance,
       marks,
       openCorrections,
+      corrections,
+      pauses: pausesOf.get(r.id) ?? [],
       status:
         openCorrections > 0 ? 'CORRECTION_OPEN' : r.end_at === null ? 'IN_SERVICE' : marks.some((m) => m !== 'HOME_OFFICE') ? 'NOTE' : 'OK',
     });
   }
   for (const s of shifts) {
     if (used.has(s.shiftKey)) continue;
-    const openCorrections = openOn.get(`${s.unitId}|${s.employeeId}|${s.day}`) ?? 0;
+    const corrections = openOn.get(`${s.unitId}|${s.employeeId}|${s.day}`) ?? [];
+    const openCorrections = corrections.length;
     rows.push({
       unitId: s.unitId,
       employeeId: s.employeeId,
@@ -220,6 +268,8 @@ async function daysOf(
       lateBeyondTolerance: false,
       marks: [],
       openCorrections,
+      corrections,
+      pauses: [],
       status: openCorrections > 0 ? 'CORRECTION_OPEN' : s.startAt > now ? 'PLANNED' : 'NO_TIME',
     });
   }

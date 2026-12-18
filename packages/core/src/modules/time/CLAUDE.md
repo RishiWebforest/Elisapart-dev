@@ -135,6 +135,16 @@ Part 2 (slice 2c-2):
 
 "Dienstplan & Zeit" has the tab row Dienstplan · Zeit & Status · Kollegen (`components/time/time-tabs.tsx`; each tab only where `accessToPath` answers `ok` for the hotel in the top bar, `server/time-tabs.ts`; no row with fewer than two tabs). The menu entry stays marked on `/time` (`also` in the shell). EMP-04 and EMP-08 ask the server again every minute while visible (`useRefreshEvery`, D-20). `LiveStatusDot` (`components/time/live-status-dot.tsx`, Figma 28:63) draws every live status, the reception phone's included.
 
+Part 3 (slice 3d-1, the staff screens):
+
+| Screen | Address | Reads |
+|---|---|---|
+| EMP-05 Meine Zeiten | `/time/records`, page `time-records` (hidden, entry `roster-time`; `time.records_view`), a tab of "Dienstplan & Zeit" | `myRecords` for `?month=` (default the Berlin month; no month after the current one): the figures to date, a card per day (plan, actual, pauses, hours, lateness, marks; each open correction a badge to its page, `DayRow.corrections`; a shift without time links to EMP-06 for that day) |
+| EMP-06 Korrektur beantragen | `/time/corrections/new?date=`, page `time-corrections` (hidden, entry `roster-time`; `time.correction_request_own` or `time.correction_decide`) | `myRecords` of the date's month, that day only: an entry of a record (start, end, a pause's start or end by its key, `DayRow.pauses`, add or remove a pause, remove the entry) or a missing day per hotel; `PUT /time/corrections/:id` under an id made by the page (renewed after a refusal); then EMP-07 |
+| EMP-07 Korrekturdetails | `/time/corrections/:id` | `correctionDetail`, `recordFiles`: the values side by side, reason, decision (with "−1 MAX-Punkt" where the approval's number reached the threshold and the fact counts), files, history; "Antrag zurückziehen" (`mayWithdraw`) and, for an automatic one, "Nachtragen" with a time and a reason (`mayComplete`) |
+
+Departures from the frames: the history opens with the history button (not a list in the page); a file is added on EMP-07 after sending (a file place needs the request's id); EMP-05's month-close states come with step 8. Deciding on the same page comes with slice 3d-2. The texts are in the namespace `mytime`; times typed as HH:MM are the day's moment, an end before the start the next day (`components/time/correction-values.ts`).
+
 The onboarding item `kiosk-pin` ("Stempel-PIN vergeben", `hr` `checklistOf`): only where the home hotel's time module is not OFF; done while a PIN is active; may be marked "does not apply" (someone who never clocks in at reception).
 
 ## Settings

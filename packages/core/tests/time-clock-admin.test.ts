@@ -183,6 +183,19 @@ describe('EMP-04 and EMP-08, tabs of "Dienstplan & Zeit" (part 2, slice 2c-1)', 
     expect(pageForPath('/time/colleagues')?.key).toBe('time-colleagues');
     expect(pageForPath('/time')?.key).toBe('time-status');
     expect(pageForPath('/admin/time/settings')?.key).toBe('time-settings');
+    // Part 3, slice 3d-1: EMP-05 and EMP-06/07.
+    expect(pageForPath('/time/records')?.key).toBe('time-records');
+    expect(pageForPath('/time/corrections/new')?.key).toBe('time-corrections');
+    expect(pageForPath('/time/corrections/abc')?.key).toBe('time-corrections');
+  });
+
+  it('EMP-05 and EMP-06/07 open for staff with their own rights, under "Dienstplan & Zeit" (slice 3d-1)', async () => {
+    const staff = await as(employee);
+    expect(await accessToPath(staff, '/time/records', unitA)).toMatchObject({ page: 'time-records', entry: 'roster-time', access: 'ok' });
+    expect(await accessToPath(staff, '/time/corrections/new', unitA)).toMatchObject({ page: 'time-corrections', access: 'ok' });
+    const stranger = await as(await createUser());
+    expect((await accessToPath(stranger, '/time/records', unitA)).access).toBe('no-access');
+    expect((await accessToPath(stranger, '/time/corrections/new', unitA)).access).toBe('no-access');
   });
 
   it('open with their own right where the time module is usable, and keep "Dienstplan & Zeit" marked', async () => {

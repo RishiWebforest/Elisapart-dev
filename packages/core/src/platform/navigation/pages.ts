@@ -59,6 +59,30 @@ export const PAGES: readonly PageDef[] = [
     hidden: true,
     entry: 'roster-time',
   },
+  // EMP-05 (step 6, part 3): the person's month, a tab of "Dienstplan & Zeit".
+  {
+    key: 'time-records',
+    href: '/time/records',
+    section: 'areas',
+    module: 'time',
+    right: 'time.records_view',
+    hidden: true,
+    entry: 'roster-time',
+  },
+  // EMP-06, EMP-07: asking for a correction, and its page; the page also for who decides it (search, My Approvals and
+  // the messages link here). The service answers "not found" to anyone else (R-19).
+  {
+    key: 'time-corrections',
+    href: '/time/corrections',
+    section: 'areas',
+    module: 'time',
+    anyOf: [
+      { module: 'time', right: 'time.correction_request_own' },
+      { module: 'time', right: 'time.correction_decide' },
+    ],
+    hidden: true,
+    entry: 'roster-time',
+  },
   { key: 'time-status', href: '/time', section: 'areas', module: 'time', right: 'time.clock_own', hidden: true, entry: 'roster-time' },
   // DH-01, DH-02 (step 5, part 3): a department head's overview and the draft of their department.
   {

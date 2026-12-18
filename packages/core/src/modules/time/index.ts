@@ -79,6 +79,8 @@ export type {
 export { monthSpan, myRecords, recordDay, recordsCsv, recordsOf } from './timesheet.service';
 export type {
   DayMark,
+  DayCorrection,
+  DayPause,
   DayRow,
   DayStatus,
   DayVersion,
