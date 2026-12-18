@@ -17,9 +17,9 @@ import { logger } from '../logger';
 import { newId } from '../ids';
 import { isAppError, NotSetUpError } from '../errors';
 import { buildAuthContext } from '../rights/engine/context';
-import { renderNotification } from './events';
+import { EVENT_TYPES, renderNotification } from './events';
 import { canSeeRecord } from './fanout.service';
-import { fireDueReminders } from './reminders.service';
+import { fireDueReminders, reminderStillApplies } from './reminders.service';
 import { notificationHref } from './infoboard.service';
 import { pushTransport, type PushMessage, type PushTarget } from './push-transport';
 import { languageRows, offeredAmong } from '../languages/offered';
@@ -403,6 +403,51 @@ export interface SendResult {
   failed: number;
 }
 
+const ASK_AGAIN = EVENT_TYPES.filter((event) => event.askAgainBeforeSending).map((event) => event.key);
+
+/**
+ * Review 10 F-03: a push of a reminder that must still apply (`askAgainBeforeSending`) is skipped when its module says
+ * it no longer does (the person clocked meanwhile). Asked right before the claim, for every due one, waited or not.
+ */
+async function skipNoLongerApplying(now: Date, userId: string | undefined, unchecked: Set<string>): Promise<number> {
+  if (ASK_AGAIN.length === 0) return 0;
+  const due = await withScope(systemScope(SCOPE), (tx) =>
+    tx.notificationDelivery.findMany({
+      where: {
+        channel: 'PUSH',
+        state: { in: ['PENDING', 'HELD_QUIET_HOURS', 'QUEUED_BUNDLE'] },
+        dueAt: { lte: now },
+        notification: { eventTypeKey: { in: ASK_AGAIN } },
+        ...(userId ? { userId } : {}),
+        ...(unchecked.size > 0 ? { id: { notIn: [...unchecked] } } : {}),
+      },
+      select: { id: true, notification: { select: { dedupeKey: true } } },
+      take: BATCH,
+    }),
+  );
+  let skipped = 0;
+  for (const row of due) {
+    let reason: string | null;
+    try {
+      reason = await reminderStillApplies(row.notification.dedupeKey, now);
+    } catch (error) {
+      logger.error({ err: error, delivery: row.id }, 'notifications: a reminder could not be asked again');
+      await captureError({ source: 'JOB', route: 'notifications.tick', error, unitId: null });
+      unchecked.add(row.id);
+      continue;
+    }
+    if (reason === null) continue;
+    const done = await withScope(systemScope(SCOPE), (tx) =>
+      tx.notificationDelivery.updateMany({
+        where: { id: row.id, state: { in: ['PENDING', 'HELD_QUIET_HOURS', 'QUEUED_BUNDLE'] } },
+        data: { state: 'SKIPPED', lastError: `no longer applies: ${reason}` },
+      }),
+    );
+    skipped += done.count;
+  }
+  return skipped;
+}
+
 /** Sends the due pushes, of one person or of everyone. Safe to run twice at once. */
 export async function sendDuePushes(options: { userId?: string; now?: Date } = {}): Promise<SendResult> {
   const now = options.now ?? new Date();
@@ -411,6 +456,7 @@ export async function sendDuePushes(options: { userId?: string; now?: Date } = {
   const unchecked = new Set<string>();
   for (;;) {
     await skipWithoutAccess('PUSH', now, options.userId, unchecked);
+    await skipNoLongerApplying(now, options.userId, unchecked);
     const { claimed, pushes } = await claim(now, options.userId, unchecked);
     if (claimed === 0) break;
     // PS-3: several at a time, so one address that does not answer delays only its own place in the line.

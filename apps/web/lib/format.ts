@@ -67,14 +67,35 @@ export function toFieldValue(date: Date, timeZone = TIME_ZONE): string {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 
-/** The moment a date-and-time field value means, read as clock time in the hotel's time zone. */
+/**
+ * The moment a date-and-time field value means, read as clock time in the hotel's time zone. Review 10 F-15: the core's
+ * rule (`berlinDayTime`): a clock time of October's repeated hour is its first occurrence; a time the clock skips in
+ * March does not exist and is refused (a `RangeError`; ask `clockTimeExists` first).
+ */
 export function fromFieldValue(value: string, timeZone = TIME_ZONE): Date {
-  const asUtc = new Date(`${value.slice(0, 16)}:00Z`);
+  const wanted = value.slice(0, 16);
+  const asUtc = new Date(`${wanted}:00Z`);
   // How far the zone's clock is ahead of UTC at a moment (whole minutes).
   const ahead = (moment: Date) => new Date(`${toFieldValue(moment, timeZone)}:00Z`).getTime() - moment.getTime();
-  const first = new Date(asUtc.getTime() - ahead(asUtc));
-  // Once more with the offset at the result, for values within hours of a clock change.
-  return new Date(asUtc.getTime() - ahead(first));
+  // The offsets on either side of a clock change near this value; each gives a candidate, earliest first.
+  const offsets = [...new Set([ahead(new Date(asUtc.getTime() - 6 * 3_600_000)), ahead(new Date(asUtc.getTime() + 6 * 3_600_000))])];
+  const found = offsets
+    .map((offset) => new Date(asUtc.getTime() - offset))
+    .filter((moment) => toFieldValue(moment, timeZone) === wanted)
+    .sort((a, b) => a.getTime() - b.getTime())[0];
+  if (!found) throw new RangeError(`${wanted} does not exist in ${timeZone} (the clock skips it)`);
+  return found;
+}
+
+/** DT-1: whether the hotel's clocks show this date and time at all (not on the March night they skip it). */
+export function clockTimeExists(value: string, timeZone = TIME_ZONE): boolean {
+  try {
+    fromFieldValue(value, timeZone);
+    return true;
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
 }
 
 /** An amount in cents as euros, "2.450,00 €", the same in every language (as the dates, X-8). */
@@ -110,8 +131,13 @@ export function formatHours(minutes: number): string {
  */
 export function nextClockTime(clock: string, now = new Date(), timeZone = TIME_ZONE): { at: Date; tomorrow: boolean } {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone }).format(now);
-  const at = fromFieldValue(`${today}T${clock}`, timeZone);
-  if (at.getTime() > now.getTime()) return { at, tomorrow: false };
+  // Review 10 F-15: either pass of October's repeated hour that is still ahead; a time skipped today is tomorrow's.
+  if (clockTimeExists(`${today}T${clock}`, timeZone)) {
+    const first = fromFieldValue(`${today}T${clock}`, timeZone);
+    const second = new Date(first.getTime() + 3_600_000);
+    for (const at of toFieldValue(second, timeZone) === toFieldValue(first, timeZone) ? [first, second] : [first])
+      if (at.getTime() > now.getTime()) return { at, tomorrow: false };
+  }
   const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   return { at: fromFieldValue(`${tomorrow}T${clock}`, timeZone), tomorrow: true };
 }

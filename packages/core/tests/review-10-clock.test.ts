@@ -630,7 +630,7 @@ describe("P10-RB a clock reminder's push after the person has clocked", () => {
     dueAt = c?.due_at ?? n?.due_at ?? new Date();
   });
 
-  it.fails('P10-RB sends no push to the person who clocked meanwhile, and their delivery is SKIPPED', async () => {
+  it('P10-RB sends no push to the person who clocked meanwhile, and their delivery is SKIPPED', async () => {
     const result = await sendDuePushes({ userId: clocked.account, now: new Date(dueAt.getTime() + 1000) });
     const delivery = await reminderOf(clocked.account);
     const pushes = sentPushes.filter((s) => s.target.endpoint === endpoints.get(clocked.account));

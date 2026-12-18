@@ -49,6 +49,12 @@ export interface EventTypeDef {
   recordType: RecordType;
   /** The message tells the person about their own action too (the test push). Otherwise never (NT-2). */
   toSelf?: boolean;
+  /**
+   * Review 10 F-03 (decision 4): a reminder that is only worth something while it applies (the clock reminders). Its
+   * push is never bundled (still held by the quiet period), and right before it is sent the reminder's module is asked
+   * again whether it still applies; if not, the push is skipped (`reminderStillApplies`).
+   */
+  askAgainBeforeSending?: boolean;
   title: Text;
   /** The second line on the Info Board. */
   line: Text;
@@ -996,6 +1002,7 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     group: 'time',
     module: 'time',
     breaksQuietHours: false,
+    askAgainBeforeSending: true,
     pushKind: 'FULL',
     emailOffices: false,
     recordType: 'Shift',
@@ -1012,6 +1019,7 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     group: 'time',
     module: 'time',
     breaksQuietHours: false,
+    askAgainBeforeSending: true,
     pushKind: 'FULL',
     emailOffices: false,
     recordType: 'Shift',

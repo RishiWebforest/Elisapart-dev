@@ -38,8 +38,11 @@ export function inQuietPeriod(at: Date, quiet: QuietPeriod): boolean {
 /** The first instant after `at` at which the Berlin clock shows `time`. */
 function nextClock(at: Date, time: string): Date {
   const day = berlinDate(at);
-  const today = berlinDayTime(day, time);
-  return today.getTime() > at.getTime() ? today : berlinDayTime(nextDay(day), time);
+  const first = berlinDayTime(day, time);
+  // Review 10 F-15: in the October night the clock shows a time of the repeated hour twice; the second pass counts too.
+  const second = new Date(first.getTime() + 3_600_000);
+  const candidates = [first, ...(berlinTime(second) === time ? [second] : []), berlinDayTime(nextDay(day), time)];
+  return candidates.find((c) => c.getTime() > at.getTime()) as Date;
 }
 
 /** When the quiet period that holds `at` ends. */

@@ -33,7 +33,7 @@ describe('P10-QP quietPeriodEnd answers a day late in the second pass of the Oct
     expect(c.end.toISOString(), `control ${c.text}`).toBe('2027-10-31T00:30:00.000Z');
   });
 
-  it.fails('P10-QP at 01:15Z on 31 Oct 2027 (02:15 winter time, second pass) the quiet period 00:00-02:30 ends at 01:30Z', () => {
+  it('P10-QP at 01:15Z on 31 Oct 2027 (02:15 winter time, second pass) the quiet period 00:00-02:30 ends at 01:30Z', () => {
     const p = line('2027-10-31T01:15:00Z');
     out(`P10-QP probe ${p.text}`);
     expect(p.end.toISOString(), `P10-QP ${p.text}`).toBe('2027-10-31T01:30:00.000Z');

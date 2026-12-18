@@ -104,3 +104,8 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 - Events `acknowledgments.version-replaced` (F-06: a new version of an internal or disciplinary personnel document ended the requests made for the old one; to whoever made them, with the record's link) and `hr.employee.bank-replaced` (F-20: an office bank entry replaced by another one with the same start; to whoever entered it).
 - F-19: an address taken again (`savePushSubscription`) starts without its old first failure, and one that was switched off or taken out counts as new for the limit (`created_at` is set again). A waiting message whose access check fails in an unexpected way counts a try each run and is `FAILED` after `MAX_ATTEMPTS` ("the access check failed every time") instead of waiting for ever.
 - Tests: `review-07-fixes.test.ts`.
+
+## Review 10 fixes, part 4 (18 Dec 2026)
+
+- F-03 (decision 4): an event may say `askAgainBeforeSending` (the clock reminders `time.clock.missing-start` and `missing-end`). Its push is never bundled (planned as `IMMEDIATE`; the quiet period still holds it), and right before the claim `sendDuePushes` asks the reminder's module again, for every due one, waited or not (`reminderStillApplies` in `reminders.service.ts`, the reminder found by the message's key `reminder:<id>`, then the source's `check`). One that no longer applies (the person clocked meanwhile) is `SKIPPED` with `no longer applies: <reason>`; a check that fails in an unexpected way is logged and held back for the run. Probe P10-RB.
+- F-15 (R-4): `quietPeriodEnd` (`nextClock` in `schedule.ts`) counts the second pass of October's repeated hour, so a moment in the second pass ends the quiet period that night, not a day late. Probe P10-QP.

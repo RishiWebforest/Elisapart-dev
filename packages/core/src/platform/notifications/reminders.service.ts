@@ -148,6 +148,26 @@ async function sourceFor(entityType: string): Promise<ReminderSource | null> {
   return null;
 }
 
+/**
+ * Review 10 F-03: whether a reminder that already fired still applies now, asked by the sender right before a push of
+ * it goes out (events with `askAgainBeforeSending`). The reminder's id is in its message's key (`reminder:<id>`).
+ * Answers the reason to skip, or null when it still applies (or the reminder cannot be found: it is sent as checked).
+ */
+export async function reminderStillApplies(dedupeKey: string | null, now: Date): Promise<string | null> {
+  const id = /^reminder:([0-9a-f-]{36})$/.exec(dedupeKey ?? '')?.[1];
+  if (!id) return null;
+  return withScope(systemScope('notifications: reminder asked again'), async (tx) => {
+    const reminder = await tx.reminder.findUnique({
+      where: { id },
+      select: { id: true, unitId: true, entityType: true, entityId: true, purpose: true, anchorAt: true, recipientUserId: true },
+    });
+    const source = reminder ? await sourceFor(reminder.entityType) : null;
+    if (!reminder || !source) return null;
+    const answer = await source.check(tx, reminder, now);
+    return 'skip' in answer ? answer.skip : null;
+  });
+}
+
 const BATCH = 200;
 
 /**

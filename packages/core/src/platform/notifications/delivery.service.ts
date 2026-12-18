@@ -79,7 +79,14 @@ export async function planDeliveries(tx: Tx, input: PlanDeliveriesInput): Promis
   if (!NOTIFICATION_GROUPS[event.group].mandatory && choice.offGroups.includes(event.group)) return made;
   const devices = await tx.pushSubscription.findMany({ where: { userId, revokedAt: null }, select: { id: true } });
   if (devices.length === 0) return made;
-  const plan = planPush({ now, mode: choice.mode, breaksQuiet: event.breaksQuietHours, quiet: rules.quiet, bundle: rules.bundle });
+  // Review 10 F-03: a reminder that must still apply is never bundled.
+  const plan = planPush({
+    now,
+    mode: event.askAgainBeforeSending ? 'IMMEDIATE' : choice.mode,
+    breaksQuiet: event.breaksQuietHours,
+    quiet: rules.quiet,
+    bundle: rules.bundle,
+  });
   await tx.notificationDelivery.createMany({
     data: devices.map((device) => ({
       id: newId(),

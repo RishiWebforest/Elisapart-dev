@@ -21,7 +21,7 @@ import { Field } from '@/components/ui/label';
 import { userErrors, type Say } from '@/lib/admin-errors';
 import { More, useMore } from '@/components/admin/more';
 import { api, apiPage } from '@/lib/api';
-import { formatDate, formatDateTime, formatTime, fromFieldValue, toFieldValue } from '@/lib/format';
+import { clockTimeExists, formatDate, formatDateTime, formatTime, fromFieldValue, toFieldValue } from '@/lib/format';
 import { momentValue } from '@/lib/day-input';
 import { newId } from '@/lib/ids';
 
@@ -221,7 +221,7 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
   const startsAt = momentValue(from.day, from.time);
   const endsAt = momentValue(until.day, until.time);
   /** DT-1: a clock time the hotel's clocks skip on the night they go forward does not exist. */
-  const exists = (value: string) => toFieldValue(fromFieldValue(value)) === value;
+  const exists = (value: string) => clockTimeExists(value);
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState(false);
   const sensitiveArea = view.areas.find((area) => area.key === SENSITIVE_AREA);
@@ -400,7 +400,10 @@ function GrantSheet({ view, onClose, onDone }: { view: SupportAccessView; onClos
         }
       >
         <p className="text-sm text-fg-muted">
-          {t('support-confirm-text', { unit: unit?.name ?? '—', until: endsAt ? formatDateTime(fromFieldValue(endsAt)) : '—' })}
+          {t('support-confirm-text', {
+            unit: unit?.name ?? '—',
+            until: endsAt && exists(endsAt) ? formatDateTime(fromFieldValue(endsAt)) : '—',
+          })}
         </p>
         <ul className="list-disc ps-5 text-sm">
           {sensitive.map((key) => (

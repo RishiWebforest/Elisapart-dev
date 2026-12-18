@@ -16,7 +16,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/label';
 import { PickerField, type PickItem } from '@/components/ui/picker';
 import { api, ApiError } from '@/lib/api';
-import { formatDateTime, fromFieldValue } from '@/lib/format';
+import { clockTimeExists, formatDateTime, fromFieldValue } from '@/lib/format';
 import { ConfirmDialog } from './confirm-dialog';
 
 export function FileAcknowledgmentsSection({ fileId, title, version }: { fileId: string; title: string; version: number }) {
@@ -143,6 +143,7 @@ function AskDialog({
 
   async function send() {
     if (people.length === 0) return setProblem(t('need-people'));
+    if (day && !clockTimeExists(`${day}T${time || '23:59'}`)) return setProblem(tCommon('no-such-time'));
     setBusy(true);
     setProblem(null);
     try {
