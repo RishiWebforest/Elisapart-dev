@@ -66,58 +66,97 @@ function closeAt(session: { startAt: Date; plannedEndAt: Date | null }, limits: 
 }
 
 /**
- * T-17 (decision 6): a session open longer than `time.session.maxOpenHours` is closed by the portal (X-21: through
- * `clock`'s write path) at its planned end as last published, or at its start plus the limit without a shift, never
- * before its last press; an open pause closes with it; an open status ends. The person is told. Wherever the
- * reception phone works (any stage but OFF): it unblocks the next clock-in.
+ * T-17 (decision 6): a forgotten session is closed by the portal (X-21: through `clock`'s write path) at its planned end
+ * as last published, or at its start plus the limit without a shift, never before its last press; an open pause closes
+ * with it; an open status ends. The person is told. Wherever the reception phone works (any stage but OFF): it
+ * unblocks the next clock-in. Review 10 F-09 (D-3): in a hotel whose time module is switched off every open session is
+ * closed, at the moment it was switched off (never before its last press). Review 10 F-11: a person whose closing fails
+ * is logged with the person and hotel, and the others are still closed.
  */
 export async function closeStaleSessions(now: Date, only?: readonly string[]): Promise<{ sessionsClosed: number }> {
   const stale = await withScope(systemScope('time: stale sessions'), async (tx) => {
     const found: { unitId: string; employeeId: string; recordKey: string }[] = [];
-    for (const unitId of await timeHotels(tx, ['PRODUCTION', 'PILOT', 'TEST'], only)) {
+    for (const unitId of await timeHotels(tx, ['PRODUCTION', 'PILOT', 'TEST', 'OFF'], only)) {
+      const off = await switchedOffSince(tx, unitId);
       const limits = await closeLimits(tx, unitId, now);
       for (const session of await openSessionsIn(tx, [unitId], now))
-        if (closeAt(session, limits, null) !== null) found.push({ unitId, employeeId: session.employeeId, recordKey: session.recordKey });
+        if (off || closeAt(session, limits, null) !== null)
+          found.push({ unitId, employeeId: session.employeeId, recordKey: session.recordKey });
     }
     return found;
   });
   let closed = 0;
   for (const candidate of stale) {
-    const done = await withScope(systemScope('time: stale sessions'), async (tx) => {
-      await lockEmployee(tx, candidate.employeeId);
-      // Looked at again under the person's lock: a press at the same moment may have ended it.
-      const open = await openSession(tx, candidate.unitId, candidate.employeeId);
-      if (open?.recordKey !== candidate.recordKey) return false;
-      const shift = open.shiftKey ? await publishedShiftByKey(tx, open.unitId, open.shiftKey) : null;
-      const lastPress = Math.max(
-        open.startAt.getTime(),
-        ...open.pauses.flatMap((p) => [p.startAt.getTime(), ...(p.endAt ? [p.endAt.getTime()] : [])]),
+    try {
+      if (await closeOne(candidate, now)) closed += 1;
+    } catch (error) {
+      logger.error(
+        { job: 'time.tick', step: 'staleSessions', unitId: candidate.unitId, employeeId: candidate.employeeId, err: error },
+        'time: a session could not be closed',
       );
-      const due = closeAt(
+      await captureError({ source: 'JOB', route: 'time.tick:staleSessions', error });
+    }
+  }
+  return { sessionsClosed: closed };
+}
+
+/** When the hotel's time module was switched off, or null while it is on. */
+async function switchedOffSince(tx: Tx, unitId: string): Promise<Date | null> {
+  const row = await tx.unitModule.findFirst({ where: { unitId, module: 'time' }, select: { stage: true, stageSince: true } });
+  return row?.stage === 'OFF' ? row.stageSince : null;
+}
+
+/** One person's session, in a transaction of its own: the person's lock, then the session read again and still due. */
+async function closeOne(candidate: { unitId: string; employeeId: string; recordKey: string }, now: Date): Promise<boolean> {
+  return withScope(systemScope('time: stale sessions'), async (tx) => {
+    await lockEmployee(tx, candidate.employeeId);
+    // Looked at again under the person's lock: a press at the same moment may have ended it.
+    const open = await openSession(tx, candidate.unitId, candidate.employeeId);
+    if (open?.recordKey !== candidate.recordKey) return false;
+    const lastPress = Math.max(
+      open.startAt.getTime(),
+      ...open.pauses.flatMap((p) => [p.startAt.getTime(), ...(p.endAt ? [p.endAt.getTime()] : [])]),
+    );
+    const off = await switchedOffSince(tx, open.unitId);
+    let at: Date | null;
+    if (off) at = new Date(Math.max(off.getTime(), lastPress));
+    else {
+      const shift = open.shiftKey ? await publishedShiftByKey(tx, open.unitId, open.shiftKey) : null;
+      at = closeAt(
         { startAt: open.startAt, plannedEndAt: shift?.endAt ?? open.plannedEndAt },
         await closeLimits(tx, open.unitId, now),
         lastPress,
       );
-      if (due === null) return false;
-      const at = due;
-      await closeStaleSession(tx, open.unitId, open.employeeId, at, now);
-      const account = await tx.user.findFirst({ where: { employeeId: open.employeeId, status: 'ACTIVE' }, select: { id: true } });
-      if (account)
-        await notify(tx, {
-          event: 'time.session.auto-closed',
-          recordType: 'TimeRecord',
-          recordId: open.recordKey,
-          unitId: open.unitId,
-          recipients: { users: [account.id] },
-          actorUserId: null,
-          params: { date: dayOf(open.workDate).split('-').reverse().join('.').slice(0, 6), time: berlinTime(at), href: '/time' },
-          dedupeKey: `time.auto-closed:${open.recordKey}`,
-        });
-      return true;
-    });
-    if (done) closed += 1;
+    }
+    if (at === null) return false;
+    await closeStaleSession(tx, open.unitId, open.employeeId, at, now);
+    const account = await tx.user.findFirst({ where: { employeeId: open.employeeId, status: 'ACTIVE' }, select: { id: true } });
+    if (account)
+      await notify(tx, {
+        event: 'time.session.auto-closed',
+        recordType: 'TimeRecord',
+        recordId: open.recordKey,
+        unitId: open.unitId,
+        recipients: { users: [account.id] },
+        actorUserId: null,
+        params: { date: dayOf(open.workDate).split('-').reverse().join('.').slice(0, 6), time: berlinTime(at), href: '/time' },
+        dedupeKey: `time.auto-closed:${open.recordKey}`,
+      });
+    return true;
+  });
+}
+
+/**
+ * Review 10 F-09 (D-3): right after the time module of a hotel is switched off, its open sessions are closed. Called by
+ * the stage change after its transaction; should it fail, the minute job closes them on its next run.
+ */
+export async function closeSessionsOfSwitchedOff(unitId: string, now: Date): Promise<void> {
+  try {
+    await closeStaleSessions(now, [unitId]);
+  } catch (error) {
+    logger.error({ job: 'time.tick', step: 'switchedOff', unitId, err: error }, 'time: closing after the switch-off failed');
+    await captureError({ source: 'JOB', route: 'time.tick:switchedOff', error });
   }
-  return { sessionsClosed: closed };
 }
 
 const PARTS: Record<string, Part> = {

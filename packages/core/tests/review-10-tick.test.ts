@@ -24,6 +24,8 @@ import {
   newId,
   publishWeeks,
   registerKioskDevice,
+  runLifecycleTick,
+  setModuleRowStage,
   saveShift,
   setStatus,
   setStatusFor,
@@ -192,7 +194,7 @@ afterAll(async () => {
 // ── P10-TI ───────────────────────────────────────────────────────────────
 
 describe("P10-TI one person whose closing fails does not stop the minute job's closing of the others", () => {
-  it.fails('P10-TI closeStaleSessions resolves and closes Y although closing X fails', async () => {
+  it('P10-TI closeStaleSessions resolves and closes Y although closing X fails', async () => {
     const A = hotels.A;
     const x = await person('Xaver', A);
     const y = await person('Yvonne', A);
@@ -238,7 +240,7 @@ describe("P10-TI one person whose closing fails does not stop the minute job's c
 // ── P10-OL ───────────────────────────────────────────────────────────────
 
 describe('P10-OL a session older than the 31-day look-back', () => {
-  it.fails('P10-OL is closed by the minute job (started 32 days ago)', async () => {
+  it('P10-OL is closed by the minute job (started 32 days ago)', async () => {
     const B = hotels.B;
     const p = await person('Olaf', B);
     const start = new Date(Date.now() - 32 * DAY);
@@ -317,7 +319,7 @@ describe('P10-RV a press racing a phone revoke', () => {
 // ── P10-DO ───────────────────────────────────────────────────────────────
 
 describe('P10-DO a deactivated person and the status and own-phone writers', () => {
-  it.fails('P10-DO setStatusFor refuses a status for a person deactivated while in service', async () => {
+  it('P10-DO setStatusFor refuses a status for a person deactivated while in service', async () => {
     const C = hotels.C;
     const p = await person('Doro', C);
     await press(p, 'WORK_START', time(WED, '08:00'), C);
@@ -337,7 +339,7 @@ describe('P10-DO a deactivated person and the status and own-phone writers', () 
     expect(result).not.toBe('ok');
   });
 
-  it.fails('P10-DO race: clockOwn PAUSE_START that waited on the person while they were deactivated is refused', async () => {
+  it('P10-DO race: clockOwn PAUSE_START that waited on the person while they were deactivated is refused', async () => {
     const C = hotels.C;
     const p = await person('Dieter', C);
     await press(p, 'WORK_START', time(WED, '08:00'), C);
@@ -465,5 +467,53 @@ describe('P10-SS shows: a forgotten clock-out is closed only maxOpenHours after 
     await press(late, 'WORK_END', time(WED, '13:31'), D);
     expect((await lastRecord(onTime.employeeId))?.autoClosed).toBe('NONE');
     expect((await lastRecord(late.employeeId))?.autoClosed).toBe('LATE_CLOCK_OUT');
+  });
+});
+
+// ── Fix round, part 3 (review 10 F-04, F-09; D-3) ────────────────────────
+
+describe('fix round part 3: the leaver and the switched-off hotel', () => {
+  const lifecycleOf = async (employeeId: string) =>
+    (await system((tx) => tx.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { lifecycleStatus: true } }))).lifecycleStatus;
+
+  it('the hourly job waits while a published shift of the leaver runs, then deactivates and closes the open session', async () => {
+    const D = hotels.D;
+    const p = await person('Lena', D);
+    await publishShifts(D, p.employeeId, [{ day: WED, start: '10:00', end: '18:00' }]);
+    await press(p, 'WORK_START', time(WED, '09:58'), D);
+    // The exit lies the deactivation delay (14 days) before Wednesday, so the job is due that day.
+    await system((tx) =>
+      tx.employee.update({
+        where: { id: p.employeeId },
+        data: { lifecycleStatus: 'EXIT_SCHEDULED', exitDate: new Date(`${plus(WED, -14)}T00:00:00Z`) },
+      }),
+    );
+    await runLifecycleTick(time(WED, '12:00'));
+    const during = await lifecycleOf(p.employeeId);
+    const openDuring = (await lastRecord(p.employeeId))?.endAt === null;
+    await runLifecycleTick(time(WED, '18:30'));
+    const after = await lifecycleOf(p.employeeId);
+    const last = await lastRecord(p.employeeId);
+    out(`part 3 leaver: at 12:00 ${during}, open=${openDuring} | at 18:30 ${after}, ${describeRecord(last)}`);
+    expect(during).toBe('EXIT_SCHEDULED');
+    expect(openDuring).toBe(true);
+    expect(after).toBe('DEACTIVATED');
+    expect(last?.endAt?.toISOString()).toBe(time(WED, '18:30').toISOString());
+    expect(last?.autoClosed).toBe('STALE_SESSION');
+  });
+
+  it('switching the time module off closes the open sessions at that moment, marked (D-3)', async () => {
+    const D = hotels.D;
+    const p = await person('Moritz', D);
+    await press(p, 'WORK_START', new Date(Date.now() - 2 * 3_600_000), D);
+    const before = Date.now();
+    const switched = await answer(
+      setModuleRowStage(await as(superAdmin), D.id, 'roster-time', { from: 'PRODUCTION', to: 'OFF', reason: 'Fix round part 3' }),
+    );
+    const last = await lastRecord(p.employeeId);
+    out(`part 3 switch-off: ${switched} | ${describeRecord(last)}`);
+    expect(switched).toBe('ok');
+    expect(last?.endAt?.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    expect(last?.autoClosed).toBe('STALE_SESSION');
   });
 });

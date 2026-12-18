@@ -16,6 +16,7 @@ import { lockEmployee } from '../hr/shared';
 import { assertKioskPress, openSession, type KioskContext } from './clock.service';
 import { endOpenStatus, stillOpen, type StatusRow } from './presence-store';
 import { personOfTicket } from './secrets';
+import { assertStillEmployed } from './shared';
 
 const OWN = 'time.status_set_own';
 const MANUAL = 'time.status_set_manual';
@@ -198,6 +199,7 @@ export async function setStatus(ctx: AuthContext, id: string, input: StatusInput
     });
     if (!employeeId) throw noEmployee();
     await lockEmployee(tx, employeeId);
+    await assertStillEmployed(tx, employeeId);
     return writeStatus(
       tx,
       id,
@@ -242,6 +244,8 @@ export async function setStatusFor(ctx: AuthContext, id: string, input: StatusFo
     await authorize(tx, ctx, MANUAL, { unitId: input.unitId, access: 'write', record: { subjectEmployeeId: input.employeeId } });
     if (!(await tx.employee.findUnique({ where: { id: input.employeeId }, select: { id: true } }))) throw notFound();
     await lockEmployee(tx, input.employeeId);
+    // Review 10 F-04: nobody sets a status for a person who was deactivated.
+    await assertStillEmployed(tx, input.employeeId);
     return writeStatus(
       tx,
       id,

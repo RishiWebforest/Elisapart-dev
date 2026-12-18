@@ -25,6 +25,7 @@ import { acrossHotels, invalidState, lockEmployee, notFound, validation } from '
 import { endRepresentationsWhereGone, lockPersonAndSubstitutes } from './representation.service';
 import { endHeads, lockHeadRows } from './heads';
 import { futureShiftCount, releaseShiftsOf } from '../roster/leavers';
+import { closeSessionsOfLeaver, shiftRunningFor } from '../time/leavers';
 import { hasActivePin, revokePinOf, timeClockOn } from '../time/shared';
 
 const CREATE = 'hr.employee_create';
@@ -397,8 +398,12 @@ async function deactivate(
       addDays(dayOf(employee.exitDate), due.delayDays) > berlinDate(now))
   )
     return false;
+  // Review 10 F-04 (fix plan, part 3): the job waits while a published shift of the person runs, in any hotel, so a
+  // shift past the exit day is worked to its end and clocked out at reception.
+  if (due && (await acrossHotels(tx, () => shiftRunningFor(tx, employeeId, now)))) return false;
   const unitId = employee.assignments[0]?.unitId ?? null;
   const user = employee.user;
+  let sessionsClosed = 0;
   // Review 08, F-07 (decision 6): what follows reads and ends the person's assignments, heads, roles and
   // representations in every hotel, not only those of the actor's scope (`acrossHotels`, for this one person).
   await acrossHotels(tx, async () => {
@@ -421,6 +426,9 @@ async function deactivate(
       actor: by.actor,
       now,
     });
+    // Review 10 F-04: an open session ends now, in every hotel, through the time clock's one writer (marked, so part 3
+    // offers a correction), with its pause and status.
+    sessionsClosed = await closeSessionsOfLeaver(tx, employeeId, now);
     // Review 05, F-07 (decision 7): the person leaves the hotels of their assignments. Roles there end;
     // roles elsewhere (another hotel without an assignment, a group of hotels, the group) stay, and the
     // account is deactivated only when nothing remains.
@@ -489,6 +497,7 @@ async function deactivate(
     changes: [
       { field: 'status', old: employee.lifecycleStatus, new: 'DEACTIVATED' },
       ...(pinRevoked ? [{ field: 'kioskPin', old: 'assigned', new: null }] : []),
+      ...(sessionsClosed > 0 ? [{ field: 'openTimeSessions', old: sessionsClosed, new: 0 }] : []),
     ],
     reason: note ?? undefined,
   });

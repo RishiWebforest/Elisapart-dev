@@ -33,3 +33,13 @@ export async function revokePinOf(tx: Tx, employeeId: string, byUserId: string |
   });
   return done.count > 0;
 }
+
+/**
+ * Review 10 F-04: a press or a status for a person who was deactivated is refused. Read after the person's lock, so a
+ * deactivation at the same moment either came first (refused here) or waits for this change.
+ */
+export async function assertStillEmployed(tx: Tx, employeeId: string): Promise<void> {
+  const person = await tx.employee.findUnique({ where: { id: employeeId }, select: { lifecycleStatus: true } });
+  if (!person) throw new AppError('NOT_FOUND', 404, 'Not found.');
+  if (person.lifecycleStatus === 'DEACTIVATED') throw new AppError('INVALID_STATE', 409, 'This person is no longer employed.');
+}

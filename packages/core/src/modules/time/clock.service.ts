@@ -22,7 +22,7 @@ import { lockEmployee } from '../hr/shared';
 import { whoWorks } from '../roster/presence';
 import { endOpenStatus } from './presence-store';
 import { issueTicket, personOfTicket, pinDigest } from './secrets';
-import { assertTimeClockOn } from './shared';
+import { assertStillEmployed, assertTimeClockOn } from './shared';
 import { publishedShiftByKey, publishedShifts } from './shifts';
 
 /** The phone a request came from, as `kioskRoute()` found it by its key. */
@@ -636,6 +636,8 @@ export async function clockOwn(
     await lockEmployee(tx, employeeId);
     const again = await resultOf(tx, clientEventId, employeeId);
     if (again) return again;
+    // Review 10 F-04: under the person's lock, as the reception phone's press checks it.
+    await assertStillEmployed(tx, employeeId);
     if (input.action === 'HOME_OFFICE_START') {
       // Review 09, condition 6 (decision 3): the right, in this hotel, at the moment of clocking.
       try {

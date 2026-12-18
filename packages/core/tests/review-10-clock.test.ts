@@ -552,7 +552,7 @@ describe('P10-OF live reads in a hotel whose time module is switched off', () =>
     clearGrantCache();
   });
 
-  it.fails('P10-OF colleaguesOf and liveBoardOf as the director are refused (MODULE_DISABLED)', async () => {
+  it('P10-OF colleaguesOf and liveBoardOf as the director are refused (MODULE_DISABLED)', async () => {
     const ctx = await at(D.director, time(WED, '10:00'));
     const stages = await system((tx) => tx.unitModule.findMany({ where: { unitId: D.id }, select: { module: true, stage: true } }));
     const colleagues = await colleaguesOf(ctx, D.id).then(

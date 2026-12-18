@@ -74,6 +74,7 @@ Module row (all modules of a row move together):
 
 - Every tenant table references `units`; `job_run_logs.unit_id` already does.
 - The engine (`platform/rights/engine/authorize.ts`) reads `unit_modules` on every module check; stages are not cached, so a change counts from the next request.
+- Switching the row `roster-time` off closes the hotel's open time-clock sessions after the change commits (`closeSessionsOfSwitchedOff` in `modules/time/tick.ts`; review 10 F-09, D-3). A failure there is logged and the minute job closes them on its next run.
 - Job `modules.activate-go-live` (hourly at :01 Berlin time; the date check makes repeats harmless).
 
 ## Tests

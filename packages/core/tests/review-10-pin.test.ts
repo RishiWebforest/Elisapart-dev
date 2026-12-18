@@ -340,7 +340,7 @@ describe('P10-PM shows: a PIN in a hotel whose time module is OFF', () => {
 // ── P10-DX ───────────────────────────────────────────────────────────────
 
 describe('P10-DX deactivation before the last clock-out (known C-2/B-3)', () => {
-  it.fails('P10-DX either the deactivation closes the open session, or the work end with the PIN is accepted', async () => {
+  it('P10-DX either the deactivation closes the open session, or the work end with the PIN is accepted', async () => {
     const phone = await newPhone('DX');
     const p = await person('Dana');
     const start = new Date(Date.now() - 3 * 3_600_000);

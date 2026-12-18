@@ -16,10 +16,9 @@ import { getSetting } from '../../platform/settings/settings.service';
 import { visibleAssignments } from '../hr/employees.service';
 import { whoWorks } from '../roster/presence';
 import { stillOpen, type StatusRow } from './presence-store';
+import { assertTimeClockOn } from './shared';
 import { clockedFor, publishedShifts, type PublishedShiftFacts } from './shifts';
 
-/** How far back an open session is looked for: the portal closes one after `time.session.maxOpenHours` (at most 24). */
-const LOOKBACK_DAYS = 31;
 const NOTE_FIELD = 'time.status.outOfHouseNote';
 /** The purposes of the clock reminders (T-16), on the `Shift` they are about. */
 export const MISSING_START = 'missing-start';
@@ -60,7 +59,6 @@ export async function openSessionsIn(
   employeeIds?: readonly string[],
 ): Promise<OpenSession[]> {
   if (unitIds.length === 0 || employeeIds?.length === 0) return [];
-  const since = new Date(now.getTime() - LOOKBACK_DAYS * 86_400_000);
   const rows = await tx.$queryRaw<
     {
       id: string;
@@ -91,7 +89,7 @@ export async function openSessionsIn(
               JOIN kiosk_devices d ON d.id = ce.kiosk_device_id
              WHERE f.record_key = t.record_key AND f.version_no = 1) AS device_name
     FROM time_records t
-    WHERE t.end_at IS NULL AND t.start_at > ${since} AND t.unit_id = ANY(${[...unitIds]}::uuid[])
+    WHERE t.end_at IS NULL AND t.unit_id = ANY(${[...unitIds]}::uuid[])
       ${employeeIds ? Prisma.sql`AND t.employee_id = ANY(${[...employeeIds]}::uuid[])` : Prisma.empty}
       AND t.version_reason <> 'VOIDED'
       AND NOT EXISTS (SELECT 1 FROM time_records n WHERE n.record_key = t.record_key AND n.version_no > t.version_no)
@@ -284,6 +282,8 @@ export async function colleaguesOf(ctx: AuthContext, unitId: string): Promise<Co
   const now = ctx.now;
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, 'time.live_status_view', { unitId, access: 'read' });
+    // Review 10 F-09: a hotel whose time module is switched off shows no live status, as its pages do.
+    await assertTimeClockOn(tx, unitId);
     const sessions = await openSessionsIn(tx, [unitId], now);
     const shifts = (await todaysShifts(tx, unitId, berlinDate(now))).filter((s) => s.startAt > now);
     const names = await namesOf(
@@ -358,6 +358,7 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
       throw new AppError('PERMISSION_DENIED', 403, 'The live board is for who sees the whole hotel.', [
         { field: 'permission', code: 'time.live_status_details_view', message: 'For all records of the hotel.' },
       ]);
+    await assertTimeClockOn(tx, unitId);
     const at = { unitId, at: now };
     const missingStart = await getSetting(tx, TIME_CLOCK_SETTINGS.missingStartMinutes, at);
     const missingEndMinutes = await getSetting(tx, TIME_CLOCK_SETTINGS.missingEndMinutes, at);

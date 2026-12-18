@@ -14,6 +14,7 @@ import type { AuthContext } from '../../platform/rights/engine/types';
 import type { ModuleKey } from '../../platform/rights/catalogue/types';
 import { ABSENCE_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
+import { closeSessionsOfSwitchedOff } from '../time/tick';
 import { MODULE_ROWS, moduleRow, type ModuleRow } from './module-rows';
 
 type Stage = 'OFF' | 'TEST' | 'PILOT' | 'PRODUCTION';
@@ -660,6 +661,8 @@ export async function setModuleRowStage(ctx: AuthContext, unitId: string, rowKey
     });
     if (pending.length > 0) await backToSetupIfNothingWasLive(tx, ctx, unitId);
   });
+  // Review 10 F-09 (D-3): switching the time clock off closes the hotel's open sessions as the portal, marked.
+  if (change.to === 'OFF' && row.modules.includes('time')) await closeSessionsOfSwitchedOff(unitId, ctx.now);
   return getUnit(ctx, unitId);
 }
 

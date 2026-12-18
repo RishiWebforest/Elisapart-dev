@@ -5,6 +5,8 @@
 import { isUniqueViolation } from '../../db/conflicts';
 import { systemScope, withScope, type Tx } from '../../db/scope';
 import { berlinTime } from '../../platform/dates';
+import { captureError } from '../../platform/error-log/capture';
+import { logger } from '../../platform/logger';
 import { planReminderOnce, type ReminderSource } from '../../platform/notifications/reminders.service';
 import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
@@ -86,7 +88,7 @@ interface Plan {
 /** The hotels whose time module is Live or in Pilot (reminders), or any stage but OFF (the portal's closing). */
 export async function timeHotels(
   tx: Tx,
-  stages: readonly ('PRODUCTION' | 'PILOT' | 'TEST')[],
+  stages: readonly ('PRODUCTION' | 'PILOT' | 'TEST' | 'OFF')[],
   only?: readonly string[],
 ): Promise<string[]> {
   const rows = await tx.unitModule.findMany({
@@ -172,7 +174,13 @@ export async function planClockReminders(now: Date, only?: readonly string[]): P
       );
       if (made) planned += 1;
     } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
+      if (isUniqueViolation(error)) continue;
+      // Review 10 F-11: one reminder that cannot be planned is logged with its person and hotel; the others go on.
+      logger.error(
+        { job: 'time.tick', step: 'reminders', unitId: plan.unitId, shiftKey: plan.shiftKey, err: error },
+        'time: a reminder could not be planned',
+      );
+      await captureError({ source: 'JOB', route: 'time.tick:reminders', error });
     }
   }
   return { remindersPlanned: planned };
