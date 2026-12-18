@@ -4241,6 +4241,7 @@ model KioskDevice {
   appVersion        String?           @map("app_version")
   pinFailCount      Int               @default(0) @map("pin_fail_count")
   pinPausedUntil    DateTime?         @map("pin_paused_until") @db.Timestamptz(6)
+  pinFailWindowFrom DateTime?         @map("pin_fail_window_from") @db.Timestamptz(6)
   revokedAt         DateTime?         @map("revoked_at") @db.Timestamptz(6)
   revokedById       String?           @map("revoked_by_id") @db.Uuid
   updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

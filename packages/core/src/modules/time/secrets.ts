@@ -35,28 +35,37 @@ export const randomPin = (length: number): string => String(randomInt(0, 10 ** l
 const ticketKey = () => createHmac('sha256', pepper()).update('kiosk-ticket', 'utf8').digest();
 const sign = (payload: string) => createHmac('sha256', ticketKey()).update(payload, 'utf8').digest('base64url');
 
-/** The ticket of one person on one phone until `until`. */
-export function issueTicket(deviceId: string, employeeId: string, until: Date): string {
-  const payload = Buffer.from(JSON.stringify({ d: deviceId, e: employeeId, u: until.getTime() }), 'utf8').toString('base64url');
+/** The ticket of one person on one phone until `until`, naming the PIN it came from (review 10 F-06). */
+export function issueTicket(deviceId: string, employeeId: string, pinId: string, until: Date): string {
+  const payload = Buffer.from(JSON.stringify({ d: deviceId, e: employeeId, p: pinId, u: until.getTime() }), 'utf8').toString('base64url');
   return `${payload}.${sign(payload)}`;
 }
 
 const ticketExpired = () => new AppError('KIOSK_TICKET_EXPIRED', 401, 'Please enter your PIN again.');
 
-/** The person a ticket names, when it was made for this phone and has not run out; otherwise `KIOSK_TICKET_EXPIRED`. */
-export function personOfTicket(ticket: string, deviceId: string, now: Date): string {
+/**
+ * The person a ticket names and the PIN it came from, when it was made for this phone and has not run out; otherwise
+ * `KIOSK_TICKET_EXPIRED`. Whether that PIN is still the person's active one is asked under the person's lock.
+ */
+export function personOfTicket(ticket: string, deviceId: string, now: Date): { employeeId: string; pinId: string } {
   const [payload, signature, extra] = ticket.split('.');
   if (!payload || !signature || extra !== undefined) throw ticketExpired();
   const expected = Buffer.from(sign(payload), 'utf8');
   const given = Buffer.from(signature, 'utf8');
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) throw ticketExpired();
-  let parsed: { d?: unknown; e?: unknown; u?: unknown };
+  let parsed: { d?: unknown; e?: unknown; p?: unknown; u?: unknown };
   try {
     parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as typeof parsed;
   } catch {
     throw ticketExpired();
   }
-  if (parsed.d !== deviceId || typeof parsed.e !== 'string' || typeof parsed.u !== 'number' || parsed.u < now.getTime())
+  if (
+    parsed.d !== deviceId ||
+    typeof parsed.e !== 'string' ||
+    typeof parsed.p !== 'string' ||
+    typeof parsed.u !== 'number' ||
+    parsed.u < now.getTime()
+  )
     throw ticketExpired();
-  return parsed.e;
+  return { employeeId: parsed.e, pinId: parsed.p };
 }

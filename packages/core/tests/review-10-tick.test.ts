@@ -273,7 +273,7 @@ describe('P10-RV a press racing a phone revoke', () => {
   const REVOKE = "UPDATE kiosk_devices SET status = 'REVOKED', revoked_at = now() WHERE id = $1";
   const LOCK_PHONE = 'SELECT 1 FROM kiosk_devices WHERE id = $1 FOR UPDATE';
 
-  it.fails('P10-RV the press that waited on the revoke is refused (DEVICE_NOT_REGISTERED) and writes no clock event', async () => {
+  it('P10-RV the press that waited on the revoke is refused (DEVICE_NOT_REGISTERED) and writes no clock event', async () => {
     const C = hotels.C;
     const phone = await newPhone(C.id, 'RV');
     const p = await person('Rudi', C);

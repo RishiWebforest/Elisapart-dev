@@ -27,8 +27,9 @@ function groupsFor(ctx: AuthContext): NotificationGroup[] {
   groups.push('acknowledgments');
   // Step 5, part 2: the roster's information, for who reads the roster or follows its confirmations.
   if (holdsAnywhere(ctx, 'roster.view_published') || holdsAnywhere(ctx, 'roster.acknowledgments_view')) groups.push('roster');
-  // Step 6, part 2: the clock reminders, for who clocks their own time.
-  if (holdsAnywhere(ctx, 'time.clock_own')) groups.push('time');
+  // Step 6, part 2: the clock reminders, for who clocks their own time; review 10 (D-1): a paused reception phone, for
+  // who manages the hotel's phones.
+  if (holdsAnywhere(ctx, 'time.clock_own') || holdsAnywhere(ctx, 'admin.kiosk_devices_manage')) groups.push('time');
   return groups;
 }
 

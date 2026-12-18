@@ -75,6 +75,7 @@ await notify(tx, { event: 'tasks.task.assigned', recordType: 'Task', recordId, u
 | `account.support.started`, `account.support.ended` | `modules/access/support.service.ts` (`tellSupport`) |
 | `security.sign-in.suspicious` | `writeSecurityEvent` |
 | `masterdata.value.reviewed` | `reviewMasterValue` (hotel's `admin.master_data_local` holders and whoever added the value, once each) |
+| `time.kiosk.pin-paused` (review 10 D-1) | `identify` (modules/time), to holders of `admin.kiosk_devices_manage` in the phone's hotel |
 | `tasks.task.due`, `tasks.task.overdue`, `system.push.test` | `fireDueReminders` (task reminders), `sendTestPush` (SA-11) |
 
 ## Tests

@@ -609,17 +609,24 @@ export const TIME_CLOCK_SETTINGS = {
   }),
   maxPinFailures: defineSetting({
     key: 'auth.kiosk.maxPinFailures',
-    schema: z.number().int().min(3).max(20),
+    schema: z.number().int().min(3).max(10),
     default: 5,
     overridePolicy: 'UNIT_ANY',
-    source: 'time-clock plan T-5: five wrong PINs in a row pause the pad',
+    source: 'time-clock plan T-5: five wrong PINs pause the pad; at most 10 (review 10 F-01, decision 2)',
   }),
   pinPauseSeconds: defineSetting({
     key: 'auth.kiosk.pinPauseSeconds',
-    schema: z.number().int().min(10).max(3600),
+    schema: z.number().int().min(60).max(3600),
     default: 60,
     overridePolicy: 'UNIT_ANY',
-    source: 'time-clock plan T-5: the pad pauses for a minute',
+    source: 'time-clock plan T-5: the pad pauses for a minute; at least that (review 10 F-01, decision 2)',
+  }),
+  pinFailWindowMinutes: defineSetting({
+    key: 'auth.kiosk.pinFailWindowMinutes',
+    schema: z.number().int().min(1).max(60),
+    default: 10,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'review 10 F-01, decision 2: wrong PINs are counted within this window from the first; a right PIN does not reset it',
   }),
   toleranceMinutes: defineSetting({
     key: 'time.lateness.toleranceMinutes',

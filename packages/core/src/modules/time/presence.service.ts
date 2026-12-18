@@ -13,10 +13,9 @@ import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { sameIdAgain } from '../../platform/same-id';
 import { lockEmployee } from '../hr/shared';
-import { deviceNotRegistered, openSession, type KioskContext } from './clock.service';
+import { assertKioskPress, openSession, type KioskContext } from './clock.service';
 import { endOpenStatus, stillOpen, type StatusRow } from './presence-store';
 import { personOfTicket } from './secrets';
-import { assertTimeClockOn } from './shared';
 
 const OWN = 'time.status_set_own';
 const MANUAL = 'time.status_set_manual';
@@ -289,7 +288,8 @@ const inMinutes = (now: Date, minutes: number | null | undefined, field: string)
  */
 export async function setStatusAtKiosk(k: KioskContext, id: string, input: KioskStatusInput): Promise<StatusView> {
   if (!isUuid(id)) throw notFound();
-  const employeeId = personOfTicket(input.ticket, k.deviceId, k.now);
+  const ticket = personOfTicket(input.ticket, k.deviceId, k.now);
+  const { employeeId } = ticket;
   const checked = checkInput(
     {
       unitId: k.unitId,
@@ -304,11 +304,7 @@ export async function setStatusAtKiosk(k: KioskContext, id: string, input: Kiosk
   const scope = { kind: 'units' as const, unitIds: [k.unitId] };
   return withScope(scope, async (tx) => {
     await lockEmployee(tx, employeeId);
-    const [device] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM kiosk_devices WHERE id = ${k.deviceId}::uuid`;
-    if (device?.status !== 'ACTIVE') throw deviceNotRegistered();
-    await assertTimeClockOn(tx, k.unitId);
-    const person = await tx.employee.findUnique({ where: { id: employeeId }, select: { lifecycleStatus: true } });
-    if (!person || person.lifecycleStatus === 'DEACTIVATED') throw new AppError('PIN_NOT_RECOGNISED', 401, 'This PIN is not recognised.');
+    await assertKioskPress(tx, k, ticket);
     const account = await tx.user.findFirst({ where: { employeeId }, select: { id: true } });
     return writeStatus(
       tx,

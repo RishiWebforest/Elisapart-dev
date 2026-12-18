@@ -140,12 +140,19 @@ export async function listSecurityEvents(
     await authorize(tx, ctx, KEY, { unitId: 'ANY', access: 'read' });
     const limit = Math.min(query.limit ?? 50, 200);
     const after = query.cursor ? decodeCursor(query.cursor) : null;
-    const everyone = managedUnits(ctx).all;
+    const managed = managedUnits(ctx);
+    // Review 10 (F-01, decision 2): a reception phone's events (no account) are listed to who manages the sessions in
+    // the phone's hotel, as well as the group's events to who manages them everywhere.
+    const phones = managed.all
+      ? []
+      : (await tx.kioskDevice.findMany({ where: { unitId: { in: managed.unitIds } }, select: { id: true } })).map((row) => row.id);
     const rows = await tx.securityEvent.findMany({
       where: {
         ...(query.userId ? { userId: query.userId } : {}),
         ...(query.suspicious !== undefined ? { suspicious: query.suspicious } : {}),
-        ...(everyone ? {} : { user: visibleUsers(ctx, ctx.now) }),
+        ...(managed.all
+          ? {}
+          : { AND: [{ OR: [{ user: visibleUsers(ctx, ctx.now) }, ...(phones.length > 0 ? [{ kioskDeviceId: { in: phones } }] : [])] }] }),
         ...(after ? { OR: [{ occurredAt: { lt: after.at } }, { occurredAt: after.at, id: { lt: after.id } }] } : {}),
       },
       orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],

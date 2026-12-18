@@ -1035,6 +1035,22 @@ export const EVENT_TYPES: readonly EventTypeDef[] = [
     line: both('Stimmt die Zeit nicht, melde dich bei der Hotelleitung.', 'If the time is wrong, please tell the hotel management.'),
     values: { date: 'record', time: 'record' },
   },
+  {
+    // To whoever manages the hotel's reception phones: too many wrong PINs paused the pad (review 10 F-01, D-1).
+    key: 'time.kiosk.pin-paused',
+    group: 'time',
+    module: 'time',
+    breaksQuietHours: false,
+    pushKind: 'FULL',
+    emailOffices: false,
+    recordType: 'KioskDevice',
+    title: both('Rezeptionsgerät „{phone}“ pausiert', 'Reception phone "{phone}" paused'),
+    line: both(
+      '{failures} falsche PINs kurz hintereinander. Bitte prüfen, wer am Gerät ist.',
+      '{failures} wrong PINs in a short time. Please check who is at the phone.',
+    ),
+    values: { phone: 'record', failures: 'record' },
+  },
   // ── System ────────────────────────────────────────────────────────────────
   {
     key: 'system.push.test',

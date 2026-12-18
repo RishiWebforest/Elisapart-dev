@@ -19,6 +19,7 @@ import {
   disconnectDb,
   getEmployee,
   identify,
+  listSecurityEvents,
   newId,
   pinCardOf,
   registerKioskDevice,
@@ -31,7 +32,7 @@ import { stopSenderBoss } from '../src/platform/jobs';
 import { TIME_CLOCK_SETTINGS } from '../src/platform/settings/catalogue';
 import { getSetting } from '../src/platform/settings/settings.service';
 import { pinDigest, randomPin } from '../src/modules/time/secrets';
-import { ownerPool, ownerQuery } from '../src/testing';
+import { deliverNotifications, ownerPool, ownerQuery } from '../src/testing';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const out = (line: string) => {
@@ -165,7 +166,7 @@ afterAll(async () => {
 // ── P10-PR ───────────────────────────────────────────────────────────────
 
 describe("P10-PR a PIN of a person who does not work in the phone's hotel", () => {
-  it.fails('P10-PR does not reset the wrong-PIN count, and the 403 attempt is in the security log', async () => {
+  it('P10-PR does not reset the wrong-PIN count, and the attempt is in the security log', async () => {
     const phone = await newPhone('PR');
     const now = time(WED, '09:00');
     const answers: string[] = [];
@@ -183,9 +184,9 @@ describe("P10-PR a PIN of a person who does not work in the phone's hotel", () =
         `(${eventsAfter.map((e) => e.type).join(',')})`,
     );
     expect(answers.slice(0, 4)).toEqual(Array(4).fill('PIN_NOT_RECOGNISED'));
-    expect(answers[4]).toBe('NOT_ASSIGNED_TO_HOTEL');
-    // Correct: the foreign PIN did not reset the count, so the 6th typing (5th failure) pauses the pad,
-    // and the refused attempt left a trace in the security log.
+    // Decision 2 (fix round part 1): a PIN not good on this phone counts as the 5th wrong one and pauses the pad;
+    // the 6th typing waits; the attempt left a trace in the security log.
+    expect(answers[4]).toBe('PIN_LOCKED');
     expect(answers[5]).toBe('PIN_LOCKED');
     expect(eventsAfter.length).toBeGreaterThan(eventsBefore);
   });
@@ -203,7 +204,7 @@ describe("P10-PR a PIN of a person who does not work in the phone's hotel", () =
 // ── P10-PN ───────────────────────────────────────────────────────────────
 
 describe('P10-PN shows: a PIN given before the first day', () => {
-  it('P10-PN shows: typed before the first day it answers NOT_ASSIGNED_TO_HOTEL, an unknown PIN PIN_NOT_RECOGNISED', async () => {
+  it('P10-PN typed before the first day it answers as an unknown PIN, and counts (decision 2)', async () => {
     // The first day lies after the test week: the assignment is planned, assignPin allows it.
     const newcomer = await person('Neu', { entryDate: plus(WED, 30) });
     const phone = await newPhone('PN');
@@ -217,14 +218,15 @@ describe('P10-PN shows: a PIN given before the first day', () => {
         `(pin_fail_count ${countAfterLive}): the typist learns the PIN is live`,
     );
     expect(unknown).toBe('PIN_NOT_RECOGNISED');
-    expect(live).toBe('NOT_ASSIGNED_TO_HOTEL');
+    expect(live).toBe('PIN_NOT_RECOGNISED');
+    expect(countAfterLive).toBe((countAfterUnknown ?? 0) + 1);
   });
 });
 
 // ── P10-PO ───────────────────────────────────────────────────────────────
 
 describe("P10-PO shows: one's own right PIN between wrong ones", () => {
-  it('P10-PO shows: 4 wrong + own + 4 wrong + own + 4 wrong (12 wrong) never pauses the pad', async () => {
+  it("P10-PO one's own PIN between wrong ones does not reset the count: the 5th wrong pauses the pad (decision 2)", async () => {
     const phone = await newPhone('PO');
     const p = await person('Otto');
     const now = time(WED, '09:00');
@@ -239,16 +241,21 @@ describe("P10-PO shows: one's own right PIN between wrong ones", () => {
     const failed = events.filter((e) => e.type === 'KIOSK_PIN_FAILED').length;
     const paused = events.filter((e) => e.type === 'KIOSK_PIN_PAUSED').length;
     out(`P10-PO answers=${answers.join(',')} | KIOSK_PIN_FAILED=${failed} KIOSK_PIN_PAUSED=${paused} within one minute`);
-    expect(answers.filter((a) => a === 'PIN_NOT_RECOGNISED')).toHaveLength(12);
-    expect(answers).not.toContain('PIN_LOCKED');
-    expect(paused).toBe(0);
+    expect(answers.slice(0, 5)).toEqual([...Array(4).fill('PIN_NOT_RECOGNISED'), 'own:ok']);
+    expect(answers[5]).toBe('PIN_LOCKED');
+    expect(answers.slice(6)).toEqual(
+      Array(8)
+        .fill('PIN_LOCKED')
+        .map((a, i) => (i === 3 ? `own:${a}` : a)),
+    );
+    expect(paused).toBe(1);
   });
 });
 
 // ── P10-PP ───────────────────────────────────────────────────────────────
 
 describe('P10-PP shows: who is told about a pause', () => {
-  it('P10-PP shows: after KIOSK_PIN_PAUSED the security log has a row without a person, and nobody is notified', async () => {
+  it('P10-PP after KIOSK_PIN_PAUSED the security log has a row without a person, and one message is queued (D-1)', async () => {
     const phone = await newPhone('PP');
     const now = time(WED, '09:00');
     const fanoutBefore = (
@@ -274,14 +281,14 @@ describe('P10-PP shows: who is told about a pause', () => {
     );
     expect(answers.at(-1)).toBe('PIN_LOCKED');
     expect(pausedRows.map((e) => [e.suspicious, e.userId])).toEqual([[true, null]]);
-    expect((fanoutAfter ?? 0) - (fanoutBefore ?? 0)).toBe(0);
+    expect((fanoutAfter ?? 0) - (fanoutBefore ?? 0)).toBe(1);
   });
 });
 
 // ── P10-TK ───────────────────────────────────────────────────────────────
 
 describe("P10-TK a ticket after the person's PIN is replaced", () => {
-  it.fails('P10-TK is refused once the PIN it came from is replaced', async () => {
+  it('P10-TK is refused once the PIN it came from is replaced', async () => {
     const phone = await newPhone('TK');
     const p = await person('Tilo');
     const now = time(WED, '08:00');
@@ -359,5 +366,43 @@ describe('P10-DX deactivation before the last clock-out (known C-2/B-3)', () => 
     const end = await answer(press(p.pin, 'WORK_END', new Date(), phone));
     out(`P10-DX control WORK_END=${end} | open sessions=${await openRecords(p.employeeId)}`);
     expect(end).toBe('ok');
+  });
+});
+
+// ── Fix round, part 1 (review 10 F-01, decision 2, D-1) ──────────────────
+
+describe('fix round part 1: the window, the message, the security log', () => {
+  it('wrong PINs further apart than auth.kiosk.pinFailWindowMinutes (10) start a new count', async () => {
+    const phone = await newPhone('Window');
+    const answers: string[] = [];
+    for (let i = 0; i < 4; i += 1) answers.push(await answer(identify(kiosk(time(WED, '09:00'), phone), await unusedPin())));
+    answers.push(await answer(identify(kiosk(time(WED, '09:11'), phone), await unusedPin())));
+    expect(answers).toEqual(Array(5).fill('PIN_NOT_RECOGNISED'));
+    expect(await failCount(phone.id)).toBe(1);
+    // Control: within the window the fifth pauses.
+    for (let i = 0; i < 4; i += 1) answers.push(await answer(identify(kiosk(time(WED, '09:12'), phone), await unusedPin())));
+    expect(answers.at(-1)).toBe('PIN_LOCKED');
+  });
+
+  it("the pause tells the hotel's director (D-1) and the phone's events are in the director's security log", async () => {
+    const director = await createUser();
+    await assignRole(director, 'LA', unitA);
+    const outsider = await createUser();
+    await assignRole(outsider, 'LA', unitB);
+    clearGrantCache();
+    const phone = await newPhone('Alert');
+    for (let i = 0; i < 5; i += 1) await answer(identify(kiosk(time(WED, '09:00'), phone), await unusedPin()));
+    await deliverNotifications();
+    const told = (userId: string) =>
+      system((tx) =>
+        tx.notification.count({ where: { recipientUserId: userId, eventTypeKey: 'time.kiosk.pin-paused', entityId: phone.id } }),
+      );
+    expect(await told(director)).toBe(1);
+    expect(await told(outsider)).toBe(0);
+    const log = await listSecurityEvents(await as(director), { limit: 200 });
+    const types = log.events.filter((e) => e.type === 'KIOSK_PIN_PAUSED' || e.type === 'KIOSK_PIN_FAILED');
+    expect(types.length).toBeGreaterThanOrEqual(6);
+    const theirs = await listSecurityEvents(await as(outsider), { limit: 200 });
+    expect(theirs.events.filter((e) => e.type === 'KIOSK_PIN_PAUSED' && (e.detail as { unitId?: string })?.unitId === unitA)).toEqual([]);
   });
 });

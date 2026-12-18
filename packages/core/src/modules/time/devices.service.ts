@@ -89,6 +89,15 @@ export async function listKioskDevices(ctx: AuthContext, unitId: string): Promis
   });
 }
 
+/** Whether the reader manages the reception phones of the phone's hotel (a message about the phone, review 10 D-1). */
+export async function kioskDeviceAccess(ctx: AuthContext, id: string): Promise<boolean> {
+  if (!isUuid(id)) return false;
+  return withScope(scopeOf(ctx), async (tx) => {
+    const row = await tx.kioskDevice.findUnique({ where: { id }, select: { unitId: true } });
+    return row !== null && (await can(tx, ctx, MANAGE, { unitId: row.unitId, access: 'read' }));
+  });
+}
+
 async function deviceOf(tx: Tx, id: string, unitId: string): Promise<KioskDeviceView | null> {
   const row = await tx.kioskDevice.findUnique({ where: { id }, select });
   return row && row.unitId === unitId ? viewOf(row) : null;

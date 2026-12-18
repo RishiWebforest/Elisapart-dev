@@ -156,7 +156,8 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
   | `refreshProcessorState` (review 08, F-09) | The service row, before it reads its documents and date | `review-08-c.test.ts` (P-PS) |
   | Build step 6, part 1 (the time clock): | | |
   | `clock` (a press on the reception phone) | The person (`lockEmployee`), then the press id is looked for again (the same id twice answers the first press), then the person's open record in the phone's hotel; one open session per person and hotel. Another person's press id at the same moment: the unique id decides (`clock_events_client_event_id_key`), the answer is "not found" | `time-clock.test.ts` (two work starts at the same moment, with `holdThen`; the same id twice) |
-  | `identify` (a PIN typed) | The phone's row (`FOR UPDATE`): the failure count and the pause, read and written under it | `time-clock.test.ts` (T-5) |
+  | `identify` (a PIN typed) | The phone's row (`FOR UPDATE`): the failure count, its window and the pause, read and written under it | `time-clock.test.ts` (T-5), `review-10-pin.test.ts` |
+  | `assertKioskPress` (in `clock`, `setStatusAtKiosk`; review 10 F-06) | After the person: the phone's row `FOR SHARE`, so a revoke at the same moment wins or waits; then the ticket's PIN | `review-10-tick.test.ts` (P10-RV), `review-10-pin.test.ts` (P10-TK) |
   | `assignPin`; `revokePinOf` (in `deactivate`) | The person, then their PIN rows (the old one revoked before the new one is drawn; the partial unique indexes decide a PIN that is active for someone else) | `time-clock.test.ts` (T-3, T-4) |
   | `registerKioskDevice` (replacing); `updateKioskDevice`, `revokeKioskDevice` | The old phone's row, then the new row; the phone's row, then its version | `time-clock.test.ts` (T-1, T-2) |
   | Build step 6, part 2 (own phone, statuses, the minute job; rows added by review 10's fix round, F-22): | | |

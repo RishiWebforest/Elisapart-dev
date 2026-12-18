@@ -359,14 +359,14 @@ describe('T-3, T-4: PINs', () => {
 });
 
 describe('T-5, T-6: typing the PIN', () => {
-  it('five wrong PINs in a row pause the pad for a minute; a right PIN resets the count', async () => {
+  it('five wrong PINs within the window pause the pad for a minute; a right PIN in between does not reset the count (review 10 decision 2)', async () => {
     const device = await newPhone('Zähler');
     const p = await person('Fritz');
     const wrong = await unusedPin();
     const now = new Date();
     for (let i = 0; i < 3; i += 1) expect(await answer(identify(kiosk(now, device), wrong))).toBe('PIN_NOT_RECOGNISED');
     expect((await identify(kiosk(now, device), p.pin)).name).toBe(p.name);
-    for (let i = 0; i < 4; i += 1) expect(await answer(identify(kiosk(now, device), i === 0 ? '12' : wrong))).toBe('PIN_NOT_RECOGNISED');
+    expect(await answer(identify(kiosk(now, device), '12'))).toBe('PIN_NOT_RECOGNISED');
     expect(await answer(identify(kiosk(now, device), wrong))).toBe('PIN_LOCKED');
     // Paused: even the right PIN waits.
     expect(await answer(identify(kiosk(new Date(now.getTime() + 30_000), device), p.pin))).toBe('PIN_LOCKED');
@@ -374,15 +374,15 @@ describe('T-5, T-6: typing the PIN', () => {
     const events = await system((tx) =>
       tx.securityEvent.findMany({ where: { kioskDeviceId: device.id }, select: { type: true, suspicious: true } }),
     );
-    expect(events.filter((e) => e.type === 'KIOSK_PIN_FAILED')).toHaveLength(7);
+    expect(events.filter((e) => e.type === 'KIOSK_PIN_FAILED')).toHaveLength(5);
     expect(events.filter((e) => e.type === 'KIOSK_PIN_PAUSED').map((e) => e.suspicious)).toEqual([true]);
   });
 
-  it("T-6: a PIN works on a hotel's phone only for who works there on the day", async () => {
+  it("T-6: a PIN works on a hotel's phone only for who works there on the day; elsewhere it answers as unknown (review 10 decision 2)", async () => {
     const onlyB = await person('Berta', ['B']);
     const both = await person('Beide', ['A', 'B']);
     const now = new Date();
-    expect(await answer(identify(kiosk(now), onlyB.pin))).toBe('NOT_ASSIGNED_TO_HOTEL');
+    expect(await answer(identify(kiosk(now), onlyB.pin))).toBe('PIN_NOT_RECOGNISED');
     const phoneB = await newPhone('Empfang B', unitB);
     expect((await identify(kiosk(now, phoneB), onlyB.pin)).name).toBe(onlyB.name);
     expect((await identify(kiosk(now), both.pin)).name).toBe(both.name);
@@ -529,6 +529,6 @@ describe('T-9, T-10: which shift a clock-in belongs to, lateness', () => {
     const seen = await identify(kiosk(time(THU, '06:30')), p.pin);
     expect(seen.state).toBe('IN_SERVICE');
     expect((await clock(kiosk(time(THU, '06:30')), newId(), { ticket: seen.ticket, action: 'WORK_END' })).state).toBe('OFF');
-    expect(await answer(identify(kiosk(time(THU, '06:31')), p.pin))).toBe('NOT_ASSIGNED_TO_HOTEL');
+    expect(await answer(identify(kiosk(time(THU, '06:31')), p.pin))).toBe('PIN_NOT_RECOGNISED');
   });
 });

@@ -53,6 +53,11 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       const { clockMessageAccess } = await import('../../modules/time/live.service');
       return clockMessageAccess(ctx, job.recordType, job.recordId);
     }
+    if (job.recordType === 'KioskDevice') {
+      // Review 10 (D-1): a paused reception phone, for who manages the phones of its hotel.
+      const { kioskDeviceAccess } = await import('../../modules/time/devices.service');
+      return kioskDeviceAccess(ctx, job.recordId);
+    }
     if (job.recordType === 'Employee') {
       // Step 3: whoever may open the employee record.
       const { getEmployee } = await import('../../modules/hr/employees.service');

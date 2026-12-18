@@ -30,6 +30,7 @@ CREATE TABLE kiosk_devices (
   app_version         text,
   pin_fail_count      integer             NOT NULL DEFAULT 0 CONSTRAINT kiosk_devices_fail_count CHECK (pin_fail_count >= 0),
   pin_paused_until    timestamptz(6),
+  pin_fail_window_from timestamptz(6),                 -- review 10 (F-01): wrong PINs are counted from here, within the window
   revoked_at          timestamptz(6),
   revoked_by_id       uuid                REFERENCES users (id),
   updated_at          timestamptz(6)      NOT NULL DEFAULT now(),

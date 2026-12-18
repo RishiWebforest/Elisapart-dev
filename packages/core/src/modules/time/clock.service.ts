@@ -16,6 +16,7 @@ import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
+import { notify } from '../../platform/notifications/notify';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
 import { lockEmployee } from '../hr/shared';
 import { whoWorks } from '../roster/presence';
@@ -165,28 +166,80 @@ async function worksOn(tx: Tx, unitId: string, employeeId: string, day: string):
   return (await whoWorks(tx, unitId, [employeeId], day, day))(employeeId, day);
 }
 
-type IdentifyOutcome = { ok: KioskPerson } | { failed: 'unknown' } | { failed: 'paused'; until: Date } | { refused: true } | { gone: true };
+type IdentifyOutcome = { ok: KioskPerson } | { failed: 'unknown' } | { failed: 'paused'; until: Date } | { gone: true };
 
 /**
- * T-4, T-5, T-6: a PIN typed on the phone. A wrong PIN counts on the phone; after `auth.kiosk.maxPinFailures` in a row
- * the pad pauses for `auth.kiosk.pinPauseSeconds` (a security event); a right PIN resets the count. The count is
- * written even though the call fails: the transaction returns the outcome and the error is thrown after it. A PIN works
- * only for a person who works in the phone's hotel on the work date, or who is still in service there (the exit day
- * is a working day: the PIN stays valid until the last shift is clocked out; review 09, section 12). A deactivated
- * person's PIN counts as unknown.
+ * T-5 (review 10 F-01, decision 2): a PIN that is not good on this phone counts as wrong: wrong PINs are counted within
+ * `auth.kiosk.pinFailWindowMinutes` from the first, and a right PIN in between does not reset the count; at
+ * `auth.kiosk.maxPinFailures` the pad pauses for `auth.kiosk.pinPauseSeconds`, the count starts again, and whoever
+ * manages the hotel's phones is told (decision D-1). Each wrong PIN is a security event.
+ */
+async function countWrongPin(tx: Tx, k: KioskContext, device: { pin_fail_count: number; pin_fail_window_from: Date | null }) {
+  const at = { unitId: k.unitId, at: k.now };
+  const windowMs = (await getSetting(tx, TIME_CLOCK_SETTINGS.pinFailWindowMinutes, at)) * 60_000;
+  const fresh = !device.pin_fail_window_from || device.pin_fail_window_from.getTime() + windowMs <= k.now.getTime();
+  const count = fresh ? 1 : device.pin_fail_count + 1;
+  const from = fresh ? k.now : device.pin_fail_window_from;
+  await writeSecurityEvent(tx, {
+    type: 'KIOSK_PIN_FAILED',
+    kioskDeviceId: k.deviceId,
+    detail: { unitId: k.unitId },
+    client: k.client,
+    at: k.now,
+  });
+  if (count >= (await getSetting(tx, TIME_CLOCK_SETTINGS.maxPinFailures, at))) {
+    const until = new Date(k.now.getTime() + (await getSetting(tx, TIME_CLOCK_SETTINGS.pinPauseSeconds, at)) * 1000);
+    await tx.$executeRaw`UPDATE kiosk_devices SET pin_fail_count = 0, pin_fail_window_from = NULL, pin_paused_until = ${until} WHERE id = ${k.deviceId}::uuid`;
+    await writeSecurityEvent(tx, {
+      type: 'KIOSK_PIN_PAUSED',
+      kioskDeviceId: k.deviceId,
+      suspicious: true,
+      detail: { unitId: k.unitId, failures: count },
+      client: k.client,
+      at: k.now,
+    });
+    const phone = await tx.kioskDevice.findUnique({ where: { id: k.deviceId }, select: { name: true } });
+    await notify(tx, {
+      event: 'time.kiosk.pin-paused',
+      recordType: 'KioskDevice',
+      recordId: k.deviceId,
+      unitId: k.unitId,
+      recipients: { holders: { right: 'admin.kiosk_devices_manage', unitId: k.unitId } },
+      actorUserId: null,
+      params: { phone: phone?.name ?? '', failures: count },
+      dedupeKey: `kiosk-paused:${k.deviceId}:${until.toISOString()}`,
+    });
+    return { failed: 'paused' as const, until };
+  }
+  await tx.$executeRaw`UPDATE kiosk_devices SET pin_fail_count = ${count}, pin_fail_window_from = ${from} WHERE id = ${k.deviceId}::uuid`;
+  return { failed: 'unknown' as const };
+}
+
+/**
+ * T-4, T-5, T-6: a PIN typed on the phone. A PIN is good on this phone for a person who is not deactivated and works
+ * in the phone's hotel on the work date, or is still in service there (the exit day is a working day). Any other PIN
+ * (unknown, deactivated, or of someone who does not work here) answers and counts like an unknown one (review 10
+ * F-01): the answer never tells the typist that a number is somebody's live PIN. The count is written even though the
+ * call fails: the transaction returns the outcome and the error is thrown after it.
  */
 export async function identify(k: KioskContext, pin: string): Promise<KioskPerson> {
   const outcome = await withScope(kioskScope(k), async (tx): Promise<IdentifyOutcome> => {
     const [device] = await tx.$queryRaw<
-      { status: string; pin_fail_count: number; pin_paused_until: Date | null; idle_return_seconds: number }[]
-    >`SELECT status, pin_fail_count, pin_paused_until, idle_return_seconds FROM kiosk_devices WHERE id = ${k.deviceId}::uuid FOR UPDATE`;
+      {
+        status: string;
+        pin_fail_count: number;
+        pin_fail_window_from: Date | null;
+        pin_paused_until: Date | null;
+        idle_return_seconds: number;
+      }[]
+    >`SELECT status, pin_fail_count, pin_fail_window_from, pin_paused_until, idle_return_seconds FROM kiosk_devices WHERE id = ${k.deviceId}::uuid FOR UPDATE`;
     if (!device || device.status !== 'ACTIVE') return { gone: true };
     await assertTimeClockOn(tx, k.unitId);
     if (device.pin_paused_until && device.pin_paused_until > k.now) return { failed: 'paused', until: device.pin_paused_until };
     const at = { unitId: k.unitId, at: k.now };
     const pinLength = await getSetting(tx, TIME_CLOCK_SETTINGS.pinLength, at);
     const found = new RegExp(`^[0-9]{${pinLength}}$`).test(pin)
-      ? await tx.kioskPin.findFirst({ where: { pinDigest: pinDigest(pin), revokedAt: null }, select: { employeeId: true } })
+      ? await tx.kioskPin.findFirst({ where: { pinDigest: pinDigest(pin), revokedAt: null }, select: { id: true, employeeId: true } })
       : null;
     const person = found
       ? await tx.employee.findUnique({
@@ -194,32 +247,7 @@ export async function identify(k: KioskContext, pin: string): Promise<KioskPerso
           select: { id: true, firstName: true, lastName: true, lifecycleStatus: true },
         })
       : null;
-    if (!person || person.lifecycleStatus === 'DEACTIVATED') {
-      const count = device.pin_fail_count + 1;
-      if (count >= (await getSetting(tx, TIME_CLOCK_SETTINGS.maxPinFailures, at))) {
-        const until = new Date(k.now.getTime() + (await getSetting(tx, TIME_CLOCK_SETTINGS.pinPauseSeconds, at)) * 1000);
-        await tx.$executeRaw`UPDATE kiosk_devices SET pin_fail_count = 0, pin_paused_until = ${until} WHERE id = ${k.deviceId}::uuid`;
-        await writeSecurityEvent(tx, {
-          type: 'KIOSK_PIN_PAUSED',
-          kioskDeviceId: k.deviceId,
-          suspicious: true,
-          detail: { unitId: k.unitId, failures: count },
-          client: k.client,
-          at: k.now,
-        });
-        return { failed: 'paused', until };
-      }
-      await tx.$executeRaw`UPDATE kiosk_devices SET pin_fail_count = ${count} WHERE id = ${k.deviceId}::uuid`;
-      await writeSecurityEvent(tx, {
-        type: 'KIOSK_PIN_FAILED',
-        kioskDeviceId: k.deviceId,
-        detail: { unitId: k.unitId },
-        client: k.client,
-        at: k.now,
-      });
-      return { failed: 'unknown' };
-    }
-    if (device.pin_fail_count > 0) await tx.$executeRaw`UPDATE kiosk_devices SET pin_fail_count = 0 WHERE id = ${k.deviceId}::uuid`;
+    if (!found || !person || person.lifecycleStatus === 'DEACTIVATED') return countWrongPin(tx, k, device);
     const today = berlinDate(k.now);
     const open = await openSession(tx, k.unitId, person.id);
     const { match, next } = await matchShift(
@@ -229,7 +257,7 @@ export async function identify(k: KioskContext, pin: string): Promise<KioskPerso
       k.now,
       await getSetting(tx, TIME_CLOCK_SETTINGS.matchWindowMinutes, at),
     );
-    if (!open && !(await worksOn(tx, k.unitId, person.id, match?.day ?? today))) return { refused: true };
+    if (!open && !(await worksOn(tx, k.unitId, person.id, match?.day ?? today))) return countWrongPin(tx, k, device);
     const shown = match ?? next;
     const departmentId = open
       ? open.unitDepartmentId
@@ -237,7 +265,7 @@ export async function identify(k: KioskContext, pin: string): Promise<KioskPerso
     const until = new Date(k.now.getTime() + (device.idle_return_seconds + TICKET_GRACE_SECONDS) * 1000);
     return {
       ok: {
-        ticket: issueTicket(k.deviceId, person.id, until),
+        ticket: issueTicket(k.deviceId, person.id, found.id, until),
         ticketUntil: until,
         name: `${person.firstName} ${person.lastName}`,
         department: await departmentName(tx, departmentId),
@@ -250,9 +278,24 @@ export async function identify(k: KioskContext, pin: string): Promise<KioskPerso
   });
   if ('ok' in outcome) return outcome.ok;
   if ('gone' in outcome) throw deviceNotRegistered();
-  if ('refused' in outcome) throw notAssigned();
   if (outcome.failed === 'paused') throw pinLocked(outcome.until);
   throw pinNotRecognised();
+}
+
+/**
+ * What a press from the reception phone checks under the person's lock (`clock`, `setStatusAtKiosk`): the phone's row
+ * is read with a share lock, so a revoke at the same moment wins or waits (review 10 F-06); the hotel's time module is
+ * on; the person is not deactivated; the PIN the ticket came from is still their active one (a replaced PIN's ticket
+ * presses no more).
+ */
+export async function assertKioskPress(tx: Tx, k: KioskContext, ticket: { employeeId: string; pinId: string }): Promise<void> {
+  const [device] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM kiosk_devices WHERE id = ${k.deviceId}::uuid FOR SHARE`;
+  if (device?.status !== 'ACTIVE') throw deviceNotRegistered();
+  await assertTimeClockOn(tx, k.unitId);
+  const person = await tx.employee.findUnique({ where: { id: ticket.employeeId }, select: { lifecycleStatus: true } });
+  if (!person || person.lifecycleStatus === 'DEACTIVATED') throw pinNotRecognised();
+  const pinActive = await tx.kioskPin.count({ where: { id: ticket.pinId, employeeId: ticket.employeeId, revokedAt: null } });
+  if (pinActive === 0) throw pinNotRecognised();
 }
 
 function answerOf(at: Date, version: RecordRow, open: RecordRow | null, pauseClosed: boolean): ClockResult {
@@ -518,18 +561,15 @@ const sameIdAtOnce = (error: unknown) => isUniqueViolation(error) && /clock_even
  */
 export async function clock(k: KioskContext, clientEventId: string, input: ClockInput): Promise<ClockResult> {
   if (!isUuid(clientEventId)) throw notFound();
-  const employeeId = personOfTicket(input.ticket, k.deviceId, k.now);
+  const ticket = personOfTicket(input.ticket, k.deviceId, k.now);
+  const { employeeId } = ticket;
   return withScope(kioskScope(k), async (tx) => {
     const done = await resultOf(tx, clientEventId, employeeId);
     if (done) return done;
     await lockEmployee(tx, employeeId);
     const again = await resultOf(tx, clientEventId, employeeId);
     if (again) return again;
-    const [device] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM kiosk_devices WHERE id = ${k.deviceId}::uuid`;
-    if (device?.status !== 'ACTIVE') throw deviceNotRegistered();
-    await assertTimeClockOn(tx, k.unitId);
-    const person = await tx.employee.findUnique({ where: { id: employeeId }, select: { lifecycleStatus: true } });
-    if (!person || person.lifecycleStatus === 'DEACTIVATED') throw pinNotRecognised();
+    await assertKioskPress(tx, k, ticket);
     return applyPress(tx, {
       unitId: k.unitId,
       employeeId,
