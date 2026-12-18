@@ -4,7 +4,7 @@
 // the source's own drawer (a local list value: the review sheet of SA-08, the same rule, AP-3). A request
 // decided meanwhile reads "already decided", one whose record went away "no longer needed" (AP-4).
 // Left: "acting as substitute" (build step 3); the other kinds come with their modules.
-import type { ApprovalDetail, ApprovalList, ApprovalRow, MasterValueDetail } from '@elisapart/core';
+import type { ApprovalDetail, ApprovalList, ApprovalRow, CorrectionDetail, MasterValueDetail } from '@elisapart/core';
 import { Stamp } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -14,6 +14,7 @@ import { More, useMore } from '@/components/admin/more';
 import { PageHeader } from '@/components/admin/page-header';
 import { Sheet } from '@/components/admin/sheet';
 import { ValueSheet } from '@/components/masterdata/master-data';
+import { DecisionSheet } from '@/components/time/decision-sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { api, apiPage } from '@/lib/api';
@@ -100,6 +101,7 @@ function ApprovalDecision({ id, onClose, onDone }: { id: string; onClose: () => 
   const tCommon = useTranslations('common');
   const [request, setRequest] = useState<ApprovalDetail | null>(null);
   const [value, setValue] = useState<MasterValueDetail | null>(null);
+  const [correction, setCorrection] = useState<CorrectionDetail | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let stale = false;
@@ -111,6 +113,11 @@ function ApprovalDecision({ id, onClose, onDone }: { id: string; onClose: () => 
         const detail = await api<MasterValueDetail>(`/master-values/${found.entityId}`);
         if (!stale) setValue(detail);
       }
+      // Step 6, part 3: a time correction is decided in ADM-10's drawer (T-39).
+      if (found.may.decide && found.source === 'time.correction') {
+        const detail = await api<CorrectionDetail>(`/time/corrections/${found.entityId}`);
+        if (!stale) setCorrection(detail);
+      }
     })().catch(() => (stale ? undefined : setFailed(true)));
     return () => {
       stale = true;
@@ -118,6 +125,8 @@ function ApprovalDecision({ id, onClose, onDone }: { id: string; onClose: () => 
   }, [id]);
 
   if (request && value && request.may.decide) return <ValueSheet mode="central" value={value} onClose={onClose} onDone={onDone} />;
+  if (request && correction && request.may.decide && correction.correction.mayDecide)
+    return <DecisionSheet detail={correction} onClose={onClose} onDone={() => onDone()} />;
   const outcome = (word: string | null) =>
     word === 'MERGED'
       ? t('outcome-merged')

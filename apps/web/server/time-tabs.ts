@@ -23,6 +23,7 @@ export async function timeAdminTabsFor(ctx: AuthContext, activeUnitId: string | 
   return {
     live: await opens('/admin/time/live'),
     records: await opens('/admin/time/records'),
+    corrections: await opens('/admin/time/corrections'),
     settings: await opens('/admin/time/settings'),
   };
 }

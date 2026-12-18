@@ -236,9 +236,10 @@ describe('ADM-07 and the tabs of "Zeit & Abwesenheiten" (part 2, slice 2c-2)', (
     expect(pageForPath('/admin/time')?.key).toBe('time-admin');
     // Part 3, slice 3d-2: ADM-08.
     expect(pageForPath('/admin/time/records')?.key).toBe('time-records-admin');
+    expect(pageForPath('/admin/time/corrections')?.key).toBe('time-corrections-admin');
   });
 
-  it('ADM-08 opens only for who sees all records of the hotel (slice 3d-2)', async () => {
+  it('ADM-08 and ADM-09 open only for who sees all records or decides for the whole hotel (slice 3d-2)', async () => {
     expect(await accessToPath(await as(director), '/admin/time/records', unitA)).toMatchObject({
       page: 'time-records-admin',
       entry: 'time-admin',
@@ -250,6 +251,14 @@ describe('ADM-07 and the tabs of "Zeit & Abwesenheiten" (part 2, slice 2c-2)', (
     expect((await accessToPath(await as(head), '/admin/time/records', unitA)).access).toBe('no-access');
     expect((await accessToPath(await as(employee), '/admin/time/records', unitA)).access).toBe('no-access');
     expect((await accessToPath(await as(directorOff), '/admin/time/records', unitOff)).access).toBe('module');
+    // ADM-09: who decides for the whole hotel; a head decides on DH-04 only.
+    expect(await accessToPath(await as(director), '/admin/time/corrections', unitA)).toMatchObject({
+      page: 'time-corrections-admin',
+      entry: 'time-admin',
+      access: 'ok',
+    });
+    expect((await accessToPath(await as(head), '/admin/time/corrections', unitA)).access).toBe('no-access');
+    expect((await accessToPath(await as(employee), '/admin/time/corrections', unitA)).access).toBe('no-access');
   });
 
   it('the live board opens only for who sees the status details of the whole hotel (decision 2)', async () => {

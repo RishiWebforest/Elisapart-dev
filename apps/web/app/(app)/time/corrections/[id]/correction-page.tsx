@@ -18,6 +18,7 @@ import { FilesBlock } from '@/components/files/files-block';
 import { HistoryButton } from '@/components/history/history-panel';
 import { AUTOMATIC_KEY, CAUSE_KEY, DECIDED_KEY, STATE_KEY, TARGET_KEY } from '@/components/time/correction-keys';
 import { clock, momentOn, valueText } from '@/components/time/correction-values';
+import { DecisionSheet } from '@/components/time/decision-sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { TimeField } from '@/components/ui/date-field';
@@ -35,6 +36,8 @@ export function CorrectionPage({ detail, files, sent }: { detail: CorrectionDeta
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(sent ? t('sent') : null);
+  const [deciding, setDeciding] = useState(false);
+  const tDecide = useTranslations('decide');
   const day = new Intl.DateTimeFormat(locale, {
     weekday: 'short',
     day: '2-digit',
@@ -146,8 +149,20 @@ export function CorrectionPage({ detail, files, sent }: { detail: CorrectionDeta
               {busy ? t('wait') : t('withdraw')}
             </Button>
           ) : null}
+          {c.mayDecide ? <Button onClick={() => setDeciding(true)}>{tDecide('decide-here')}</Button> : null}
         </div>
       </div>
+      {deciding ? (
+        <DecisionSheet
+          detail={detail}
+          onClose={() => setDeciding(false)}
+          onDone={(message) => {
+            setDeciding(false);
+            setDone(message);
+            router.refresh();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

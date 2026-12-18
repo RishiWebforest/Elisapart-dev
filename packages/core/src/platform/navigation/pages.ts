@@ -175,6 +175,18 @@ export const PAGES: readonly PageDef[] = [
     hidden: true,
     entry: 'time-admin',
   },
+  // ADM-09 (step 6, part 3, slice 3d-2): the hotel's corrections, tab "Korrekturen"; for who decides for the whole
+  // hotel (T-40).
+  {
+    key: 'time-corrections-admin',
+    href: '/admin/time/corrections',
+    section: 'administration',
+    module: 'time',
+    right: 'time.correction_decide',
+    wholeUnit: true,
+    hidden: true,
+    entry: 'time-admin',
+  },
   // ADM-18 (step 6, part 1): the hotel's time settings, tab "Einstellungen"; in part 1 its reception phones and
   // clock-in PINs.
   {
@@ -199,6 +211,7 @@ export const PAGES: readonly PageDef[] = [
     anyOf: [
       { module: 'time', right: 'time.live_status_details_view', wholeUnit: true },
       { module: 'time', right: 'time.records_view', wholeUnit: true },
+      { module: 'time', right: 'time.correction_decide', wholeUnit: true },
       { module: 'time', right: 'admin.kiosk_devices_manage' },
       { module: 'time', right: 'hr.kiosk_pin_assign' },
     ],
