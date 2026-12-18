@@ -367,6 +367,12 @@ export async function requestCorrection(ctx: AuthContext, id: string, input: Cor
       return correctionViewOf(again);
     }
     await lockEmployee(tx, employeeId);
+    // X-19: the same request at the same moment waited for the person's lock; it finds the first one now.
+    const made = await tx.correctionRequest.findUnique({ where: { id } });
+    if (made) {
+      if (made.employeeId !== employeeId) throw notFound();
+      return correctionViewOf(made);
+    }
     const current = needsRecord ? await currentVersion(tx, input.recordKey as string) : null;
     if (needsRecord && (!current || current.unitId !== input.unitId || current.employeeId !== employeeId)) throw notFound();
     const pauseKey = needsPause ? (input.pauseKey as string) : null;
@@ -819,6 +825,16 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
     });
     if (!existing && !(await tx.employee.findUnique({ where: { id: employeeId }, select: { id: true } }))) throw notFound();
     await lockEmployee(tx, employeeId);
+    // X-19: a missing day entered twice at the same moment under one key: the second finds the first one's entry.
+    if (!existing) {
+      const made = await tx.correctionRequest.findFirst({
+        where: { origin: 'ADMIN', resultingVersion: { recordKey, versionNo: 1 } },
+      });
+      if (made) {
+        if (made.employeeId !== employeeId || made.unitId !== input.unitId) throw notFound();
+        return { correction: correctionViewOf(made), recordVersionId: made.resultingVersionId as string };
+      }
+    }
     const current = existing ? await currentVersion(tx, recordKey) : null;
     if (existing && !current) throw state('removed', 'This record was removed.');
     if (current && input.version !== current.versionNo) throw versionConflict();
@@ -934,5 +950,10 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
     if (ordinal !== null) await employeeCausedFact(tx, row, ordinal, ctx.now);
     await tellPerson(tx, 'time.record.changed', aboutOf({ ...row, recordKey: written.recordKey }), { reason }, ctx.principal.userId);
     return { correction: correctionViewOf(row), recordVersionId: written.id };
+  }).catch((error: unknown) => {
+    // X-19: a new key that is a record of a hotel the reader cannot see (the same request at the same moment
+    // found its first one under the person's lock): "not found", never a database error.
+    if (isUniqueViolation(error) && /time_records_key_version_key/.test(violatedConstraint(error))) throw notFound();
+    throw error;
   });
 }

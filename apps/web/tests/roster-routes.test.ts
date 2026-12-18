@@ -140,6 +140,7 @@ describe('the roster routes', () => {
       'admin/shift-models/[id]/apply/route.ts',
       'admin/shift-models/[id]/route.ts',
       'admin/shift-models/route.ts',
+      'department/corrections/route.ts',
       'department/roster-draft/comments/[id]/route.ts',
       'department/route.ts',
       'me/shift-changes/route.ts',

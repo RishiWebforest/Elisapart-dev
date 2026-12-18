@@ -59,6 +59,8 @@ import {
   setStatus,
   setStatusAtKiosk,
   setStatusFor,
+  requestCorrection,
+  editRecord,
   applyShiftModel,
   setShiftModelValues,
   savePushSubscription,
@@ -69,7 +71,7 @@ import {
   startImport,
   writeComment,
 } from '../src';
-import { berlinDate } from '../src/platform/dates';
+import { berlinDate, berlinDayTime } from '../src/platform/dates';
 import { authTx, startSession } from '../src/modules/auth/session.service';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
@@ -147,6 +149,23 @@ interface Row {
 }
 
 const ownBank = (n: number) => ({ accountHolder: `Probe ${n}`, iban: 'DE89 3704 0044 0532 0130 00' });
+/** Step 6, part 3: a day's session from 08:00 to 12:00 in Berlin. */
+const session = (day: string) => ({ startAt: berlinDayTime(day, '08:00').toISOString(), endAt: berlinDayTime(day, '12:00').toISOString() });
+const missingDay = (unitId: string, day: string) => ({
+  unitId,
+  workDate: day,
+  target: 'MISSING_RECORD' as const,
+  requestedValue: { ...session(day), pauses: [] },
+  reason: 'Vergessen',
+});
+const enteredDay = (unitId: string, employeeId: string, day: string) => ({
+  unitId,
+  employeeId,
+  workDate: day,
+  changes: session(day),
+  cause: 'ADMIN' as const,
+  reason: 'Nachgetragen',
+});
 
 const ownDocument = async () =>
   (
@@ -348,6 +367,31 @@ const rows: Row[] = [
       const id = newId();
       await setStatus(await as(berta), id, { unitId: unitB, kind: 'OUT_OF_HOUSE' });
       return { id, again: async (same) => setStatus(await as(anna), same, { unitId: unitA, kind: 'OUT_OF_HOUSE' }) };
+    },
+  },
+  {
+    // Step 6, part 3 (T-18): anna asks for a missing day in hotel A, each round another day without a shift. berta's
+    // request in hotel B under that id answers "not found" to anna.
+    route: 'time/corrections/[id]',
+    table: 'correction_requests',
+    make: async (id, n) => requestCorrection(await as(anna), id, missingDay(unitA, dayFromToday(-2 - n))),
+    foreign: async () => {
+      const id = newId();
+      await requestCorrection(await as(berta), id, missingDay(unitB, dayFromToday(-2)));
+      return { id, again: async (same) => requestCorrection(await as(anna), same, missingDay(unitA, dayFromToday(-20))) };
+    },
+  },
+  {
+    // Step 6, part 3 (T-24): the director of hotel A enters a missing day of anna's under a new record key, each round
+    // another day. A key of hotel B's answers "not found" to the director of A.
+    route: 'admin/time/records/[recordKey]',
+    table: 'time_records',
+    column: 'record_key',
+    make: async (id, n) => editRecord(await as(directorA), id, enteredDay(unitA, annaEmployee, dayFromToday(-14 - n))),
+    foreign: async () => {
+      const id = newId();
+      await editRecord(await as(directorB), id, enteredDay(unitB, bertaEmployee, dayFromToday(-14)));
+      return { id, again: async (same) => editRecord(await as(directorA), same, enteredDay(unitA, annaEmployee, dayFromToday(-27))) };
     },
   },
   {

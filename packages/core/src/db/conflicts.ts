@@ -21,7 +21,9 @@ export function isUniqueViolation(error: unknown): boolean {
  * same request arrived twice, or the id belongs to a record the caller cannot see (rule X-19).
  */
 export function isSameId(error: unknown): boolean {
-  return isUniqueViolation(error) && /_pkey"/.test(violatedConstraint(error));
+  // Step 6 part 3: a record numbered before its row is written meets its id first in the number's own key
+  // (`process_numbers_entity_key`, the record's type and id): the same id, too.
+  return isUniqueViolation(error) && /_pkey"|"process_numbers_entity_key"/.test(violatedConstraint(error));
 }
 
 /** A row the change refers to does not exist (Prisma P2003, PostgreSQL 23503). */

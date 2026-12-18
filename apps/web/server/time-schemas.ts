@@ -1,8 +1,9 @@
 // Build step 6, part 2 (docs/plans/time-clock-part2.md): input shapes of the own phone's, the statuses' and the live
 // reads' routes. What a person can get wrong (note length, a return or end not after now, a field of the other kind)
 // is checked by the services, with a named reason.
-import { OWN_ACTIONS, STATUS_KINDS, VISIBILITIES } from '@elisapart/core';
+import { CORRECTION_CAUSES, CORRECTION_TARGETS, DECISION_OUTCOMES, OWN_ACTIONS, STATUS_KINDS, VISIBILITIES } from '@elisapart/core';
 import { z } from 'zod';
+import { day } from './admin-schemas';
 
 const moment = z.iso.datetime({ offset: true });
 
@@ -43,3 +44,68 @@ const at = (value: string | null | undefined) => (value == null ? value : new Da
 export function statusInput<T extends { expectedReturnAt?: string | null; endsAt?: string | null }>(body: T) {
   return { ...body, expectedReturnAt: at(body.expectedReturnAt), endsAt: at(body.endsAt) };
 }
+
+// Build step 6, part 3 (docs/plans/time-clock-part3.md), slice 3c: the records' and corrections' routes. The values of
+// a correction are JSON with ISO times; their shape per entry is checked by the services (`…invalid`, `time.order`).
+
+/** A month as YYYY-MM. */
+export const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'YYYY-MM');
+const flag = z.enum(['true', 'false']).optional();
+const text = z.string().max(2000);
+/** A correction's value: an object of times (`{ at }`, `{ startAt, endAt }`, `{ startAt, endAt, pauses }`). */
+const value = z.record(z.string(), z.unknown());
+
+export const monthQuery = z.object({ month });
+export const recordsQuery = z.object({ unitId: z.uuid(), month, employeeId: z.uuid().optional(), notesOnly: flag });
+export const recordKeyParams = z.object({ recordKey: z.uuid() });
+
+/** EMP-06: a person's request (T-18). */
+export const correctionBody = z.object({
+  unitId: z.uuid(),
+  workDate: day,
+  recordKey: z.uuid().nullable().optional(),
+  target: z.enum(CORRECTION_TARGETS),
+  pauseKey: z.uuid().nullable().optional(),
+  requestedValue: value,
+  reason: text,
+});
+/** T-35: completing an automatic request. */
+export const completeBody = z.object({ requestedValue: value, reason: text, version: z.number().int().min(1) });
+export const versionBody = z.object({ version: z.number().int().min(1) });
+
+/** ADM-10: the decision (T-20, T-21). */
+export const decisionBody = z.object({
+  outcome: z.enum(DECISION_OUTCOMES),
+  approvedValue: value.nullable().optional(),
+  cause: z.enum(CORRECTION_CAUSES).nullable().optional(),
+  reason: text.nullable().optional(),
+  version: z.number().int().min(1),
+});
+
+/** ADM-08's "Zeit ändern" (T-24): the record as it shall be; a new key makes a missing day. */
+export const editBody = z.object({
+  unitId: z.uuid(),
+  employeeId: z.uuid().optional(),
+  workDate: day.optional(),
+  changes: z.object({
+    startAt: moment.optional(),
+    endAt: moment.nullable().optional(),
+    pauses: z
+      .array(z.object({ pauseKey: z.uuid().optional(), startAt: moment, endAt: moment.nullable() }))
+      .max(20)
+      .optional(),
+    remove: z.boolean().optional(),
+  }),
+  cause: z.enum(CORRECTION_CAUSES),
+  reason: text,
+  version: z.number().int().min(1).optional(),
+});
+
+export const correctionsQuery = z.object({
+  unitId: z.uuid(),
+  month,
+  state: z.enum(['OPEN', 'DECIDED', 'WITHDRAWN']).optional(),
+  employeeId: z.uuid().optional(),
+  automaticOnly: flag,
+});
+export const departmentQuery = z.object({ unitId: z.uuid(), month });

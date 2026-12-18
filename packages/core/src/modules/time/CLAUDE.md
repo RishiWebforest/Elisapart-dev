@@ -86,6 +86,21 @@ Part 2 (slice 2b):
 | `PUT /admin/time/status/:id`, `POST /admin/time/status/:id/end` | `time.status_set_manual` | `setStatusFor` (`{ employeeId, … }`), `endStatusFor` |
 | `POST /kiosk/status/:id` | The phone's key and a ticket | `setStatusAtKiosk` (`{ ticket, kind, labelValueId?, returnInMinutes?, visibility?, endsInMinutes? }`) |
 
+Part 3 (slice 3c):
+
+| Route | Who | Service |
+|---|---|---|
+| `GET /time/records?month=` | Signed in (`time.records_view` OWN; empty where it counts nowhere) | `myRecords` |
+| `PUT /time/corrections/:id`, `GET /time/corrections/:id` | `time.correction_request_own`; the page also who may decide it | `requestCorrection` (`{ unitId, workDate, recordKey?, target, pauseKey?, requestedValue, reason }`; the same id again answers it), `correctionDetail` |
+| `POST /time/corrections/:id/complete`, `POST /time/corrections/:id/withdraw` | The person | `completeCorrection` (`{ requestedValue, reason, version }`), `withdrawCorrection` (`{ version }`) |
+| `GET /admin/time/records?unitId&month[&employeeId][&notesOnly]`, `GET /admin/time/records.csv?…` | `time.records_view` ALL | `recordsOf`; `recordsCsv` (a download in the reader's language) |
+| `GET /admin/time/records/:recordKey`, `PUT /admin/time/records/:recordKey` | `time.records_view` ALL; `time.records_edit` | `recordDay`; `editRecord` (`{ unitId, employeeId?, workDate?, changes, cause, reason, version? }`; a new key makes a missing day, the same key twice is one) |
+| `GET /admin/time/corrections?unitId&month[&state][&employeeId][&automaticOnly]` | `time.correction_decide` ALL | `correctionsOf` |
+| `GET /department/corrections?unitId&month` | `time.correction_decide` | `departmentCorrections` |
+| `POST /admin/time/corrections/:id/decision` | `time.correction_decide` | `decideCorrection` (`{ outcome, approvedValue?, cause?, reason?, version }`) |
+
+X-19 for corrections: the id is looked at again under the person's lock (two requests at once are one), and an id another hotel's request holds answers "not found" (its number's key, `process_numbers_entity_key`, counts as the same id in `isSameId`); a new record key another hotel holds answers "not found" too (`time_records_key_version_key`). The routes are tested in `apps/web/tests/time-corrections-routes.test.ts`; both creating routes have rows in `rule-same-id.test.ts`.
+
 Input shapes are in `apps/web/server/time-schemas.ts`; what a person can get wrong is checked by the services. The three routes that make a status under a page's id have rows in `rule-same-id.test.ts`; the routes are tested in `apps/web/tests/time-routes.test.ts`.
 
 The kiosk routes go through `kioskRoute()` (`apps/web/server/route.ts`): it reads the `ep_kiosk` cookie only, never a session, and finds the phone with `kioskDeviceForKey`; the handler gets `device` and `kiosk` (`kioskContextOf`, the phone's hotel at this moment). No key, or the key of a replaced or revoked phone, answers `DEVICE_NOT_REGISTERED` 401 and removes the cookie. `route()` never reads the kiosk cookie, so the key opens no other route (`apps/web/tests/kiosk-routes.test.ts` calls every session route with the key alone: all 401).
