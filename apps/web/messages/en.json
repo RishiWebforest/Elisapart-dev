@@ -2070,6 +2070,7 @@
     "entity-task-series": "Recurring task",
     "entity-template": "Template",
     "entity-time-record": "Time record",
+    "entity-correction-request": "Time correction",
     "entity-unit": "Hotel",
     "entity-unit-department": "Department in the hotel",
     "entity-unit-module": "Hotel's module",

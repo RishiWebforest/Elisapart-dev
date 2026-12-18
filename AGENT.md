@@ -169,6 +169,8 @@ The kit's default is two repositories (Express API + Next.js panel). This projec
   | `closeStaleSessions` (the minute job) | One person per transaction: the person's lock, then the session read again and still stale; never two people at once | `time-presence.test.ts` (a status against the stale close) |
   | The clock reminders' planning (`planClockReminders`) | One reminder per transaction; a duplicate is the once-only index | `time-presence.test.ts` |
   | `endRanOutStatuses` (the minute job) | No person lock: each entry is ended by a conditional update (only while still open and run out), so a press that ends it first wins | `time-presence.test.ts` |
+  | Build step 6, part 3 (records and corrections): | | |
+  | `writeRecordVersion` (X-21: every version of a record; a press through `applyPress`, later an approved correction and an admin's change) | Takes no lock of its own: the caller holds the person (`lockEmployee`) and has read the version it builds on under that lock; a version that ends a session then writes the person's status rows (the order of a press) | `time-records.test.ts`, `time-clock.test.ts`, `time-presence.test.ts` |
 
   A new function that checks and then writes gets a row here and a same-moment test.
 

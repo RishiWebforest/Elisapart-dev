@@ -134,9 +134,9 @@ describe('onboarding (ON-1 to ON-3)', () => {
     expect(linked.account).not.toBeNull();
 
     // ON-3: only the salary missing: the Super Admin is told once, also when the job runs twice.
-    await runLifecycleTick();
+    await runLifecycleTick(undefined, { only: [employee.id] });
     await deliver(employee.id);
-    await runLifecycleTick();
+    await runLifecycleTick(undefined, { only: [employee.id] });
     expect(await jobs('hr.onboarding.salary-missing', employee.id)).toBe(1);
 
     await changeSalary(await sa(), employee.id, newId(), { effectiveFrom: employee.entryDate, monthlyGrossCents: 260_000 });
@@ -175,16 +175,16 @@ describe('offboarding (OF-1 to OF-5)', () => {
     expect(view.checks.find((check) => check.key === 'day-account')).toMatchObject({ count: null, laterStep: 6 });
     expect(view.may.deactivateNow).toBe(false);
     expect((await offboardingOf(await sa(), employee.id)).may.deactivateNow).toBe(true);
-    await runLifecycleTick();
+    await runLifecycleTick(undefined, { only: [employee.id] });
     await deliver(employee.id);
-    await runLifecycleTick();
+    await runLifecycleTick(undefined, { only: [employee.id] });
     // Both lead times (28 and 7 days) have come: one message each, not one per run.
     expect(await jobs('hr.offboarding.alert', employee.id)).toBe(2);
   });
 
   it('the job deactivates the person after the exit and the delay: account and roles; nothing is deleted', async () => {
     const { employee, account } = await leaver(-20);
-    const ran = await runLifecycleTick();
+    const ran = await runLifecycleTick(undefined, { only: [employee.id] });
     expect(ran.deactivated).toBeGreaterThanOrEqual(1);
     expect((await getEmployee(await sa(), employee.id)).status).toBe('DEACTIVATED');
     const user = await system((tx) =>
@@ -203,7 +203,7 @@ describe('offboarding (OF-1 to OF-5)', () => {
     // OF-5: after the deactivation the exit cannot be taken back here.
     const after = await getEmployee(await sa(), employee.id);
     expect(await answer(cancelExit(await sa(), employee.id, { version: after.version }))).toBe('INVALID_STATE');
-    expect((await runLifecycleTick()).deactivated).toBe(0);
+    expect((await runLifecycleTick(undefined, { only: [employee.id] })).deactivated).toBe(0);
   });
 
   it('the Super Admin deactivates at once with a reason; a hotel director may not', async () => {

@@ -592,6 +592,8 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
     },
   },
   // A published shift is a clock reminder's record (Shift, by its key): on the live board as "Dienst ab" on its day.
+  // Step 6 part 3: a correction has no reader before slice 3b (its queues, its detail, My Approvals); the row comes then.
+  CorrectionRequest: { none: 'no read before slice 3b (step 6 part 3)' },
   Shift: {
     make: async (hotel, name) => {
       const marker = word(name);

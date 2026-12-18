@@ -94,6 +94,8 @@ export const RECORD_TYPES = {
   // Part 2 (decision 7): a published shift by its `shift_key`, which stays the same across publications. The clock
   // reminders hang on it; it has no history of its own.
   Shift: { module: 'time', owner: 'unit' },
+  // Part 3: a request to correct one entry of a time record (POT-COR-…), its files, history and messages.
+  CorrectionRequest: { module: 'time', owner: 'unit' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

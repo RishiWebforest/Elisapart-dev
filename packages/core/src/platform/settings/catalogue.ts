@@ -672,6 +672,14 @@ export const TIME_CLOCK_SETTINGS = {
     source:
       'review 10 F-10, decision D-2: a session with a shift is closed at its planned end once the missing-end reminder plus this grace has passed; a later clock-out by hand is marked',
   }),
+  maxThreshold: defineSetting({
+    key: 'time.corrections.maxThreshold',
+    schema: z.number().int().min(1).max(20),
+    default: 3,
+    overridePolicy: 'CENTRAL_ONLY',
+    source:
+      'OQ-42, step 6 part 3 (T-22): from this employee-caused correction in a calendar month on, the screens say "−1 MAX-Punkt"; read at the decision and kept on the fact',
+  }),
 } as const;
 
 /** Every registered setting by key, for `PUT /admin/settings/:key` and the settings screens. */

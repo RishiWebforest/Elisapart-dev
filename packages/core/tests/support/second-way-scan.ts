@@ -31,6 +31,9 @@ export const WATCHED_MODELS: Record<string, string> = {
   timeRecord: 'time_records',
   timeRecordPause: 'time_record_pauses',
   presenceStatusEntry: 'presence_status_entries',
+  // Part 3: every version of a record through `writeRecordVersion`; corrections and MAX facts through their services.
+  correctionRequest: 'correction_requests',
+  timeMaxSignal: 'time_max_signals',
 };
 const WRITE_METHODS = new Set([
   'create',

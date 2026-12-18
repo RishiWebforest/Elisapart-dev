@@ -97,7 +97,8 @@ export const timePermissions: readonly PermissionDef[] = [
     scopeKind: 'UNIT',
     allowedRecordScopes: ['ALL'],
     requires: [],
-    selfApprovalForbidden: false,
+    // Step 6 part 3 (row 21): nobody changes their own record directly.
+    selfApprovalForbidden: true,
     defaults: { SA: 'ALL', LA: 'ALL' },
   },
   {

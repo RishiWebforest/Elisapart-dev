@@ -132,11 +132,13 @@ model Unit {
   rosterMassUpdateItems RosterMassUpdateItem[]
   rosterDraftComments   RosterDraftComment[]
 
-  kioskDevices     KioskDevice[]
-  clockEvents      ClockEvent[]
-  timeRecords      TimeRecord[]
-  timeRecordPauses TimeRecordPause[]
-  presenceEntries  PresenceStatusEntry[]
+  kioskDevices       KioskDevice[]
+  clockEvents        ClockEvent[]
+  timeRecords        TimeRecord[]
+  correctionRequests CorrectionRequest[]
+  timeMaxSignals     TimeMaxSignal[]
+  timeRecordPauses   TimeRecordPause[]
+  presenceEntries    PresenceStatusEntry[]
 
   @@map("units")
   @@schema("public")
@@ -403,6 +405,8 @@ model User {
   timeRecordsCreated     TimeRecord[]          @relation("TimeRecordCreatedBy")
   presenceEntriesSet     PresenceStatusEntry[] @relation("PresenceEntrySetBy")
   presenceEntriesEnded   PresenceStatusEntry[] @relation("PresenceEntryEndedBy")
+  correctionsRequested   CorrectionRequest[]   @relation("CorrectionRequestedBy")
+  correctionsDecided     CorrectionRequest[]   @relation("CorrectionDecidedBy")
 
   @@map("users")
   @@schema("public")
@@ -1620,7 +1624,9 @@ model UnitDepartment {
 
   rosterDraftComments RosterDraftComment[]
 
-  timeRecords TimeRecord[]
+  timeRecords        TimeRecord[]
+  correctionRequests CorrectionRequest[]
+  approvalRequests   ApprovalRequest[]
 
   @@unique([unitId, departmentId], map: "unit_departments_unit_department_key")
   @@unique([unitId, id], map: "unit_departments_unit_id_id_key")
@@ -1682,10 +1688,12 @@ model Employee {
 
   rosterMassUpdateItems RosterMassUpdateItem[]
 
-  kioskPins       KioskPin[]
-  clockEvents     ClockEvent[]
-  timeRecords     TimeRecord[]
-  presenceEntries PresenceStatusEntry[]
+  kioskPins          KioskPin[]
+  clockEvents        ClockEvent[]
+  timeRecords        TimeRecord[]
+  presenceEntries    PresenceStatusEntry[]
+  correctionRequests CorrectionRequest[]
+  timeMaxSignals     TimeMaxSignal[]
 
   @@index([lastName, firstName], map: "employees_name_idx")
   @@map("employees")
@@ -2827,35 +2835,38 @@ enum ApprovalStatus {
 /// A thing waiting for a formal decision (AP-1 to AP-7, decision D-9): written with what makes it wait,
 /// closed by what decides it. One open request per record and kind.
 model ApprovalRequest {
-  id            String         @id @db.Uuid
-  unitId        String?        @map("unit_id") @db.Uuid
+  id               String         @id @db.Uuid
+  unitId           String?        @map("unit_id") @db.Uuid
+  /// The department a request is routed by in My Approvals (step 6 part 3, T-39): a correction's record's.
+  unitDepartmentId String?        @map("unit_department_id") @db.Uuid
   /// The source that knows the record and its decision (`platform/approvals/sources.ts`).
-  source        String
-  entityType    String         @map("entity_type")
-  entityId      String         @map("entity_id") @db.Uuid
-  kind          String         @default("DECISION")
+  source           String
+  entityType       String         @map("entity_type")
+  entityId         String         @map("entity_id") @db.Uuid
+  kind             String         @default("DECISION")
   /// What the list shows (the value's name).
-  summary       String
-  requestedById String?        @map("requested_by_id") @db.Uuid
-  requestedAt   DateTime       @default(now()) @map("requested_at") @db.Timestamptz(6)
-  dueAt         DateTime?      @map("due_at") @db.Timestamptz(6)
-  status        ApprovalStatus @default(FOR_APPROVAL)
+  summary          String
+  requestedById    String?        @map("requested_by_id") @db.Uuid
+  requestedAt      DateTime       @default(now()) @map("requested_at") @db.Timestamptz(6)
+  dueAt            DateTime?      @map("due_at") @db.Timestamptz(6)
+  status           ApprovalStatus @default(FOR_APPROVAL)
   /// The source's own word for the decision (MERGED, KEPT_LOCAL, ADOPTED for a list value).
-  outcome       String?
-  decidedById   String?        @map("decided_by_id") @db.Uuid
+  outcome          String?
+  decidedById      String?        @map("decided_by_id") @db.Uuid
   /// Substitutes (build step 3): for whom it was decided.
-  decidedForId  String?        @map("decided_for_id") @db.Uuid
-  decidedAt     DateTime?      @map("decided_at") @db.Timestamptz(6)
-  reason        String?
-  comment       String?
-  version       Int            @default(1)
-  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
+  decidedForId     String?        @map("decided_for_id") @db.Uuid
+  decidedAt        DateTime?      @map("decided_at") @db.Timestamptz(6)
+  reason           String?
+  comment          String?
+  version          Int            @default(1)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  unit        Unit? @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_unit_id_fkey")
-  requestedBy User? @relation("ApprovalRequestedBy", fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_requested_by_id_fkey")
-  decidedBy   User? @relation("ApprovalDecidedBy", fields: [decidedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_decided_by_id_fkey")
-  decidedFor  User? @relation("ApprovalDecidedFor", fields: [decidedForId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_decided_for_id_fkey")
+  unit           Unit?           @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_unit_id_fkey")
+  unitDepartment UnitDepartment? @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_unit_department_id_fkey")
+  requestedBy    User?           @relation("ApprovalRequestedBy", fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_requested_by_id_fkey")
+  decidedBy      User?           @relation("ApprovalDecidedBy", fields: [decidedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_decided_by_id_fkey")
+  decidedFor     User?           @relation("ApprovalDecidedFor", fields: [decidedForId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "approval_requests_decided_for_id_fkey")
 
   @@index([source, requestedAt(sort: Desc)], map: "approval_requests_open_idx")
   @@map("approval_requests")
@@ -4350,17 +4361,19 @@ model TimeRecord {
   autoClosed           TimeAutoClosed    @default(NONE) @map("auto_closed")
   versionReason        TimeVersionReason @map("version_reason")
   causedByClockEventId String?           @map("caused_by_clock_event_id") @db.Uuid
-  /// The correction that made this version (part 3 adds the foreign key).
+  /// The correction that made this version (part 3).
   causedByCorrectionId String?           @map("caused_by_correction_id") @db.Uuid
   createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   createdById          String?           @map("created_by_id") @db.Uuid
 
-  unit               Unit              @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_unit_id_fkey")
-  employee           Employee          @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_employee_id_fkey")
-  unitDepartment     UnitDepartment?   @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_unit_department_id_fkey")
-  causedByClockEvent ClockEvent?       @relation(fields: [causedByClockEventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_caused_by_clock_event_id_fkey")
-  createdBy          User?             @relation("TimeRecordCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_created_by_id_fkey")
-  pauses             TimeRecordPause[]
+  unit                Unit                @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_unit_id_fkey")
+  employee            Employee            @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_employee_id_fkey")
+  unitDepartment      UnitDepartment?     @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_unit_department_id_fkey")
+  causedByClockEvent  ClockEvent?         @relation(fields: [causedByClockEventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_caused_by_clock_event_id_fkey")
+  createdBy           User?               @relation("TimeRecordCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_created_by_id_fkey")
+  causedByCorrection  CorrectionRequest?  @relation("TimeRecordCausedByCorrection", fields: [causedByCorrectionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_records_caused_by_correction_id_fkey")
+  resultOfCorrections CorrectionRequest[] @relation("CorrectionResultingVersion")
+  pauses              TimeRecordPause[]
 
   @@unique([recordKey, versionNo], map: "time_records_key_version_key")
   @@index([employeeId, workDate], map: "time_records_employee_idx")
@@ -4374,6 +4387,8 @@ model TimeRecordPause {
   id           String         @id @db.Uuid
   unitId       String         @map("unit_id") @db.Uuid
   timeRecordId String         @map("time_record_id") @db.Uuid
+  /// The same across the record's versions (part 3): a correction names a pause by it.
+  pauseKey     String         @map("pause_key") @db.Uuid
   startAt      DateTime       @map("start_at") @db.Timestamptz(6)
   endAt        DateTime?      @map("end_at") @db.Timestamptz(6)
   startSource  TimeSource     @map("start_source")
@@ -4383,6 +4398,7 @@ model TimeRecordPause {
   unit       Unit       @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_record_pauses_unit_id_fkey")
   timeRecord TimeRecord @relation(fields: [timeRecordId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_record_pauses_time_record_id_fkey")
 
+  @@unique([timeRecordId, pauseKey], map: "time_record_pauses_key")
   @@index([timeRecordId], map: "time_record_pauses_record_idx")
   @@map("time_record_pauses")
   @@schema("public")
@@ -4466,5 +4482,148 @@ model PresenceStatusEntry {
   @@index([timeRecordKey], map: "presence_status_entries_record_idx")
   @@index([labelValueId], map: "presence_status_entries_label_idx")
   @@map("presence_status_entries")
+  @@schema("public")
+}
+
+// ── Build step 6, part 3: records and corrections (docs/plans/time-clock-part3.md) ──
+
+enum CorrectionOrigin {
+  EMPLOYEE
+  SYSTEM_FORGOTTEN_PAUSE
+  SYSTEM_STALE_SESSION
+  SYSTEM_LATE_CLOCK_OUT
+  ADMIN
+
+  @@map("correction_origin")
+  @@schema("public")
+}
+
+enum CorrectionTarget {
+  WORK_START
+  WORK_END
+  PAUSE_START
+  PAUSE_END
+  ADD_PAUSE
+  REMOVE_PAUSE
+  MISSING_RECORD
+  REMOVE_RECORD
+
+  @@map("correction_target")
+  @@schema("public")
+}
+
+enum CorrectionState {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+
+  @@map("correction_state")
+  @@schema("public")
+}
+
+enum CorrectionCause {
+  EMPLOYEE
+  TECHNICAL
+  ADMIN
+
+  @@map("correction_cause")
+  @@schema("public")
+}
+
+enum CorrectionDeciderCapacity {
+  ADMIN
+  DEPARTMENT_HEAD
+
+  @@map("correction_decider_capacity")
+  @@schema("public")
+}
+
+enum TimeMaxSignalType {
+  LATENESS
+  LATENESS_WITHDRAWN
+  EMPLOYEE_CAUSED_CORRECTION
+
+  @@map("time_max_signal_type")
+  @@schema("public")
+}
+
+/// A request to correct one entry of a time record (T-18), or a missing day; opened by the person, by the portal for a
+/// marked record (T-34) or by an admin (T-24). Decided once (trigger `app.correction_request_guard`); never deleted.
+/// One open request per entry (partial unique index `correction_requests_one_open` in the migration).
+model CorrectionRequest {
+  id                     String                     @id @db.Uuid
+  unitId                 String                     @map("unit_id") @db.Uuid
+  number                 String                     @unique(map: "correction_requests_number_key")
+  employeeId             String                     @map("employee_id") @db.Uuid
+  workDate               DateTime                   @map("work_date") @db.Date
+  /// The record's department (it routes the decision, T-20, T-39).
+  unitDepartmentId       String?                    @map("unit_department_id") @db.Uuid
+  /// Null only for a missing day until it is approved.
+  recordKey              String?                    @map("record_key") @db.Uuid
+  pauseKey               String?                    @map("pause_key") @db.Uuid
+  origin                 CorrectionOrigin
+  target                 CorrectionTarget
+  originalValue          Json?                      @map("original_value")
+  /// Null for an automatic request until the person completes it (T-35).
+  requestedValue         Json?                      @map("requested_value")
+  reason                 String?
+  /// Null: the portal opened it.
+  requestedById          String?                    @map("requested_by_id") @db.Uuid
+  completedAt            DateTime?                  @map("completed_at") @db.Timestamptz(6)
+  state                  CorrectionState            @default(PENDING)
+  approvedValue          Json?                      @map("approved_value")
+  cause                  CorrectionCause?
+  decidedById            String?                    @map("decided_by_id") @db.Uuid
+  decidedAt              DateTime?                  @map("decided_at") @db.Timestamptz(6)
+  deciderCapacity        CorrectionDeciderCapacity? @map("decider_capacity")
+  decisionReason         String?                    @map("decision_reason")
+  resultingVersionId     String?                    @map("resulting_version_id") @db.Uuid
+  employeeCausedOrdinal  Int?                       @map("employee_caused_ordinal")
+  provesOnTime           Boolean                    @default(false) @map("proves_on_time")
+  isPriorMonthAdjustment Boolean                    @default(false) @map("is_prior_month_adjustment")
+  version                Int                        @default(1)
+  createdAt              DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                   @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  unit             Unit            @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "correction_requests_unit_id_fkey")
+  employee         Employee        @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "correction_requests_employee_id_fkey")
+  unitDepartment   UnitDepartment? @relation(fields: [unitDepartmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "correction_requests_unit_department_id_fkey")
+  requestedBy      User?           @relation("CorrectionRequestedBy", fields: [requestedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "correction_requests_requested_by_id_fkey")
+  decidedBy        User?           @relation("CorrectionDecidedBy", fields: [decidedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "correction_requests_decided_by_id_fkey")
+  resultingVersion TimeRecord?     @relation("CorrectionResultingVersion", fields: [resultingVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "correction_requests_resulting_version_id_fkey")
+  versionsMade     TimeRecord[]    @relation("TimeRecordCausedByCorrection")
+
+  @@index([unitId, state, workDate], map: "correction_requests_unit_idx")
+  @@index([employeeId, workDate], map: "correction_requests_employee_idx")
+  @@index([recordKey], map: "correction_requests_record_idx")
+  @@map("correction_requests")
+  @@schema("public")
+}
+
+/// The MAX outbox (T-22, T-23; step plan decision 8): lateness and employee-caused corrections, read by MAX in step 8.
+/// Append-only (update and delete revoked); a withdrawn lateness is a new row naming it.
+model TimeMaxSignal {
+  id                     String            @id @db.Uuid
+  unitId                 String            @map("unit_id") @db.Uuid
+  employeeId             String            @map("employee_id") @db.Uuid
+  signalType             TimeMaxSignalType @map("signal_type")
+  occurredOn             DateTime          @map("occurred_on") @db.Date
+  referenceMonth         DateTime          @map("reference_month") @db.Date
+  isPriorMonthAdjustment Boolean           @default(false) @map("is_prior_month_adjustment")
+  value                  Json              @default("{}")
+  withdrawsSignalId      String?           @map("withdraws_signal_id") @db.Uuid
+  sourceEntityType       String            @map("source_entity_type")
+  sourceEntityId         String            @map("source_entity_id") @db.Uuid
+  emittedAt              DateTime          @default(now()) @map("emitted_at") @db.Timestamptz(6)
+
+  unit        Unit            @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_max_signals_unit_id_fkey")
+  employee    Employee        @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_max_signals_employee_id_fkey")
+  withdraws   TimeMaxSignal?  @relation("TimeMaxSignalWithdraws", fields: [withdrawsSignalId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "time_max_signals_withdraws_signal_id_fkey")
+  withdrawnBy TimeMaxSignal[] @relation("TimeMaxSignalWithdraws")
+
+  @@index([unitId, employeeId, referenceMonth], map: "time_max_signals_month_idx")
+  @@index([sourceEntityId], map: "time_max_signals_source_idx")
+  @@map("time_max_signals")
   @@schema("public")
 }

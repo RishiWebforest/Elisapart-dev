@@ -594,7 +594,12 @@ export interface LifecycleTick {
  * manages offboarding the given days before an exit with something still open (once per lead time); and
  * deactivates the people whose exit lies `deactivationDelayDays` back. Running it twice changes nothing.
  */
-export async function runLifecycleTick(now: Date = new Date()): Promise<LifecycleTick> {
+export async function runLifecycleTick(
+  now: Date = new Date(),
+  /** Only these people (a test runs the job for its own, not the whole database's: as `fireDueReminders`' `only`). */
+  options: { only?: readonly string[] } = {},
+): Promise<LifecycleTick> {
+  const only = options.only ? { id: { in: [...options.only] } } : {};
   const result: LifecycleTick = { salaryMissing: 0, alerts: 0, deactivated: 0, lifecycleFailed: 0 };
   // F-21: each person in a transaction of their own; one that fails is kept and the others go on.
   const each = async (employeeId: string, step: () => Promise<void>) => {
@@ -610,7 +615,7 @@ export async function runLifecycleTick(now: Date = new Date()): Promise<Lifecycl
   // ON-3: who is onboarding and has only the salary missing.
   const onboarding = await withScope(systemScope('hr: tick, onboarding'), (tx) =>
     tx.employee.findMany({
-      where: { lifecycleStatus: { in: ['ONBOARDING', 'EXIT_SCHEDULED'] }, onboardedAt: null },
+      where: { lifecycleStatus: { in: ['ONBOARDING', 'EXIT_SCHEDULED'] }, onboardedAt: null, ...only },
       select: {
         id: true,
         firstName: true,
@@ -648,7 +653,7 @@ export async function runLifecycleTick(now: Date = new Date()): Promise<Lifecycl
     delay: await getSetting(tx, HR_SETTINGS.deactivationDelayDays),
     alertDays: await getSetting(tx, HR_SETTINGS.alertDaysBefore),
     people: await tx.employee.findMany({
-      where: { lifecycleStatus: 'EXIT_SCHEDULED', exitDate: { not: null } },
+      where: { lifecycleStatus: 'EXIT_SCHEDULED', exitDate: { not: null }, ...only },
       select: {
         id: true,
         firstName: true,

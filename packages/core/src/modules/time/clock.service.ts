@@ -20,7 +20,7 @@ import { notify } from '../../platform/notifications/notify';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
 import { lockEmployee } from '../hr/shared';
 import { whoWorks } from '../roster/presence';
-import { endOpenStatus } from './presence-store';
+import { contentOf, versionRow, writeRecordVersion, type PauseDraft, type RecordRow } from './records';
 import { issueTicket, personOfTicket, pinDigest } from './secrets';
 import { assertStillEmployed, assertTimeClockOn } from './shared';
 import { publishedShiftByKey, publishedShifts } from './shifts';
@@ -91,14 +91,6 @@ const notRosteredHomeOffice = () =>
   new AppError('NOT_ROSTERED_HOME_OFFICE', 422, 'The published roster has no home-office shift for you now.');
 
 /** Whole minutes between two instants, counted down: kept to the second, never rounded to a step (T-9). */
-const minutesBetween = (from: Date, to: Date) => Math.max(0, Math.floor((to.getTime() - from.getTime()) / 60_000));
-
-/** One version row of a record, with its pauses. */
-async function versionRow(tx: Tx, id: string) {
-  return tx.timeRecord.findUniqueOrThrow({ where: { id }, include: { pauses: { orderBy: { startAt: 'asc' } } } });
-}
-
-type RecordRow = Awaited<ReturnType<typeof versionRow>>;
 
 /** The person's session still open in this hotel: the current version of a record without an end. */
 export async function openSession(tx: Tx, unitId: string, employeeId: string): Promise<RecordRow | null> {
@@ -335,22 +327,11 @@ async function resultOf(tx: Tx, clientEventId: string, employeeId: string): Prom
   );
 }
 
-/** Pause and work minutes: whole minutes of the session without its pauses (T-9); an open pause ends at `endAt`. */
-function totals(startAt: Date, endAt: Date, pauses: { startAt: Date; endAt: Date | null }[]) {
-  const pauseMs = pauses.reduce((sum, p) => sum + ((p.endAt ?? endAt).getTime() - p.startAt.getTime()), 0);
-  return {
-    pauseMinutes: Math.floor(pauseMs / 60_000),
-    workedMinutes: Math.max(0, Math.floor((endAt.getTime() - startAt.getTime() - pauseMs) / 60_000)),
-  };
-}
-
 export interface ClockInput {
   ticket: string;
   action: ClockAction;
   deviceRecordedAt?: Date | null;
 }
-
-type PauseRow = Pick<RecordRow['pauses'][number], 'startAt' | 'endAt' | 'startSource' | 'endSource' | 'autoClosed'>;
 
 /**
  * Who is clocking (rule X-21): the reception phone (a person identified by PIN), the person on their own phone
@@ -426,18 +407,14 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
     // Review 09, section 12, condition 2: "works in this hotel" is asked for the work date, the day the shift starts.
     const workDate = match?.day ?? berlinDate(at);
     if (!(await worksOn(tx, unitId, employeeId, workDate))) throw notAssigned();
-    const tolerance = await getSetting(tx, TIME_CLOCK_SETTINGS.toleranceMinutes, settingsAt);
-    // Review 10 F-02 (decision 3): a shift that already has a session counts no lateness for a later one; the later
-    // session still belongs to the shift, for its hours and department.
-    const worked = match ? (await tx.timeRecord.count({ where: { unitId, employeeId, shiftKey: match.shiftKey } })) > 0 : false;
-    const late = match && !worked ? minutesBetween(match.startAt, at) : 0;
     const causedBy = await event();
-    const id = newId();
-    await tx.timeRecord.create({
-      data: {
-        id,
+    // T-10 and review 10 F-02 (decision 3): the writer works out the lateness; a shift that already has a session
+    // counts none for a later one, which still belongs to the shift, for its hours and department.
+    const version = await writeRecordVersion(
+      tx,
+      null,
+      {
         recordKey: newId(),
-        versionNo: 1,
         unitId,
         employeeId,
         workDate: dateOnly(workDate),
@@ -446,19 +423,18 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
         plannedStartAt: match?.startAt ?? null,
         plannedEndAt: match?.endAt ?? null,
         startAt: at,
+        endAt: null,
         isHomeOffice: homeOffice,
         startSource: source,
+        endSource: null,
+        capturedOffline: false,
         noShiftPlanned: !match,
-        lateMinutes: late,
-        toleranceMinutes: tolerance,
-        lateBeyondTolerance: late > tolerance,
-        versionReason: 'CLOCK_EVENT',
-        causedByClockEventId: causedBy,
-        createdById: by.kind === 'HOME_OFFICE_PHONE' ? by.userId : null,
-        createdAt: now,
+        toleranceMinutes: await getSetting(tx, TIME_CLOCK_SETTINGS.toleranceMinutes, settingsAt),
+        autoClosed: 'NONE',
+        pauses: [],
       },
-    });
-    const version = await versionRow(tx, id);
+      { reason: 'CLOCK_EVENT', causedByClockEventId: causedBy, createdById: by.kind === 'HOME_OFFICE_PHONE' ? by.userId : null, now },
+    );
     return answerOf(at, version, version, false);
   }
 
@@ -493,73 +469,32 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
   // T-17: the portal's closing closes it too, marked as the session is.
   const forgotten = ending && openPause !== null && !stale;
   const pauseSource = stale || forgotten ? 'SYSTEM' : source;
-  const pauses: PauseRow[] = open.pauses.map((p) =>
+  const pauses: PauseDraft[] = contentOf(open).pauses.map((p) =>
     p.endAt === null && (press.action === 'PAUSE_END' || ending)
       ? { ...p, endAt: at, endSource: pauseSource, autoClosed: stale ? 'STALE_SESSION' : forgotten ? 'FORGOTTEN_PAUSE' : 'NONE' }
       : p,
   );
   if (press.action === 'PAUSE_START') pauses.push({ startAt: at, endAt: null, startSource: source, endSource: null, autoClosed: 'NONE' });
-  const sums = ending
-    ? totals(open.startAt, at, pauses)
-    : {
-        pauseMinutes: totals(
-          open.startAt,
-          at,
-          pauses.filter((p) => p.endAt !== null),
-        ).pauseMinutes,
-        workedMinutes: null,
-      };
-  const id = newId();
-  await tx.timeRecord.create({
-    data: {
-      // What a press does not change is carried over from the version before.
-      recordKey: open.recordKey,
-      unitId: open.unitId,
-      employeeId: open.employeeId,
-      workDate: open.workDate,
-      unitDepartmentId: shiftNow?.unitDepartmentId ?? open.unitDepartmentId,
-      shiftKey: open.shiftKey,
-      plannedStartAt: open.plannedStartAt,
-      plannedEndAt: open.plannedEndAt,
-      startAt: open.startAt,
-      isHomeOffice: open.isHomeOffice,
-      startSource: open.startSource,
-      capturedOffline: open.capturedOffline,
-      noShiftPlanned: open.noShiftPlanned,
-      lateMinutes: open.lateMinutes,
-      toleranceMinutes: open.toleranceMinutes,
-      lateBeyondTolerance: open.lateBeyondTolerance,
-      id,
-      versionNo: open.versionNo + 1,
+  // X-21: the writer works out the minutes, takes the closing department and ends the open status (T-13).
+  const version = await writeRecordVersion(
+    tx,
+    open,
+    {
+      ...contentOf(open),
       endAt: ending ? at : null,
       endSource: ending ? source : null,
       autoClosed: stale ? 'STALE_SESSION' : lateOut ? 'LATE_CLOCK_OUT' : forgotten ? 'FORGOTTEN_PAUSE' : open.autoClosed,
-      pauseMinutes: sums.pauseMinutes,
-      workedMinutes: sums.workedMinutes,
-      versionReason: stale ? 'STALE_SESSION_AUTO_CLOSE' : 'CLOCK_EVENT',
-      causedByClockEventId: causedBy,
-      causedByCorrectionId: null,
-      createdById: pressedBy(by),
-      createdAt: now,
+      pauses,
     },
-  });
-  if (pauses.length > 0)
-    await tx.timeRecordPause.createMany({
-      data: pauses.map((p) => ({
-        id: newId(),
-        unitId,
-        timeRecordId: id,
-        startAt: p.startAt,
-        endAt: p.endAt,
-        startSource: p.startSource,
-        endSource: p.endSource,
-        autoClosed: p.autoClosed,
-      })),
-    });
-  // T-13: work end ends the person's status in this hotel at the same moment.
-  if (ending)
-    await endOpenStatus(tx, unitId, employeeId, at, 'WORK_END', by.kind === 'KIOSK' ? await accountOf(tx, employeeId) : pressedBy(by));
-  const version = await versionRow(tx, id);
+    {
+      reason: stale ? 'STALE_SESSION_AUTO_CLOSE' : 'CLOCK_EVENT',
+      causedByClockEventId: causedBy,
+      createdById: pressedBy(by),
+      now,
+      statusEndedById: ending && by.kind === 'KIOSK' ? await accountOf(tx, employeeId) : pressedBy(by),
+      lastPublished: shiftNow,
+    },
+  );
   return answerOf(at, version, ending ? null : version, forgotten);
 }
 

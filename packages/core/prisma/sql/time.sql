@@ -1,6 +1,9 @@
 -- The time clock (build step 6): readable copy of the tables and rules as the migrations left them.
 -- Part 1: 20261217100000_time_clock (the reception phone, PINs, clock events, time records and their pauses).
 -- Part 2: 20261218100000_time_presence (live statuses; the index of open sessions).
+-- Review 10: 20261219110000_review_10_fixes_clock (the mark LATE_CLOCK_OUT).
+-- Part 3: 20261219120000_time_corrections (corrections, the MAX outbox, the pause key, the work day kept; the column
+-- approval_requests.unit_department_id is in the migration).
 -- The record-type checks are in the migration (rule RT-2).
 
 -- ── Enums ──
@@ -13,6 +16,14 @@ CREATE TYPE clock_system_reason AS ENUM ('FORGOTTEN_PAUSE_AUTO_CLOSE', 'STALE_SE
 CREATE TYPE time_source AS ENUM ('KIOSK', 'OWN_PHONE', 'HOME_OFFICE_PHONE', 'SYSTEM', 'CORRECTION', 'ADMIN');
 CREATE TYPE time_auto_closed AS ENUM ('NONE', 'FORGOTTEN_PAUSE', 'STALE_SESSION', 'LATE_CLOCK_OUT'); -- LATE_CLOCK_OUT: review 10 F-10
 CREATE TYPE time_version_reason AS ENUM ('CLOCK_EVENT', 'CORRECTION_APPROVED', 'ADMIN_EDIT', 'OFFLINE_SYNC', 'STALE_SESSION_AUTO_CLOSE', 'VOIDED');
+CREATE TYPE correction_origin AS ENUM ('EMPLOYEE', 'SYSTEM_FORGOTTEN_PAUSE', 'SYSTEM_STALE_SESSION', 'SYSTEM_LATE_CLOCK_OUT', 'ADMIN');
+CREATE TYPE correction_target AS ENUM (
+  'WORK_START', 'WORK_END', 'PAUSE_START', 'PAUSE_END', 'ADD_PAUSE', 'REMOVE_PAUSE', 'MISSING_RECORD', 'REMOVE_RECORD');
+CREATE TYPE correction_state AS ENUM ('PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN');
+CREATE TYPE correction_cause AS ENUM ('EMPLOYEE', 'TECHNICAL', 'ADMIN');
+CREATE TYPE correction_decider_capacity AS ENUM ('ADMIN', 'DEPARTMENT_HEAD');
+CREATE TYPE time_max_signal_type AS ENUM ('LATENESS', 'LATENESS_WITHDRAWN', 'EMPLOYEE_CAUSED_CORRECTION');
+
 
 -- ── kiosk_devices (a hotel's reception phones) ──
 CREATE TABLE kiosk_devices (
@@ -173,7 +184,8 @@ BEGIN
     RETURN NEW;
   END IF;
   SELECT * INTO first FROM time_records WHERE record_key = NEW.record_key AND version_no = 1;
-  IF first.id IS NULL OR first.unit_id IS DISTINCT FROM NEW.unit_id OR first.employee_id IS DISTINCT FROM NEW.employee_id THEN
+  IF first.id IS NULL OR first.unit_id IS DISTINCT FROM NEW.unit_id OR first.employee_id IS DISTINCT FROM NEW.employee_id
+     OR first.work_date IS DISTINCT FROM NEW.work_date THEN
     RAISE EXCEPTION 'TIME_RECORD_KEY_MISMATCH' USING ERRCODE = 'P0001';
   END IF;
   RETURN NEW;
@@ -187,6 +199,7 @@ CREATE TABLE time_record_pauses (
   id             uuid             PRIMARY KEY,
   unit_id        uuid             NOT NULL REFERENCES units (id),
   time_record_id uuid             NOT NULL REFERENCES time_records (id),
+  pause_key      uuid             NOT NULL, -- the same across the record's versions (part 3)
   start_at       timestamptz(6)   NOT NULL,
   end_at         timestamptz(6),
   start_source   time_source      NOT NULL,
@@ -196,6 +209,7 @@ CREATE TABLE time_record_pauses (
   CONSTRAINT time_record_pauses_end_source CHECK ((end_at IS NULL) = (end_source IS NULL))
 );
 CREATE INDEX time_record_pauses_record_idx ON time_record_pauses (time_record_id);
+CREATE UNIQUE INDEX time_record_pauses_key ON time_record_pauses (time_record_id, pause_key);
 REVOKE UPDATE, DELETE ON time_record_pauses FROM elisapart_app;
 
 -- A pause lies inside its session and belongs to the record's hotel.
@@ -315,3 +329,125 @@ CREATE POLICY presence_status_entries_scope ON presence_status_entries
 
 -- ── The open sessions (the live reads, the minute job): versions without an end, by hotel and start ──
 CREATE INDEX time_records_open_idx ON time_records (unit_id, start_at) WHERE end_at IS NULL;
+
+-- ── correction_requests ──
+CREATE TABLE correction_requests (
+  id                        uuid                        PRIMARY KEY,
+  unit_id                   uuid                        NOT NULL REFERENCES units (id),
+  number                    text                        NOT NULL CONSTRAINT correction_requests_number_key UNIQUE,
+  employee_id               uuid                        NOT NULL REFERENCES employees (id),
+  work_date                 date                        NOT NULL,
+  unit_department_id        uuid                        REFERENCES unit_departments (id),
+  record_key                uuid,
+  pause_key                 uuid,
+  origin                    correction_origin           NOT NULL,
+  target                    correction_target           NOT NULL,
+  original_value            jsonb,
+  requested_value           jsonb,
+  reason                    text                        CONSTRAINT correction_requests_reason CHECK (reason IS NULL OR length(btrim(reason)) BETWEEN 1 AND 500),
+  requested_by_id           uuid                        REFERENCES users (id),
+  completed_at              timestamptz(6),
+  state                     correction_state            NOT NULL DEFAULT 'PENDING',
+  approved_value            jsonb,
+  cause                     correction_cause,
+  decided_by_id             uuid                        REFERENCES users (id),
+  decided_at                timestamptz(6),
+  decider_capacity          correction_decider_capacity,
+  decision_reason           text                        CONSTRAINT correction_requests_decision_reason CHECK (decision_reason IS NULL OR length(btrim(decision_reason)) BETWEEN 1 AND 500),
+  resulting_version_id      uuid                        REFERENCES time_records (id),
+  employee_caused_ordinal   integer                     CONSTRAINT correction_requests_ordinal CHECK (employee_caused_ordinal IS NULL OR employee_caused_ordinal >= 1),
+  proves_on_time            boolean                     NOT NULL DEFAULT false,
+  is_prior_month_adjustment boolean                     NOT NULL DEFAULT false,
+  version                   integer                     NOT NULL DEFAULT 1,
+  created_at                timestamptz(6)              NOT NULL DEFAULT now(),
+  updated_at                timestamptz(6)              NOT NULL DEFAULT now(),
+  -- Only a missing day has no record until it is approved.
+  CONSTRAINT correction_requests_record CHECK (record_key IS NOT NULL OR (target = 'MISSING_RECORD' AND state <> 'APPROVED')),
+  -- A pause's start, end or removal names the pause.
+  CONSTRAINT correction_requests_pause CHECK (target NOT IN ('PAUSE_START', 'PAUSE_END', 'REMOVE_PAUSE') OR pause_key IS NOT NULL),
+  -- The person's own request has its time, reason and author from the start; an automatic one waits to be completed.
+  CONSTRAINT correction_requests_employee CHECK (
+    origin <> 'EMPLOYEE' OR (requested_value IS NOT NULL AND reason IS NOT NULL AND requested_by_id IS NOT NULL)),
+  CONSTRAINT correction_requests_completed CHECK (
+    completed_at IS NULL OR (origin IN ('SYSTEM_FORGOTTEN_PAUSE', 'SYSTEM_STALE_SESSION', 'SYSTEM_LATE_CLOCK_OUT') AND requested_value IS NOT NULL)),
+  -- A decision is written with its state: who, when, in which capacity; a rejection with its reason; an approval
+  -- with its cause and value, adjusted with its reason.
+  CONSTRAINT correction_requests_decided CHECK (
+    (state IN ('APPROVED', 'REJECTED')) = (decided_at IS NOT NULL AND decided_by_id IS NOT NULL AND decider_capacity IS NOT NULL)),
+  CONSTRAINT correction_requests_rejected CHECK (state <> 'REJECTED' OR decision_reason IS NOT NULL),
+  CONSTRAINT correction_requests_approved CHECK (
+    (state = 'APPROVED') = (cause IS NOT NULL AND approved_value IS NOT NULL AND resulting_version_id IS NOT NULL)),
+  CONSTRAINT correction_requests_adjusted CHECK (
+    state <> 'APPROVED' OR approved_value IS NOT DISTINCT FROM requested_value OR decision_reason IS NOT NULL),
+  CONSTRAINT correction_requests_ordinal_cause CHECK (employee_caused_ordinal IS NULL OR (state = 'APPROVED' AND cause = 'EMPLOYEE'))
+);
+-- One open request per entry of a record: two would contradict each other.
+CREATE UNIQUE INDEX correction_requests_one_open ON correction_requests (record_key, target, coalesce(pause_key, '00000000-0000-0000-0000-000000000000'::uuid))
+  WHERE state = 'PENDING' AND record_key IS NOT NULL;
+CREATE INDEX correction_requests_unit_idx ON correction_requests (unit_id, state, work_date);
+CREATE INDEX correction_requests_employee_idx ON correction_requests (employee_id, work_date);
+CREATE INDEX correction_requests_record_idx ON correction_requests (record_key);
+REVOKE DELETE ON correction_requests FROM elisapart_app;
+
+-- What a request is about never changes; the decision is written once, with the state; a decided or withdrawn request
+-- changes no more. A missing day gets its record key with its approval.
+CREATE OR REPLACE FUNCTION app.correction_request_guard() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.state <> 'PENDING' THEN
+    RAISE EXCEPTION 'CORRECTION_ALREADY_DECIDED' USING ERRCODE = 'P0001';
+  END IF;
+  IF (NEW.unit_id, NEW.number, NEW.employee_id, NEW.work_date, NEW.pause_key, NEW.origin, NEW.target, NEW.original_value,
+      NEW.requested_by_id, NEW.created_at)
+     IS DISTINCT FROM (OLD.unit_id, OLD.number, OLD.employee_id, OLD.work_date, OLD.pause_key, OLD.origin, OLD.target,
+      OLD.original_value, OLD.requested_by_id, OLD.created_at)
+     OR (OLD.record_key IS NOT NULL AND NEW.record_key IS DISTINCT FROM OLD.record_key)
+     OR (OLD.record_key IS NULL AND NEW.record_key IS NOT NULL AND NEW.state <> 'APPROVED') THEN
+    RAISE EXCEPTION 'CORRECTION_FIXED_FIELD' USING ERRCODE = 'P0001';
+  END IF;
+  -- The decision's columns stay empty while it is open.
+  IF NEW.state = 'PENDING' AND (NEW.approved_value, NEW.cause, NEW.decided_by_id, NEW.decided_at, NEW.decider_capacity,
+      NEW.decision_reason, NEW.resulting_version_id, NEW.employee_caused_ordinal) IS DISTINCT FROM
+      (NULL::jsonb, NULL::correction_cause, NULL::uuid, NULL::timestamptz, NULL::correction_decider_capacity, NULL::text,
+       NULL::uuid, NULL::integer) THEN
+    RAISE EXCEPTION 'CORRECTION_NOT_DECIDED' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END
+$$;
+DROP TRIGGER IF EXISTS correction_requests_guard ON correction_requests;
+CREATE TRIGGER correction_requests_guard BEFORE UPDATE ON correction_requests FOR EACH ROW EXECUTE FUNCTION app.correction_request_guard();
+
+ALTER TABLE time_records ADD CONSTRAINT time_records_caused_by_correction_id_fkey
+  FOREIGN KEY (caused_by_correction_id) REFERENCES correction_requests (id);
+
+-- ── time_max_signals (the MAX outbox; append-only) ──
+CREATE TABLE time_max_signals (
+  id                        uuid                 PRIMARY KEY,
+  unit_id                   uuid                 NOT NULL REFERENCES units (id),
+  employee_id               uuid                 NOT NULL REFERENCES employees (id),
+  signal_type               time_max_signal_type NOT NULL,
+  occurred_on               date                 NOT NULL,
+  reference_month           date                 NOT NULL CONSTRAINT time_max_signals_month CHECK (reference_month = date_trunc('month', reference_month)::date),
+  is_prior_month_adjustment boolean              NOT NULL DEFAULT false,
+  value                     jsonb                NOT NULL DEFAULT '{}'::jsonb,
+  withdraws_signal_id       uuid                 REFERENCES time_max_signals (id),
+  source_entity_type        text                 NOT NULL CONSTRAINT time_max_signals_source CHECK (source_entity_type IN ('TimeRecord', 'CorrectionRequest')),
+  source_entity_id          uuid                 NOT NULL,
+  emitted_at                timestamptz(6)       NOT NULL DEFAULT now(),
+  CONSTRAINT time_max_signals_withdrawal CHECK ((signal_type = 'LATENESS_WITHDRAWN') = (withdraws_signal_id IS NOT NULL))
+);
+-- A lateness is withdrawn once.
+CREATE UNIQUE INDEX time_max_signals_withdraws_key ON time_max_signals (withdraws_signal_id) WHERE withdraws_signal_id IS NOT NULL;
+CREATE INDEX time_max_signals_month_idx ON time_max_signals (unit_id, employee_id, reference_month);
+CREATE INDEX time_max_signals_source_idx ON time_max_signals (source_entity_id);
+REVOKE UPDATE, DELETE ON time_max_signals FROM elisapart_app;
+
+ALTER TABLE correction_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE correction_requests FORCE ROW LEVEL SECURITY;
+CREATE POLICY correction_requests_scope ON correction_requests
+  USING (app.unit_in_scope(unit_id)) WITH CHECK (app.unit_in_scope(unit_id));
+ALTER TABLE time_max_signals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE time_max_signals FORCE ROW LEVEL SECURITY;
+CREATE POLICY time_max_signals_scope ON time_max_signals
+  USING (app.unit_in_scope(unit_id)) WITH CHECK (app.unit_in_scope(unit_id));

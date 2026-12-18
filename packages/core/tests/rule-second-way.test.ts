@@ -561,13 +561,15 @@ describe('X-21: a second way runs what the first way runs', () => {
       'the first way, the drawer: `review-08-fixes.test.ts` (part 6, "every way of writing a shift"), probes P-RL-a, P-RL-b',
     // Build step 6, part 2: presses and statuses. Every way (the reception phone, the own phone, an admin, the minute
     // job) runs the one writer with the same state checks under the person's lock.
-    'src/modules/time/clock.service.ts#applyPress':
-      'the one writer of a press: the reception phone (`clock`), the own phone (`clockOwn`) and the minute job (`closeStaleSession`): `time-clock.test.ts`, `time-presence.test.ts` (T-7, T-12, T-17, "at the same moment")',
     'src/modules/time/clock.service.ts#applyPress.event': "the press's clock event, written inside `applyPress`",
     'src/modules/time/presence-store.ts#endOpenStatus':
       'ends the open status (replaced, ended, work end; one past its end as run out): `time-presence.test.ts` (T-13, T-14, T-17, T-32)',
     'src/modules/time/presence.service.ts#writeStatus':
       'the one writer of a status: the person, an admin and the reception phone, only in service: `time-presence.test.ts` (T-13, T-14, T-33, "at the same moment")',
+    // Part 3 (X-21): every version of a record, whoever writes it (a press through `applyPress`, an approved correction,
+    // an admin's change), with the minutes, the lateness and the closing department worked out the same way.
+    'src/modules/time/records.ts#writeRecordVersion':
+      'the one writer of a record version: presses (`clock`, `clockOwn`, `closeStaleSession` through `applyPress`): `time-clock.test.ts`, `time-presence.test.ts` (T-7, T-12, T-17, "at the same moment"), `time-records.test.ts` (X-21)',
     'src/modules/time/tick.ts#endRanOutStatuses': 'the minute job writes a status past its end as run out (T-32); it changes nothing else',
     'src/platform/files/attach.ts#attachFile': 'the one way a file joins a record (X-20): row "use the existing file"',
     'src/platform/files/attach.ts#detachLink': 'the one way a file leaves a record (X-20): row "a formal warning"',

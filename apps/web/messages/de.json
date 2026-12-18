@@ -2070,6 +2070,7 @@
     "entity-task-series": "Wiederkehrende Aufgabe",
     "entity-template": "Vorlage",
     "entity-time-record": "Zeiteintrag",
+    "entity-correction-request": "Zeitkorrektur",
     "entity-unit": "Hotel",
     "entity-unit-department": "Abteilung im Hotel",
     "entity-unit-module": "Modul des Hotels",
