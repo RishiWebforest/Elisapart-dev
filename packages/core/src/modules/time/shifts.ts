@@ -14,6 +14,8 @@ export interface PublishedShiftFacts {
   unitDepartmentId: string;
   isHomeOffice: boolean;
   modelName: string | null;
+  /** The shift's planned working minutes (without its planned break), as the roster counts them. */
+  plannedMinutes: number;
 }
 
 interface Row {
@@ -26,6 +28,7 @@ interface Row {
   unit_department_id: string;
   is_home_office: boolean;
   shift_model_name: string | null;
+  planned_minutes: number;
 }
 
 const facts = (r: Row): PublishedShiftFacts => ({
@@ -38,6 +41,7 @@ const facts = (r: Row): PublishedShiftFacts => ({
   unitDepartmentId: r.unit_department_id,
   isHomeOffice: r.is_home_office,
   modelName: r.shift_model_name,
+  plannedMinutes: r.planned_minutes,
 });
 
 /**
@@ -57,7 +61,7 @@ export async function publishedShifts(
   if (where.unitIds.length === 0) return [];
   const rows = await tx.$queryRaw<Row[]>`
     SELECT ps.shift_key, ps.unit_id, ps.employee_id, ps.shift_date, ps.planned_start_at, ps.planned_end_at,
-           ps.unit_department_id, ps.is_home_office, ps.shift_model_name
+           ps.unit_department_id, ps.is_home_office, ps.shift_model_name, ps.planned_minutes
     FROM published_shifts ps
     JOIN roster_versions rv ON rv.id = ps.roster_version_id
     JOIN roster_weeks rw ON rw.id = rv.roster_week_id AND rw.latest_version_no = rv.version_no

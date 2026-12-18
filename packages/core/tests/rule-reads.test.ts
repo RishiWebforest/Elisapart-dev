@@ -33,7 +33,14 @@ import {
   grantRight,
   groupStructure,
   identify,
+  correctionDetail,
+  correctionsOf,
+  departmentCorrections,
   liveBoardOf,
+  myRecords,
+  recordDay,
+  recordsCsv,
+  recordsOf,
   listAccounts,
   listEmployees,
   listInterfaces,
@@ -561,12 +568,23 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
   },
   // Build step 6, part 2: a session is read on the live board with time.live_status_details_view for the whole hotel
   // (a director's by profile: the reader's in hotel A only). Who works there sees colleagues in service by name (T-15,
-  // like the published roster, R-2): that list is no read of this table. History and corrections come in part 3.
+  // like the published roster, R-2): that list is no read of this table. Part 3 (slice 3b): the hotel's month and the
+  // day sheet with time.records_view for the whole hotel; the reader's employee role in B sees only their own month.
   TimeRecord: {
     make: async (hotel, name) => {
       const marker = word(name);
       await inService(hotel, marker);
-      return { word: marker, reads: [{ name: 'liveBoardOf', run: (reading) => liveBoardOf(reading, hotel.id) }] };
+      const done = await forgotPause(hotel, marker);
+      return {
+        word: marker,
+        reads: [
+          { name: 'liveBoardOf', run: (reading) => liveBoardOf(reading, hotel.id) },
+          { name: 'recordsOf', run: (reading) => recordsOf(reading, hotel.id, done.month) },
+          { name: 'recordsCsv', run: async (reading) => (await recordsCsv(reading, hotel.id, done.month)).body.toString('utf8') },
+          { name: 'recordDay', run: (reading) => recordDay(reading, done.recordKey) },
+          { name: 'myRecords', run: (reading) => myRecords(reading, done.month), control: false },
+        ],
+      };
     },
   },
   // The out-of-house note shows to who holds the details right (protected field time.status.outOfHouseNote): the
@@ -592,8 +610,23 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
     },
   },
   // A published shift is a clock reminder's record (Shift, by its key): on the live board as "Dienst ab" on its day.
-  // Step 6 part 3: a correction has no reader before slice 3b (its queues, its detail, My Approvals); the row comes then.
-  CorrectionRequest: { none: 'no read before slice 3b (step 6 part 3)' },
+  // Step 6 part 3 (slice 3b): a correction is read in the hotel's queue and on its own page with time.correction_decide
+  // (a director's by profile: the reader's in hotel A only), and in a head's queue through the record's department.
+  CorrectionRequest: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const done = await forgotPause(hotel, marker);
+      const correction = await system((tx) => tx.correctionRequest.findFirstOrThrow({ where: { recordKey: done.recordKey } }));
+      return {
+        word: marker,
+        reads: [
+          { name: 'correctionsOf', run: (reading) => correctionsOf(reading, hotel.id, done.month) },
+          { name: 'departmentCorrections', run: (reading) => departmentCorrections(reading, hotel.id, done.month) },
+          { name: 'correctionDetail', run: (reading) => correctionDetail(reading, correction.id) },
+        ],
+      };
+    },
+  },
   Shift: {
     make: async (hotel, name) => {
       const marker = word(name);
@@ -637,7 +670,7 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
 const phones = new Map<string, string>();
 
 /** A person of the hotel in service now, clocked in on the hotel's reception phone; returns the employee's id. */
-async function inService(hotel: Hotel, lastName: string): Promise<string> {
+async function inService(hotel: Hotel, lastName: string, offsetMs = 0): Promise<string> {
   let deviceId = phones.get(hotel.id);
   if (!deviceId) {
     deviceId = newId();
@@ -662,10 +695,28 @@ async function inService(hotel: Hotel, lastName: string): Promise<string> {
     functionValueId: functionId,
   });
   const { pin } = await assignPin(await as(admin), employeeId);
-  const kiosk = { deviceId, unitId: hotel.id, now: new Date() };
+  const kiosk = { deviceId, unitId: hotel.id, now: new Date(Date.now() + offsetMs) };
   const seen = await identify(kiosk, pin);
   await clock(kiosk, newId(), { ticket: seen.ticket, action: 'WORK_START' });
   return employeeId;
+}
+
+/**
+ * A person of the hotel who worked earlier today and forgot to end a pause (T-11): a closed record and its automatic
+ * correction (T-34). Returns the record's key and its month.
+ */
+async function forgotPause(hotel: Hotel, lastName: string): Promise<{ employeeId: string; recordKey: string; month: string }> {
+  const employeeId = await inService(hotel, lastName, -3 * 3_600_000);
+  const { pin } = await assignPin(await as(admin), employeeId);
+  for (const [action, ago] of [
+    ['PAUSE_START', 2],
+    ['WORK_END', 1],
+  ] as const) {
+    const kiosk = { deviceId: phones.get(hotel.id) as string, unitId: hotel.id, now: new Date(Date.now() - ago * 3_600_000) };
+    await clock(kiosk, newId(), { ticket: (await identify(kiosk, pin)).ticket, action });
+  }
+  const record = await system((tx) => tx.timeRecord.findFirstOrThrow({ where: { employeeId }, orderBy: { versionNo: 'desc' } }));
+  return { employeeId, recordKey: record.recordKey, month: record.workDate.toISOString().slice(0, 7) };
 }
 
 async function hotel(code: string, departmentId: string): Promise<Hotel> {

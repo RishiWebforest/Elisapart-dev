@@ -75,3 +75,26 @@ export type {
   RecordChanges,
   RequestTarget,
 } from './corrections.service';
+// Part 3, slice 3b: the months of records and who reads a correction.
+export { monthSpan, myRecords, recordDay, recordsCsv, recordsOf } from './timesheet.service';
+export type {
+  DayMark,
+  DayRow,
+  DayStatus,
+  DayVersion,
+  HotelRecordsView,
+  MonthFigures,
+  MyRecordsView,
+  RecordDayView,
+  RecordsFilter,
+} from './timesheet.service';
+export { correctionDetail, correctionsOf, departmentCorrections } from './queues.service';
+export type {
+  CorrectionDetail,
+  CorrectionRow,
+  DepartmentQueueView,
+  QueueFilter,
+  QueueState,
+  QueueTiles,
+  QueueView,
+} from './queues.service';

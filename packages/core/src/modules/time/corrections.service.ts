@@ -264,11 +264,13 @@ export interface CorrectionView {
   deciderCapacity: CorrectionRequest['deciderCapacity'];
   decisionReason: string | null;
   employeeCausedOrdinal: number | null;
+  provesOnTime: boolean;
   version: number;
   createdAt: Date;
 }
 
-const viewOf = (r: CorrectionRequest): CorrectionView => ({
+/** A correction as its readers get it. */
+export const correctionViewOf = (r: CorrectionRequest): CorrectionView => ({
   id: r.id,
   number: r.number,
   unitId: r.unitId,
@@ -290,6 +292,7 @@ const viewOf = (r: CorrectionRequest): CorrectionView => ({
   deciderCapacity: r.deciderCapacity,
   decisionReason: r.decisionReason,
   employeeCausedOrdinal: r.employeeCausedOrdinal,
+  provesOnTime: r.provesOnTime,
   version: r.version,
   createdAt: r.createdAt,
 });
@@ -359,7 +362,7 @@ export async function requestCorrection(ctx: AuthContext, id: string, input: Cor
     const again = await tx.correctionRequest.findUnique({ where: { id } });
     if (again) {
       if (again.employeeId !== employeeId) throw notFound();
-      return viewOf(again);
+      return correctionViewOf(again);
     }
     await lockEmployee(tx, employeeId);
     const current = needsRecord ? await currentVersion(tx, input.recordKey as string) : null;
@@ -412,12 +415,12 @@ export async function requestCorrection(ctx: AuthContext, id: string, input: Cor
       ],
       reason,
     });
-    return viewOf(row);
+    return correctionViewOf(row);
   }).catch((error: unknown) => {
     if (openAlready(error)) throw alreadyRequested();
     return sameIdAgain(error, async () => {
       const row = await withScope(scopeOf(ctx), (tx) => tx.correctionRequest.findUnique({ where: { id } }));
-      return row && row.employeeId === employeeId ? viewOf(row) : null;
+      return row && row.employeeId === employeeId ? correctionViewOf(row) : null;
     });
   });
 }
@@ -475,7 +478,7 @@ export async function completeCorrection(ctx: AuthContext, id: string, input: Co
       changes: [{ field: 'requestedValue', old: null, new: updated.requestedValue }],
       reason,
     });
-    return viewOf(updated);
+    return correctionViewOf(updated);
   });
 }
 
@@ -501,7 +504,7 @@ export async function withdrawCorrection(ctx: AuthContext, id: string, input: { 
       action: 'STATUS_CHANGE',
       changes: [{ field: 'state', old: 'PENDING', new: 'WITHDRAWN' }],
     });
-    return viewOf(updated);
+    return correctionViewOf(updated);
   });
 }
 
@@ -654,7 +657,7 @@ export async function decideCorrection(ctx: AuthContext, id: string, input: Deci
     if (input.outcome === 'REJECT') {
       const updated = await tx.correctionRequest.update({ where: { id }, data: { state: 'REJECTED', ...decided } });
       await audit([{ field: 'state', old: 'PENDING', new: 'REJECTED' }]);
-      return { correction: viewOf(updated), recordVersionId: null };
+      return { correction: correctionViewOf(updated), recordVersionId: null };
     }
     const target = row.target as RequestTarget;
     if (input.outcome === 'APPROVE' && row.requestedValue === null)
@@ -696,7 +699,7 @@ export async function decideCorrection(ctx: AuthContext, id: string, input: Deci
     ]);
     await recordAudit(tx, ctx, version, row.number, current ? sessionJson(sessionOf(current)) : null, reason);
     if (ordinal !== null) await employeeCausedFact(tx, updated, ordinal, ctx.now);
-    return { correction: viewOf(updated), recordVersionId: version.id };
+    return { correction: correctionViewOf(updated), recordVersionId: version.id };
   });
 }
 
@@ -898,6 +901,6 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
     });
     await recordAudit(tx, ctx, written, number, before ? sessionJson(before) : null, reason);
     if (ordinal !== null) await employeeCausedFact(tx, row, ordinal, ctx.now);
-    return { correction: viewOf(row), recordVersionId: written.id };
+    return { correction: correctionViewOf(row), recordVersionId: written.id };
   });
 }
