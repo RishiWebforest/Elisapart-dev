@@ -44,6 +44,16 @@ const nowMinutes = () => {
     .map(Number);
   return (h ?? 0) * 60 + (m ?? 0);
 };
+/** Between 23:15 and 00:30 Berlin time, or on the last Sunday of March or October (the clock changes at night). */
+const nearMidnightOrClockChange = () => {
+  const now = nowMinutes();
+  if (now >= 23 * 60 + 15 || now < 30) return true;
+  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date()).split('-').map(Number);
+  if (m !== 3 && m !== 10) return false;
+  const last = new Date(Date.UTC(y ?? 0, m ?? 0, 0));
+  const lastSunday = last.getUTCDate() - last.getUTCDay();
+  return d === lastSunday;
+};
 const hhmm = (minutes: number) => {
   const day = ((minutes % 1440) + 1440) % 1440;
   return `${String(Math.floor(day / 60)).padStart(2, '0')}:${String(day % 60).padStart(2, '0')}`;
@@ -106,6 +116,8 @@ async function typePin(page: Page, digits: string) {
 const boardRow = (page: Page, name: string) => page.locator('tr').filter({ has: page.locator(`[data-board-row="${name}"]`) });
 
 test.beforeAll(async ({ browser }) => {
+  // The board and DH-01 read "today" (review 10 F-24): the flow does not run across midnight or on a clock-change day.
+  test.skip(nearMidnightOrClockChange(), 'Berlin time is near midnight or today the clock changes');
   test.setTimeout(90_000);
   const { admin, hotel, step3 } = fixtures();
   started = new Date();
@@ -147,7 +159,7 @@ test.beforeAll(async ({ browser }) => {
   });
   expect(right.status()).toBe(201);
 
-  // Today's published roster: Laura at reception and Nina in home office, both from now for four hours; Paul from 20
+  // Today's published roster: Laura at reception and Nina in home office, both from just after now for four hours; Paul from 20
   // minutes ago, so the board warns that he has not clocked in.
   const today = dayFromToday(0);
   const now = nowMinutes();
@@ -167,9 +179,11 @@ test.beforeAll(async ({ browser }) => {
     });
     expect(saved.ok(), await saved.text()).toBe(true);
   };
+  // Laura's and Nina's shifts start 10 minutes ahead, so a clock-in is never late however long the set-up takes
+  // (review 10 F-24); Paul's began 20 minutes ago.
   const from = now - (now % 5);
-  await shift(people.laura, from);
-  await shift(people.nina, from, true);
+  await shift(people.laura, from + 10);
+  await shift(people.nina, from + 10, true);
   if (from >= 25) {
     paulStart = hhmm(from - 20);
     await shift(people.paul, from - 20);

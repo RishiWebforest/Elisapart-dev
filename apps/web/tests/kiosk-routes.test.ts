@@ -16,7 +16,17 @@ import {
   setUnitDepartment,
 } from '@elisapart/core';
 import { stopSenderBoss } from '@elisapart/core/jobs';
-import { assignRole, createUnit, createUserWithPassword, functionValue, moduleLive, system } from '@elisapart/core/testing';
+import {
+  assignRole,
+  createUnit,
+  createUserWithPassword,
+  functionValue,
+  moduleLive,
+  system,
+  holdLine,
+  holdThen,
+  unusedPin,
+} from '@elisapart/core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POST as passwordSignIn } from '../app/api/v1/auth/password/route';
 import { GET as getSession } from '../app/api/v1/auth/session/route';
@@ -28,6 +38,20 @@ import { GET as listPins } from '../app/api/v1/admin/kiosk-pins/route';
 import { POST as press } from '../app/api/v1/kiosk/actions/[clientEventId]/route';
 import { POST as registerPhone } from '../app/api/v1/kiosk/devices/[id]/route';
 import { POST as identify } from '../app/api/v1/kiosk/identify/route';
+
+/** Both calls at the same moment, for real (AGENT.md §6, review 10 F-23): the person's row is held until PostgreSQL
+ * shows both calls waiting on it, then let go. Answers in the order of the calls. */
+async function bothAtOnce(personId: string, a: () => Promise<Response>, b: () => Promise<Response>): Promise<Response[]> {
+  const answers: Response[] = [];
+  const held = await holdThen(
+    ['SELECT 1 FROM employees WHERE id = $1 FOR NO KEY UPDATE', [personId]],
+    () => Promise.all([a(), b()]).then((both) => answers.push(...both)),
+    null,
+    2,
+  );
+  expect(held.waited, holdLine(held)).toBe(true);
+  return answers;
+}
 
 const ORIGIN = 'http://localhost:3000';
 const PASSWORD = 'correct horse battery';
@@ -240,7 +264,7 @@ describe('decision 13: the phone key opens the kiosk routes and nothing else', (
 describe('T-4 to T-8: the PIN and the buttons through the routes', () => {
   it('a wrong PIN is refused; the right one gives the person and a ticket; the same press twice at once is one', async () => {
     const phone = await newPhone('Empfang');
-    const wrong = await identify(request('POST', '/api/v1/kiosk/identify', { pin: pin === '0000' ? '1111' : '0000' }, phone.cookie), none);
+    const wrong = await identify(request('POST', '/api/v1/kiosk/identify', { pin: await unusedPin() }, phone.cookie), none);
     expect(wrong.status).toBe(401);
     expect(await errorOf(wrong)).toBe('PIN_NOT_RECOGNISED');
     const right = await identify(request('POST', '/api/v1/kiosk/identify', { pin }, phone.cookie), none);
@@ -253,10 +277,8 @@ describe('T-4 to T-8: the PIN and the buttons through the routes', () => {
 
     const id = newId();
     const body = { ticket: person.ticket, action: 'WORK_START', deviceRecordedAt: new Date().toISOString() };
-    const both = await Promise.all([
-      press(request('POST', `/api/v1/kiosk/actions/${id}`, body, phone.cookie), params({ clientEventId: id })),
-      press(request('POST', `/api/v1/kiosk/actions/${id}`, body, phone.cookie), params({ clientEventId: id })),
-    ]);
+    const once = () => press(request('POST', `/api/v1/kiosk/actions/${id}`, body, phone.cookie), params({ clientEventId: id }));
+    const both = await bothAtOnce(employeeId, once, once);
     expect(both.map((r) => r.status)).toEqual([200, 200]);
     const [a, b] = await Promise.all(both.map((r) => dataOf<{ state: string }>(r)));
     expect(a).toEqual(b);
@@ -294,7 +316,7 @@ describe('T-4 to T-8: the PIN and the buttons through the routes', () => {
 
   it('T-5: after too many wrong PINs the pad pauses (429, with until when)', async () => {
     const phone = await newPhone('Pause');
-    const wrong = pin === '0000' ? '1111' : '0000';
+    const wrong = await unusedPin();
     const codes: string[] = [];
     for (let n = 0; n < 6; n += 1)
       codes.push(`${(await identify(request('POST', '/api/v1/kiosk/identify', { pin: wrong }, phone.cookie), none)).status}`);

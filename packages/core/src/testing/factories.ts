@@ -4,7 +4,10 @@ import { hashPassword } from '../modules/auth/crypto';
 import { passkeyRegistrationOptionsFor, storePasskey } from '../modules/auth/passkey.service';
 import { authTx } from '../modules/auth/session.service';
 import { berlinDate, dateOnly, dayOf } from '../platform/dates';
+import { pinDigest, randomPin } from '../modules/time/secrets';
 import { newId } from '../platform/ids';
+import { TIME_CLOCK_SETTINGS } from '../platform/settings/catalogue';
+import { getSetting } from '../platform/settings/settings.service';
 import { VirtualAuthenticator } from './virtual-authenticator';
 
 type ExternalOrInternal = 'INTERNAL' | 'PAYROLL_OFFICE' | 'TAX_OFFICE' | 'OWNER_INVESTOR' | 'SUPPORT';
@@ -177,4 +180,18 @@ export async function moduleLive(unitId: string, modules: readonly string[], by:
       });
     }
   });
+}
+
+/**
+ * A PIN of the configured length that no active PIN has (review 10 F-24): a fixed "wrong" PIN can be someone's live
+ * PIN in the shared test database, and then it answers as a right one.
+ */
+export async function unusedPin(): Promise<string> {
+  const length = await system((tx) => getSetting(tx, TIME_CLOCK_SETTINGS.pinLength, { at: new Date() }));
+  for (let draw = 0; draw < 200; draw += 1) {
+    const pin = randomPin(length);
+    const taken = await system((tx) => tx.kioskPin.count({ where: { pinDigest: pinDigest(pin), revokedAt: null } }));
+    if (taken === 0) return pin;
+  }
+  throw new Error('setup: no unused PIN found');
 }

@@ -78,8 +78,10 @@ export {
   functionValues,
   moduleLive,
   system,
+  unusedPin,
 } from './factories';
 export { VirtualAuthenticator } from './virtual-authenticator';
+export { holdLine, holdThen } from './hold';
 
 /**
  * Runs the notification jobs that are waiting, as the worker would (slice 2b), and removes them. Tests

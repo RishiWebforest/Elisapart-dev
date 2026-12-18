@@ -13,7 +13,16 @@ import {
   setUnitDepartment,
 } from '@elisapart/core';
 import { stopSenderBoss } from '@elisapart/core/jobs';
-import { assignRole, createUnit, createUserWithPassword, functionValue, moduleLive, system } from '@elisapart/core/testing';
+import {
+  assignRole,
+  createUnit,
+  createUserWithPassword,
+  functionValue,
+  moduleLive,
+  system,
+  holdLine,
+  holdThen,
+} from '@elisapart/core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POST as passwordSignIn } from '../app/api/v1/auth/password/route';
 import { GET as liveBoard } from '../app/api/v1/admin/time/live/route';
@@ -28,6 +37,20 @@ import { GET as colleagues } from '../app/api/v1/time/colleagues/route';
 import { GET as me } from '../app/api/v1/time/me/route';
 import { POST as endStatus } from '../app/api/v1/time/status/[id]/end/route';
 import { PUT as setStatus } from '../app/api/v1/time/status/[id]/route';
+
+/** Both calls at the same moment, for real (AGENT.md §6, review 10 F-23): the person's row is held until PostgreSQL
+ * shows both calls waiting on it, then let go. Answers in the order of the calls. */
+async function bothAtOnce(personId: string, a: () => Promise<Response>, b: () => Promise<Response>): Promise<Response[]> {
+  const answers: Response[] = [];
+  const held = await holdThen(
+    ['SELECT 1 FROM employees WHERE id = $1 FOR NO KEY UPDATE', [personId]],
+    () => Promise.all([a(), b()]).then((both) => answers.push(...both)),
+    null,
+    2,
+  );
+  expect(held.waited, holdLine(held)).toBe(true);
+  return answers;
+}
 
 const ORIGIN = 'http://localhost:3000';
 const PASSWORD = 'correct horse battery';
@@ -176,7 +199,11 @@ describe('T-7, T-12: the own phone', () => {
 
     const id = newId();
     const body = { unitId: unit, action: 'PAUSE_START' };
-    const both = await Promise.all([press(lauraCookie, body, id), press(lauraCookie, body, id)]);
+    const both = await bothAtOnce(
+      laura.employeeId,
+      () => press(lauraCookie, body, id),
+      () => press(lauraCookie, body, id),
+    );
     expect(both.map((r) => r.status)).toEqual([200, 200]);
     const [a, b] = await Promise.all(both.map((r) => dataOf<{ state: string }>(r)));
     expect(a).toEqual(b);
@@ -210,7 +237,11 @@ describe('T-13, T-14, T-15, T-30: statuses and the live reads', () => {
   it("a status twice at once is one; its fields are checked; a colleague sees Laura but not the note; the director's board", async () => {
     const id = newId();
     const body = { unitId: unit, kind: 'OUT_OF_HOUSE', note: 'Arzt', expectedReturnAt: inAnHour() };
-    const both = await Promise.all([putStatus(lauraCookie, body, id), putStatus(lauraCookie, body, id)]);
+    const both = await bothAtOnce(
+      laura.employeeId,
+      () => putStatus(lauraCookie, body, id),
+      () => putStatus(lauraCookie, body, id),
+    );
     expect(both.map((r) => r.status)).toEqual([200, 200]);
     const entry = await dataOf<Record<string, unknown>>(both[0] as Response);
     expect(entry).toMatchObject({
@@ -297,7 +328,11 @@ describe('T-33: "Status setzen" on the reception phone', () => {
     const body = { ticket, kind: 'TEMPORARY', labelValueId: besprechung, endsInMinutes: 30 };
     const send = (cookie: string, payload: Record<string, unknown>, statusId = id) =>
       kioskStatus(request('POST', `/api/v1/kiosk/status/${statusId}`, payload, cookie), params({ id: statusId }));
-    const both = await Promise.all([send(phoneCookie, body), send(phoneCookie, body)]);
+    const both = await bothAtOnce(
+      laura.employeeId,
+      () => send(phoneCookie, body),
+      () => send(phoneCookie, body),
+    );
     expect(both.map((r) => r.status)).toEqual([200, 200]);
     expect(await dataOf<Record<string, unknown>>(both[0] as Response)).toMatchObject({ id, kind: 'TEMPORARY', setVia: 'KIOSK' });
     expect(await system((tx) => tx.presenceStatusEntry.count({ where: { id } }))).toBe(1);

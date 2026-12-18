@@ -32,6 +32,7 @@ import { berlinDayTime } from '../src/platform/dates';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { holdLine, holdThen } from '../src/testing/hold';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
+import { unusedPin } from '../src/testing';
 
 const code = (error: unknown) => {
   if (!(error instanceof AppError)) return `non-app-error: ${String(error).slice(0, 200)}`;
@@ -361,7 +362,7 @@ describe('T-5, T-6: typing the PIN', () => {
   it('five wrong PINs in a row pause the pad for a minute; a right PIN resets the count', async () => {
     const device = await newPhone('Zähler');
     const p = await person('Fritz');
-    const wrong = p.pin === '9999' ? '9998' : '9999';
+    const wrong = await unusedPin();
     const now = new Date();
     for (let i = 0; i < 3; i += 1) expect(await answer(identify(kiosk(now, device), wrong))).toBe('PIN_NOT_RECOGNISED');
     expect((await identify(kiosk(now, device), p.pin)).name).toBe(p.name);

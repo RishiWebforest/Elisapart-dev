@@ -194,7 +194,10 @@ describe('review 04: small points of languages (LG-7)', () => {
   });
 
   it('a read of the languages that began before a change does not put the old rows back', async () => {
-    const code = testCode();
+    // A code no row has yet, as the first test draws it (review 10 F-25).
+    const taken = (await listLanguages(await as(admin), { de: full })).map((row) => row.code);
+    let code = testCode();
+    while (taken.includes(code) || made.includes(code)) code = testCode();
     made.push(code);
     await addLanguage(await as(admin), code, { name: 'Probe', nativeName: 'Probe', direction: 'LTR' }, { de: full });
     for (let round = 0; round < 6; round += 1) {

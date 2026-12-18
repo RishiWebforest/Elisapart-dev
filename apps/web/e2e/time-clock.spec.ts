@@ -123,7 +123,7 @@ test('reception phone: a PIN given, the phone registered, work started, paused a
   await shot(page, 'kio01');
 
   // KIO-01: a wrong PIN, then Laura's.
-  const wrong = pin === '0000' ? '1111' : '0000';
+  const wrong = await (await import('@elisapart/core/testing')).unusedPin();
   await typePin(page, wrong);
   await expect(page.getByText('PIN nicht erkannt. Bitte erneut eingeben.')).toBeVisible();
   await shot(page, 'kio01-wrong');
