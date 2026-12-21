@@ -387,9 +387,11 @@ Part 4, slice 4d-2:
 
 Part 4, slice 4e-1 (the demo, the export, readers): both demos add Heiligabend as the hotel's own half day (`addHotelHoliday`), give one person home office (`setHomeOffice`: Nina in Potsdam, Svenja in the client demo) and send the clock-in of the first shift of today begun within the last 11 hours as an offline sending from the reception phone (`syncOffline` itself, not reviewed, so ADM-07 and ADM-08 say "bitte prüfen"; `seedClientHotel` answers whose, `offline`). The person export's sheet "Zeiterfassung" has the column "Offline erfasst". `time-sync.test.ts`: who directs hotel A and works in hotel B sees A's sendings only, and no read but the phone's list gives a check value (the sending and the check values are no record types of the register, so `rule-reads.test.ts` has no row for them).
 
+Part 4, slice 4e-2 (browser flow `apps/web/e2e/time-offline.spec.ts`): the reception phone fetches its list and keeps its page; the network goes, the page reloads from what it kept, Laura's PIN is checked on the phone and her work start shows "offline erfasst"; the network comes back and the sending is booked at the moment pressed (`captured_offline`). The director sees it on ADM-07 (the notice, the row's mark) and ADM-08 ("Prüfen", "synchronisiert …, Gerätezeit"), marks it looked at, and the mark "Offline erfasst" stays. A phone whose clock runs 10 minutes slow sends her work end: a correction `SYSTEM_OFFLINE_CONFLICT` with the phone's time, approved on ADM-09/ADM-10. ADM-18: Heiligabend added as the hotel's half day, the roster grid with "Hotel" and Karfreitag's "Feiertag", home office given to a person and taken away with a reason, the deadline 24 hours before the shift, which SA-20 lists under "Hotel-Abweichungen". The flow sets the hotel's federal state to Brandenburg and puts it back, and removes its shift after (a later flow plans Laura's day itself).
+
 ## Not built yet
 
-Part 4 slice 4e-2 and 4e-3: the browser flows (the reload without network and the sync in a real browser among them) and the documents. The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
+Part 4 slice 4e-3: the documents. The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
 
 ## Tests
 
