@@ -37,7 +37,7 @@ import { GET as myRecords } from '../app/api/v1/time/records/route';
 const ORIGIN = 'http://localhost:3000';
 const PASSWORD = 'correct horse battery';
 
-let unit = '';
+let unit: string;
 let adminId = '';
 let directorCookie = '';
 let laura = { employeeId: '', pin: '', cookie: '' };
@@ -111,10 +111,8 @@ const yesterday = () => berlinDate(new Date(Date.now() - 86_400_000));
 const monthOf = (day: string) => day.slice(0, 7);
 
 beforeAll(async () => {
-  // A code not taken yet (the web tests do not reset the database between runs of one file).
-  const letter = () => String.fromCharCode(65 + Math.floor(Math.random() * 26));
-  for (let tries = 0; !unit && tries < 20; tries += 1) unit = await createUnit(`Q${letter()}${letter()}`).catch(() => '');
-  expect(unit).not.toBe('');
+  // Review 11 F-37: a fixed code no other test file uses (a random one could take another file's fixed code).
+  unit = await createUnit('QCR');
   const admin = await createUserWithPassword(PASSWORD);
   await assignRole(admin.id, 'SA');
   adminId = admin.id;

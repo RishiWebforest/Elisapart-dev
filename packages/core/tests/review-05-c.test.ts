@@ -124,9 +124,9 @@ async function setExitPast(ctxUser: string, employeeId: string) {
     }),
   );
 }
-async function lifecycleTick() {
+async function lifecycleTick(employeeId: string) {
   try {
-    return `ok ${JSON.stringify(await runLifecycleTick())}`;
+    return `ok ${JSON.stringify(await runLifecycleTick(new Date(), { only: [employeeId] }))}`;
   } catch (error) {
     return `threw ${code(error)}`;
   }
@@ -187,7 +187,7 @@ describe('C1 an exit set by a hotel director deactivates accounts outside their 
     const target = await staff(roleKey, roleUnit);
     const before = describeRoles(await openAssignments(target.user));
     const set = await setExitPast(actor, target.employee);
-    const tick = await lifecycleTick();
+    const tick = await lifecycleTick(target.employee);
     const after = await userRow(target.user);
     const rolesAfter = describeRoles(await openAssignments(target.user));
     return {
@@ -217,7 +217,7 @@ describe('C1 an exit set by a hotel director deactivates accounts outside their 
     clearGrantCache();
     const before = describeRoles(await openAssignments(target.user));
     const set = await setExitPast(directorA, target.employee);
-    const tick = await lifecycleTick();
+    const tick = await lifecycleTick(target.employee);
     const after = await userRow(target.user);
     const rows = await openAssignments(target.user);
     const obs = `setExitDate(LA of A)=${set} tick=${tick} status=${after.status} roles ${before} -> ${describeRoles(rows)}`;
@@ -231,7 +231,7 @@ describe('C1 an exit set by a hotel director deactivates accounts outside their 
     const target = await staff('SA', null);
     const before = describeRoles(await openAssignments(target.user));
     const set = await setExitPast(directorA, target.employee);
-    const tick = await lifecycleTick();
+    const tick = await lifecycleTick(target.employee);
     const after = await userRow(target.user);
     const rolesAfter = describeRoles(await openAssignments(target.user));
     const obs = `setExitDate(LA of A)=${set} tick=${tick} status=${after.status} roles ${before} -> ${rolesAfter}`;
@@ -248,7 +248,7 @@ describe('C2 one failing leaver stops the hourly job hr.tick for everyone', () =
     // Control: without the failure, a leaver is deactivated by the job.
     const plain = await staff('EMP', unitA);
     if ((await setExitPast(superAdmin, plain.employee)) !== 'ok') throw new Error('setup: exit of control leaver');
-    const controlTick = await lifecycleTick();
+    const controlTick = await lifecycleTick(plain.employee);
     const controlStatus = (await userRow(plain.user)).status;
 
     const broken = await staff('EMP', unitA);
@@ -280,7 +280,10 @@ describe('C2 one failing leaver stops the hourly job hr.tick for everyone', () =
     try {
       // The worker's handler for hr.tick (apps/worker/src/handlers.ts): the lifecycle part, then the representation part.
       try {
-        const result = { ...(await runLifecycleTick()), ...(await runRepresentationTick()) };
+        const result = {
+          ...(await runLifecycleTick(new Date(), { only: [plain.employee, broken.employee, second.employee] })),
+          ...(await runRepresentationTick()),
+        };
         handler = `ok ${JSON.stringify(result)}`;
       } catch (error) {
         handler = `threw ${code(error)}`;

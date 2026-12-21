@@ -160,14 +160,17 @@ describe('task reminders (RM-2)', () => {
     const made = await createTask(await as(lena), newId(), task({ dueOn: dayFromToday(2), dueTime: '09:00' }));
     const [due, overdue] = await remindersOf(made.id);
     // Two ticks at the same moment: one message.
-    const [one, two] = await Promise.all([fireDueReminders({ now: must(due).fire_at }), fireDueReminders({ now: must(due).fire_at })]);
+    const [one, two] = await Promise.all([
+      fireDueReminders({ now: must(due).fire_at, only: { entityType: 'Task', entityId: made.id } }),
+      fireDueReminders({ now: must(due).fire_at, only: { entityType: 'Task', entityId: made.id } }),
+    ]);
     expect(one.sent + two.sent).toBeGreaterThanOrEqual(1);
     await deliverNotifications();
     expect((await titles(anna)).filter((title) => title === `Fällig: ${made.title}`)).toHaveLength(1);
     expect((await remindersOf(made.id))[0]?.state).toBe('SENT');
     // Done meanwhile without the service (as if the change came another way): the tick asks the task and skips.
     await ownerQuery(owner, `UPDATE tasks SET status = 'COMPLETED', completed_at = now() WHERE id = $1`, [made.id]);
-    await fireDueReminders({ now: must(overdue).fire_at });
+    await fireDueReminders({ now: must(overdue).fire_at, only: { entityType: 'Task', entityId: made.id } });
     const after = await remindersOf(made.id);
     expect(after[1]).toMatchObject({ state: 'SKIPPED', cancel_reason: 'task no longer open' });
     await deliverNotifications();

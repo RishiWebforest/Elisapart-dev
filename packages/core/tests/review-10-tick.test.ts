@@ -488,10 +488,10 @@ describe('fix round part 3: the leaver and the switched-off hotel', () => {
         data: { lifecycleStatus: 'EXIT_SCHEDULED', exitDate: new Date(`${plus(WED, -14)}T00:00:00Z`) },
       }),
     );
-    await runLifecycleTick(time(WED, '12:00'));
+    await runLifecycleTick(time(WED, '12:00'), { only: [p.employeeId] });
     const during = await lifecycleOf(p.employeeId);
     const openDuring = (await lastRecord(p.employeeId))?.endAt === null;
-    await runLifecycleTick(time(WED, '18:30'));
+    await runLifecycleTick(time(WED, '18:30'), { only: [p.employeeId] });
     const after = await lifecycleOf(p.employeeId);
     const last = await lastRecord(p.employeeId);
     out(`part 3 leaver: at 12:00 ${during}, open=${openDuring} | at 18:30 ${after}, ${describeRecord(last)}`);

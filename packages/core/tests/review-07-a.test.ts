@@ -333,7 +333,7 @@ describe('P-E3 a hotel left shortly before the exit', () => {
     const exit = await answer(
       setExitDate(await sa(), p.id, { version: await employeeVersion(p.id), exitDate: day(-20), reason: 'Review 07 probe' }),
     );
-    const tick = JSON.stringify(await runLifecycleTick());
+    const tick = JSON.stringify(await runLifecycleTick(new Date(), { only: [p.id] }));
     const roles = await rolesOf(p.userId);
     return {
       exit,

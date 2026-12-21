@@ -660,7 +660,7 @@ describe('E2 a leaver whose account stays active keeps rights given by hand in t
       setExitDate(await sa(), p.id, { version: await employeeVersion(p.id), exitDate: day(-40), reason: 'Review 06 probe' }),
     );
     if (set !== 'ok') throw new Error(`setup: exit ${set}`);
-    const tick = JSON.stringify(await runLifecycleTick());
+    const tick = JSON.stringify(await runLifecycleTick(new Date(), { only: [p.id] }));
     clearGrantCache();
     const status = (await getEmployee(await sa(), p.id)).status;
     const account = await accountStatus(p.userId);

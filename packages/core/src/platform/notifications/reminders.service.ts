@@ -229,8 +229,8 @@ async function fireOne(id: string, now: Date): Promise<'sent' | 'skipped' | null
 export async function fireDueReminders(
   options: {
     now?: Date;
-    /** Review 05, F-41: only the reminders of one record (a test fires its own, not the whole database's). */
-    only?: { entityType: string; entityId: string };
+    /** Review 05, F-41: only the reminders of these records (a test fires its own, not the whole database's). */
+    only?: { entityType: string; entityId: string | readonly string[] };
   } = {},
 ): Promise<{ sent: number; skipped: number; failed: number }> {
   const now = options.now ?? new Date();
@@ -244,7 +244,7 @@ export async function fireDueReminders(
       (tx) =>
         tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM reminders WHERE state = 'SCHEDULED' AND fire_at <= ${now}
-           ${options.only ? Prisma.sql`AND entity_type = ${options.only.entityType} AND entity_id = ${options.only.entityId}::uuid` : Prisma.empty}
+           ${options.only ? Prisma.sql`AND entity_type = ${options.only.entityType} AND entity_id = ANY(${[options.only.entityId].flat()}::uuid[])` : Prisma.empty}
          ORDER BY fire_at, id LIMIT ${BATCH}`,
     );
     const fresh = due.filter((row) => !tried.has(row.id));

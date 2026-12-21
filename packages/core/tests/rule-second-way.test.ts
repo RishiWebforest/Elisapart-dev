@@ -288,7 +288,7 @@ describe('X-21: a second way runs what the first way runs', () => {
       if (way === 'deactivate now') await deactivateNow(await as(superAdmin), employee.id, { version: await version(), reason: 'X-21' });
       else {
         await setExitDate(await as(superAdmin), employee.id, { version: await version(), exitDate: dayFromToday(-30), reason: 'X-21' });
-        await runLifecycleTick();
+        await runLifecycleTick(new Date(), { only: [employee.id] });
       }
       const state = await system(async (tx) => ({
         employee: (await tx.employee.findUniqueOrThrow({ where: { id: employee.id }, select: { lifecycleStatus: true } })).lifecycleStatus,

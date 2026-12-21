@@ -221,7 +221,7 @@ describe('review 06 fixes, part 3: the reported points of F-16 and F-18', () => 
       exitDate: day(-30),
       reason: 'Nachgetragen',
     });
-    await runLifecycleTick();
+    await runLifecycleTick(new Date(), { only: [p.id] });
     const inB = await system((tx) => tx.roleAssignment.count({ where: { userId: p.userId, scopeUnitId: unitB, endedAt: null } }));
     expect(inB).toBe(1);
   });

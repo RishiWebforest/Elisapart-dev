@@ -506,7 +506,7 @@ describe('NT-11: the steps of the every-minute job (F-06)', () => {
       END $$;
       CREATE TRIGGER review_04_test_reminder BEFORE UPDATE ON reminders FOR EACH ROW EXECUTE FUNCTION review_04_test_reminder();`);
     try {
-      const run = await fireDueReminders({ now: when });
+      const run = await fireDueReminders({ now: when, only: { entityType: 'Task', entityId: ids } });
       expect(run).toMatchObject({ failed: 1 });
       expect(run.sent).toBeGreaterThanOrEqual(2);
       for (const row of reminders.filter((entry) => entry.id !== broken?.id)) expect((await stateOf(row.id))?.state).toBe('SENT');
@@ -515,7 +515,7 @@ describe('NT-11: the steps of the every-minute job (F-06)', () => {
         state: 'SKIPPED',
         reason: expect.stringMatching(/^failed: .*this reminder cannot be marked/),
       });
-      const again = await fireDueReminders({ now: new Date(when.getTime() + 60_000) });
+      const again = await fireDueReminders({ now: new Date(when.getTime() + 60_000), only: { entityType: 'Task', entityId: ids } });
       expect(again).toMatchObject({ failed: 0 });
     } finally {
       await owner.query(`DROP TRIGGER review_04_test_reminder ON reminders; DROP FUNCTION review_04_test_reminder();`);
