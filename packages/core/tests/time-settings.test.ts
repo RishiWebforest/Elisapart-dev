@@ -2,6 +2,7 @@
 // taken away through the rights engine, the hotel's confirmation deadline, the models in use, ADM-18's and SA-20's reads.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  accessToPath,
   AppError,
   buildAuthContext,
   changeTerms,
@@ -10,6 +11,7 @@ import {
   createEmployee,
   createMasterValue,
   disconnectDb,
+  grantRight,
   hotelTimeSettings,
   mondayOf,
   newId,
@@ -171,6 +173,23 @@ describe('T-47: the hotel confirmation deadline', () => {
 });
 
 describe("ADM-18 and SA-20's reads", () => {
+  it('ADM-18 and its menu entry open with the settings right alone (slice 4c-1)', async () => {
+    const account = await createUser();
+    await assignRole(account, 'EMP', unitA);
+    await grantRight(await as(superAdmin), { stepUpAt: new Date() }, account, newId(), {
+      permissionKey: 'time.settings_unit',
+      effect: 'GRANT',
+      scopeType: 'UNIT',
+      scopeUnitId: unitA,
+      recordScope: 'ALL',
+      reason: 'Zeit-Einstellungen des Hotels',
+    });
+    clearGrantCache();
+    const ctx = await as(account);
+    expect(await accessToPath(ctx, '/admin/time/settings', unitA)).toMatchObject({ page: 'time-settings', access: 'ok' });
+    expect(await accessToPath(ctx, '/admin/time', unitA)).toMatchObject({ page: 'time-admin', access: 'ok' });
+  });
+
   it("ADM-18: the models in use with their people, home office per person, the year's holidays; read only for an employee: refused", async () => {
     await person('Lena');
     const view = await hotelTimeSettings(await as(director), unitA, 2026);

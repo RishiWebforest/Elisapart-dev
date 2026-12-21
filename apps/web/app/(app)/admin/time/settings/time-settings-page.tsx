@@ -3,15 +3,17 @@
 // Reception phones (T-1, T-2): each with when it was registered, when it was last active, its language and idle
 // return; an active phone is changed (name, idle return, language) or revoked here, and a new one is registered on the
 // phone itself (KIO-03). PINs (T-3): the hotel's people, each with whether a PIN is active; a new PIN is shown once.
-// Part 2: the tab "Einstellungen" of "Zeit & Abwesenheiten", beside the live board (ADM-07).
-import type { KioskDeviceView, PinList } from '@elisapart/core';
+// Part 2: the tab "Einstellungen" of "Zeit & Abwesenheiten", beside the live board (ADM-07). Part 4, slice 4c: the
+// hotel's cards in the frame's order (holidays, models in use, deadline, home office), each only with its right; a
+// phone's offline buffer is switched in its sheet (D-7), and its row says when it last synchronised.
+import type { HotelTimeSettings, KioskDeviceView, PinList } from '@elisapart/core';
 import { User } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Badge } from '@/components/admin/badge';
-import { selectClass, SheetFooter } from '@/components/admin/form';
+import { checkClass, selectClass, SheetFooter } from '@/components/admin/form';
 import { ListEmpty } from '@/components/admin/list-empty';
 import { ListRow } from '@/components/admin/list-row';
 import { PageHeader } from '@/components/admin/page-header';
@@ -26,20 +28,31 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { api, ApiError } from '@/lib/api';
 import { formatDate, formatDateTime } from '@/lib/format';
+import { DeadlineCard } from './deadline-card';
+import { HolidaysCard } from './holidays-card';
+import { HomeOfficeCard } from './home-office-card';
+import { ModelsCard } from './models-card';
 
 interface Form {
   name: string;
   idleReturnSeconds: number;
   displayLocale: string;
+  offlineEnabled: boolean;
 }
 
 export function TimeSettingsPage({
   hotel,
+  settings,
+  years = { first: 0, last: 0 },
   devices,
   pins,
   tabs,
 }: {
   hotel: { id: string; name: string } | null;
+  /** Null: the reader does not hold time.settings_unit in this hotel (the hotel's cards are not shown). */
+  settings: HotelTimeSettings | null;
+  /** The years the holiday card may switch to. */
+  years?: { first: number; last: number };
   /** The tab row of "Zeit & Abwesenheiten" (part 2). */
   tabs?: ReactNode;
   /** Null: the reader does not manage reception phones in this hotel (the card is not shown). */
@@ -52,7 +65,7 @@ export function TimeSettingsPage({
   const tCommon = useTranslations('common');
   const router = useRouter();
   const [editing, setEditing] = useState<KioskDeviceView | null>(null);
-  const [form, setForm] = useState<Form>({ name: '', idleReturnSeconds: 20, displayLocale: 'de' });
+  const [form, setForm] = useState<Form>({ name: '', idleReturnSeconds: 20, displayLocale: 'de', offlineEnabled: false });
   const [nameError, setNameError] = useState<string | undefined>();
   const [revoking, setRevoking] = useState<KioskDeviceView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,15 +80,25 @@ export function TimeSettingsPage({
       t('registered-on', { date: formatDate(new Date(device.registeredAt)) }),
       device.revokedAt
         ? t('revoked-on', { date: formatDate(new Date(device.revokedAt)) })
-        : device.lastSeenAt
-          ? t('last-active', { when: formatDateTime(new Date(device.lastSeenAt)) })
-          : t('not-used-yet'),
+        : device.lastSyncedAt
+          ? t('last-synced', { when: formatDateTime(new Date(device.lastSyncedAt)) })
+          : device.lastSeenAt
+            ? t('last-active', { when: formatDateTime(new Date(device.lastSeenAt)) })
+            : t('not-used-yet'),
       languageOf(device.displayLocale),
       t('idle-seconds', { seconds: device.idleReturnSeconds }),
-    ].join(' · ');
+      device.status === 'ACTIVE' && device.offlineEnabled ? t('offline-buffer-on') : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
 
   function edit(device: KioskDeviceView) {
-    setForm({ name: device.name, idleReturnSeconds: device.idleReturnSeconds, displayLocale: device.displayLocale });
+    setForm({
+      name: device.name,
+      idleReturnSeconds: device.idleReturnSeconds,
+      displayLocale: device.displayLocale,
+      offlineEnabled: device.offlineEnabled,
+    });
     setNameError(undefined);
     setProblem(null);
     setEditing(device);
@@ -129,6 +152,14 @@ export function TimeSettingsPage({
     <div className="flex flex-col gap-6">
       <PageHeader title={t('time-settings')} subtitle={hotel ? hotel.name : t('choose-hotel')} />
       {tabs}
+      {hotel && settings ? (
+        <>
+          <HolidaysCard hotel={hotel} holidays={settings.holidays} mayEdit={settings.may.edit} years={years} />
+          <ModelsCard models={settings.models} />
+          <DeadlineCard hotel={hotel} deadline={settings.deadline} mayEdit={settings.may.edit} />
+          <HomeOfficeCard hotelId={hotel.id} lines={settings.homeOffice} mayEdit={settings.may.edit} />
+        </>
+      ) : null}
       {hotel && devices ? (
         <Panel title={t('reception-devices')}>
           <p className="text-xs text-fg-muted">{t('clocking-with-a-pin-only')}</p>
@@ -212,6 +243,8 @@ export function TimeSettingsPage({
         </Panel>
       ) : null}
 
+      {hotel && settings ? <p className="text-xs text-fg-muted">{t('central-defaults-apply-as-long')}</p> : null}
+
       <Sheet
         open={editing !== null}
         onClose={() => setEditing(null)}
@@ -259,6 +292,18 @@ export function TimeSettingsPage({
             ))}
           </select>
         </Field>
+        <div className="flex flex-col gap-1">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              className={checkClass}
+              checked={form.offlineEnabled}
+              onChange={(event) => setForm({ ...form, offlineEnabled: event.target.checked })}
+            />
+            {t('offline-buffer')}
+          </label>
+          <p className="text-xs text-fg-muted">{t('offline-buffer-hint')}</p>
+        </div>
       </Sheet>
 
       <Dialog

@@ -201,13 +201,14 @@ export const PAGES: readonly PageDef[] = [
     entry: 'time-admin',
   },
   // ADM-18 (step 6, part 1): the hotel's time settings, tab "Einstellungen"; in part 1 its reception phones and
-  // clock-in PINs.
+  // clock-in PINs, from part 4 (slice 4c) the hotel's cards (holidays, models, deadline, home office).
   {
     key: 'time-settings',
     href: '/admin/time/settings',
     section: 'administration',
     module: 'time',
     anyOf: [
+      { module: 'time', right: 'time.settings_unit' },
       { module: 'time', right: 'admin.kiosk_devices_manage' },
       { module: 'time', right: 'hr.kiosk_pin_assign' },
     ],
@@ -225,6 +226,7 @@ export const PAGES: readonly PageDef[] = [
       { module: 'time', right: 'time.live_status_details_view', wholeUnit: true },
       { module: 'time', right: 'time.records_view', wholeUnit: true },
       { module: 'time', right: 'time.correction_decide', wholeUnit: true },
+      { module: 'time', right: 'time.settings_unit' },
       { module: 'time', right: 'admin.kiosk_devices_manage' },
       { module: 'time', right: 'hr.kiosk_pin_assign' },
     ],
