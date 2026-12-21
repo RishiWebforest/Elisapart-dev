@@ -254,7 +254,7 @@ describe("P11-20 My Approvals and the time module's stage", () => {
     }
   });
 
-  it.fails('P11-20 time in Test: the hotel director does not list, count, open or get told of the correction', async () => {
+  it('P11-20 time in Test: the hotel director does not list, count, open or get told of the correction', async () => {
     expect(c, 'setup: an automatic correction in the Test hotel').not.toBeNull();
     const B = hotels.B;
     const id = (c as { id: string }).id;
@@ -289,7 +289,7 @@ describe("P11-20 My Approvals and the time module's stage", () => {
     expect(saList).toContain(id);
   });
 
-  it.fails('P11-20 off variant: in a hotel whose time module is off, may.decide and mayDecide are false', async () => {
+  it('P11-20 off variant: in a hotel whose time module is off, may.decide and mayDecide are false', async () => {
     const C = hotels.C;
     const p = await person('Otto', C);
     const row = await forgottenPause(p, C);
@@ -390,7 +390,7 @@ describe('P11-22 time.record.changed to a person denied time.records_view', () =
     return fanOut(record.recordKey, 'time.record.changed');
   };
 
-  it.fails('P11-22 with a DENY of time.records_view, the director changing the record does not tell the person', async () => {
+  it('P11-22 with a DENY of time.records_view, the director changing the record does not tell the person', async () => {
     const A = hotels.A;
     const p = await person('Dina', A);
     await workedDay(p, A);
@@ -438,7 +438,7 @@ describe("P11-23 the day sheet and a reader who cannot open the record's correct
     await override(reader, A.id, 'time.records_view', 'GRANT');
   });
 
-  it.fails("P11-23 recordDay gives no correction's reason to a reader for whom correctionDetail is NOT_FOUND", async () => {
+  it("P11-23 recordDay gives no correction's reason to a reader for whom correctionDetail is NOT_FOUND", async () => {
     const day = await recordDay(await at(reader), recordKey);
     const detail = await answer(correctionDetail(await at(reader), correctionId));
     const reasons = day.corrections.map((c) => c.reason);
@@ -486,7 +486,8 @@ describe('P11-24, P11-25 shows: the records CSV', () => {
     expect(lines.join('\n')).toMatch(/FORGOTTEN_PAUSE/);
   });
 
-  it('P11-25 shows: the CSV writes no audit row and no access-log row', async () => {
+  // Restated (review 11 F-26, decision 7): the download now writes one audit row and one access-log row.
+  it('P11-25 the CSV writes one audit row and one access-log row', async () => {
     const A = hotels.A;
     const counts = () =>
       system(async (tx) => ({
@@ -497,7 +498,7 @@ describe('P11-24, P11-25 shows: the records CSV', () => {
     await recordsCsv(await at(A.director), A.id, MONTH, {}, 'de');
     const after = await counts();
     out(`P11-25 director's audit rows ${before.audit} -> ${after.audit}, access-log rows ${before.access} -> ${after.access}`);
-    expect(after).toEqual(before);
+    expect(after).toEqual({ audit: before.audit + 1, access: before.access + 1 });
   });
 });
 
@@ -516,7 +517,7 @@ describe('P11-26 the hotel queue filtered by a person still lists the other peop
     }
   });
 
-  it.fails('P11-26 correctionsOf with employeeId=a: people still names b, who has an open request', async () => {
+  it('P11-26 correctionsOf with employeeId=a: people still names b, who has an open request', async () => {
     const view = await correctionsOf(await at(hotels.A.director), hotels.A.id, MONTH, { employeeId: a.employeeId });
     const people = view.people.map((x) => x.employeeId);
     out(

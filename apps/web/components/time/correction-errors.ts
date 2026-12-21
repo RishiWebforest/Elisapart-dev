@@ -21,6 +21,11 @@ export type CorrectionErrorKey =
   | 'error-cause'
   | 'error-entry-changed'
   | 'error-not-completed'
+  | 'error-removed'
+  | 'error-completed'
+  | 'error-automatic'
+  | 'error-not-automatic'
+  | 'error-module'
   | 'error-generic'
   | 'error-no-connection';
 
@@ -38,6 +43,11 @@ const FIELD_CODES: Record<string, CorrectionErrorKey> = {
   'cause.required': 'error-cause',
   'entry.changed': 'error-entry-changed',
   'not.completed': 'error-not-completed',
+  // Review 11 F-27.
+  removed: 'error-removed',
+  'completed.already': 'error-completed',
+  automatic: 'error-automatic',
+  'not.automatic': 'error-not-automatic',
 };
 
 export function correctionErrorKey(failure: unknown): CorrectionErrorKey {
@@ -65,6 +75,9 @@ export function correctionErrorKey(failure: unknown): CorrectionErrorKey {
       return 'error-own';
     case 'REASON_REQUIRED':
       return 'error-reason';
+    case 'MODULE_DISABLED':
+    case 'MODULE_NOT_LIVE':
+      return 'error-module';
     case 'PERMISSION_DENIED':
     case 'RECORD_OUT_OF_SCOPE':
       return 'error-permission';

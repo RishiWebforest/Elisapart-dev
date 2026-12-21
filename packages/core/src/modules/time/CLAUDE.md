@@ -270,6 +270,17 @@ Part 3, the portal's own requests, the minute job, the database update:
 - F-34 (R-8), F-30: the HR job waits until the last shift planned on the exit day has ended (`shiftRunningFor` with the exit day); the leaver's hotels are closed by id (`hotelsOf`). See `hr/CLAUDE.md`.
 - F-35 (R-11): migration `20261222100000_review_11_fixes` puts back, from now, a hotel's in-bound value of `auth.kiosk.maxPinFailures` or `auth.kiosk.pinPauseSeconds` that review 10's bound row overrode, where that row is still the newest (an added row: settings are append-only; review 10's statement stays as it ran).
 
+Part 4, who sees and decides:
+- F-07 (R-4): My Approvals lists, counts, opens and tells a correction only where the time module is usable for the reader in its hotel (the source names its module, `platform/approvals`); where it is off the request opens to read and nobody decides it. ADM-09's and DH-04's rows and EMP-07/ADM-10 offer "Entscheiden" only where the module is usable (`decidesIn`).
+- F-16: a correction takes its record's department as it stands (an open record's from its shift as last published, `departmentNow`); a version that moves a record to another department moves its pending corrections and their My Approvals requests in the same transaction (`moveCorrections`, `moveApproval`).
+- F-21: `time.record.changed` goes only to a person who holds `time.records_view` (its link opens EMP-05; `clockMessageAccess` with the right).
+- F-22 (R-6): the day sheet gives a correction's reasons (the person's and the decision's) only to the person and to who may decide it (`withReasonsFor`); others see its number, state and entry.
+- F-23: DH-04 under "All hotels" opens the first headed hotel where the head holds `time.correction_decide` (`headedUnitOf` with the right).
+- F-24: ADM-09's person filter lists the people of all the state's rows of the month.
+- F-26 (EX-3): each CSV download writes an audit row (`EXPORT` on the hotel) and an access-log row.
+- F-27: own texts for `removed`, `completed.already`, `automatic`, `not.automatic`, `MODULE_DISABLED` and `MODULE_NOT_LIVE` (`correction-errors.ts`).
+- F-31: the decision takes the request's file place lock (`lockFilePlace`, the upload's own) before it reads the state: a decision waits for an upload holding the place, and an upload after it is refused.
+
 ## Not built yet
 
 Part 4: offline and holidays. The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.

@@ -19,7 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Page({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   const { month: asked } = await searchParams;
   const { overview, ctx } = await requirePage();
-  const unitId = headedUnitOf(ctx, overview.session.activeUnitId);
+  const unitId = headedUnitOf(ctx, overview.session.activeUnitId, 'time.correction_decide');
   if (!unitId) forbidden();
   const thisMonth = todayInBerlin().slice(0, 7);
   const month = asked && /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) && asked <= thisMonth ? asked : thisMonth;

@@ -12,6 +12,7 @@ import { newId } from '../ids';
 import { isUuid } from '../lists';
 import { notify } from '../notifications/notify';
 import { SYSTEM_ACTOR } from '../actor';
+import { moduleAvailability, type ModuleAvailability } from '../rights/engine/authorize';
 import { actorOf, scopeOf } from '../rights/engine/context';
 import type { AuthContext } from '../rights/engine/types';
 import { APPROVAL_SOURCES, APPROVAL_SOURCE_KEYS, isApprovalSource, type ApprovalSource, type ApprovalSourceKey } from './sources';
@@ -75,23 +76,50 @@ function departmentsIn(ctx: AuthContext, source: ApprovalSource, unitId: string)
 const notMine = (ctx: AuthContext) =>
   ctx.principal.employeeId ? { OR: [{ subjectEmployeeId: null }, { subjectEmployeeId: { not: ctx.principal.employeeId } }] } : {};
 
+/**
+ * Review 11 F-07 (R-4): the hotels where each source's module is usable for the reader (the stage rules of
+ * `authorize`: Live; a pilot open to them; Test or a closed pilot only for who manages modules). A source without a
+ * module counts everywhere (absent from the map).
+ */
+type Usable = ReadonlyMap<ApprovalSourceKey, ReadonlySet<string>>;
+async function usableUnits(tx: Tx, ctx: AuthContext): Promise<Usable> {
+  const usable = new Map<ApprovalSourceKey, Set<string>>();
+  for (const key of APPROVAL_SOURCE_KEYS) {
+    const source: ApprovalSource = APPROVAL_SOURCES[key];
+    if (!source.module || source.level === 'group') continue;
+    const units = new Set<string>();
+    for (const unitId of ctx.grants.unitIds) if ((await moduleAvailability(tx, ctx, source.module, unitId)) === 'usable') units.add(unitId);
+    usable.set(key, units);
+  }
+  return usable;
+}
+
 /** AP-2: the requests of a source the reader may decide, as a condition (null: none). */
-function decidable(ctx: AuthContext, key: ApprovalSourceKey) {
+function decidable(ctx: AuthContext, key: ApprovalSourceKey, usable: Usable) {
   const source: ApprovalSource = APPROVAL_SOURCES[key];
   if (source.level === 'group') return holdsGroup(ctx, source.right) ? { source: key } : null;
   const own = source.notToSubject ? notMine(ctx) : {};
+  const open = usable.get(key);
+  const unitIds = ctx.grants.unitIds.filter((unitId) => !open || open.has(unitId));
   if (source.byDepartment) {
-    const branches = ctx.grants.unitIds.map((unitId) => departmentsIn(ctx, source, unitId)).filter((b) => b !== null);
+    const branches = unitIds.map((unitId) => departmentsIn(ctx, source, unitId)).filter((b) => b !== null);
     return branches.length > 0 ? { AND: [{ source: key }, { OR: branches }, own] } : null;
   }
-  const units = ctx.grants.unitIds.filter((unitId) => holdsIn(ctx, source.right, unitId));
+  const units = unitIds.filter((unitId) => holdsIn(ctx, source.right, unitId));
   return units.length > 0 ? { AND: [{ source: key }, { unitId: { in: units } }, own] } : null;
 }
 
-function mine(ctx: AuthContext, only?: string | null) {
+function mine(ctx: AuthContext, usable: Usable, only?: string | null) {
   const keys = APPROVAL_SOURCE_KEYS.filter((key) => !only || key === only);
-  const conditions = keys.map((key) => decidable(ctx, key)).filter((entry) => entry !== null);
+  const conditions = keys.map((key) => decidable(ctx, key, usable)).filter((entry) => entry !== null);
   return conditions.length > 0 ? { OR: conditions } : null;
+}
+
+/** Review 11 F-07: where a request's source module stands for the reader in its hotel ('usable' without a module). */
+async function availabilityOf(tx: Tx, ctx: AuthContext, key: string, unitId: string | null): Promise<ModuleAvailability> {
+  if (!isApprovalSource(key) || unitId === null) return 'usable';
+  const source: ApprovalSource = APPROVAL_SOURCES[key];
+  return source.module && source.level === 'unit' ? moduleAvailability(tx, ctx, source.module, unitId) : 'usable';
 }
 
 /** Where a request stands, for `mayDecide`: its hotel, and for the sources that ask, its department and subject. */
@@ -290,6 +318,21 @@ export async function cancelApproval(
   });
 }
 
+/**
+ * Review 11 F-16: a source routed by department follows its record when the record moves to another department (the
+ * time correction with its record's version); in the source's transaction, open requests only.
+ */
+export async function moveApproval(
+  tx: Tx,
+  input: { entityType: string; entityIds: readonly string[]; unitDepartmentId: string | null },
+): Promise<void> {
+  if (input.entityIds.length === 0) return;
+  await tx.approvalRequest.updateMany({
+    where: { entityType: input.entityType, entityId: { in: [...input.entityIds] }, status: 'FOR_APPROVAL' },
+    data: { unitDepartmentId: input.unitDepartmentId, updatedAt: new Date() },
+  });
+}
+
 /** What the list shows of a record that changed while it waits (a renamed value). */
 export async function renameApproval(tx: Tx, input: { entityType: string; entityId: string; summary: string }): Promise<void> {
   await tx.approvalRequest.updateMany({
@@ -300,7 +343,7 @@ export async function renameApproval(tx: Tx, input: { entityType: string; entity
 
 /** The number of open requests the person may decide (the menu and the header, AP-2). */
 export async function countApprovals(tx: Tx, ctx: AuthContext): Promise<number> {
-  const where = mine(ctx);
+  const where = mine(ctx, await usableUnits(tx, ctx));
   return where ? tx.approvalRequest.count({ where: { AND: [where, { status: 'FOR_APPROVAL' }] } }) : 0;
 }
 
@@ -319,14 +362,15 @@ export async function listApprovals(
 ): Promise<ApprovalList> {
   const limit = Math.min(Math.max(query.limit ?? 30, 1), 100);
   return withScope(scopeOf(ctx), async (tx) => {
-    const all = mine(ctx);
+    const usable = await usableUnits(tx, ctx);
+    const all = mine(ctx, usable);
     if (!all) return { items: [], nextCursor: null, counts: {}, total: 0 };
     const counts: Record<string, number> = {};
     for (const key of APPROVAL_SOURCE_KEYS) {
-      const where = decidable(ctx, key);
+      const where = decidable(ctx, key, usable);
       if (where) counts[key] = await tx.approvalRequest.count({ where: { ...where, status: 'FOR_APPROVAL' } });
     }
-    const filtered = query.source && isApprovalSource(query.source) ? mine(ctx, query.source) : all;
+    const filtered = query.source && isApprovalSource(query.source) ? mine(ctx, usable, query.source) : all;
     const after = decode(query.cursor);
     const rows = filtered
       ? await tx.approvalRequest.findMany({
@@ -359,6 +403,10 @@ export async function getApproval(ctx: AuthContext, id: string): Promise<Approva
   return withScope(scopeOf(ctx), async (tx) => {
     const row = await loadRequest(tx, { id });
     if (!row || !mayDecide(ctx, row.source, row)) throw notFound();
+    // Review 11 F-07: in Test or a closed pilot the source's own page does not open for the reader, so neither does
+    // this; where the module is off the request opens to read and nobody decides it.
+    const availability = await availabilityOf(tx, ctx, row.source, row.unitId);
+    if (availability === 'not-live' || availability === 'pilot-closed') throw notFound();
     return {
       ...rowOf(row),
       status: row.status,
@@ -367,7 +415,7 @@ export async function getApproval(ctx: AuthContext, id: string): Promise<Approva
       decidedAt: row.decidedAt?.toISOString() ?? null,
       reason: row.reason,
       version: row.version,
-      may: { decide: row.status === 'FOR_APPROVAL' && !ctx.viewAs },
+      may: { decide: row.status === 'FOR_APPROVAL' && !ctx.viewAs && availability === 'usable' },
     };
   });
 }

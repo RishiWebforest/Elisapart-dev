@@ -51,7 +51,8 @@ async function canSee(ctx: AuthContext, job: FanoutJob): Promise<boolean> {
       // Step 6, part 2: a clock reminder (a published shift by its key) or a session the portal closed (by its record
       // key) goes to its person only, where they clock their own time (the module usable for them there).
       const { clockMessageAccess } = await import('../../modules/time/live.service');
-      return clockMessageAccess(ctx, job.recordType, job.recordId);
+      // Review 11 F-21: the management's change links to EMP-05, so it asks the records right.
+      return clockMessageAccess(ctx, job.recordType, job.recordId, job.event === 'time.record.changed' ? 'time.records_view' : undefined);
     }
     if (job.recordType === 'CorrectionRequest') {
       // Step 6 part 3: a correction's messages go to its person; its page opens for them or who may decide it.

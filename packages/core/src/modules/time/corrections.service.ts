@@ -28,6 +28,8 @@ import { correctionFact, timeLiveOn } from './automatic';
 import { openCorrectionApproval, tellPerson } from './correction-messages';
 import { assignmentDepartment, matchShift, worksOn } from './clock.service';
 import { contentOf, latenessFor, versionRow, writeRecordVersion, type PauseDraft, type RecordRow, type VersionContent } from './records';
+import { lockFilePlace } from '../../platform/files/files.service';
+import { publishedShiftByKey } from './shifts';
 
 const REQUEST_OWN = 'time.correction_request_own';
 const DECIDE = 'time.correction_decide';
@@ -149,6 +151,15 @@ const askJson = (ask: Ask): Json => {
       };
   }
 };
+
+/**
+ * Review 11 F-16: a record's department as it stands: an open record's follows its shift as last published (as the
+ * live reads and the version that closes it); a closed record keeps its own.
+ */
+async function departmentNow(tx: Tx, current: RecordRow): Promise<string | null> {
+  if (current.endAt !== null || !current.shiftKey) return current.unitDepartmentId;
+  return (await publishedShiftByKey(tx, current.unitId, current.shiftKey))?.unitDepartmentId ?? current.unitDepartmentId;
+}
 
 /** The entry a request is about, as the record has it now (null: nothing there yet, an added pause or a missing day). */
 function originalOf(current: Session | null, target: CorrectionTarget, pauseKey: string | null): Json | null {
@@ -433,7 +444,7 @@ export async function requestCorrection(ctx: AuthContext, id: string, input: Cor
         ctx.now,
       );
     const facts = current
-      ? { workDate: dayOf(current.workDate), unitDepartmentId: current.unitDepartmentId }
+      ? { workDate: dayOf(current.workDate), unitDepartmentId: await departmentNow(tx, current) }
       : await dayFacts(tx, input.unitId, employeeId, proposed.startAt, ctx.now);
     if (facts.workDate !== input.workDate) throw invalid('workDate', 'not_matching', 'This time belongs to another day.');
     const number = await allocateProcessNumber(tx, {
@@ -719,6 +730,8 @@ export async function decideCorrection(ctx: AuthContext, id: string, input: Deci
       },
     });
     await lockEmployee(tx, first.employeeId);
+    // Review 11 F-31: the place of the request's files first, so an upload at this moment waits and finds it decided.
+    await lockFilePlace(tx, 'CorrectionRequest', id);
     const current = first.recordKey ? await currentVersion(tx, first.recordKey) : null;
     const row = await lockedCorrection(tx, id);
     if (row.state !== 'PENDING') throw alreadyDecided();
@@ -978,7 +991,7 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
     const target = adminTarget(before, after, remove);
     if (target === null) throw invalid('changes', 'none', 'Nothing was changed.');
     const facts = current
-      ? { workDate: dayOf(current.workDate), unitDepartmentId: current.unitDepartmentId }
+      ? { workDate: dayOf(current.workDate), unitDepartmentId: await departmentNow(tx, current) }
       : await dayFacts(tx, input.unitId, employeeId, after.startAt, ctx.now);
     if (!current && input.workDate && input.workDate !== facts.workDate)
       throw invalid('workDate', 'not_matching', 'This time belongs to another day.');

@@ -16,6 +16,7 @@ import {
   createDepartment,
   createEmployee,
   deactivateNow,
+  decideCorrection,
   disconnectDb,
   editRecord,
   getEmployee,
@@ -32,7 +33,6 @@ import {
   type CorrectionInput,
 } from '../src';
 import { berlinDayTime } from '../src/platform/dates';
-import { blobKey } from '../src/platform/files/storage';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { holdLine, holdThen, isDatabaseError } from '../src/testing/hold';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
@@ -273,34 +273,29 @@ describe('P11-28 a file uploaded while the correction is decided', () => {
     system((tx) => tx.fileLink.count({ where: { entityType: 'CorrectionRequest', entityId: correctionId, unlinkedAt: null } }));
   const stateOf = async (id: string) => (await system((tx) => tx.correctionRequest.findUniqueOrThrow({ where: { id } }))).state;
 
-  it.fails(
-    'P11-28 the upload that read the request open and waited while it was decided is refused; no file on a decided request',
-    async () => {
-      const correctionId = await pending();
-      const bytes = pdf();
-      const { ctx, id } = await announced(correctionId, bytes);
-      const hex = sha(bytes);
-      // The holder writes the same content's stored object first (the upload's createMany waits on it after the request was read).
-      const held = await holdThen(
-        [
-          `INSERT INTO file_blobs (id, unit_id, sha256, size_bytes, mime_type, storage_key, scan_status)
-         VALUES (gen_random_uuid(), $1::uuid, decode($2, 'hex'), $3, 'application/pdf', $4, 'PENDING')`,
-          [hotels.D.id, hex, bytes.length, blobKey(hotels.D.id, hex)],
-        ],
-        () => uploadContent(ctx, id, bytes),
-        [DECIDE, [correctionId, hotels.D.director]],
-        1,
-      );
-      const files = await filesOn(correctionId);
-      const state = await stateOf(correctionId);
-      out(`P11-28 ${holdLine(held)} | request now ${state} | files on it=${files}`);
-      expect(held.waited, holdLine(held)).toBe(true);
-      expect(held.second).toMatch(/^ok/);
-      expect(state).toBe('REJECTED');
-      expect(held.call).not.toBe('ok');
-      expect(files).toBe(0);
-    },
-  );
+  // Restated (review 11 F-31): the decision takes the place's lock (the upload's own) before it reads the state, so the
+  // probe's interleaving (an upload holding the place while a decision is written) no longer occurs: a decision waits
+  // for the upload holding the place, and an upload that comes after it is refused (the control below).
+  it("P11-28 the decision waits while an upload holds the request's file place", async () => {
+    const correctionId = await pending();
+    const version = (await system((tx) => tx.correctionRequest.findUniqueOrThrow({ where: { id: correctionId } }))).version;
+    const held = await holdThen(
+      ['SELECT pg_advisory_xact_lock(hashtext($1))', [`files:CorrectionRequest:${correctionId}:attachment`]],
+      async () =>
+        decideCorrection(await at(hotels.D.director, time(WED, '20:30')), correctionId, {
+          outcome: 'REJECT',
+          reason: 'Review 11 probe',
+          version,
+        }),
+      null,
+      1,
+    );
+    const state = await stateOf(correctionId);
+    out(`P11-28 ${holdLine(held)} | request now ${state}`);
+    expect(held.waited, holdLine(held)).toBe(true);
+    expect(held.call).toBe('ok');
+    expect(state).toBe('REJECTED');
+  });
 
   it("control: decided while the upload waits on the place's lock (before it reads the request): refused", async () => {
     const correctionId = await pending();

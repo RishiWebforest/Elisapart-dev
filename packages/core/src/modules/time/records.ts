@@ -6,6 +6,7 @@
 // (`lockEmployee`) and has read the version it builds on.
 import type { TimeAutoClosed, TimeSource, TimeVersionReason } from '../../generated/prisma/client';
 import type { Tx } from '../../db/scope';
+import { moveApproval } from '../../platform/approvals/approvals.service';
 import { newId } from '../../platform/ids';
 import { latenessFacts, openAutomaticCorrections } from './automatic';
 import { endOpenStatus } from './presence-store';
@@ -147,6 +148,15 @@ export async function latenessFor(
     : latenessOf(tx, content);
 }
 
+/** Review 11 F-16: the record's pending corrections move with it to another department (DH-04, My Approvals, deciding). */
+async function moveCorrections(tx: Tx, recordKey: string, unitDepartmentId: string | null): Promise<void> {
+  const pending = await tx.correctionRequest.findMany({ where: { recordKey, state: 'PENDING' }, select: { id: true } });
+  if (pending.length === 0) return;
+  const ids = pending.map((c) => c.id);
+  await tx.correctionRequest.updateMany({ where: { id: { in: ids } }, data: { unitDepartmentId } });
+  await moveApproval(tx, { entityType: 'CorrectionRequest', entityIds: ids, unitDepartmentId });
+}
+
 /**
  * X-21: writes the next version of a record (`previous` null: its first). Returns the version written. A version that
  * ends a session ends its open pauses at the session's end and the person's open status in the hotel (T-13). Then it
@@ -236,6 +246,8 @@ export async function writeRecordVersion(
       'WORK_END',
       meta.statusEndedById !== undefined ? meta.statusEndedById : meta.createdById,
     );
+  // Review 11 F-16: the record's pending corrections, and their requests in My Approvals, follow its department.
+  if (previous !== null && previous.unitDepartmentId !== unitDepartmentId) await moveCorrections(tx, content.recordKey, unitDepartmentId);
   const version = await versionRow(tx, id);
   // T-34, T-23: the corrections its marks call for, and its lateness facts.
   await openAutomaticCorrections(tx, version, meta.now);

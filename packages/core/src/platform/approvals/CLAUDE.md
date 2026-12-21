@@ -7,7 +7,7 @@ PLAT-35 · COM-13 My Approvals, COM-14 Approval decision. Plan: `../../../../../
 `approval_requests` (central or a hotel's; row-level security as on master data: everyone reads the group's and their hotels' rows, a group row is written at group level, a hotel's in the hotel; never deleted): source, record (`entity_type`, `entity_id`), kind (`DECISION`), summary, who asked and when, status (`FOR_APPROVAL`, `APPROVED`, `REJECTED`, `RETURNED`, `CANCELLED`), the source's own word for the outcome, who decided and when, reason, "decided for" (substitutes, step 3, empty). One open request per record and kind (unique index `approval_requests_open_key`).
 
 - `sources.ts`: `APPROVAL_SOURCES`. One entry per kind: the right that decides (group level or in the request's hotel), the record type, whether who asked may decide too (AP-6). Today one: `masterdata.local-value` (`admin.master_data_central`, group level).
-- `approvals.service.ts`: `openApproval`, `closeApproval`, `cancelApproval`, `renameApproval` (in the source's transaction), `listApprovals`, `getApproval`, `countApprovals` (the session overview's `approvalCount`), `mayDecide`.
+- `approvals.service.ts`: `openApproval`, `closeApproval`, `cancelApproval`, `renameApproval`, `moveApproval` (in the source's transaction), `listApprovals`, `getApproval`, `countApprovals` (the session overview's `approvalCount`), `mayDecide`.
 - Routes: `approvals` (GET, `source`, `cursor`), `approvals/:id` (GET). Deciding goes through the source's own route.
 - Screen: `apps/web/app/(app)/approvals/` (COM-13 with the drawer COM-14; a list value opens the review sheet of SA-08). Menu entry `approvals` (`platform/navigation/pages.ts`, `anyOf` the sources' rights), a count in the sidebar, the header and "More".
 
@@ -24,6 +24,8 @@ PLAT-35 · COM-13 My Approvals, COM-14 Approval decision. Plan: `../../../../../
 | AP-7: task reviews stay in My Tasks | – | – |
 | A request is read by who may decide its source, in any state | `getApproval` | `NOT_FOUND` 404 |
 | T-39 (step 6 part 3): a source `byDepartment` is listed, counted, opened and told by the record's department (`unit_department_id`): with the right for the whole hotel (ALL) every one, with DEPARTMENT those of the departments the reader heads today. A source `notToSubject` never reaches the person it is about (`subject_employee_id`), whoever asked: also one the portal opened (`openApproval` with no context: asked by nobody, the system as actor). The fan-out asks the same through `getApproval` (`mayDecide` with the request's place). The source `time.correction` is both | `decidable`, `mayDecide`, `openApproval` | `NOT_FOUND` 404 |
+| Review 11 F-07 (R-4): a source with a `module` is listed, counted, opened and told only in hotels where that module is usable for the reader (`moduleAvailability`: Live; a pilot open to them; Test or a closed pilot only for who manages modules); where it is off the request opens with `may.decide` false. `time.correction` names `time` | `usableUnits`, `getApproval` | `NOT_FOUND` 404 |
+| Review 11 F-16: an open request routed by department follows its record to another department, in the source's transaction | `moveApproval` | – |
 
 ## Adding a source (a later module)
 

@@ -589,6 +589,9 @@ describe('X-21: a second way runs what the first way runs', () => {
     'src/modules/time/corrections.service.ts#withdrawCorrection': 'the person withdraws (T-19): `time-corrections.test.ts`',
     // Part 3 (X-21): every version of a record, whoever writes it (a press through `applyPress`, an approved correction,
     // an admin's change), with the minutes, the lateness and the closing department worked out the same way.
+    // Review 11 F-16: from `writeRecordVersion` only, when a version moves the record to another department.
+    'src/modules/time/records.ts#moveCorrections':
+      "the record's pending corrections and their My Approvals requests follow its department (F-16): probe P11-15 (`review-11-corrections.test.ts`)",
     'src/modules/time/records.ts#writeRecordVersion':
       'the one writer of a record version: presses (`clock`, `clockOwn`, `closeStaleSession` through `applyPress`): `time-clock.test.ts`, `time-presence.test.ts` (T-7, T-12, T-17, "at the same moment"), `time-records.test.ts` (X-21)',
     'src/modules/time/tick.ts#endRanOutStatuses': 'the minute job writes a status past its end as run out (T-32); it changes nothing else',

@@ -530,6 +530,15 @@ async function typeOfUpload(
   };
 }
 
+/**
+ * A file place's lock: an upload of a new file takes it before it reads whether the place is open; a record whose state
+ * closes the place takes it before changing that state (review 11 F-31: the decision of a correction), so an upload
+ * at the same moment waits and is then refused.
+ */
+export async function lockFilePlace(tx: Tx, recordType: string, recordId: string, purpose = 'attachment'): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`files:${recordType}:${recordId}:${purpose}`}))`;
+}
+
 /** Step 2 of an upload: the bytes (UP-1, UP-2, FL-6, FL-11). The same call again returns the file. */
 export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: Buffer): Promise<FileTile> {
   if (ctx.viewAs) throw readOnly();
@@ -580,7 +589,7 @@ export async function uploadContent(ctx: AuthContext, uploadId: string, bytes: B
     // Review 05, F-23: the place's lock (the one `attachFile` takes) before "is a file there already?", so two
     // first uploads to a place that holds one file at the same moment end as one file with two versions.
     if (!session.targetFileId && session.targetEntityType && session.targetEntityId)
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`files:${session.targetEntityType}:${session.targetEntityId}:${session.targetPurpose ?? 'attachment'}`}))`;
+      await lockFilePlace(tx, session.targetEntityType, session.targetEntityId, session.targetPurpose ?? 'attachment');
     const target = session.targetFileId
       ? await resolveTarget(tx, ctx, { fileId: session.targetFileId })
       : await resolveTarget(tx, ctx, {

@@ -653,7 +653,13 @@ export async function myTime(ctx: AuthContext): Promise<MyTimeView> {
  * session the portal closed (`TimeRecord`, by its record key) goes to its person only, where they clock their own
  * time and the time module is usable for them.
  */
-export async function clockMessageAccess(ctx: AuthContext, type: 'Shift' | 'TimeRecord', id: string): Promise<boolean> {
+export async function clockMessageAccess(
+  ctx: AuthContext,
+  type: 'Shift' | 'TimeRecord',
+  id: string,
+  /** The right the message's link needs (default: clocking one's own time, the link `/time`). */
+  right = 'time.clock_own',
+): Promise<boolean> {
   if (!isUuid(id) || !ctx.principal.employeeId) return false;
   const employeeId = ctx.principal.employeeId;
   return withScope(scopeOf(ctx), async (tx) => {
@@ -663,7 +669,7 @@ export async function clockMessageAccess(ctx: AuthContext, type: 'Shift' | 'Time
         : await tx.timeRecord.findFirst({ where: { recordKey: id }, select: { unitId: true, employeeId: true } });
     if (!found || found.employeeId !== employeeId) return false;
     if ((await moduleAvailability(tx, ctx, 'time', found.unitId)) !== 'usable') return false;
-    return can(tx, ctx, 'time.clock_own', {
+    return can(tx, ctx, right, {
       unitId: found.unitId,
       access: 'read',
       record: { ownerEmployeeIds: [employeeId], subjectEmployeeId: employeeId },

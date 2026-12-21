@@ -3,6 +3,7 @@
 // decides it (held in the request's hotel, or at group level), the record type, and the page or drawer
 // that decides it. In this slice: the review of a hotel's local list value (master data, 2a D-9); step 6 part 3 adds
 // the time correction.
+import type { ModuleKey } from '../rights/catalogue/types';
 import type { RecordType } from '../registry/record-types';
 
 export interface ApprovalSource {
@@ -21,6 +22,12 @@ export interface ApprovalSource {
   byDepartment?: boolean;
   /** T-39: never shown, counted or told to the person it is about (`subject_employee_id`), whoever asked. */
   notToSubject?: boolean;
+  /**
+   * Review 11 F-07 (R-4): the module the source belongs to. Its requests are listed, counted, told and decided only
+   * where the module is usable for the reader in that hotel (the stage rules of `authorize`); where it is off, a
+   * request still opens to read and is decided by nobody.
+   */
+  module?: ModuleKey;
 }
 
 export const APPROVAL_SOURCES = {
@@ -42,6 +49,7 @@ export const APPROVAL_SOURCES = {
     ownAllowed: false,
     byDepartment: true,
     notToSubject: true,
+    module: 'time',
   },
 } as const satisfies Record<string, ApprovalSource>;
 

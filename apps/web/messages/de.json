@@ -2348,7 +2348,8 @@
     "value-week": "Wochen",
     "value-year": "Jahre",
     "with-support-access": "mit Support-Zugang",
-    "yes": "ja"
+    "yes": "ja",
+    "field-month": "Monat"
   },
   "home": {
     "confirm-mandatory-notice-new-cleaning": "Pflichtmitteilung bestätigen: Neue Reinigungsstandards",
@@ -7546,7 +7547,12 @@
     "error-permission": "Dafür fehlt dir das Recht.",
     "error-cause": "Bitte eine Ursache wählen.",
     "error-entry-changed": "Der Eintrag hat sich inzwischen geändert. Bitte die Seite neu laden.",
-    "error-not-completed": "Noch nicht ergänzt: genehmige es angepasst mit einer eigenen Zeit."
+    "error-not-completed": "Noch nicht ergänzt: genehmige es angepasst mit einer eigenen Zeit.",
+    "error-removed": "Dieser Eintrag wurde inzwischen entfernt.",
+    "error-completed": "Dieser Antrag ist bereits nachgetragen.",
+    "error-automatic": "Ein automatischer Antrag kann nicht zurückgezogen werden. Bitte die Zeit nachtragen.",
+    "error-not-automatic": "Nur ein automatischer Antrag wird nachgetragen.",
+    "error-module": "Die Zeiterfassung ist in diesem Hotel gerade nicht in Betrieb."
   },
   "timesheets": {
     "subtitle": "{month} · {hotel} · {count, plural, one {# Mitarbeitende:r} other {# Mitarbeitende}}",

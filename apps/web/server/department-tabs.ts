@@ -3,10 +3,19 @@
 import { accessToPath, type AuthContext } from '@elisapart/core';
 import type { DepartmentTabsShown } from '@/components/department/department-tabs';
 
-/** The active hotel if the person heads a department there, else the first one they head in. */
-export function headedUnitOf(ctx: AuthContext, activeUnitId: string | null | undefined): string | undefined {
+/**
+ * The active hotel if the person heads a department there, else the first one they head in; with `right` (a page that
+ * needs it, as DH-04 `time.correction_decide`), the first headed hotel where the right counts (review 11 F-23).
+ */
+export function headedUnitOf(ctx: AuthContext, activeUnitId: string | null | undefined, right?: string): string | undefined {
   const headed = [...(ctx.headedDepartments?.keys() ?? [])];
-  return activeUnitId && headed.includes(activeUnitId) ? activeUnitId : headed[0];
+  if (activeUnitId && headed.includes(activeUnitId)) return activeUnitId;
+  if (right === undefined) return headed[0];
+  const holds = (unitId: string) => {
+    const info = ctx.grants.units.get(unitId)?.get(right);
+    return info !== undefined && info.missing.length === 0 && info.scopes.length > 0;
+  };
+  return headed.find(holds) ?? headed[0];
 }
 
 export async function departmentTabsFor(ctx: AuthContext, unitId: string | undefined): Promise<DepartmentTabsShown> {

@@ -390,7 +390,7 @@ describe('P11-14 (B-13): the guard and the requested value of a pending request'
 });
 
 describe('P11-15 (B-11): the department of a correction asked while the session was open', () => {
-  it.fails('P11-15 the request asked in Front keeps the record’s department after it closes under Haus', async () => {
+  it('P11-15 the request asked in Front keeps the record’s department after it closes under Haus', async () => {
     const p = await person('Dana');
     const s = await shift(p.employeeId, '08:00', '16:00', DAY, { unitDepartmentId: front });
     await press(p, 'WORK_START', '08:20');

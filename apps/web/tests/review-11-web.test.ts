@@ -56,7 +56,7 @@ describe('P11-38 the refusals that read as "error-generic"', () => {
     ['MODULE_DISABLED', new ApiError('MODULE_DISABLED', 409, 'off')],
   ];
 
-  it.fails('P11-38 each has its own key, not error-generic', () => {
+  it('P11-38 each has its own key, not error-generic', () => {
     const keys = cases.map(([name, error]) => `${name} -> ${correctionErrorKey(error)}`);
     out(`P11-38 ${keys.join(' | ')}`);
     expect(cases.filter(([, error]) => correctionErrorKey(error) === 'error-generic').map(([name]) => name)).toEqual([]);
@@ -90,8 +90,9 @@ describe("P11-39 the hotel a head's pages show without an active hotel", () => {
     },
   } as unknown as AuthContext;
 
-  it.fails('P11-39 headedUnitOf(ctx, null) gives the hotel where the head decides (the second)', () => {
-    const got = headedUnitOf(ctx, null);
+  // Restated (review 11 F-23): DH-04 names the right it needs; the other "Abteilung" pages keep the first headed hotel.
+  it('P11-39 headedUnitOf(ctx, null, decide right) gives the hotel where the head decides (the second)', () => {
+    const got = headedUnitOf(ctx, null, 'time.correction_decide');
     out(
       `P11-39 headedUnitOf(ctx, null)=${got === HOTEL_1 ? 'first (no decide right)' : got === HOTEL_2 ? 'second (decide right)' : String(got)}`,
     );

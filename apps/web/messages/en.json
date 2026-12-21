@@ -2348,7 +2348,8 @@
     "value-week": "weeks",
     "value-year": "years",
     "with-support-access": "with support access",
-    "yes": "yes"
+    "yes": "yes",
+    "field-month": "Month"
   },
   "home": {
     "confirm-mandatory-notice-new-cleaning": "Confirm mandatory notice: New cleaning standards",
@@ -7546,7 +7547,12 @@
     "error-permission": "You do not have the right for this.",
     "error-cause": "Please choose a cause.",
     "error-entry-changed": "The entry has changed meanwhile. Please reload the page.",
-    "error-not-completed": "Not completed yet: approve it adjusted with a time of your own."
+    "error-not-completed": "Not completed yet: approve it adjusted with a time of your own.",
+    "error-removed": "This entry has been removed in the meantime.",
+    "error-completed": "This request has already been completed.",
+    "error-automatic": "An automatic request cannot be withdrawn. Please add the time instead.",
+    "error-not-automatic": "Only an automatic request is completed.",
+    "error-module": "Time tracking is not in operation in this hotel at the moment."
   },
   "timesheets": {
     "subtitle": "{month} · {hotel} · {count, plural, one {# employee} other {# employees}}",

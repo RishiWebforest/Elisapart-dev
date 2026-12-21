@@ -3,13 +3,15 @@
 // a published shift without a record ("keine Zeit erfasst", the parallel run with GastroMatic), its CSV (rule EX-6), and
 // the day sheet of one record: its versions, pauses and corrections. The current version of a record is the view
 // `time_record_current` (voided ones left out), read in the reader's scope.
+import type { CorrectionRequest } from '../../generated/prisma/client';
 import { withScope, type Tx } from '../../db/scope';
 import { csvFile } from '../../platform/csv';
 import { berlinDate, dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { isUuid } from '../../platform/lists';
 import { authorize, can, moduleAvailability, unitsWhere } from '../../platform/rights/engine/authorize';
-import { scopeOf } from '../../platform/rights/engine/context';
+import { writeAudit, recordSensitiveAccess } from '../../platform/audit/audit.service';
+import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { correctionViewOf, type CorrectionView } from './corrections.service';
 import { publishedShifts, type PublishedShiftFacts } from './shifts';
@@ -448,6 +450,31 @@ export async function recordsCsv(
     d.status,
     d.marks.join(' '),
   ]);
+  // Review 11 F-26 (EX-3, decision 7): the download is in the audit log and the access log, as every data export.
+  await withScope(scopeOf(ctx), async (tx) => {
+    await writeAudit(tx, actorOf(ctx, unitId), {
+      unitId,
+      module: 'time',
+      entityType: 'Unit',
+      entityId: unitId,
+      action: 'EXPORT',
+      changes: [
+        { field: 'kind', old: null, new: 'time-records' },
+        { field: 'format', old: null, new: 'CSV' },
+        { field: 'month', old: null, new: month },
+        { field: 'filters', old: null, new: { ...filter } },
+        { field: 'rows', old: null, new: lines.length },
+      ],
+    });
+    await recordSensitiveAccess(tx, {
+      unitId,
+      userId: ctx.viewAs?.admin?.principal.userId ?? ctx.principal.userId,
+      accessType: 'EXPORT',
+      entityType: 'Unit',
+      entityId: unitId,
+      permissionKey: VIEW,
+    });
+  });
   return { filename: `zeiterfassung-${month}.csv`, body: csvFile([[...CSV_HEADERS[lang]], ...lines]) };
 }
 
@@ -486,6 +513,25 @@ export interface RecordDayView {
   mayEdit: boolean;
 }
 
+/**
+ * Review 11 F-22 (R-6): a correction's reasons (the person's and the decision's) show on the day sheet only to the person
+ * and to who may decide it, as on its own page (`correctionDetail`); others see its number, state and entry.
+ */
+async function withReasonsFor(tx: Tx, ctx: AuthContext, c: CorrectionRequest): Promise<CorrectionView> {
+  const view = correctionViewOf(c);
+  if (ctx.principal.employeeId === c.employeeId) return view;
+  const decides = await can(tx, ctx, 'time.correction_decide', {
+    unitId: c.unitId,
+    access: 'read',
+    record: {
+      ownerEmployeeIds: [c.employeeId],
+      subjectEmployeeId: c.employeeId,
+      departmentIds: c.unitDepartmentId ? [c.unitDepartmentId] : [],
+    },
+  });
+  return decides ? view : { ...view, reason: null, decisionReason: null };
+}
+
 /** ADM-08's day sheet: every version of the record (who changed what, and why), its pauses and its corrections. */
 export async function recordDay(ctx: AuthContext, recordKey: string): Promise<RecordDayView> {
   if (!isUuid(recordKey)) throw notFound();
@@ -515,6 +561,8 @@ export async function recordDay(ctx: AuthContext, recordKey: string): Promise<Re
     const authorOf = new Map(authors.map((u) => [u.id, u.displayName]));
     const corrections = await tx.correctionRequest.findMany({ where: { recordKey }, orderBy: { createdAt: 'asc' } });
     const numberOf = new Map(corrections.map((c) => [c.id, c.number]));
+    const shown: CorrectionView[] = [];
+    for (const c of corrections) shown.push(await withReasonsFor(tx, ctx, c));
     const mayEdit =
       !ctx.viewAs &&
       ctx.principal.employeeId !== latest.employeeId &&
@@ -557,7 +605,7 @@ export async function recordDay(ctx: AuthContext, recordKey: string): Promise<Re
           autoClosed: p.autoClosed,
         })),
       })),
-      corrections: corrections.map(correctionViewOf),
+      corrections: shown,
       mayEdit,
     };
   });

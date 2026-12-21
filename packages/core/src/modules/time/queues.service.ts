@@ -9,7 +9,7 @@ import { withScope, type Tx } from '../../db/scope';
 import { berlinDate, berlinDayTime, dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { isUuid } from '../../platform/lists';
-import { authorize, can, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
+import { authorize, can, moduleAvailability, scopeFilter, type EntityRule } from '../../platform/rights/engine/authorize';
 import { scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
@@ -184,20 +184,21 @@ export async function correctionsOf(ctx: AuthContext, unitId: string, month: str
         { field: 'permission', code: DECIDE, message: 'For all records of the hotel.' },
       ]);
     const visible: Prisma.CorrectionRequestWhereInput = { unitId };
-    const listed = await tx.correctionRequest.findMany({
-      where: {
-        AND: [
-          visible,
-          stateWhere(state, moments),
-          filter.employeeId ? { employeeId: filter.employeeId } : {},
-          filter.automaticOnly ? { origin: { in: [...AUTOMATIC] } } : {},
-        ],
-      },
+    // Review 11 F-24: the person filter lists the people of all the state's rows of the month, so the rows are read
+    // once and filtered here.
+    const inState = await tx.correctionRequest.findMany({
+      where: { AND: [visible, stateWhere(state, moments)] },
       orderBy: [{ workDate: 'asc' }, { createdAt: 'asc' }],
     });
-    const k = await contextOf(tx, listed);
-    const rows = listed.map((c) => rowOf(ctx, c, k, true));
-    const people = [...new Map(rows.map((r) => [r.employeeId, r.name])).entries()]
+    const listed = inState.filter(
+      (c) =>
+        (!filter.employeeId || c.employeeId === filter.employeeId) &&
+        (!filter.automaticOnly || (AUTOMATIC as readonly string[]).includes(c.origin)),
+    );
+    const k = await contextOf(tx, inState);
+    const decides = await decidesIn(tx, ctx, unitId);
+    const rows = listed.map((c) => rowOf(ctx, c, k, decides));
+    const people = [...new Map(inState.map((c) => [c.employeeId, rowOf(ctx, c, k, false).name])).entries()]
       .map(([employeeId, name]) => ({ employeeId, name }))
       .sort((a, b) => a.name.localeCompare(b.name));
     return {
@@ -209,6 +210,14 @@ export async function correctionsOf(ctx: AuthContext, unitId: string, month: str
       people,
     };
   });
+}
+
+/**
+ * Review 11 F-07 (R-4): a correction is decided only where the time module is usable for the reader (in a hotel whose
+ * module is off, the queues and the page still read, and nobody decides).
+ */
+async function decidesIn(tx: Tx, ctx: AuthContext, unitId: string): Promise<boolean> {
+  return (await moduleAvailability(tx, ctx, 'time', unitId)) === 'usable';
 }
 
 export interface DepartmentQueueView {
@@ -228,6 +237,7 @@ export async function departmentCorrections(ctx: AuthContext, unitId: string, mo
   const moments = monthMoments(month);
   return withScope(scopeOf(ctx), async (tx) => {
     await authorize(tx, ctx, DECIDE, { unitId, access: 'read' });
+    const decides = await decidesIn(tx, ctx, unitId);
     const visible = await scopeFilter(tx, ctx, DECIDE, CORRECTION_RULE, [unitId]);
     // A head's own request in their department is listed like the others; `rowOf` marks it and never lets it be decided.
     const open = await tx.correctionRequest.findMany({
@@ -242,7 +252,7 @@ export async function departmentCorrections(ctx: AuthContext, unitId: string, mo
     return {
       unitId,
       month,
-      open: open.map((c) => rowOf(ctx, c, k, true)),
+      open: open.map((c) => rowOf(ctx, c, k, decides)),
       decided: decided.map((c) => rowOf(ctx, c, k, false)),
       threshold: await getSetting(tx, TIME_CLOCK_SETTINGS.maxThreshold, { unitId, at: ctx.now }),
     };
@@ -311,7 +321,7 @@ async function detailIn(tx: Tx, ctx: AuthContext, id: string): Promise<Correctio
   const version = current[0] ? await versionRow(tx, current[0].id) : null;
   const open = c.state === 'PENDING' && !ctx.viewAs;
   return {
-    correction: rowOf(ctx, c, k, decides),
+    correction: rowOf(ctx, c, k, decides && (await decidesIn(tx, ctx, c.unitId))),
     record: version
       ? {
           recordKey: version.recordKey,
