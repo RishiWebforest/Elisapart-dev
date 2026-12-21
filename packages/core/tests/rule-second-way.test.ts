@@ -594,6 +594,12 @@ describe('X-21: a second way runs what the first way runs', () => {
       "the record's pending corrections and their My Approvals requests follow its department (F-16): probe P11-15 (`review-11-corrections.test.ts`)",
     'src/modules/time/records.ts#writeRecordVersion':
       'the one writer of a record version: presses (`clock`, `clockOwn`, `closeStaleSession` through `applyPress`): `time-clock.test.ts`, `time-presence.test.ts` (T-7, T-12, T-17, "at the same moment"), `time-records.test.ts` (X-21)',
+    // Part 4 (T-26): the phone's offline presses. An applied one goes through `applyPress`; a refused one is kept as a
+    // conflict event (no version) and opens the portal's correction of its day, under the person's lock.
+    'src/modules/time/sync.service.ts#openConflictCorrections':
+      "the offline conflict's correction (P4-4, P4-5), once per person and record or missing day, an open one joined: `time-sync.test.ts`",
+    'src/modules/time/sync.service.ts#syncPerson.conflict':
+      'a refused offline press kept as a conflict event, writing no version (P4-6): `time-sync.test.ts`',
     'src/modules/time/tick.ts#endRanOutStatuses': 'the minute job writes a status past its end as run out (T-32); it changes nothing else',
     'src/platform/files/attach.ts#attachFile': 'the one way a file joins a record (X-20): row "use the existing file"',
     'src/platform/files/attach.ts#detachLink': 'the one way a file leaves a record (X-20): row "a formal warning"',

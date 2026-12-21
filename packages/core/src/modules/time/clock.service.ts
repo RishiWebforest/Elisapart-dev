@@ -18,7 +18,7 @@ import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { notify } from '../../platform/notifications/notify';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
-import { lockEmployee } from '../hr/shared';
+import { acrossHotels, lockEmployee } from '../hr/shared';
 import { whoWorks } from '../roster/presence';
 import { contentOf, versionRow, writeRecordVersion, type PauseDraft, type RecordRow } from './records';
 import { saveVerifier } from './offline-verifiers';
@@ -348,10 +348,21 @@ export interface ClockInput {
  * moment it names (T-17).
  */
 export type ClockBy =
-  | { kind: 'KIOSK'; deviceId: string; deviceRecordedAt?: Date | null }
+  | { kind: 'KIOSK'; deviceId: string; deviceRecordedAt?: Date | null; offline?: OfflinePress }
   | { kind: 'OWN_PHONE'; userId: string }
   | { kind: 'HOME_OFFICE_PHONE'; userId: string }
   | { kind: 'SYSTEM'; reason: 'STALE_SESSION_AUTO_CLOSE'; at: Date };
+
+/**
+ * Part 4 (T-26, review 11 P4-1): a press the reception phone kept offline, sent with its batch. `at` is the press moment
+ * (the phone's time, its clock's skew taken out); the settings are read at that moment.
+ */
+export interface OfflinePress {
+  at: Date;
+  deviceRecordedAt: Date;
+  batchId: string;
+  skewSeconds: number;
+}
 
 interface Press {
   unitId: string;
@@ -370,10 +381,13 @@ interface Press {
  */
 async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
   const { unitId, employeeId, by, now } = press;
-  // The moment of the press: now, or the moment the portal closes a forgotten session at.
-  const at = by.kind === 'SYSTEM' ? by.at : now;
+  // The moment of the press: now, the moment the portal closes a forgotten session at, or (part 4) when the phone took it
+  // offline; the settings of an offline press are those of its moment (P4-1).
+  const offline = by.kind === 'KIOSK' ? (by.offline ?? null) : null;
+  const at = by.kind === 'SYSTEM' ? by.at : (offline?.at ?? now);
   const source = by.kind;
-  const settingsAt = { unitId, at: now };
+  const settingsAt = { unitId, at: offline ? at : now };
+  const reason = offline ? ('OFFLINE_SYNC' as const) : ('CLOCK_EVENT' as const);
   const open = await openSession(tx, unitId, employeeId);
   const { sinceAt } = stateOf(open);
   const event = async () => {
@@ -388,8 +402,12 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
         source,
         kioskDeviceId: by.kind === 'KIOSK' ? by.deviceId : null,
         occurredAt: at,
-        deviceRecordedAt: by.kind === 'KIOSK' ? (by.deviceRecordedAt ?? null) : null,
+        deviceRecordedAt: offline?.deviceRecordedAt ?? (by.kind === 'KIOSK' ? (by.deviceRecordedAt ?? null) : null),
         receivedAt: now,
+        capturedOffline: offline !== null,
+        syncBatchId: offline?.batchId ?? null,
+        clockSkewSeconds: offline?.skewSeconds ?? null,
+        pinVerifiedOffline: offline !== null,
         systemReason: by.kind === 'SYSTEM' ? by.reason : null,
         createdById: pressedBy(by),
       },
@@ -416,6 +434,8 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
     // Review 09, section 12, condition 2: "works in this hotel" is asked for the work date, the day the shift starts.
     const workDate = match?.day ?? berlinDate(at);
     if (!(await worksOn(tx, unitId, employeeId, workDate))) throw notAssigned();
+    // P4-2: a start in the past overlaps no other record of the person, in any hotel (R-5).
+    if (offline && (await overlapsSince(tx, employeeId, at, now))) throw pastPress('time.overlap');
     const causedBy = await event();
     // T-10 and review 10 F-02 (decision 3): the writer works out the lateness; a shift that already has a session
     // counts none for a later one, which still belongs to the shift, for its hours and department.
@@ -436,13 +456,12 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
         isHomeOffice: homeOffice,
         startSource: source,
         endSource: null,
-        capturedOffline: false,
         noShiftPlanned: !match,
         toleranceMinutes: await getSetting(tx, TIME_CLOCK_SETTINGS.toleranceMinutes, settingsAt),
         autoClosed: 'NONE',
         pauses: [],
       },
-      { reason: 'CLOCK_EVENT', causedByClockEventId: causedBy, createdById: by.kind === 'HOME_OFFICE_PHONE' ? by.userId : null, now },
+      { reason, causedByClockEventId: causedBy, createdById: by.kind === 'HOME_OFFICE_PHONE' ? by.userId : null, now },
     );
     return answerOf(at, version, version, false);
   }
@@ -456,6 +475,8 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
   // T-7: work end on the own phone only in home office (T-12); the reception phone may end any session.
   if (ending && by.kind === 'OWN_PHONE') throw receptionOnly();
   if (ending && by.kind === 'HOME_OFFICE_PHONE' && !open.isHomeOffice) throw receptionOnly();
+  // P4-2: a press in the past comes after the session's last entry (so inside it).
+  if (offline && at < lastEntryOf(open)) throw pastPress('time.before_last_entry');
 
   const causedBy = await event();
   const stale = by.kind === 'SYSTEM';
@@ -496,7 +517,7 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
       pauses,
     },
     {
-      reason: stale ? 'STALE_SESSION_AUTO_CLOSE' : 'CLOCK_EVENT',
+      reason: stale ? 'STALE_SESSION_AUTO_CLOSE' : reason,
       causedByClockEventId: causedBy,
       createdById: pressedBy(by),
       now,
@@ -505,6 +526,29 @@ async function applyPress(tx: Tx, press: Press): Promise<ClockResult> {
     },
   );
   return answerOf(at, version, ending ? null : version, forgotten);
+}
+
+/** The latest entry of an open session: its start, or a pause's start or end. */
+const lastEntryOf = (open: RecordRow): Date =>
+  new Date(Math.max(open.startAt.getTime(), ...open.pauses.flatMap((p) => [p.startAt.getTime(), p.endAt?.getTime() ?? 0])));
+
+/** P4-2: a press in the past the record refuses; the sync turns it into a conflict. */
+const pastPress = (code: string) =>
+  new AppError('INVALID_STATE', 409, 'This press does not fit the record.', [
+    { field: 'at', code, message: 'This press does not fit the record.' },
+  ]);
+
+/** R-5 for a start in the past: another current record of the person, in any hotel, between that start and now. */
+async function overlapsSince(tx: Tx, employeeId: string, at: Date, now: Date): Promise<boolean> {
+  return acrossHotels(tx, async () => {
+    const rows = await tx.$queryRaw<{ one: number }[]>`
+      SELECT 1 AS one FROM time_records t
+      WHERE t.employee_id = ${employeeId}::uuid AND t.version_reason <> 'VOIDED'
+        AND NOT EXISTS (SELECT 1 FROM time_records n WHERE n.record_key = t.record_key AND n.version_no > t.version_no)
+        AND t.start_at < ${now} AND coalesce(t.end_at, ${now}) > ${at}
+      LIMIT 1`;
+    return rows.length > 0;
+  });
 }
 
 /** The account that pressed on a phone of its own; null for the reception phone and the portal. */
@@ -548,6 +592,30 @@ export async function clock(k: KioskContext, clientEventId: string, input: Clock
     const found = await withScope(kioskScope(k), (tx) => resultOf(tx, clientEventId, employeeId));
     if (!found) throw notFound();
     return found;
+  });
+}
+
+/**
+ * T-26 (part 4): one press the reception phone kept offline, sent with its batch. The caller (`syncOffline`) holds the
+ * person's lock and has looked for the press id. Everything a press checks online is checked again at the press
+ * moment: the phone still active (share lock), the hotel's time module on, the person not deactivated, the PIN still
+ * the person's active one (review 11, P4-3); then the writer (state, T-6, P4-2).
+ */
+export async function applyOfflinePress(
+  tx: Tx,
+  k: KioskContext,
+  press: { clientEventId: string; employeeId: string; pinId: string; action: ClockAction; offline: OfflinePress },
+): Promise<ClockResult> {
+  // P4-3: the PIN the phone's check value named is still the person's active one (a PIN replaced or revoked before or
+  // after the press refuses it). The phone holds a PIN's value only from a list fetched after the PIN was given.
+  await assertKioskPress(tx, k, { employeeId: press.employeeId, pinId: press.pinId });
+  return applyPress(tx, {
+    unitId: k.unitId,
+    employeeId: press.employeeId,
+    clientEventId: press.clientEventId,
+    action: press.action,
+    by: { kind: 'KIOSK', deviceId: k.deviceId, deviceRecordedAt: press.offline.deviceRecordedAt, offline: press.offline },
+    now: k.now,
   });
 }
 

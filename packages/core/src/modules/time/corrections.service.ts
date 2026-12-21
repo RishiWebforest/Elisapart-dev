@@ -512,8 +512,12 @@ async function ownLocked(tx: Tx, ctx: AuthContext, id: string): Promise<Correcti
   return lockedCorrection(tx, id);
 }
 
+// Part 4 (review 11, P4-4): an offline conflict is the portal's too; it carries the phone's time, so it needs no completion.
 const isAutomatic = (r: Pick<CorrectionRequest, 'origin'>) =>
-  r.origin === 'SYSTEM_FORGOTTEN_PAUSE' || r.origin === 'SYSTEM_STALE_SESSION' || r.origin === 'SYSTEM_LATE_CLOCK_OUT';
+  r.origin === 'SYSTEM_FORGOTTEN_PAUSE' ||
+  r.origin === 'SYSTEM_STALE_SESSION' ||
+  r.origin === 'SYSTEM_LATE_CLOCK_OUT' ||
+  r.origin === 'SYSTEM_OFFLINE_CONFLICT';
 
 // ── T-35: the person completes an automatic request ──
 
@@ -530,7 +534,7 @@ export async function completeCorrection(ctx: AuthContext, id: string, input: Co
     const row = await ownLocked(tx, ctx, id);
     if (row.state !== 'PENDING') throw alreadyDecided();
     if (!isAutomatic(row)) throw state('not.automatic', 'Only a request the portal opened is completed.');
-    if (row.completedAt) throw state('completed.already', 'This request is already completed.');
+    if (row.completedAt || row.requestedValue !== null) throw state('completed.already', 'This request is already completed.');
     if (row.version !== input.version) throw versionConflict();
     const target = row.target as RequestTarget;
     const ask = askOf(target, input.requestedValue);
@@ -659,7 +663,6 @@ async function writeApproved(
       isHomeOffice: false,
       startSource: source,
       endSource: proposed.endAt ? source : null,
-      capturedOffline: false,
       noShiftPlanned: facts.noShiftPlanned,
       toleranceMinutes: await getSetting(tx, TIME_CLOCK_SETTINGS.toleranceMinutes, { unitId: c.unitId, at: ctx.now }),
       autoClosed: 'NONE',

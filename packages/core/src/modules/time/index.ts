@@ -117,3 +117,5 @@ export type {
 } from './time-settings.service';
 export { offlineListFor } from './offline.service';
 export type { OfflineList, OfflinePerson } from './offline.service';
+export { SYNC_MAX_EVENTS, syncOffline } from './sync.service';
+export type { SyncEventInput, SyncEventOutcome, SyncInput, SyncResult } from './sync.service';

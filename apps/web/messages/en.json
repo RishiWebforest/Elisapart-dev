@@ -2194,6 +2194,7 @@
     "field-note": "Note",
     "field-number": "Number",
     "field-occurrence-on": "Occurrence",
+    "field-offline-capture": "Captured offline",
     "field-offline-enabled": "Offline buffer",
     "field-official": "Official",
     "field-onboarding-not-applicable": "Onboarding: does not apply",

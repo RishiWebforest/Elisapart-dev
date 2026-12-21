@@ -33,7 +33,7 @@ const outOfScope = () => new AppError('UNIT_OUT_OF_SCOPE', 403, 'This hotel is n
 const invalid = (field: string, code: string, message: string) =>
   new AppError('VALIDATION_ERROR', 400, message, [{ field, code, message }]);
 
-const AUTOMATIC = ['SYSTEM_FORGOTTEN_PAUSE', 'SYSTEM_STALE_SESSION', 'SYSTEM_LATE_CLOCK_OUT'] as const;
+const AUTOMATIC = ['SYSTEM_FORGOTTEN_PAUSE', 'SYSTEM_STALE_SESSION', 'SYSTEM_LATE_CLOCK_OUT', 'SYSTEM_OFFLINE_CONFLICT'] as const;
 const isAutomatic = (c: Pick<CorrectionRequest, 'origin'>) => (AUTOMATIC as readonly string[]).includes(c.origin);
 
 export interface CorrectionRow extends CorrectionView {

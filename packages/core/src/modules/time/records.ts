@@ -44,7 +44,6 @@ export interface VersionContent {
   isHomeOffice: boolean;
   startSource: TimeSource;
   endSource: TimeSource | null;
-  capturedOffline: boolean;
   noShiftPlanned: boolean;
   toleranceMinutes: number;
   autoClosed: TimeAutoClosed;
@@ -82,7 +81,6 @@ export const contentOf = (row: RecordRow): VersionContent => ({
   isHomeOffice: row.isHomeOffice,
   startSource: row.startSource,
   endSource: row.endSource,
-  capturedOffline: row.capturedOffline,
   noShiftPlanned: row.noShiftPlanned,
   toleranceMinutes: row.toleranceMinutes,
   autoClosed: row.autoClosed,
@@ -158,6 +156,27 @@ async function moveCorrections(tx: Tx, recordKey: string, unitDepartmentId: stri
 }
 
 /**
+ * Review 11 P4-1: a version is "captured offline" while one of its entries (start, end, a pause's start or end) came
+ * from a press the reception phone kept offline: an entry of the phone (`KIOSK`) at the moment of an applied offline
+ * event of the person in the hotel. A correction that replaces that entry clears it (its source is no longer the phone).
+ */
+async function offlineEntry(tx: Tx, content: VersionContent, pauses: PauseDraft[]): Promise<boolean> {
+  const moments = [
+    content.startSource === 'KIOSK' ? content.startAt : null,
+    content.endSource === 'KIOSK' ? content.endAt : null,
+    ...pauses.flatMap((p) => [p.startSource === 'KIOSK' ? p.startAt : null, p.endSource === 'KIOSK' ? p.endAt : null]),
+  ].filter((t): t is Date => t !== null);
+  if (moments.length === 0) return false;
+  const [row] = await tx.$queryRaw<{ found: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM clock_events
+      WHERE employee_id = ${content.employeeId}::uuid AND unit_id = ${content.unitId}::uuid AND source = 'KIOSK'
+        AND captured_offline AND processing = 'APPLIED' AND occurred_at = ANY(${moments}::timestamptz[])
+    ) AS found`;
+  return row?.found ?? false;
+}
+
+/**
  * X-21: writes the next version of a record (`previous` null: its first). Returns the version written. A version that
  * ends a session ends its open pauses at the session's end and the person's open status in the hotel (T-13). Then it
  * opens the automatic corrections the version's marks call for (T-34) and writes its lateness facts (T-23, T-36).
@@ -189,6 +208,7 @@ export async function writeRecordVersion(
     unitDepartmentId = shift?.unitDepartmentId ?? unitDepartmentId;
   }
   const lateness = meta.recomputeLateness ? await latenessOf(tx, content) : await latenessFor(tx, previous, content, meta.reason);
+  const capturedOffline = await offlineEntry(tx, content, pauses);
   const id = meta.versionId ?? newId();
   await tx.timeRecord.create({
     data: {
@@ -207,7 +227,7 @@ export async function writeRecordVersion(
       isHomeOffice: content.isHomeOffice,
       startSource: content.startSource,
       endSource: content.endSource,
-      capturedOffline: content.capturedOffline,
+      capturedOffline,
       noShiftPlanned: content.noShiftPlanned,
       ...totals(content.startAt, content.endAt, pauses),
       ...lateness,
