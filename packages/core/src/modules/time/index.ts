@@ -105,3 +105,13 @@ export { easterSunday, hasHolidayRules, statutoryHolidays, statutoryHolidaysBetw
 export type { StatutoryHoliday, StatutoryHolidayKey } from './holidays';
 export { addHotelHoliday, holidaysIn, hotelHolidays, switchHotelHoliday, updateHotelHoliday } from './holidays.service';
 export type { HolidayInCalendar, HolidayInput, HolidayYear, HotelHoliday } from './holidays.service';
+export { hotelTimeSettings, setHomeOffice, setHotelDeadline, timeStandards } from './time-settings.service';
+export type {
+  Deadline,
+  DeadlineCard,
+  HomeOfficeLine,
+  HotelTimeSettings,
+  ModelInUse,
+  StandardSetting,
+  TimeStandards,
+} from './time-settings.service';

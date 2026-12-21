@@ -499,6 +499,7 @@ async function grantRightTx(
   target: TargetUser,
   id: string,
   input: GrantRightInput,
+  options: { scopeChecked?: boolean } = {},
 ): Promise<OverrideResult> {
   await lockPerson(tx, target.id);
   const existing = await tx.permissionOverride.findUnique({ where: { id } });
@@ -520,7 +521,8 @@ async function grantRightTx(
   if (input.permissionKey && definitions[0]?.scopeKind === 'GROUP' && scope.scopeType !== 'GROUP_WIDE') {
     throw invalid('scopeType', 'group_only', 'This right exists for the whole group only');
   }
-  await assertScope(tx, ctx, scope);
+  // A module that gives a right on its own screen has checked its own right for the hotel (`grantUnitRightTx`).
+  if (!options.scopeChecked) await assertScope(tx, ctx, scope);
   const reason = input.reason?.trim() || null;
   // G-27 (review 01, F-19): an owner or investor gets an additional right only with a reason.
   if (target.kind === 'OWNER_INVESTOR' && input.effect === 'GRANT' && !reason) throw reasonRequired();
@@ -651,6 +653,75 @@ async function revokeTx(tx: Tx, ctx: AuthContext, userId: string, override: Over
   });
   await tellRightsChanged(tx, ctx, userId);
   return overrideResult(updated);
+}
+
+/** A right a module may give on its own screen: one hotel, never sensitive or central-only. */
+function unitRight(permissionKey: string): PermissionDef {
+  const definition = permissionByKey(permissionKey);
+  if (!definition || definition.sensitive || definition.centralOnly || definition.scopeKind !== 'UNIT')
+    throw new Error(`${permissionKey} cannot be given on a module's own screen`);
+  return definition;
+}
+
+/**
+ * A right a module gives on its own screen, with its own right checked by the caller for the hotel (step 6 part 4,
+ * T-46: home office on ADM-18 with `time.settings_unit`): one hotel, from now, through this grant with its rules (never
+ * oneself, never a support account, not twice), its history entry and its message. The caller holds no lock of the
+ * person's account yet.
+ */
+export async function grantUnitRightTx(
+  tx: Tx,
+  ctx: AuthContext,
+  userId: string,
+  overrideId: string,
+  input: { permissionKey: string; unitId: string; reason?: string },
+): Promise<OverrideResult> {
+  unitRight(input.permissionKey);
+  if (userId === ctx.principal.userId) throw new AppError('SELF_GRANT_NOT_ALLOWED', 403, 'You cannot change your own rights.');
+  const target = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, kind: true, displayName: true } });
+  return grantRightTx(
+    tx,
+    ctx,
+    { stepUpAt: null },
+    target,
+    overrideId,
+    { effect: 'GRANT', permissionKey: input.permissionKey, scopeType: 'UNIT', scopeUnitId: input.unitId, reason: input.reason },
+    { scopeChecked: true },
+  );
+}
+
+/** The running and planned hand-given grants of one right in one hotel (`grantUnitRightTx`'s). */
+export async function unitRightGrants(tx: Tx, userIds: readonly string[], permissionKey: string, unitId: string, now: Date) {
+  return tx.permissionOverride.findMany({
+    where: {
+      userId: { in: [...userIds] },
+      source: 'MANUAL',
+      effect: 'GRANT',
+      permissionKey,
+      scopeType: 'UNIT',
+      scopeUnitId: unitId,
+      AND: [{ OR: [{ revokedAt: null }, { revokedAt: { gt: now } }] }, { OR: [{ validTo: null }, { validTo: { gt: now } }] }],
+    },
+    orderBy: { validFrom: 'asc' },
+  });
+}
+
+/**
+ * Takes such a right away now (`grantUnitRightTx`), with a reason: every running or planned hand-given grant of it in
+ * the hotel. Returns how many ended.
+ */
+export async function revokeUnitRightTx(
+  tx: Tx,
+  ctx: AuthContext,
+  userId: string,
+  input: { permissionKey: string; unitId: string; reason: string },
+): Promise<number> {
+  unitRight(input.permissionKey);
+  if (userId === ctx.principal.userId) throw new AppError('SELF_GRANT_NOT_ALLOWED', 403, 'You cannot change your own rights.');
+  await lockPerson(tx, userId);
+  const open = await unitRightGrants(tx, [userId], input.permissionKey, input.unitId, ctx.now);
+  for (const override of open) await revokeTx(tx, ctx, userId, overrideResult(override), input.reason);
+  return open.length;
 }
 
 /** Revokes an individual right now. Rights from other sources (support access) end with their source. */
