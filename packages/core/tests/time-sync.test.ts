@@ -30,7 +30,7 @@ import {
   type KioskContext,
   type SyncEventInput,
 } from '../src';
-import { berlinDate } from '../src/platform/dates';
+import { berlinDate, berlinDayTime } from '../src/platform/dates';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { assignRole, atTheSameMoment, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
@@ -234,6 +234,26 @@ describe('T-26: the buffer applied', () => {
 });
 
 describe('T-26: conflicts', () => {
+  it("a refused night session keeps one missing day, the start's, past midnight (4c-4)", async () => {
+    const nina = await person('Nina');
+    // The phone sends at noon yesterday what it kept from 22:30 the evening before to 00:30: both too old or after it.
+    const evening = dayFromToday(-2);
+    const night = dayFromToday(-1);
+    const start = berlinDayTime(evening, '22:30');
+    const end = berlinDayTime(night, '00:30');
+    const sentAt = berlinDayTime(night, '12:00');
+    const sent = { sentAt, events: [ev(nina, 'WORK_START', start), ev(nina, 'WORK_END', end)] };
+    const result = await syncOffline(kiosk(phone, sentAt), newId(), sent);
+    expect(outcomes(result)).toEqual(['CONFLICT:too_old', 'CONFLICT:after_conflict']);
+    const corrections = await correctionsOf(nina.employeeId);
+    expect(corrections).toHaveLength(1);
+    expect(corrections[0]).toMatchObject({
+      target: 'MISSING_RECORD',
+      requestedValue: { startAt: start.toISOString(), endAt: end.toISOString(), pauses: [] },
+    });
+    expect(berlinDate(corrections[0]?.workDate as Date)).toBe(evening);
+  });
+
   it('an event too old blocks the person’s later ones; the missing day opens one correction, approvable as asked (P4-4)', async () => {
     const dora = await person('Dora');
     const events = [ev(dora, 'WORK_START', ago(13 * 60)), ev(dora, 'WORK_END', ago(12 * 60 - 30))];

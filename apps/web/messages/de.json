@@ -7682,7 +7682,18 @@
     "cause": "Ursache",
     "cause-choose": "Bitte wählen",
     "cause-employee-note": "Mit Ursache „Mitarbeiter“ zählt die Änderung für MAX, ab der dritten im Monat −1 Punkt.",
-    "save": "Speichern"
+    "save": "Speichern",
+    "sync-title": "{count, plural, one {# Offline-Buchung synchronisiert – bitte prüfen} other {# Offline-Buchungen synchronisiert – bitte prüfen}}",
+    "sync-person": "{name}, {date}: {presses}.",
+    "sync-detail": "Vom Rezeptionsgerät „{device}“ in Gerätezeit gebucht, synchronisiert {at}; markiert „offline erfasst“. Abweichung der Geräteuhr: {skew, plural, =0 {keine} one {# Sekunde} other {# Sekunden}}.",
+    "sync-conflicts": "{count, plural, one {# Buchung passte nicht mehr und wartet als Korrektur.} other {# Buchungen passten nicht mehr und warten als Korrekturen.}}",
+    "sync-mark-reviewed": "Als geprüft markieren",
+    "sync-open-records": "Zeiterfassung öffnen",
+    "sync-reviewed-meanwhile": "Jemand hat diese Buchungen inzwischen als geprüft markiert.",
+    "sync-review-failed": "Das hat nicht geklappt. Bitte noch einmal versuchen.",
+    "synced-at": "synchronisiert {time}, Gerätezeit",
+    "status-check": "Prüfen",
+    "offline-captured": "Offline erfasst"
   },
   "decide": {
     "title": "Korrektur entscheiden",

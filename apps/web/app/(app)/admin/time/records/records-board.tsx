@@ -5,7 +5,7 @@
 // clocked only there), and "Export (CSV)" of the same rows. A row opens the day sheet (`day-sheet.tsx`): every version,
 // the corrections, "Zeit ändern" (T-24); a shift without a record offers "Zeit erfassen". The month close and its
 // states come with step 8, "Krank" with step 7.
-import type { DayRow, HotelRecordsView } from '@elisapart/core';
+import type { DayRow, HotelRecordsView, SyncBatchesView } from '@elisapart/core';
 import { ChevronRight, CircleCheck, Download, UsersRound } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -20,10 +20,11 @@ import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
 import { MARK_KEY } from '@/components/time/correction-keys';
 import { clock } from '@/components/time/correction-values';
+import { SyncNotice } from '@/components/time/sync-notice';
 import { Alert } from '@/components/ui/alert';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
-import { formatHours } from '@/lib/format';
+import { formatHours, formatTime } from '@/lib/format';
 import { DaySheet } from './day-sheet';
 
 const STATUS: Record<
@@ -54,7 +55,10 @@ export function RecordsBoard({
   hotelName,
   hotels,
   tabs,
+  review = null,
 }: {
+  /** Slice 4c-4: the synchronised offline presses not looked at yet. */
+  review?: SyncBatchesView | null;
   view: HotelRecordsView;
   thisMonth: string;
   person: string | null;
@@ -98,12 +102,20 @@ export function RecordsBoard({
     from ? `${clock(from)}–${to ? clock(to) : open ? t('open') : '…'}` : '—';
   const hint = (day: DayRow) => {
     const parts: string[] = [];
+    if (day.offlineReview) parts.push(t('synced-at', { time: formatTime(new Date(day.offlineReview.syncedAt)) }));
     if (day.status === 'NO_TIME') parts.push(t('no-time'));
     if (day.lateBeyondTolerance) parts.push(tMine('late', { minutes: day.lateMinutes }));
     for (const mark of day.marks) if (mark !== 'LATE') parts.push(tMine(MARK_KEY[mark]));
     if (day.openCorrections > 0) parts.push(t('corrections-open', { count: day.openCorrections }));
     return parts.join(' · ') || '—';
   };
+  // Slice 4c-4 (D-6): a row with offline presses nobody looked at yet says "Prüfen".
+  const badge = (day: DayRow) =>
+    day.offlineReview ? (
+      <Badge tone="warning">{t('status-check')}</Badge>
+    ) : (
+      <Badge tone={STATUS[day.status].tone}>{t(STATUS[day.status].key)}</Badge>
+    );
   const peopleCount = view.people.length;
   const { plannedMinutes, workedMinutes, differenceMinutes } = view.figures;
   const sign = differenceMinutes > 0 ? '+' : differenceMinutes < 0 ? '−' : '±';
@@ -131,6 +143,7 @@ export function RecordsBoard({
         }
       />
       {tabs}
+      {review ? <SyncNotice review={review} /> : null}
       {notice ? <Alert tone="success" title={notice} /> : null}
 
       <div className="flex flex-wrap items-center gap-3">
@@ -164,10 +177,11 @@ export function RecordsBoard({
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3" data-record-figures>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" data-record-figures>
         <KpiTile label={t('planned-to-date')} value={formatHours(plannedMinutes)} />
         <KpiTile label={t('worked-to-date')} value={formatHours(workedMinutes)} />
         <KpiTile label={t('difference')} value={`${sign}${formatHours(Math.abs(differenceMinutes))}`} />
+        <KpiTile label={t('offline-captured')} value={view.offlineCaptured} />
       </div>
 
       <Panel>
@@ -212,9 +226,7 @@ export function RecordsBoard({
                 <td className="px-3 py-3 whitespace-nowrap text-fg-muted">
                   {day.recordKey ? t('minutes', { minutes: day.pauseMinutes }) : '—'}
                 </td>
-                <td className="px-3 py-3">
-                  <Badge tone={STATUS[day.status].tone}>{t(STATUS[day.status].key)}</Badge>
-                </td>
+                <td className="px-3 py-3">{badge(day)}</td>
                 <td className="px-3 py-3 text-fg-muted">{hint(day)}</td>
                 <RowArrow />
               </ClickableRow>
@@ -237,7 +249,7 @@ export function RecordsBoard({
                     <span className="font-medium">
                       {day.name} · {dayName(day.workDate)}
                     </span>
-                    <Badge tone={STATUS[day.status].tone}>{t(STATUS[day.status].key)}</Badge>
+                    {badge(day)}
                   </span>
                   <span className="text-xs text-fg-muted">
                     {t('planned')} {span(day.shift?.startAt, day.shift?.endAt)} · {t('actual')}{' '}

@@ -7682,7 +7682,18 @@
     "cause": "Cause",
     "cause-choose": "Please choose",
     "cause-employee-note": "With the cause \"Employee\" the change counts for MAX: from the third in a month, −1 point.",
-    "save": "Save"
+    "save": "Save",
+    "sync-title": "{count, plural, one {# offline press synchronised – please check} other {# offline presses synchronised – please check}}",
+    "sync-person": "{name}, {date}: {presses}.",
+    "sync-detail": "Booked by the reception device \"{device}\" in device time, synchronised {at}; marked \"captured offline\". Device clock off by: {skew, plural, =0 {none} one {# second} other {# seconds}}.",
+    "sync-conflicts": "{count, plural, one {# press no longer fitted and waits as a correction.} other {# presses no longer fitted and wait as corrections.}}",
+    "sync-mark-reviewed": "Mark as checked",
+    "sync-open-records": "Open time records",
+    "sync-reviewed-meanwhile": "Someone has marked these presses as checked in the meantime.",
+    "sync-review-failed": "That did not work. Please try again.",
+    "synced-at": "synchronised {time}, device time",
+    "status-check": "Check",
+    "offline-captured": "Captured offline"
   },
   "decide": {
     "title": "Decide correction",

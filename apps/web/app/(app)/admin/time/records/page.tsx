@@ -1,12 +1,13 @@
 // ADM-08 Zeiterfassung (/admin/time/records; build step 6, part 3, T-38): the hotel's month for who sees all its
 // records, the tab "Zeiterfassung" of "Zeit & Abwesenheiten". The hotel chosen in the top bar; with "All hotels" the
 // first hotel where the page opens, `?hotel=` another one. `?month=`, `?person=`, `?notes=1` are the filters.
-import { accessToPath, isUuid, recordsOf } from '@elisapart/core';
+import { accessToPath, isUuid, recordsOf, syncBatchesToReview } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { forbidden } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { TimeAdminTabs } from '@/components/time/time-admin-tabs';
 import { todayInBerlin } from '@/lib/format';
+import { orHidden } from '@/server/admin-page';
 import { requirePage } from '@/server/pages';
 import { timeAdminTabsFor } from '@/server/time-tabs';
 import { RecordsBoard } from './records-board';
@@ -36,6 +37,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     employeeId: isUuid(person) ? person : undefined,
     notesOnly: raw.notes === '1',
   });
+  // Slice 4c-4 (T-43): the phones' synchronised offline presses not looked at yet.
+  const review = await orHidden(() => syncBatchesToReview(ctx, unitId));
   const units = overview.units ?? [];
   const nameOf = (id: string) => units.find((unit) => unit.id === id)?.shortName ?? '';
   return (
@@ -45,6 +48,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       person={isUuid(person) ? person : null}
       notesOnly={raw.notes === '1'}
       hotelName={nameOf(unitId)}
+      review={review ? JSON.parse(JSON.stringify(review)) : null}
       hotels={hotels.length > 1 ? hotels.map((id) => ({ id, name: nameOf(id) })) : []}
       tabs={<TimeAdminTabs shown={await timeAdminTabsFor(ctx, active)} current="/admin/time/records" />}
     />

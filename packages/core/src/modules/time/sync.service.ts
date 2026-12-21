@@ -308,9 +308,18 @@ function askedOf(record: RecordRow | null, day: Refused[]): Asked {
  */
 async function openConflictCorrections(tx: Tx, k: KioskContext, employeeId: string, refused: Refused[]): Promise<void> {
   const days = new Map<string, Refused[]>();
+  // A refused work start opens a missing day on its own Berlin date (T-9); the refused presses after it without a
+  // record belong to that day until its work end, also past midnight (4c-4: a night session was split in two).
+  let session: string | null = null;
   for (const r of refused) {
     const record = await recordAt(tx, k.unitId, employeeId, r.at, k.now);
-    const day = record ? record.recordKey : berlinDate(r.at);
+    let day: string;
+    if (record) day = record.recordKey;
+    else if (r.action === 'WORK_START' || session === null) {
+      day = berlinDate(r.at);
+      session = r.action === 'WORK_START' ? day : null;
+    } else day = session;
+    if (!record && r.action === 'WORK_END') session = null;
     days.set(day, [...(days.get(day) ?? []), r]);
   }
   for (const day of days.values()) {

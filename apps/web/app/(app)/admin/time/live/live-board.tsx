@@ -7,7 +7,7 @@
 // and opens the status sheet of EMP-04 for them; "Dienst beenden (Zeitkorrektur)" (part 3) ends a session someone forgot
 // to end (`end-session.tsx`). "Nur Abweichungen zeigen" keeps the rows with something to look at
 // (plan row 19). The page asks the server again every minute while it is visible (D-20).
-import type { BoardRow, LiveBoardView } from '@elisapart/core';
+import type { BoardRow, LiveBoardView, SyncBatchesView } from '@elisapart/core';
 import { ChevronRight, CircleCheck, Phone, UsersRound } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -21,6 +21,7 @@ import { stickyHeadClass } from '@/components/admin/list-toolbar';
 import { PageHeader } from '@/components/admin/page-header';
 import { FieldRow, Panel } from '@/components/admin/panel';
 import { StatusSheet, type StatusSheetKind } from '@/components/time/status-sheet';
+import { SyncNotice } from '@/components/time/sync-notice';
 import { useRefreshEvery } from '@/components/time/use-refresh';
 import { Alert } from '@/components/ui/alert';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
@@ -49,9 +50,15 @@ export function LiveBoard({
   hotelName,
   hotels,
   tabs,
+  review = null,
+  recordsHref,
 }: {
   view: LiveBoardView;
   hotelName: string;
+  /** Slice 4c-4: the synchronised offline presses not looked at yet; null without the records' right. */
+  review?: SyncBatchesView | null;
+  /** ADM-08 for the same hotel ("Zeiterfassung öffnen"). */
+  recordsHref?: string;
   /** With "All hotels" and more than one: the hotels to choose from. */
   hotels: { id: string; name: string }[];
   tabs: ReactNode;
@@ -161,6 +168,7 @@ export function LiveBoard({
         }
       />
       {tabs}
+      {review ? <SyncNotice review={review} recordsHref={recordsHref} /> : null}
       {notice ? <Alert tone="success" title={notice} /> : null}
 
       {view.rows
