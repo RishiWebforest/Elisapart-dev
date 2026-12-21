@@ -18,9 +18,13 @@ import {
   identify,
   listKioskDevices,
   newId,
+  recordsCsv,
+  recordsOf,
   registerKioskDevice,
+  reviewSyncBatch,
   revokeKioskDevice,
   setUnitDepartment,
+  syncBatchesToReview,
   syncOffline,
   type ClockAction,
   type KioskContext,
@@ -383,5 +387,52 @@ describe('T-26: a press in the past against the record (P4-2), captured offline 
       version: record?.versionNo,
     });
     expect(await currentOf(lena.employeeId)).toMatchObject({ capturedOffline: false, startSource: 'ADMIN' });
+  });
+});
+
+describe('T-43: the review of a sending (D-6)', () => {
+  it('ADM-07 and ADM-08 list the sending with its presses until it is marked reviewed, once, with the version', async () => {
+    const mia = await person('Mia');
+    const batchId = newId();
+    await syncOffline(kiosk(), batchId, { sentAt: NOW, events: [ev(mia, 'WORK_START', ago(70)), ev(mia, 'WORK_END', ago(65))] });
+    const sa = await as(superAdmin);
+    const listed = await syncBatchesToReview(sa, unitA);
+    expect(listed.mayReview).toBe(true);
+    const batch = listed.batches.find((b) => b.id === batchId);
+    expect(batch).toMatchObject({ deviceId: phone.id, deviceName: 'Rezeption', appliedCount: 2, conflictCount: 0, skewSeconds: 0 });
+    expect(batch?.presses.map((p) => [p.action, p.at])).toEqual([
+      ['WORK_START', ago(70)],
+      ['WORK_END', ago(65)],
+    ]);
+    // ADM-08: the mark, "Prüfen" until reviewed, the tile and the CSV column.
+    const month = berlinDate(ago(70)).slice(0, 7);
+    const view = await recordsOf(sa, unitA, month, { employeeId: mia.employeeId });
+    const row = view.days.find((d) => d.employeeId === mia.employeeId);
+    expect(row?.marks).toContain('OFFLINE');
+    expect(row?.offlineReview).toEqual({ batchId, syncedAt: NOW });
+    expect(view.offlineCaptured).toBe(1);
+    const csv = (await recordsCsv(sa, unitA, month, { employeeId: mia.employeeId })).body.toString('utf8');
+    expect(csv.split('\r\n')[0]).toContain('Offline erfasst');
+    expect(csv).toContain('"ja"');
+    // Who may only read the records may not mark it; an employee sees no hotel's sendings.
+    const reader = await createUser();
+    await assignRole(reader, 'EMP', unitA);
+    clearGrantCache();
+    expect(await answer(syncBatchesToReview(await as(reader), unitA))).toBe('PERMISSION_DENIED');
+    expect(await answer(reviewSyncBatch(await as(reader), batchId, { version: 1 }))).toBe('PERMISSION_DENIED');
+    expect(await answer(reviewSyncBatch(sa, batchId, { version: 7 }))).toBe('VERSION_CONFLICT');
+    const done = await reviewSyncBatch(sa, batchId, { version: batch?.version as number });
+    expect(done).toMatchObject({ id: batchId, version: 2 });
+    expect(await answer(reviewSyncBatch(sa, batchId, { version: 2 }))).toBe('ALREADY_DECIDED');
+    expect((await syncBatchesToReview(sa, unitA)).batches.map((b) => b.id)).not.toContain(batchId);
+    expect((await recordsOf(sa, unitA, month, { employeeId: mia.employeeId })).days[0]?.offlineReview).toBeNull();
+    const entry = await system((tx) =>
+      tx.auditEntry.findFirst({
+        where: { entityType: 'KioskDevice', entityId: phone.id, action: 'UPDATE' },
+        orderBy: { occurredAt: 'desc' },
+      }),
+    );
+    expect(JSON.stringify(entry?.changes)).toContain(batchId);
+    expect(await answer(reviewSyncBatch(sa, newId(), { version: 1 }))).toBe('NOT_FOUND');
   });
 });

@@ -119,3 +119,5 @@ export { offlineListFor } from './offline.service';
 export type { OfflineList, OfflinePerson } from './offline.service';
 export { SYNC_MAX_EVENTS, syncOffline } from './sync.service';
 export type { SyncEventInput, SyncEventOutcome, SyncInput, SyncResult } from './sync.service';
+export { reviewSyncBatch, syncBatchesToReview } from './sync-review.service';
+export type { SyncBatchPress, SyncBatchView, SyncBatchesView } from './sync-review.service';

@@ -20,7 +20,7 @@ const VIEW = 'time.records_view';
 const EDIT = 'time.records_edit';
 
 export type DayStatus = 'OK' | 'IN_SERVICE' | 'NOTE' | 'CORRECTION_OPEN' | 'NO_TIME' | 'PLANNED';
-export type DayMark = 'HOME_OFFICE' | 'AUTO_CLOSED' | 'LATE_CLOCK_OUT' | 'FORGOTTEN_PAUSE' | 'NO_SHIFT_PLANNED' | 'LATE';
+export type DayMark = 'HOME_OFFICE' | 'AUTO_CLOSED' | 'LATE_CLOCK_OUT' | 'FORGOTTEN_PAUSE' | 'NO_SHIFT_PLANNED' | 'LATE' | 'OFFLINE';
 
 export interface DayRow {
   unitId: string;
@@ -46,6 +46,8 @@ export interface DayRow {
   /** Slice 3d-1: the record's pauses by their key (EMP-06 names a pause by it). */
   pauses: DayPause[];
   status: DayStatus;
+  /** Part 4 (T-43, D-6): the phone's sending of an offline press of this record, not reviewed yet ("Prüfen"). */
+  offlineReview: { batchId: string; syncedAt: Date } | null;
 }
 
 export interface DayCorrection {
@@ -107,6 +109,7 @@ interface CurrentRow {
   auto_closed: string;
   no_shift_planned: boolean;
   forgotten_pause: boolean;
+  captured_offline: boolean;
 }
 
 const minutes = (from: Date, to: Date) => Math.max(0, Math.floor((to.getTime() - from.getTime()) / 60_000));
@@ -119,6 +122,7 @@ function marksOf(r: CurrentRow): DayMark[] {
   if (r.forgotten_pause) marks.push('FORGOTTEN_PAUSE');
   if (r.no_shift_planned) marks.push('NO_SHIFT_PLANNED');
   if (r.late_beyond_tolerance) marks.push('LATE');
+  if (r.captured_offline) marks.push('OFFLINE');
   return marks;
 }
 
@@ -138,7 +142,7 @@ async function daysOf(
   const records = await tx.$queryRaw<CurrentRow[]>`
     SELECT r.id, r.record_key, r.version_no, r.unit_id, r.employee_id, r.work_date, r.unit_department_id, r.shift_key,
            r.planned_start_at, r.planned_end_at, r.start_at, r.end_at, r.is_home_office, r.pause_minutes, r.worked_minutes,
-           r.late_minutes, r.late_beyond_tolerance, r.auto_closed::text AS auto_closed, r.no_shift_planned,
+           r.late_minutes, r.late_beyond_tolerance, r.auto_closed::text AS auto_closed, r.no_shift_planned, r.captured_offline,
            EXISTS (SELECT 1 FROM time_record_pauses p WHERE p.time_record_id = r.id AND p.auto_closed = 'FORGOTTEN_PAUSE')
              AS forgotten_pause
       FROM time_record_current r
@@ -175,6 +179,17 @@ async function daysOf(
       { id: c.id, number: c.number, target: c.target, automatic, toComplete: automatic && c.completedAt === null },
     ]);
   }
+  // T-43: the sendings not reviewed yet that applied a press to one of these records (its version names the event).
+  const unreviewed = records.length
+    ? await tx.$queryRaw<{ record_key: string; batch_id: string; received_at: Date }[]>`
+        SELECT DISTINCT ON (t.record_key) t.record_key, b.id AS batch_id, b.received_at
+          FROM time_records t
+          JOIN clock_events e ON e.id = t.caused_by_clock_event_id
+          JOIN kiosk_sync_batches b ON b.id = e.sync_batch_id
+         WHERE t.record_key = ANY(${records.map((r) => r.record_key)}::uuid[]) AND b.reviewed_at IS NULL
+         ORDER BY t.record_key, b.received_at DESC`
+    : [];
+  const reviewOf = new Map(unreviewed.map((u) => [u.record_key, { batchId: u.batch_id, syncedAt: u.received_at }]));
   const pauseRows = records.length
     ? await tx.timeRecordPause.findMany({
         where: { timeRecordId: { in: records.map((r) => r.id) } },
@@ -246,6 +261,7 @@ async function daysOf(
       pauses: pausesOf.get(r.id) ?? [],
       status:
         openCorrections > 0 ? 'CORRECTION_OPEN' : r.end_at === null ? 'IN_SERVICE' : marks.some((m) => m !== 'HOME_OFFICE') ? 'NOTE' : 'OK',
+      offlineReview: reviewOf.get(r.record_key) ?? null,
     });
   }
   for (const s of shifts) {
@@ -273,6 +289,7 @@ async function daysOf(
       corrections,
       pauses: [],
       status: openCorrections > 0 ? 'CORRECTION_OPEN' : s.startAt > now ? 'PLANNED' : 'NO_TIME',
+      offlineReview: null,
     });
   }
   return rows.sort(
@@ -353,6 +370,8 @@ export interface HotelRecordsView {
   mayEdit: boolean;
   /** The reader's own employee record: their own rows are never changed by them. */
   selfEmployeeId: string | null;
+  /** Part 4 (T-43): ADM-08's tile "Offline erfasst": the rows with an entry the phone kept offline. */
+  offlineCaptured: number;
 }
 
 async function hotelDays(tx: Tx, ctx: AuthContext, unitId: string, month: string, filter: RecordsFilter): Promise<HotelRecordsView> {
@@ -379,6 +398,7 @@ async function hotelDays(tx: Tx, ctx: AuthContext, unitId: string, month: string
     people,
     mayEdit,
     selfEmployeeId: ctx.principal.employeeId ?? null,
+    offlineCaptured: days.filter((d) => d.marks.includes('OFFLINE')).length,
   };
 }
 
@@ -402,6 +422,7 @@ const CSV_HEADERS = {
     'Verspätung (Min.)',
     'Status',
     'Hinweise',
+    'Offline erfasst',
   ],
   en: [
     'Date',
@@ -417,6 +438,7 @@ const CSV_HEADERS = {
     'Late (min)',
     'Status',
     'Notes',
+    'Captured offline',
   ],
 } as const;
 
@@ -449,6 +471,7 @@ export async function recordsCsv(
     String(d.lateMinutes),
     d.status,
     d.marks.join(' '),
+    d.marks.includes('OFFLINE') ? (lang === 'de' ? 'ja' : 'yes') : '',
   ]);
   // Review 11 F-26 (EX-3, decision 7): the download is in the audit log and the access log, as every data export.
   await withScope(scopeOf(ctx), async (tx) => {

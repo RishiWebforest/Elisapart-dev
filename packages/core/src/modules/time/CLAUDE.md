@@ -333,9 +333,33 @@ Slice 4b-2 (`sync.service.ts`, no migration):
 
 `SYSTEM_OFFLINE_CONFLICT` counts as automatic in `corrections.service.ts` and `queues.service.ts`.
 
+Slice 4b-3 (`sync-review.service.ts`, the routes, no migration):
+
+| Rule | Where | Error |
+|---|---|---|
+| T-43 (D-6): the hotel's sendings with applied presses not reviewed yet, for who holds `time.records_view` with ALL there: phone, received, sent, skew, counts, the presses (person, button, booked moment, the phone's own time, the record); `mayReview` (`time.records_edit`, not in a view as another person) | `syncBatchesToReview` | `PERMISSION_DENIED` 403, `UNIT_OUT_OF_SCOPE` 403 |
+| T-43: "Als geprüft markieren" with `time.records_edit` in the hotel, once, with the version; changes no record; written to the phone's history (`syncReviewed`) | `reviewSyncBatch` | `ALREADY_DECIDED`, `VERSION_CONFLICT` 409, `PERMISSION_DENIED` 403, `NOT_FOUND` 404 |
+| ADM-08: a record with an entry the phone kept offline has the mark `OFFLINE`; `DayRow.offlineReview` names the sending not reviewed yet; `HotelRecordsView.offlineCaptured` counts the rows; the CSV's last column "Offline erfasst" | `recordsOf`, `recordsCsv` | – |
+
+Part 4 routes:
+
+| Route | Who | Service |
+|---|---|---|
+| `GET /kiosk/offline-list` | The phone's key, buffer on | `offlineListFor` |
+| `POST /kiosk/sync/:id` | The phone's key | `syncOffline` (`{ sentAt, events: [{ clientEventId, employeeId, pinId, action, deviceRecordedAt }] }`; the batch id a UUID version 7 the phone made) |
+| `GET /admin/time/settings?unitId&year` | `time.settings_unit` | `hotelTimeSettings` |
+| `PUT /admin/time/holidays/:id`, `POST /admin/time/holidays/:id/switch` | `time.settings_unit` | `addHotelHoliday` (without `version`), `updateHotelHoliday` (with it); `switchHotelHoliday` (`{ on, version }`) |
+| `PUT /admin/time/home-office/:employeeId` | `time.settings_unit` | `setHomeOffice` (`{ unitId, allowed, reason? }`) |
+| `PUT /admin/time/deadline` | `time.settings_unit` | `setHotelDeadline` (`{ unitId, mode?, hours?, central? }`) |
+| `POST /admin/time/sync-batches/:id/review` | `time.records_edit` | `reviewSyncBatch` (`{ version }`) |
+| `GET /settings/time-standards` | `time.standards_central` | `timeStandards` |
+| `PUT /admin/kiosk-devices/:id` | `admin.kiosk_devices_manage` | `updateKioskDevice`, now with `offlineEnabled` |
+
+The batch and the holiday have rows in `rule-same-id.test.ts`; the routes are tested in `apps/web/tests/time-offline-routes.test.ts`.
+
 ## Not built yet
 
-Part 4 from slice 4b-3: the review of a sending, the routes of 4a and 4b; the screens (4c, 4d); the demo and the browser flow (4e). The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
+Part 4 from slice 4c: the screens (4c, 4d); the demo and the browser flow (4e). The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
 
 ## Tests
 

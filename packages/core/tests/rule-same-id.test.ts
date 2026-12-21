@@ -58,6 +58,8 @@ import {
   identify,
   setStatus,
   setStatusAtKiosk,
+  syncOffline,
+  addHotelHoliday,
   setStatusFor,
   requestCorrection,
   editRecord,
@@ -110,6 +112,8 @@ let bertaEmployee: string;
 /** Step 6, part 2: each hotel's reception phone and the PIN of the person in service there (anna in A, berta in B). */
 const phones = new Map<string, { deviceId: string; pin: string }>();
 let besprechung: string;
+/** Step 6, part 4: a person of hotel A whose offline presses each round sends (one session ten minutes long). */
+let syncer: { employeeId: string; pinId: string };
 let departmentB: string;
 const headDepartments: string[] = [];
 /** Step 3, part 3: one employee with an account per round, to be represented. */
@@ -129,6 +133,28 @@ async function atPhone(unitId: string, id: string) {
   const kiosk = { deviceId: phone.deviceId, unitId, now: new Date() };
   const { ticket } = await identify(kiosk, phone.pin);
   return setStatusAtKiosk(kiosk, id, { ticket, kind: 'OUT_OF_HOUSE', returnInMinutes: 30 });
+}
+
+/**
+ * Step 6, part 4: a batch from the hotel's phone: the syncer's session of ten minutes, round n from 300 - 20n minutes
+ * ago (each round's after the one before). In hotel B the presses are refused (the syncer does not work there): still a
+ * batch.
+ */
+async function offlineBatch(unitId: string, id: string, n: number) {
+  const phone = phones.get(unitId) as { deviceId: string; pin: string };
+  const now = new Date();
+  const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
+  const press = (action: 'WORK_START' | 'WORK_END', at: Date) => ({
+    clientEventId: newId(),
+    employeeId: syncer.employeeId,
+    pinId: syncer.pinId,
+    action,
+    deviceRecordedAt: at,
+  });
+  return syncOffline({ deviceId: phone.deviceId, unitId, now }, id, {
+    sentAt: now,
+    events: [press('WORK_START', ago(300 - 20 * n)), press('WORK_END', ago(290 - 20 * n))],
+  });
 }
 
 interface Row {
@@ -427,6 +453,39 @@ const rows: Row[] = [
       const id = newId();
       await atPhone(unitB, id);
       return { id, again: async (same) => atPhone(unitA, same) };
+    },
+  },
+  {
+    // Step 6, part 4 (T-26): hotel A's phone sends a batch of the syncer's offline session, each round a later one.
+    // Another hotel's batch id answers "not found".
+    route: 'kiosk/sync/[id]',
+    table: 'kiosk_sync_batches',
+    make: async (id, n) => offlineBatch(unitA, id, n),
+    foreign: async () => {
+      const id = newId();
+      await offlineBatch(unitB, id, 0);
+      return { id, again: async (same) => offlineBatch(unitA, same, 0) };
+    },
+  },
+  {
+    // Step 6, part 4 (T-44): a hotel's own day in hotel A, each round another date. Hotel B's day answers "not found".
+    route: 'admin/time/holidays/[id]',
+    table: 'public_holidays',
+    make: async (id, n) =>
+      addHotelHoliday(await as(directorA), id, {
+        unitId: unitA,
+        date: `2031-02-${String(10 + n).padStart(2, '0')}`,
+        name: `Probe ${n}`,
+        halfDay: false,
+      }),
+    foreign: async () => {
+      const id = newId();
+      await addHotelHoliday(await as(directorB), id, { unitId: unitB, date: '2031-03-02', name: 'Fremd', halfDay: false });
+      return {
+        id,
+        again: async (same) =>
+          addHotelHoliday(await as(directorA), same, { unitId: unitA, date: '2031-03-03', name: 'Fremd', halfDay: false }),
+      };
     },
   },
   {
@@ -993,6 +1052,14 @@ beforeAll(async () => {
     const kiosk = { deviceId, unitId, now: new Date() };
     await clock(kiosk, newId(), { ticket: (await identify(kiosk, pin)).ticket, action: 'WORK_START' });
   }
+  {
+    const account = await createUser();
+    await assignRole(account, 'EMP', unitA);
+    const employeeId = await employeeOf(directorA, account, unitA, departmentA, 's');
+    await assignPin(await as(admin), employeeId);
+    const pin = await system((tx) => tx.kioskPin.findFirstOrThrow({ where: { employeeId, revokedAt: null } }));
+    syncer = { employeeId, pinId: pin.id };
+  }
   besprechung = (
     await system((tx) => tx.masterValue.findFirstOrThrow({ where: { listKey: 'presence-status', code: 'besprechung', unitId: null } }))
   ).id;
@@ -1083,6 +1150,8 @@ const NOT_CREATE: Record<string, string> = {
   'admin/shift-models/[id]': "a shift model's values",
   // Step 6: a reception phone's name, idle return and language (the phone is made through kiosk/devices/:id).
   'admin/kiosk-devices/[id]': "a reception phone's settings",
+  // Step 6, part 4: a person's home office in a hotel, by the person (T-46).
+  'admin/time/home-office/[employeeId]': "a person's home office in a hotel",
   'languages/[code]': 'a language by its code',
   'retention/periods/[category]': 'a period by its category',
 };

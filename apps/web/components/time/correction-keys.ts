@@ -18,6 +18,7 @@ export const MARK_KEY = {
   FORGOTTEN_PAUSE: 'mark-forgotten-pause',
   NO_SHIFT_PLANNED: 'mark-no-shift-planned',
   LATE: 'mark-late',
+  OFFLINE: 'mark-offline',
 } as const;
 
 export const STATE_KEY = {

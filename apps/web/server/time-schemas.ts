@@ -109,3 +109,29 @@ export const correctionsQuery = z.object({
   automaticOnly: flag,
 });
 export const departmentQuery = z.object({ unitId: z.uuid(), month });
+
+// ── Part 4 (docs/plans/time-clock-part4.md): ADM-18's hotel cards and the review of a phone's sending ──
+
+/** ADM-18: the hotel and the year of its holidays. */
+export const settingsQuery = z.object({ unitId: z.uuid(), year: z.coerce.number().int() });
+
+/** T-44: a hotel's own day; with the version it is changed, without it is added (the same id twice is one day). */
+export const holidayBody = z.object({
+  unitId: z.uuid(),
+  date: day,
+  name: z.string().max(200),
+  halfDay: z.boolean(),
+  version: z.number().int().min(1).optional(),
+});
+export const holidaySwitchBody = z.object({ on: z.boolean(), version: z.number().int().min(1) });
+
+/** T-46: home office for a person in the hotel; taking it away needs a reason (checked by the service). */
+export const homeOfficeBody = z.object({ unitId: z.uuid(), allowed: z.boolean(), reason: z.string().max(1000).optional() });
+
+/** T-47: the hotel's confirmation deadline, or back to Central's. */
+export const deadlineBody = z.object({
+  unitId: z.uuid(),
+  mode: z.string().max(40).optional(),
+  hours: z.number().int().nullable().optional(),
+  central: z.boolean().optional(),
+});
