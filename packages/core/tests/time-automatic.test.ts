@@ -368,7 +368,8 @@ describe('T-23, T-22, T-36: the MAX facts', () => {
         reason: 'Vergessen',
         version: record.versionNo,
       });
-      expect(edited.correction.employeeCausedOrdinal).toBe(1);
+      // Review 11 R-2: a correction that writes no MAX fact gets no number in the month.
+      expect(edited.correction.employeeCausedOrdinal).toBeNull();
     });
     expect(await factsOf(mia.employeeId)).toEqual([]);
     const dayAfter = new Date(Date.parse(`${DAY}T00:00:00Z`) + 2 * 86_400_000);

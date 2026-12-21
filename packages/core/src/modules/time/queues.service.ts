@@ -77,10 +77,12 @@ async function contextOf(tx: Tx, rows: readonly CorrectionRequest[]): Promise<Co
   const counts = new Map<string, number>();
   if (people.length) {
     const approved = await tx.$queryRaw<{ unit_id: string; employee_id: string; month: string; n: number }[]>`
-      SELECT unit_id, employee_id, to_char(work_date, 'YYYY-MM') AS month, count(*)::int AS n
-        FROM correction_requests
-       WHERE unit_id = ANY(${units}::uuid[]) AND employee_id = ANY(${people}::uuid[]) AND state = 'APPROVED' AND cause = 'EMPLOYEE'
-       GROUP BY unit_id, employee_id, to_char(work_date, 'YYYY-MM')`;
+      SELECT c.unit_id, c.employee_id, to_char(c.work_date, 'YYYY-MM') AS month, count(*)::int AS n
+        FROM correction_requests c
+       WHERE c.unit_id = ANY(${units}::uuid[]) AND c.employee_id = ANY(${people}::uuid[]) AND c.state = 'APPROVED' AND c.cause = 'EMPLOYEE'
+         AND EXISTS (SELECT 1 FROM time_max_signals s WHERE s.signal_type = 'EMPLOYEE_CAUSED_CORRECTION'
+                       AND s.source_entity_type = 'CorrectionRequest' AND s.source_entity_id = c.id)
+       GROUP BY c.unit_id, c.employee_id, to_char(c.work_date, 'YYYY-MM')`;
     for (const a of approved) counts.set(`${a.unit_id}|${a.employee_id}|${a.month}`, a.n);
   }
   const stages = await tx.unitModule.findMany({

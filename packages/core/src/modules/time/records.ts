@@ -62,6 +62,8 @@ export interface VersionMeta {
   lastPublished?: PublishedShiftFacts | null;
   /** The new version's id, when the caller named it already (an admin's change written decided, T-24). */
   versionId?: string;
+  /** Review 11 F-02 (D-2): the lateness is worked out again although the start did not change (another session of the shift did). */
+  recomputeLateness?: boolean;
 }
 
 /** The content of a version as it stands, to change a part of it. */
@@ -176,7 +178,7 @@ export async function writeRecordVersion(
     const shift = meta.lastPublished !== undefined ? meta.lastPublished : await publishedShiftByKey(tx, content.unitId, content.shiftKey);
     unitDepartmentId = shift?.unitDepartmentId ?? unitDepartmentId;
   }
-  const lateness = await latenessFor(tx, previous, content, meta.reason);
+  const lateness = meta.recomputeLateness ? await latenessOf(tx, content) : await latenessFor(tx, previous, content, meta.reason);
   const id = meta.versionId ?? newId();
   await tx.timeRecord.create({
     data: {
@@ -236,5 +238,42 @@ export async function writeRecordVersion(
   // T-34, T-23: the corrections its marks call for, and its lateness facts.
   await openAutomaticCorrections(tx, version, meta.now);
   await latenessFacts(tx, previous, version, meta.now);
+  if (!meta.recomputeLateness) await relateOtherSessions(tx, previous, version, meta);
   return version;
+}
+
+/**
+ * Review 11 F-02 (D-2): lateness belongs to a shift's earliest session (review 10 R-3). A version that adds, removes or
+ * moves a session of a shift (a new record, a removal, a changed start or shift) works the person's other sessions of
+ * that shift out again; one whose lateness changes gets a new version naming what caused it, and its MAX facts follow.
+ */
+async function relateOtherSessions(tx: Tx, previous: RecordRow | null, version: RecordRow, meta: VersionMeta) {
+  const moved =
+    previous === null ||
+    version.versionReason === 'VOIDED' ||
+    previous.startAt.getTime() !== version.startAt.getTime() ||
+    previous.shiftKey !== version.shiftKey;
+  const shiftKeys = [...new Set([previous?.shiftKey, version.shiftKey].filter((key): key is string => !!key))];
+  if (!moved || shiftKeys.length === 0) return;
+  const others = await tx.$queryRaw<{ id: string }[]>`
+    SELECT t.id FROM time_records t
+    WHERE t.unit_id = ${version.unitId}::uuid AND t.employee_id = ${version.employeeId}::uuid
+      AND t.shift_key = ANY(${shiftKeys}::uuid[]) AND t.record_key <> ${version.recordKey}::uuid
+      AND t.version_reason <> 'VOIDED'
+      AND NOT EXISTS (SELECT 1 FROM time_records n WHERE n.record_key = t.record_key AND n.version_no > t.version_no)
+    ORDER BY t.start_at`;
+  for (const { id } of others) {
+    const other = await versionRow(tx, id);
+    const content = contentOf(other);
+    const lateness = await latenessOf(tx, content);
+    if (lateness.lateMinutes === other.lateMinutes && lateness.lateBeyondTolerance === other.lateBeyondTolerance) continue;
+    await writeRecordVersion(tx, other, content, {
+      reason: meta.reason === 'VOIDED' ? 'CORRECTION_APPROVED' : meta.reason,
+      // Not the press's event: a press answers by the one version it made (`resultOf`).
+      causedByCorrectionId: meta.causedByCorrectionId ?? null,
+      createdById: meta.createdById,
+      now: meta.now,
+      recomputeLateness: true,
+    });
+  }
 }

@@ -195,7 +195,7 @@ async function lateWithRequest(name: string) {
 }
 
 describe('P11-01 (C-01): a lateness fact once the hotel left Live', () => {
-  it.fails('P11-01a the approval in Pilot withdraws the fact written while Live', async () => {
+  it('P11-01a the approval in Pilot withdraws the fact written while Live', async () => {
     const { p, late, made } = await lateWithRequest('Pia');
     const ctx = await at(director);
     await inStage('PILOT', new Date('2026-01-01T00:00:00Z'), () =>
@@ -210,7 +210,7 @@ describe('P11-01 (C-01): a lateness fact once the hotel left Live', () => {
     expect(facts.find((f) => f.signalType === 'LATENESS_WITHDRAWN')?.withdrawsSignalId).toBe(late?.id);
   });
 
-  it.fails('P11-01b the approval after Live began again (stage_since after the work day) withdraws it', async () => {
+  it('P11-01b the approval after Live began again (stage_since after the work day) withdraws it', async () => {
     const { p, late, made } = await lateWithRequest('Paul');
     const dayAfter = new Date(Date.parse(`${DAY}T00:00:00Z`) + 2 * 86_400_000);
     await inStage('PRODUCTION', dayAfter, async () =>
@@ -231,7 +231,7 @@ describe('P11-01 (C-01): a lateness fact once the hotel left Live', () => {
 });
 
 describe('P11-02 (C-02): the month number counts corrections from before Live', () => {
-  it('P11-02 shows: two employee-caused approvals before Live make the first one while Live number 3, at the threshold', async () => {
+  it('P11-02 (R-2): two employee-caused approvals before Live get no number; the first one while Live is number 1, below the threshold', async () => {
     const month = DAY.slice(0, 7);
     const before = [`${month}-02`, `${month}-03`];
     const liveSince = `${month}-10`;
@@ -270,43 +270,40 @@ describe('P11-02 (C-02): the month number counts corrections from before Live', 
     out(
       `P11-02 Live since ${liveSince}; approvals on ${[...before, liveDay].join(', ')}: ordinals ${ordinals.join(',')}; facts ${factLine(facts)}; message max=${max}`,
     );
-    expect(ordinals).toEqual([1, 2, 3]);
+    expect(ordinals).toEqual([null, null, 1]);
     expect(facts).toHaveLength(1);
-    expect(facts[0]?.value).toEqual({ ordinalInMonth: 3, threshold: 3 });
-    expect(max).toBe('yes');
+    expect(facts[0]?.value).toEqual({ ordinalInMonth: 1, threshold: 3 });
+    expect(max).toBe('no');
   });
 });
 
 describe('P11-04 (B-01, C-05): the lateness of a shift’s other session', () => {
-  it.fails(
-    'P11-04a a missing morning approved before a late afternoon: the afternoon is no longer late and its fact is withdrawn',
-    async () => {
-      const p = await person('Ada');
-      await shift(p.employeeId, '09:00', '17:00');
-      await worked(p, '13:00', '17:00');
-      const afternoon = await current(p.employeeId);
-      const [late] = await factsOf(p.employeeId);
-      const made = await ask(p, {
-        target: 'MISSING_RECORD',
-        requestedValue: { startAt: t('09:00').toISOString(), endAt: t('12:00').toISOString(), pauses: [] },
-      });
-      const decided = await decideCorrection(await at(director), made.id, {
-        outcome: 'APPROVE',
-        cause: 'TECHNICAL',
-        version: made.version,
-      });
-      const morning = await system((tx) => tx.timeRecord.findUniqueOrThrow({ where: { id: decided.recordVersionId as string } }));
-      const after = await latest(afternoon.recordKey);
-      const facts = await factsOf(p.employeeId);
-      out(
-        `P11-04a before: afternoon late=${afternoon.lateMinutes} beyond=${afternoon.lateBeyondTolerance} fact=${late?.signalType}; morning approved shiftKey same=${morning.shiftKey === afternoon.shiftKey} late=${morning.lateMinutes}; afternoon now v${after.versionNo} late=${after.lateMinutes} beyond=${after.lateBeyondTolerance}; facts: ${factLine(facts)}`,
-      );
-      expect(late?.signalType).toBe('LATENESS');
-      expect(morning.shiftKey).toBe(afternoon.shiftKey);
-      expect(after.lateBeyondTolerance).toBe(false);
-      expect(facts.find((f) => f.signalType === 'LATENESS_WITHDRAWN')?.withdrawsSignalId).toBe(late?.id);
-    },
-  );
+  it('P11-04a a missing morning approved before a late afternoon: the afternoon is no longer late and its fact is withdrawn', async () => {
+    const p = await person('Ada');
+    await shift(p.employeeId, '09:00', '17:00');
+    await worked(p, '13:00', '17:00');
+    const afternoon = await current(p.employeeId);
+    const [late] = await factsOf(p.employeeId);
+    const made = await ask(p, {
+      target: 'MISSING_RECORD',
+      requestedValue: { startAt: t('09:00').toISOString(), endAt: t('12:00').toISOString(), pauses: [] },
+    });
+    const decided = await decideCorrection(await at(director), made.id, {
+      outcome: 'APPROVE',
+      cause: 'TECHNICAL',
+      version: made.version,
+    });
+    const morning = await system((tx) => tx.timeRecord.findUniqueOrThrow({ where: { id: decided.recordVersionId as string } }));
+    const after = await latest(afternoon.recordKey);
+    const facts = await factsOf(p.employeeId);
+    out(
+      `P11-04a before: afternoon late=${afternoon.lateMinutes} beyond=${afternoon.lateBeyondTolerance} fact=${late?.signalType}; morning approved shiftKey same=${morning.shiftKey === afternoon.shiftKey} late=${morning.lateMinutes}; afternoon now v${after.versionNo} late=${after.lateMinutes} beyond=${after.lateBeyondTolerance}; facts: ${factLine(facts)}`,
+    );
+    expect(late?.signalType).toBe('LATENESS');
+    expect(morning.shiftKey).toBe(afternoon.shiftKey);
+    expect(after.lateBeyondTolerance).toBe(false);
+    expect(facts.find((f) => f.signalType === 'LATENESS_WITHDRAWN')?.withdrawsSignalId).toBe(late?.id);
+  });
 
   it('P11-04a control: the morning clocked first, the afternoon is not late and has no fact', async () => {
     const p = await person('Abe');
@@ -321,7 +318,7 @@ describe('P11-04 (B-01, C-05): the lateness of a shift’s other session', () =>
     expect(facts).toEqual([]);
   });
 
-  it.fails('P11-04b the early first session removed: the second, at 08:30, is late with a fact', async () => {
+  it('P11-04b the early first session removed: the second, at 08:30, is late with a fact', async () => {
     const p = await person('Bea');
     await shift(p.employeeId, '08:00', '16:00');
     await worked(p, '07:50', '07:55');

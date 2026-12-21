@@ -131,12 +131,13 @@ async function openLateness(tx: Tx, recordKey: string) {
 
 /**
  * T-23, T-36: the lateness facts of a new version. Lateness beyond tolerance that is new (or of other minutes) writes a
- * fact; lateness that ends, changes or goes with a removed record withdraws the fact before, naming it (never deleted).
+ * fact where the hotel is Live since the work day; lateness that ends, changes or goes with a removed record withdraws
+ * the open fact before, naming it (never deleted), whatever the hotel's stage now (review 11 F-01).
  */
 export async function latenessFacts(tx: Tx, previous: RecordRow | null, version: RecordRow, now: Date): Promise<void> {
   const was = previous?.lateBeyondTolerance ? previous.lateMinutes : null;
   const is = version.versionReason !== 'VOIDED' && version.lateBeyondTolerance ? version.lateMinutes : null;
-  if (was === is || !(await timeLiveOn(tx, version.unitId, version.workDate))) return;
+  if (was === is) return;
   const fact = {
     unitId: version.unitId,
     employeeId: version.employeeId,
@@ -153,7 +154,7 @@ export async function latenessFacts(tx: Tx, previous: RecordRow | null, version:
         data: { ...fact, id: newId(), signalType: 'LATENESS_WITHDRAWN', withdrawsSignalId: before.id, value: { lateMinutes: is ?? 0 } },
       });
   }
-  if (is !== null)
+  if (is !== null && (await timeLiveOn(tx, version.unitId, version.workDate)))
     await tx.timeMaxSignal.create({
       data: { ...fact, id: newId(), signalType: 'LATENESS', value: { lateMinutes: is, toleranceMinutes: version.toleranceMinutes } },
     });

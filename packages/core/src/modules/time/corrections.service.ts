@@ -24,7 +24,7 @@ import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { lockEmployee } from '../hr/shared';
 import { cancelApproval, closeApproval } from '../../platform/approvals/approvals.service';
-import { correctionFact } from './automatic';
+import { correctionFact, timeLiveOn } from './automatic';
 import { openCorrectionApproval, tellPerson } from './correction-messages';
 import { assignmentDepartment, matchShift, worksOn } from './clock.service';
 import { contentOf, latenessFor, versionRow, writeRecordVersion, type PauseDraft, type RecordRow, type VersionContent } from './records';
@@ -534,13 +534,20 @@ export interface DecisionResult {
   recordVersionId: string | null;
 }
 
-/** T-22: the approved employee-caused corrections of the person in the hotel and calendar month, this one included. */
-async function ordinalIn(tx: Tx, unitId: string, employeeId: string, workDate: Date): Promise<number> {
+/**
+ * T-22, review 11 F-09 (R-2): the number of an approved employee-caused correction among the person's in the hotel and
+ * calendar month that count for MAX (those that wrote a fact), this one included; null where this one does not count
+ * (the hotel not Live since the work day, T-36): it gets no number.
+ */
+async function ordinalIn(tx: Tx, unitId: string, employeeId: string, workDate: Date): Promise<number | null> {
+  if (!(await timeLiveOn(tx, unitId, workDate))) return null;
   const month = `${dayOf(workDate).slice(0, 7)}-01`;
   const rows = await tx.$queryRaw<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM correction_requests
-    WHERE unit_id = ${unitId}::uuid AND employee_id = ${employeeId}::uuid AND state = 'APPROVED' AND cause = 'EMPLOYEE'
-      AND work_date >= ${month}::date AND work_date < (${month}::date + interval '1 month')`;
+    SELECT count(*)::int AS n FROM correction_requests c
+    WHERE c.unit_id = ${unitId}::uuid AND c.employee_id = ${employeeId}::uuid AND c.state = 'APPROVED' AND c.cause = 'EMPLOYEE'
+      AND c.work_date >= ${month}::date AND c.work_date < (${month}::date + interval '1 month')
+      AND EXISTS (SELECT 1 FROM time_max_signals s WHERE s.signal_type = 'EMPLOYEE_CAUSED_CORRECTION'
+                    AND s.source_entity_type = 'CorrectionRequest' AND s.source_entity_id = c.id)`;
   return (rows[0]?.n ?? 0) + 1;
 }
 
