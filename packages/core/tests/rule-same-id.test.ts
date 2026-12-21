@@ -75,6 +75,7 @@ import { berlinDate, berlinDayTime } from '../src/platform/dates';
 import { authTx, startSession } from '../src/modules/auth/session.service';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { ownerPool, ownerQuery } from '../src/testing';
+import { holdLine, holdThen } from '../src/testing/hold';
 import { assignRole, createUnit, createUser, dayFromToday, functionValues, moduleLive, system } from './helpers';
 
 const pool = ownerPool();
@@ -146,6 +147,11 @@ interface Row {
   alsoAllowed?: string[];
   /** The same call with an id that is a record of someone the caller cannot see: answers NOT_FOUND. */
   foreign?: () => Promise<{ id: string; again: (id: string) => Promise<unknown> }>;
+  /**
+   * Review 11 F-38: the person whose lock the route takes first, and a round of its own: the same request twice is also
+   * played with a real hold (both seen waiting on that lock, then let go together).
+   */
+  held?: { employee: () => string; round: number };
 }
 
 const ownBank = (n: number) => ({ accountHolder: `Probe ${n}`, iban: 'DE89 3704 0044 0532 0130 00' });
@@ -375,6 +381,7 @@ const rows: Row[] = [
     route: 'time/corrections/[id]',
     table: 'correction_requests',
     make: async (id, n) => requestCorrection(await as(anna), id, missingDay(unitA, dayFromToday(-2 - n))),
+    held: { employee: () => annaEmployee, round: -1 },
     foreign: async () => {
       const id = newId();
       await requestCorrection(await as(berta), id, missingDay(unitB, dayFromToday(-2)));
@@ -388,6 +395,7 @@ const rows: Row[] = [
     table: 'time_records',
     column: 'record_key',
     make: async (id, n) => editRecord(await as(directorA), id, enteredDay(unitA, annaEmployee, dayFromToday(-14 - n))),
+    held: { employee: () => annaEmployee, round: ROUNDS },
     foreign: async () => {
       const id = newId();
       await editRecord(await as(directorB), id, enteredDay(unitB, bertaEmployee, dayFromToday(-14)));
@@ -1116,6 +1124,26 @@ describe('X-19: an id that exists already gets a declared answer', () => {
         expect(Number(count[0]?.n)).toBe(1);
       }
     });
+
+    if (row.held) {
+      const held = row.held;
+      it(`${row.route}: the same request twice, both held at the person's lock and let go together, is one record`, async () => {
+        const id = newId();
+        const answers: string[] = [];
+        const hold = await holdThen(
+          ['SELECT 1 FROM employees WHERE id = $1 FOR NO KEY UPDATE', [held.employee()]],
+          () => Promise.all([answer(row.make(id, held.round)), answer(row.make(id, held.round))]).then((both) => answers.push(...both)),
+          null,
+          2,
+        );
+        expect(hold.waited, holdLine(hold)).toBe(true);
+        expect(answers).toEqual(['ok', 'ok']);
+        const count = await ownerQuery<{ n: string }>(pool, `SELECT count(*) AS n FROM ${row.table} WHERE ${row.column ?? 'id'} = $1`, [
+          id,
+        ]);
+        expect(Number(count[0]?.n)).toBe(1);
+      });
+    }
 
     if (row.foreign) {
       const foreign = row.foreign;

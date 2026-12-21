@@ -392,7 +392,7 @@ describe('fix round part 1: the window, the message, the security log', () => {
     clearGrantCache();
     const phone = await newPhone('Alert');
     for (let i = 0; i < 5; i += 1) await answer(identify(kiosk(time(WED, '09:00'), phone), await unusedPin()));
-    await deliverNotifications();
+    await deliverNotifications({ recordId: phone.id });
     const told = (userId: string) =>
       system((tx) =>
         tx.notification.count({ where: { recipientUserId: userId, eventTypeKey: 'time.kiosk.pin-paused', entityId: phone.id } }),

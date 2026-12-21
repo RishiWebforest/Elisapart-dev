@@ -434,7 +434,9 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
   SupportAccessGrant: { none: 'of the group (admin.support_access_manage)' },
   Setting: { none: 'of the group' },
   Department: { none: 'the central list; a name is no hotel’s' },
-  ApprovalRequest: { none: 'decided with a group right; the asker sees their own' },
+  ApprovalRequest: {
+    none: 'My Approvals: a group source is decided with a group right; a hotel source (the time correction) through its own rule in its hotel, with the department, the person and the module stage (`decidable`, `time-approvals.test.ts`, probe P11-20); no reader of two hotels yet',
+  },
   LegalHold: { none: 'of the group (admin.retention_manage)' },
   RetentionCandidate: { none: 'of the group (admin.retention_manage)' },
   ImportJob: { none: 'of the group until a hotel imports (build step 3)' },

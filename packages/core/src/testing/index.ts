@@ -111,7 +111,12 @@ export async function indexSearch(): Promise<number> {
   return done;
 }
 
-export async function deliverNotifications(): Promise<number> {
+/**
+ * Runs the waiting fan-outs, as the worker would. With `only.recordId`, only those about that record: the
+ * other files' messages stay for them (a message to the holders of a group right reaches every Super Admin
+ * the suite has made, so running other files' fan-outs makes a test slow under load).
+ */
+export async function deliverNotifications(only?: { recordId: string }): Promise<number> {
   const { runFanout } = await import('../platform/notifications/fanout.service');
   const pool = ownerPool();
   let done = 0;
@@ -119,8 +124,10 @@ export async function deliverNotifications(): Promise<number> {
     for (;;) {
       const jobs = await pool.query<{ id: string; data: unknown; created_on: Date }>(
         `DELETE FROM pgboss.job WHERE id IN (
-           SELECT id FROM pgboss.job WHERE name = 'notifications.fanout' AND state = 'created' ORDER BY created_on, id LIMIT 50)
+           SELECT id FROM pgboss.job WHERE name = 'notifications.fanout' AND state = 'created'
+             AND ($1::text IS NULL OR data->>'recordId' = $1) ORDER BY created_on, id LIMIT 50)
          RETURNING id, data, created_on`,
+        [only?.recordId ?? null],
       );
       if (jobs.rowCount === 0) {
         // The sends these queued: tests run `sendDuePushes` themselves.

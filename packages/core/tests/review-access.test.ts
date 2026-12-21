@@ -908,7 +908,13 @@ describe('accounts: happy paths, validation and state', () => {
     expect(support.accounts.every((a) => a.kind === 'SUPPORT')).toBe(true);
     const external = await listAccounts(sa, { filter: 'EXTERNAL', limit: 100 });
     expect(external.accounts.every((a) => ['PAYROLL_OFFICE', 'TAX_OFFICE', 'OWNER_INVESTOR'].includes(a.kind))).toBe(true);
-    const inB = (await listAccounts(sa, { unitId: unitB, limit: 100 })).accounts.map((a) => a.id);
+    // Every page: the hotel's list also holds the group's accounts, and other files make many of them.
+    const inB: string[] = [];
+    for (let page = 1; ; page += 1) {
+      const listed = await listAccounts(sa, { unitId: unitB, limit: 100, page });
+      inB.push(...listed.accounts.map((a) => a.id));
+      if (page >= Math.ceil(listed.pagination.total / 100)) break;
+    }
     expect(inB).toContain(employeeB);
     expect(inB).not.toContain(employeeA);
     const { displayName } = await system((tx) => tx.user.findUniqueOrThrow({ where: { id: employeeB } }));

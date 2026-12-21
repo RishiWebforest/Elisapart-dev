@@ -278,6 +278,32 @@ describe('T-34 at the same moment', () => {
     expect(results.sort()).toEqual([0, 1]);
     expect((await correctionsOf(ida.employeeId)).map((c) => c.origin)).toEqual(['SYSTEM_STALE_SESSION']);
   });
+
+  // Review 11 F-38: the catch-up and a press of the same person, held at the person's lock and let go together.
+  it('the catch-up against a press: one correction for the closed session, the new session open', async () => {
+    const jon = await person('Jon');
+    await shift(jon.employeeId, '08:00', '16:00');
+    await press(jon, 'WORK_START', '08:00');
+    await inStage('OFF', t('13:00'), () => closeStaleSessions(t('13:05'), [unitId]));
+    const answers: string[] = [];
+    const run = () =>
+      Promise.all([
+        openMissedCorrections(EVENING, [unitId]).then((r) => `opened ${r.correctionsOpened}`),
+        press(jon, 'WORK_START', '17:00').then(
+          () => 'press ok',
+          (error: unknown) => `press ${(error as { code?: string }).code ?? String(error)}`,
+        ),
+      ]).then((both) => answers.push(...both));
+    const held = await holdThen(['SELECT 1 FROM employees WHERE id = $1 FOR NO KEY UPDATE', [jon.employeeId]], run, null, 2);
+    expect(held.waited, holdLine(held)).toBe(true);
+    expect(answers).toEqual(['opened 1', 'press ok']);
+    expect((await correctionsOf(jon.employeeId)).map((c) => c.origin)).toEqual(['SYSTEM_STALE_SESSION']);
+    const open = await system(
+      (tx) => tx.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM time_record_current WHERE employee_id = ${jon.employeeId}::uuid AND end_at IS NULL`,
+    );
+    expect(open[0]?.n).toBe(1);
+  });
 });
 
 describe('T-23, T-22, T-36: the MAX facts', () => {

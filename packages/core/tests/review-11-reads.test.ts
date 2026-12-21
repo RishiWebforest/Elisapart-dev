@@ -324,6 +324,7 @@ const listedInMyRecords = async (p: Person, correctionId: string) =>
   (await myRecords(await at(p.account), MONTH)).days.some((d) => d.corrections.some((c) => c.id === correctionId));
 
 describe('P11-21 EMP-05 and open corrections with no record or shift', () => {
+  // KNOWN-ISSUE: F-20 (review 11): EMP-05 does not show some open corrections
   it.fails('P11-21 (a) a missing day asked on a day with no shift is in myRecords', async () => {
     const A = hotels.A;
     const p = await person('Mira', A);
@@ -336,6 +337,7 @@ describe('P11-21 EMP-05 and open corrections with no record or shift', () => {
     expect(seen).toBe(true);
   });
 
+  // KNOWN-ISSUE: F-20 (review 11): EMP-05 does not show some open corrections
   it.fails('P11-21 (c) an automatic correction of a record the director removed: listed or closed, not completable', async () => {
     const A = hotels.A;
     const p = await person('Rolf', A);

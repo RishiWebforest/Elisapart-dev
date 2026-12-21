@@ -180,7 +180,9 @@ describe('offboarding (OF-1 to OF-5)', () => {
     await runLifecycleTick(undefined, { only: [employee.id] });
     // Both lead times (28 and 7 days) have come: one message each, not one per run.
     expect(await jobs('hr.offboarding.alert', employee.id)).toBe(2);
-  });
+    // The alert goes to everyone who manages offboarding: in the full suite every Super Admin another file
+    // made (over 200), one rights build each, so under load the fan-out takes longer than the default.
+  }, 60_000);
 
   it('the job deactivates the person after the exit and the delay: account and roles; nothing is deleted', async () => {
     const { employee, account } = await leaver(-20);

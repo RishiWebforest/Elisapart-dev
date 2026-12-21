@@ -180,7 +180,8 @@ function EditForm({
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A missing day gets its record key here, kept until the server answers (the same key again is one change).
+  // A missing day gets its record key here, kept until the server answers: the same key sent again without a version
+  // answers the change it made (review 11 F-14).
   const newKey = useRef(newId());
 
   // Review 11 F-05 (D-4): a typed time is built on the day of the session (its start, else the shift's start).

@@ -453,6 +453,7 @@ describe('P11-29 a press against the switch-off of the time module', () => {
         SELECT count(*)::int AS n FROM time_record_current WHERE unit_id = ${unitId}::uuid AND employee_id = ${employeeId}::uuid AND end_at IS NULL`,
     ).then((r) => r[0]?.n ?? 0);
 
+  // KNOWN-ISSUE: F-32 (review 11): a press can be saved after a switch-off's close has run
   it.fails('P11-29 a WORK_START that read the module on and waited while it was switched off leaves no open session', async () => {
     const I = hotels.I;
     const p = await person('Ilka', I);

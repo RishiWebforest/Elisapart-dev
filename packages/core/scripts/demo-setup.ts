@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'dotenv';
 import pg from 'pg';
+import { generateVAPIDKeys } from 'web-push';
 
 // `--client` (pnpm demo:client-setup, docs/plans/gastromatic-demo.md): the client demo, invented people shaped
 // like the client's staff, in a database of its own; the demo above stays as it is.
@@ -27,11 +28,13 @@ const withDatabase = (url: string | undefined) => {
 };
 const appUrl = withDatabase(dev.DATABASE_URL);
 const ownerUrl = withDatabase(dev.DATABASE_OWNER_URL);
-// Written anew each time: everything in it is derived from .env.development, except the reception phone's PIN secret,
-// which is new for each demo database (step 6, part 3: the demo gives PINs; a secret is never shared with another
-// environment, and the PINs of the database before go with it).
+// Written anew each time: everything in it is derived from .env.development, except its secrets, which are new for
+// each demo database (a secret is never shared with another environment): the reception phone's PIN secret (step 6,
+// part 3: the demo gives PINs, and the PINs of the database before go with it) and the push key pair (review 11 F-39:
+// the devices of the database before subscribe again).
 const pinPepper = randomBytes(32).toString('base64url');
 process.env.KIOSK_PIN_PEPPER = pinPepper;
+const push = generateVAPIDKeys();
 {
   writeFileSync(
     envFile,
@@ -47,8 +50,10 @@ process.env.KIOSK_PIN_PEPPER = pinPepper;
       'MAIL_TRANSPORT=file',
       // The reception phone's PIN secret, made for this database by the setup.
       `KIOSK_PIN_PEPPER=${pinPepper}`,
-      // Push keys, when the development file has them (pnpm push:keys); without them pushes are only logged.
-      ...(['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT'] as const).flatMap((key) => (dev[key] ? [`${key}=${dev[key]}`] : [])),
+      // The push key pair, made for this database by the setup; the subject (not a secret) as in the development file.
+      `VAPID_PUBLIC_KEY=${push.publicKey}`,
+      `VAPID_PRIVATE_KEY=${push.privateKey}`,
+      `VAPID_SUBJECT=${dev.VAPID_SUBJECT ?? 'mailto:push@elisapart.invalid'}`,
       '',
     ].join('\n'),
     { mode: 0o600 },

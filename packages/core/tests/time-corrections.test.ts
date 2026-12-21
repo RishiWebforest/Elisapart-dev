@@ -658,3 +658,93 @@ describe('T-24: the admin changes a record directly', () => {
     );
   });
 });
+
+// Review 11 F-38: the decision at the same moment as the other writers of the person's time, each held at the person's
+// lock and let go together (both seen waiting).
+describe('T-20, T-19, T-8: a decision at the same moment', () => {
+  const LOCK = 'SELECT 1 FROM employees WHERE id = $1 FOR NO KEY UPDATE';
+  const answerOf = (promise: Promise<unknown>) =>
+    promise.then(
+      () => 'ok',
+      (error: unknown) => (error as { code?: string }).code ?? String(error),
+    );
+  const approvalOf = (correctionId: string) =>
+    system((tx) => tx.approvalRequest.findFirstOrThrow({ where: { entityType: 'CorrectionRequest', entityId: correctionId } }));
+
+  it('a decision against the withdrawal: one wins, the other is "already decided"; My Approvals agrees', async () => {
+    const vera = await person('Vera');
+    await shift(vera.employeeId, '08:00', '16:00');
+    await worked(vera, '08:00', '16:00');
+    const { recordKey } = await current(vera.employeeId);
+    const c = await ask(vera, { recordKey, target: 'WORK_END', requestedValue: { at: t('16:20').toISOString() } });
+    const answers: string[] = [];
+    const run = async () => {
+      const [dir, own] = [await at(director), await at(vera.account)];
+      answers.push(
+        ...(await Promise.all([
+          answerOf(decideCorrection(dir, c.id, { outcome: 'REJECT', reason: 'Nicht belegt', version: c.version })),
+          answerOf(withdrawCorrection(own, c.id, { version: c.version })),
+        ])),
+      );
+    };
+    const held = await holdThen([LOCK, [vera.employeeId]], run, null, 2);
+    expect(held.waited, holdLine(held)).toBe(true);
+    expect([...answers].sort()).toEqual(['ALREADY_DECIDED', 'ok']);
+    const row = await system((tx) => tx.correctionRequest.findUniqueOrThrow({ where: { id: c.id } }));
+    const approval = await approvalOf(c.id);
+    expect(row.state).toBe(answers[0] === 'ok' ? 'REJECTED' : 'WITHDRAWN');
+    expect(approval.status).toBe(row.state === 'REJECTED' ? 'REJECTED' : 'CANCELLED');
+  });
+
+  it('two decisions of one correction: one version, one decision', async () => {
+    const wim = await person('Wim');
+    await shift(wim.employeeId, '08:00', '16:00');
+    await worked(wim, '08:00', '16:00');
+    const { recordKey } = await current(wim.employeeId);
+    const c = await ask(wim, { recordKey, target: 'WORK_END', requestedValue: { at: t('16:20').toISOString() } });
+    const answers: string[] = [];
+    const run = async () => {
+      const dir = await at(director);
+      answers.push(
+        ...(await Promise.all(
+          [1, 2].map(() => answerOf(decideCorrection(dir, c.id, { outcome: 'APPROVE', cause: 'ADMIN', version: c.version }))),
+        )),
+      );
+    };
+    const held = await holdThen([LOCK, [wim.employeeId]], run, null, 2);
+    expect(held.waited, holdLine(held)).toBe(true);
+    expect([...answers].sort()).toEqual(['ALREADY_DECIDED', 'ok']);
+    const versions = await system((tx) => tx.timeRecord.count({ where: { recordKey, versionReason: 'CORRECTION_APPROVED' } }));
+    expect(versions).toBe(1);
+    expect((await current(wim.employeeId)).endAt?.toISOString()).toBe(t('16:20').toISOString());
+  });
+
+  it('a decision against a press at the reception phone: both are written, the record and the new session apart', async () => {
+    const xia = await person('Xia');
+    await shift(xia.employeeId, '08:00', '12:00');
+    await worked(xia, '08:00', '12:00');
+    const { recordKey } = await current(xia.employeeId);
+    const c = await ask(xia, { recordKey, target: 'WORK_END', requestedValue: { at: t('12:10').toISOString() } });
+    const answers: string[] = [];
+    const run = async () => {
+      const dir = await at(director);
+      answers.push(
+        ...(await Promise.all([
+          answerOf(decideCorrection(dir, c.id, { outcome: 'APPROVE', cause: 'TECHNICAL', version: c.version })),
+          answerOf(press(xia, 'WORK_START', '18:00')),
+        ])),
+      );
+    };
+    const held = await holdThen([LOCK, [xia.employeeId]], run, null, 2);
+    expect(held.waited, holdLine(held)).toBe(true);
+    expect(answers).toEqual(['ok', 'ok']);
+    const rows = await system(
+      (tx) => tx.$queryRaw<{ record_key: string; end_at: Date | null }[]>`
+      SELECT record_key, end_at FROM time_record_current WHERE employee_id = ${xia.employeeId}::uuid ORDER BY start_at`,
+    );
+    expect(rows.map((r) => [r.record_key === recordKey, r.end_at?.toISOString() ?? null])).toEqual([
+      [true, t('12:10').toISOString()],
+      [false, null],
+    ]);
+  });
+});

@@ -47,6 +47,8 @@ export function RolesList({ list, catalogue, supportTab }: { list: RoleList; cat
   const say: Say = (key, values) => t(key as never, values as never);
   const [shown, setShown] = useState<RoleDetail | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
+  /** The groups of rights touched in the open form (they stay open). */
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [inUse, setInUse] = useState<RoleDetail | null>(null);
   const [errors, setErrors] = useState<FormErrors>(noErrors);
   const [problem, setProblem] = useState<string | null>(null);
@@ -92,19 +94,24 @@ export function RolesList({ list, catalogue, supportTab }: { list: RoleList; cat
   }
 
   async function chooseBase(basedOnRoleId: string, current: Editing) {
-    setEditing({ ...current, basedOnRoleId });
+    setEditing((now) => (now ? { ...now, basedOnRoleId } : now));
     if (!basedOnRoleId || current.role) return;
-    // A new role starts with the ordinary rights of its base; untick what it should not have.
+    // A new role starts with the ordinary rights of its base; untick what it should not have. Review 11 F-40: the base's
+    // rights join the ticks made while they loaded (the form as it is then, not as it was when the base was chosen).
     try {
       const base = await api<RoleDetail>(`/admin/roles/${basedOnRoleId}`);
-      setEditing({ ...current, basedOnRoleId, keys: base.permissions.map((p) => p.key).filter((key) => !sensitiveKeys.has(key)) });
+      const keys = base.permissions.map((p) => p.key).filter((key) => !sensitiveKeys.has(key));
+      setEditing((now) =>
+        now && !now.role && now.basedOnRoleId === basedOnRoleId ? { ...now, keys: [...new Set([...now.keys, ...keys])] } : now,
+      );
     } catch {
-      setEditing({ ...current, basedOnRoleId });
+      // The base stays chosen; its rights are ticked by hand.
     }
   }
 
   function closeEditing() {
     setEditing(null);
+    setTouched(new Set());
     setErrors(noErrors);
     setBusy(false);
   }
@@ -160,8 +167,14 @@ export function RolesList({ list, catalogue, supportTab }: { list: RoleList; cat
     else void setActive(role, false);
   }
 
-  const toggle = (current: Editing, key: string) =>
-    setEditing({ ...current, keys: current.keys.includes(key) ? current.keys.filter((k) => k !== key) : [...current.keys, key] });
+  const rowOfKey = (key: string) => ordinary.find((p) => p.key === key)?.rowKey ?? '';
+  const toggle = (current: Editing, key: string) => {
+    setTouched((rows) => new Set(rows).add(rowOfKey(key)));
+    setEditing((now) => {
+      const keys = (now ?? current).keys;
+      return { ...(now ?? current), keys: keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key] };
+    });
+  };
 
   const openEnded = inUse?.holderList.filter((h) => h.endsAt === null) ?? [];
   const latestEnd = inUse?.holderList
@@ -320,7 +333,10 @@ export function RolesList({ list, catalogue, supportTab }: { list: RoleList; cat
                     id="role-name"
                     value={editing.name}
                     invalid={Boolean(errors.fields.name)}
-                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      setEditing((now) => (now ? { ...now, name } : now));
+                    }}
                   />
                 </Field>
                 <Field label={`${t('field-base')} *`} htmlFor="role-base" error={errors.fields.basedOnRoleId} hint={t('base-hint')}>
@@ -347,7 +363,8 @@ export function RolesList({ list, catalogue, supportTab }: { list: RoleList; cat
                 const permissions = ordinary.filter((p) => p.rowKey === row);
                 const ticked = permissions.filter((p) => editing.keys.includes(p.key)).length;
                 return (
-                  <details key={row} className="rounded-md border border-border px-3 py-2" open={ticked > 0}>
+                  // Review 11 F-40: a group stays open while it is touched (unticking its last right does not fold it).
+                  <details key={row} className="rounded-md border border-border px-3 py-2" open={ticked > 0 || touched.has(row)}>
                     <summary className="cursor-pointer text-sm font-medium">
                       {rowName(row)}
                       <span className="ms-2 text-xs font-normal text-fg-muted">
