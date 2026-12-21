@@ -41,12 +41,15 @@ export function RetentionPage({
   due,
   state,
   viewing,
+  time = false,
   contact = null,
 }: {
   overview: RetentionOverview;
   due: { items: DueRow[]; pagination: { page: number; limit: number; total: number } };
   state: string | null;
   viewing: boolean;
+  /** SA-20's tab (step 6, part 4): the person holds time.standards_central. */
+  time?: boolean;
   /** Slice 2g (DP-1): the privacy contact shown on My data & privacy; null for who may not set it. */
   contact?: { name: string; email: string } | null;
 }) {
@@ -179,7 +182,7 @@ export function RetentionPage({
           )
         }
       />
-      <RulesTabs current="/settings/retention" retention />
+      <RulesTabs current="/settings/retention" retention time={time} />
       <Alert tone="neutral" title={t('nothing-deleted')}>
         {t('nothing-deleted-text')}
       </Alert>

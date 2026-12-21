@@ -21,6 +21,7 @@ export default async function Page() {
       initial={JSON.parse(JSON.stringify(rules))}
       viewing={Boolean(ctx.viewAs)}
       retention={holdsGroupRight(overview, 'admin.retention_manage')}
+      time={holdsGroupRight(overview, 'time.standards_central')}
     />
   );
 }

@@ -292,6 +292,16 @@ export const PAGES: readonly PageDef[] = [
   },
   // SA-11 (slice 2b): the central rules; its first tab is notifications and reminders.
   { key: 'rules', href: '/settings/notifications', section: 'system', module: 'admin', groupRight: 'admin.settings_central' },
+  // SA-20 (step 6, part 4, slice 4c-2; T-48, D-10): the central time and roster standards, the first tab of "Rules".
+  {
+    key: 'time-standards',
+    href: '/settings/time',
+    section: 'system',
+    module: 'admin',
+    groupRight: 'time.standards_central',
+    hidden: true,
+    entry: 'rules',
+  },
   // SA-15 (slice 2f, RT-1 to RT-6): a tab next to the notification rules.
   {
     key: 'retention',

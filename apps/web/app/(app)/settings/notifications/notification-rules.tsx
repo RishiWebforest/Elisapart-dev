@@ -55,11 +55,14 @@ export function NotificationRules({
   initial,
   viewing,
   retention = false,
+  time = false,
 }: {
   initial: NotificationRulesView;
   viewing: boolean;
   /** The person may also open the Retention tab (slice 2f). */
   retention?: boolean;
+  /** The person may also open SA-20 (step 6, part 4). */
+  time?: boolean;
 }) {
   const t = useTranslations('rules');
   const tCommon = useTranslations('common');
@@ -168,7 +171,7 @@ export function NotificationRules({
           )
         }
       />
-      <RulesTabs current="/settings/notifications" retention={retention} />
+      <RulesTabs current="/settings/notifications" retention={retention} time={time} />
       {notice ? <Alert tone="success" title={notice} /> : null}
       {problem ? <Alert tone="danger" title={problem} /> : null}
       {rules.upcoming.map((change) => (

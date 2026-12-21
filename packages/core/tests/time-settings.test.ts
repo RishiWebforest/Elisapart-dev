@@ -203,6 +203,15 @@ describe("ADM-18 and SA-20's reads", () => {
     expect(await answer(hotelTimeSettings(await as(employee.userId as string), unitA, 2026))).toBe('PERMISSION_DENIED');
   });
 
+  it('SA-20 opens for who holds the central standards right, under "Rules" (slice 4c-2)', async () => {
+    expect(await accessToPath(await as(superAdmin), '/settings/time', null)).toMatchObject({
+      page: 'time-standards',
+      entry: 'rules',
+      access: 'ok',
+    });
+    expect((await accessToPath(await as(director), '/settings/time', unitA)).access).toBe('no-access');
+  });
+
   it('SA-20: the central values with bounds and policy, and the hotels that differ', async () => {
     await setHotelDeadline(await as(directorB), { unitId: unitB, mode: 'HOURS_BEFORE_SHIFT', hours: 48 });
     const view = await timeStandards(await as(superAdmin));

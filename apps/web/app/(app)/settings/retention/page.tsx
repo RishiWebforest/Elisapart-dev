@@ -26,6 +26,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       due={JSON.parse(JSON.stringify(due))}
       state={state}
       viewing={Boolean(ctx.viewAs)}
+      time={(shell.permissions?.group ?? []).includes('time.standards_central')}
       contact={(shell.permissions?.group ?? []).includes('admin.settings_central') ? await privacyContact(ctx) : null}
     />
   );
