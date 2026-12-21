@@ -2072,6 +2072,7 @@
     "entity-template": "Vorlage",
     "entity-time-record": "Zeiteintrag",
     "entity-correction-request": "Zeitkorrektur",
+    "entity-public-holiday": "Feiertag des Hotels",
     "entity-unit": "Hotel",
     "entity-unit-department": "Abteilung im Hotel",
     "entity-unit-module": "Modul des Hotels",
@@ -2116,6 +2117,7 @@
     "field-copied": "Kopiert (Quelle, kopiert / übersprungen)",
     "field-corrects": "Korrektur zu",
     "field-data-categories": "Welche Daten",
+    "field-date": "Datum",
     "field-deadline-rule": "Bestätigungsfrist",
     "field-default-department": "Standard-Abteilung",
     "field-department": "Abteilung",
@@ -2151,6 +2153,7 @@
     "field-format": "Format",
     "field-forwarded-note": "An Support weitergegeben",
     "field-function": "Funktion",
+    "field-half-day": "Halber Tag",
     "field-head": "Abteilungsleitung",
     "field-head-from": "Leitung ab",
     "field-head-until": "Leitung endet",
@@ -2349,7 +2352,8 @@
     "value-year": "Jahre",
     "with-support-access": "mit Support-Zugang",
     "yes": "ja",
-    "field-month": "Monat"
+    "field-month": "Monat",
+    "field-switched-on": "Eingeschaltet"
   },
   "home": {
     "confirm-mandatory-notice-new-cleaning": "Pflichtmitteilung bestätigen: Neue Reinigungsstandards",

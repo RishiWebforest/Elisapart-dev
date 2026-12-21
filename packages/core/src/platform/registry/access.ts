@@ -177,7 +177,8 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
     case 'CorrectionRequest':
     case 'TimeRecord':
     case 'PresenceStatusEntry':
-    case 'Shift': {
+    case 'Shift':
+    case 'PublicHoliday': {
       const access = await import('../../modules/time/access');
       const answer =
         type === 'CorrectionRequest'
@@ -186,7 +187,9 @@ async function loaderFor(type: RecordType): Promise<Loader | null> {
             ? access.timeRecordAccess
             : type === 'PresenceStatusEntry'
               ? access.statusEntryAccess
-              : access.shiftAccess;
+              : type === 'PublicHoliday'
+                ? access.holidayAccess
+                : access.shiftAccess;
       return async (ctx, id) => {
         const found = await answer(ctx, id);
         return { unitId: found.unitId, historyUnits: [found.unitId], label: found.label, href: found.href, manage: found.manage };

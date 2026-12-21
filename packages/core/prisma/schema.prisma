@@ -35,34 +35,37 @@ enum UnitStatus {
 /// A hotel or the Central/Group entity: the tenant. PLAT-01, PLAT-09, PLAT-12, PLAT-51 · SA-01, SA-03.
 /// RLS: visible when its id is in app.unit_ids or the scope is system.
 model Unit {
-  rosterWeeks     RosterWeek[]
-  shifts          Shift[]
-  rosterVersions  RosterVersion[]
-  publishedShifts PublishedShift[]
-  shiftChanges    ShiftChange[]
-  id              String           @id @db.Uuid
-  type            UnitType
+  publicHolidays        PublicHoliday[]
+  kioskOfflineVerifiers KioskOfflineVerifier[]
+  kioskSyncBatches      KioskSyncBatch[]
+  rosterWeeks           RosterWeek[]
+  shifts                Shift[]
+  rosterVersions        RosterVersion[]
+  publishedShifts       PublishedShift[]
+  shiftChanges          ShiftChange[]
+  id                    String                 @id @db.Uuid
+  type                  UnitType
   /// 2–5 upper-case letters, used in every process number. Fixed for ever once codeFixedAt is set (trigger).
-  code            String           @unique(map: "units_code_key")
-  codeFixedAt     DateTime?        @map("code_fixed_at") @db.Timestamptz(6)
-  name            String
-  shortName       String           @map("short_name")
-  legalEntityName String?          @map("legal_entity_name")
-  street          String?
-  postalCode      String?          @map("postal_code")
-  city            String?
-  country         String           @default("DE")
+  code                  String                 @unique(map: "units_code_key")
+  codeFixedAt           DateTime?              @map("code_fixed_at") @db.Timestamptz(6)
+  name                  String
+  shortName             String                 @map("short_name")
+  legalEntityName       String?                @map("legal_entity_name")
+  street                String?
+  postalCode            String?                @map("postal_code")
+  city                  String?
+  country               String                 @default("DE")
   /// ISO 3166-2 subdivision, e.g. DE-BB; drives the public-holiday list.
-  federalState    String?          @map("federal_state")
-  timezone        String           @default("Europe/Berlin")
-  status          UnitStatus       @default(SETUP)
-  sortOrder       Int              @default(0) @map("sort_order")
-  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdById     String?          @map("created_by_id") @db.Uuid
-  updatedAt       DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedById     String?          @map("updated_by_id") @db.Uuid
-  version         Int              @default(1)
-  archivedAt      DateTime?        @map("archived_at") @db.Timestamptz(6)
+  federalState          String?                @map("federal_state")
+  timezone              String                 @default("Europe/Berlin")
+  status                UnitStatus             @default(SETUP)
+  sortOrder             Int                    @default(0) @map("sort_order")
+  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById           String?                @map("created_by_id") @db.Uuid
+  updatedAt             DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById           String?                @map("updated_by_id") @db.Uuid
+  version               Int                    @default(1)
+  archivedAt            DateTime?              @map("archived_at") @db.Timestamptz(6)
 
   jobRunLogs               JobRunLog[]
   createdBy                User?                   @relation("UnitCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "units_created_by_id_fkey")
@@ -396,17 +399,21 @@ model User {
   rosterMassUpdatesUndone RosterMassUpdate[]   @relation("RosterMassUpdateUndoneBy")
   rosterDraftComments     RosterDraftComment[]
 
-  kioskDevicesRegistered KioskDevice[]         @relation("KioskDeviceRegisteredBy")
-  kioskDevicesRevoked    KioskDevice[]         @relation("KioskDeviceRevokedBy")
-  kioskDevicesUpdated    KioskDevice[]         @relation("KioskDeviceUpdatedBy")
-  kioskPinsAssigned      KioskPin[]            @relation("KioskPinAssignedBy")
-  kioskPinsRevoked       KioskPin[]            @relation("KioskPinRevokedBy")
-  clockEventsCreated     ClockEvent[]          @relation("ClockEventCreatedBy")
-  timeRecordsCreated     TimeRecord[]          @relation("TimeRecordCreatedBy")
-  presenceEntriesSet     PresenceStatusEntry[] @relation("PresenceEntrySetBy")
-  presenceEntriesEnded   PresenceStatusEntry[] @relation("PresenceEntryEndedBy")
-  correctionsRequested   CorrectionRequest[]   @relation("CorrectionRequestedBy")
-  correctionsDecided     CorrectionRequest[]   @relation("CorrectionDecidedBy")
+  kioskDevicesRegistered   KioskDevice[]         @relation("KioskDeviceRegisteredBy")
+  publicHolidaysCreated    PublicHoliday[]       @relation("PublicHolidayCreatedBy")
+  publicHolidaysUpdated    PublicHoliday[]       @relation("PublicHolidayUpdatedBy")
+  publicHolidaysSwitched   PublicHoliday[]       @relation("PublicHolidaySwitchedOffBy")
+  kioskSyncBatchesReviewed KioskSyncBatch[]      @relation("KioskSyncBatchReviewedBy")
+  kioskDevicesRevoked      KioskDevice[]         @relation("KioskDeviceRevokedBy")
+  kioskDevicesUpdated      KioskDevice[]         @relation("KioskDeviceUpdatedBy")
+  kioskPinsAssigned        KioskPin[]            @relation("KioskPinAssignedBy")
+  kioskPinsRevoked         KioskPin[]            @relation("KioskPinRevokedBy")
+  clockEventsCreated       ClockEvent[]          @relation("ClockEventCreatedBy")
+  timeRecordsCreated       TimeRecord[]          @relation("TimeRecordCreatedBy")
+  presenceEntriesSet       PresenceStatusEntry[] @relation("PresenceEntrySetBy")
+  presenceEntriesEnded     PresenceStatusEntry[] @relation("PresenceEntryEndedBy")
+  correctionsRequested     CorrectionRequest[]   @relation("CorrectionRequestedBy")
+  correctionsDecided       CorrectionRequest[]   @relation("CorrectionDecidedBy")
 
   @@map("users")
   @@schema("public")
@@ -4263,16 +4270,21 @@ model KioskDevice {
   updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   updatedById       String?           @map("updated_by_id") @db.Uuid
   version           Int               @default(1)
+  /// Part 4 (D-7): the offline buffer is on for this phone; its last sync (ADM-18).
+  offlineEnabled    Boolean           @default(true) @map("offline_enabled")
+  lastSyncedAt      DateTime?         @map("last_synced_at") @db.Timestamptz(6)
 
-  unit            Unit                  @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_unit_id_fkey")
-  registeredBy    User                  @relation("KioskDeviceRegisteredBy", fields: [registeredById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_registered_by_id_fkey")
-  revokedBy       User?                 @relation("KioskDeviceRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_revoked_by_id_fkey")
-  updatedBy       User?                 @relation("KioskDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_updated_by_id_fkey")
-  replaces        KioskDevice?          @relation("KioskDeviceReplaces", fields: [replacesDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_replaces_device_id_fkey")
-  replacedBy      KioskDevice[]         @relation("KioskDeviceReplaces")
-  clockEvents     ClockEvent[]
-  presenceEntries PresenceStatusEntry[]
-  securityEvents  SecurityEvent[]
+  unit             Unit                   @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_unit_id_fkey")
+  offlineVerifiers KioskOfflineVerifier[]
+  syncBatches      KioskSyncBatch[]
+  registeredBy     User                   @relation("KioskDeviceRegisteredBy", fields: [registeredById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_registered_by_id_fkey")
+  revokedBy        User?                  @relation("KioskDeviceRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_revoked_by_id_fkey")
+  updatedBy        User?                  @relation("KioskDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_updated_by_id_fkey")
+  replaces         KioskDevice?           @relation("KioskDeviceReplaces", fields: [replacesDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_devices_replaces_device_id_fkey")
+  replacedBy       KioskDevice[]          @relation("KioskDeviceReplaces")
+  clockEvents      ClockEvent[]
+  presenceEntries  PresenceStatusEntry[]
+  securityEvents   SecurityEvent[]
 
   @@index([unitId, status], map: "kiosk_devices_unit_idx")
   @@map("kiosk_devices")
@@ -4292,9 +4304,10 @@ model KioskPin {
   revokedById  String?               @map("revoked_by_id") @db.Uuid
   revokeReason KioskPinRevokeReason? @map("revoke_reason")
 
-  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_pins_employee_id_fkey")
-  assignedBy User     @relation("KioskPinAssignedBy", fields: [assignedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_pins_assigned_by_id_fkey")
-  revokedBy  User?    @relation("KioskPinRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_pins_revoked_by_id_fkey")
+  employee         Employee               @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_pins_employee_id_fkey")
+  offlineVerifiers KioskOfflineVerifier[]
+  assignedBy       User                   @relation("KioskPinAssignedBy", fields: [assignedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_pins_assigned_by_id_fkey")
+  revokedBy        User?                  @relation("KioskPinRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_pins_revoked_by_id_fkey")
 
   @@index([employeeId], map: "kiosk_pins_employee_idx")
   @@map("kiosk_pins")
@@ -4321,10 +4334,11 @@ model ClockEvent {
   systemReason       ClockSystemReason? @map("system_reason")
   createdById        String?            @map("created_by_id") @db.Uuid
 
-  unit        Unit         @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_unit_id_fkey")
-  employee    Employee     @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_employee_id_fkey")
-  kioskDevice KioskDevice? @relation(fields: [kioskDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_kiosk_device_id_fkey")
-  createdBy   User?        @relation("ClockEventCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_created_by_id_fkey")
+  unit        Unit            @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_unit_id_fkey")
+  employee    Employee        @relation(fields: [employeeId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_employee_id_fkey")
+  kioskDevice KioskDevice?    @relation(fields: [kioskDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_kiosk_device_id_fkey")
+  syncBatch   KioskSyncBatch? @relation(fields: [syncBatchId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_sync_batch_id_fkey")
+  createdBy   User?           @relation("ClockEventCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "clock_events_created_by_id_fkey")
   records     TimeRecord[]
 
   @@index([employeeId, occurredAt], map: "clock_events_employee_idx")
@@ -4497,6 +4511,8 @@ enum CorrectionOrigin {
   SYSTEM_STALE_SESSION
   SYSTEM_LATE_CLOCK_OUT
   ADMIN
+  /// Part 4 (T-26): a press synced from the phone's offline buffer that did not fit.
+  SYSTEM_OFFLINE_CONFLICT
 
   @@map("correction_origin")
   @@schema("public")
@@ -4632,5 +4648,75 @@ model TimeMaxSignal {
   @@index([unitId, employeeId, referenceMonth], map: "time_max_signals_month_idx")
   @@index([sourceEntityId], map: "time_max_signals_source_idx")
   @@map("time_max_signals")
+  @@schema("public")
+}
+
+/// Step 6 part 4 (T-44, OQ-48): a hotel's own holiday, information only; the statutory ones are worked out
+/// (`modules/time/holidays.ts`). One per hotel and date; switched off and on, never deleted.
+model PublicHoliday {
+  id              String    @id @db.Uuid
+  unitId          String    @map("unit_id") @db.Uuid
+  holidayDate     DateTime  @map("holiday_date") @db.Date
+  name            String
+  halfDay         Boolean   @default(false) @map("half_day")
+  switchedOffAt   DateTime? @map("switched_off_at") @db.Timestamptz(6)
+  switchedOffById String?   @map("switched_off_by_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdById     String    @map("created_by_id") @db.Uuid
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  updatedById     String?   @map("updated_by_id") @db.Uuid
+  version         Int       @default(1)
+
+  unit          Unit  @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "public_holidays_unit_id_fkey")
+  createdBy     User  @relation("PublicHolidayCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "public_holidays_created_by_id_fkey")
+  updatedBy     User? @relation("PublicHolidayUpdatedBy", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "public_holidays_updated_by_id_fkey")
+  switchedOffBy User? @relation("PublicHolidaySwitchedOffBy", fields: [switchedOffById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "public_holidays_switched_off_by_id_fkey")
+
+  @@unique([unitId, holidayDate], map: "public_holidays_unit_date_key")
+  @@map("public_holidays")
+  @@schema("public")
+}
+
+/// Step 6 part 4 (T-25, T-42): a PIN's check value for one phone, made where the portal sees the PIN in plain.
+/// Derived secrets, not records: deleted when the PIN or the phone stops or the buffer is switched off.
+model KioskOfflineVerifier {
+  kioskDeviceId String   @map("kiosk_device_id") @db.Uuid
+  kioskPinId    String   @map("kiosk_pin_id") @db.Uuid
+  unitId        String   @map("unit_id") @db.Uuid
+  verifier      Bytes
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  kioskDevice KioskDevice @relation(fields: [kioskDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_offline_verifiers_kiosk_device_id_fkey")
+  kioskPin    KioskPin    @relation(fields: [kioskPinId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_offline_verifiers_kiosk_pin_id_fkey")
+  unit        Unit        @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_offline_verifiers_unit_id_fkey")
+
+  @@id([kioskDeviceId, kioskPinId])
+  @@index([kioskPinId], map: "kiosk_offline_verifiers_pin_idx")
+  @@map("kiosk_offline_verifiers")
+  @@schema("public")
+}
+
+/// Step 6 part 4 (T-26, T-43): one sending of a phone's offline buffer. Only the counts while it is applied, then the
+/// review once, are written after the insert (trigger `app.kiosk_sync_batch_update`).
+model KioskSyncBatch {
+  id            String    @id @db.Uuid
+  unitId        String    @map("unit_id") @db.Uuid
+  kioskDeviceId String    @map("kiosk_device_id") @db.Uuid
+  receivedAt    DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
+  sentAt        DateTime  @map("sent_at") @db.Timestamptz(6)
+  skewSeconds   Int       @map("skew_seconds")
+  appliedCount  Int       @default(0) @map("applied_count")
+  conflictCount Int       @default(0) @map("conflict_count")
+  reviewedAt    DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  reviewedById  String?   @map("reviewed_by_id") @db.Uuid
+  version       Int       @default(1)
+
+  unit        Unit         @relation(fields: [unitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_sync_batches_unit_id_fkey")
+  kioskDevice KioskDevice  @relation(fields: [kioskDeviceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_sync_batches_kiosk_device_id_fkey")
+  reviewedBy  User?        @relation("KioskSyncBatchReviewedBy", fields: [reviewedById], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "kiosk_sync_batches_reviewed_by_id_fkey")
+  clockEvents ClockEvent[]
+
+  @@index([unitId, receivedAt], map: "kiosk_sync_batches_review_idx")
+  @@map("kiosk_sync_batches")
   @@schema("public")
 }

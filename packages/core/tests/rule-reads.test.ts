@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  addHotelHoliday,
   announceUpload,
   AppError,
   assignPin,
@@ -32,6 +33,7 @@ import {
   getUnit,
   grantRight,
   groupStructure,
+  hotelHolidays,
   identify,
   correctionDetail,
   correctionsOf,
@@ -565,6 +567,20 @@ const table: Record<RecordType, { make: (hotel: Hotel, name: 'A' | 'B') => Promi
       return {
         word: marker,
         reads: [{ name: 'listKioskDevices', run: (reading) => listKioskDevices(reading, hotel.id) }, history('KioskDevice', id, false)],
+      };
+    },
+  },
+  // Build step 6, part 4: a hotel's own holiday, read on ADM-18's card and in its history with time.settings_unit
+  // (the director's by profile: the reader's in hotel A only).
+  PublicHoliday: {
+    make: async (hotel, name) => {
+      const marker = word(name);
+      const id = newId();
+      const date = name === 'A' ? '2026-08-03' : '2026-08-04';
+      await addHotelHoliday(await as(admin), id, { unitId: hotel.id, date, name: `Fest ${marker}`, halfDay: false });
+      return {
+        word: marker,
+        reads: [{ name: 'hotelHolidays', run: (reading) => hotelHolidays(reading, hotel.id, 2026) }, history('PublicHoliday', id)],
       };
     },
   },

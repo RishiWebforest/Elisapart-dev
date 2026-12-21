@@ -2072,6 +2072,7 @@
     "entity-template": "Template",
     "entity-time-record": "Time record",
     "entity-correction-request": "Time correction",
+    "entity-public-holiday": "Hotel holiday",
     "entity-unit": "Hotel",
     "entity-unit-department": "Department in the hotel",
     "entity-unit-module": "Hotel's module",
@@ -2116,6 +2117,7 @@
     "field-copied": "Copied (source, copied / skipped)",
     "field-corrects": "Corrects",
     "field-data-categories": "Which data",
+    "field-date": "Date",
     "field-deadline-rule": "Confirmation deadline",
     "field-default-department": "Default department",
     "field-department": "Department",
@@ -2151,6 +2153,7 @@
     "field-format": "Format",
     "field-forwarded-note": "Forwarded to support",
     "field-function": "Function",
+    "field-half-day": "Half day",
     "field-head": "Department head",
     "field-head-from": "Head from",
     "field-head-until": "Head ends",
@@ -2349,7 +2352,8 @@
     "value-year": "years",
     "with-support-access": "with support access",
     "yes": "yes",
-    "field-month": "Month"
+    "field-month": "Month",
+    "field-switched-on": "Switched on"
   },
   "home": {
     "confirm-mandatory-notice-new-cleaning": "Confirm mandatory notice: New cleaning standards",

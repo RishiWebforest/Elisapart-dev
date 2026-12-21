@@ -394,7 +394,15 @@ describe("P11-33 review 10's settings migration on two rows of one hotel", () =>
       return `db-error ${e.code} ${e.message?.slice(0, 120)}`;
     }
   }
+  // Restated (step 6 part 4, decision D-8 of review 11's round): a hotel may only be stricter, so a read of 6 or 10
+  // tries now gives the central 5. What the statements leave is the hotel's newest row, so the probes read that.
   const valueIn = (unitId: string) =>
+    asSystem(
+      `SELECT (value #>> '{}')::int AS v FROM settings WHERE key = $1 AND unit_id = $2::uuid AND effective_from <= now() + interval '1 minute'
+        ORDER BY effective_from DESC LIMIT 1`,
+      [KEY, unitId],
+    ).then((r) => (r.rows[0] as { v: number } | undefined)?.v ?? null);
+  const readIn = (unitId: string) =>
     system((tx) => getSetting(tx, TIME_CLOCK_SETTINGS.maxPinFailures, { unitId, at: new Date(Date.now() + 60_000) }));
 
   // Restated (review 11 decision 11): review 10's statement has run and stays as it is; review 11's repair puts the
@@ -414,6 +422,8 @@ describe("P11-33 review 10's settings migration on two rows of one hotel", () =>
     expect(before).toBe(6);
     expect(repair).toBe('ok rows=1');
     expect(after).toBe(6);
+    // D-8: laxer than the central 5, so the read gives 5.
+    expect(await readIn(unitId)).toBe(5);
   });
 
   // Restated as "shows" (review 11 decision 11): two out-of-bound rows of one hotel collide in review 10's statement. It

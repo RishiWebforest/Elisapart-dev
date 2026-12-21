@@ -96,6 +96,8 @@ export const RECORD_TYPES = {
   Shift: { module: 'time', owner: 'unit' },
   // Part 3: a request to correct one entry of a time record (POT-COR-…), its files, history and messages.
   CorrectionRequest: { module: 'time', owner: 'unit' },
+  // Part 4: a hotel's own holiday (OQ-48), for its history (added, renamed, moved, switched off or on).
+  PublicHoliday: { module: 'time', owner: 'unit' },
 } as const satisfies Record<string, RecordTypeDef>;
 
 export type RecordType = keyof typeof RECORD_TYPES;

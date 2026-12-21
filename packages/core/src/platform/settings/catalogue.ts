@@ -574,14 +574,19 @@ export const ROSTER_SETTINGS = {
     key: 'roster.ack.deadlineMode',
     schema: z.enum(['BEFORE_SHIFT_START', 'HOURS_BEFORE_SHIFT']),
     default: 'BEFORE_SHIFT_START' as 'BEFORE_SHIFT_START' | 'HOURS_BEFORE_SHIFT',
-    overridePolicy: 'UNIT_ANY',
+    // Step 6 part 4, decision 9 (OQ-47): a hotel may only ask for earlier confirmation. A number of hours before the
+    // shift is stricter than "before the shift starts".
+    overridePolicy: 'UNIT_STRICTER_ONLY',
+    isStricter: (unit, central) => unit === central || unit === 'HOURS_BEFORE_SHIFT',
     source: 'OQ-22 proposed default: the change is confirmed before the shift starts',
   }),
   deadlineHours: defineSetting({
     key: 'roster.ack.deadlineHours',
     schema: z.number().int().min(1).max(336),
     default: 24,
-    overridePolicy: 'UNIT_ANY',
+    // Decision 9: more hours before the shift are stricter.
+    overridePolicy: 'UNIT_STRICTER_ONLY',
+    isStricter: (unit, central) => unit >= central,
     source: 'OQ-47: Potsdam confirms 24 hours before the shift (used with HOURS_BEFORE_SHIFT)',
   }),
   reminderMinWindowHours: defineSetting({
@@ -611,14 +616,18 @@ export const TIME_CLOCK_SETTINGS = {
     key: 'auth.kiosk.maxPinFailures',
     schema: z.number().int().min(3).max(10),
     default: 5,
-    overridePolicy: 'UNIT_ANY',
+    // Review 11's round, decision D-8: a hotel may only allow fewer tries.
+    overridePolicy: 'UNIT_STRICTER_ONLY',
+    isStricter: (unit, central) => unit <= central,
     source: 'time-clock plan T-5: five wrong PINs pause the pad; at most 10 (review 10 F-01, decision 2)',
   }),
   pinPauseSeconds: defineSetting({
     key: 'auth.kiosk.pinPauseSeconds',
     schema: z.number().int().min(60).max(3600),
     default: 60,
-    overridePolicy: 'UNIT_ANY',
+    // D-8: a hotel may only pause longer.
+    overridePolicy: 'UNIT_STRICTER_ONLY',
+    isStricter: (unit, central) => unit >= central,
     source: 'time-clock plan T-5: the pad pauses for a minute; at least that (review 10 F-01, decision 2)',
   }),
   pinFailWindowMinutes: defineSetting({
@@ -679,6 +688,22 @@ export const TIME_CLOCK_SETTINGS = {
     overridePolicy: 'CENTRAL_ONLY',
     source:
       'OQ-42, step 6 part 3 (T-22): from this employee-caused correction in a calendar month on, the screens say "−1 MAX-Punkt"; read at the decision and kept on the fact',
+  }),
+  // Part 4 (T-25, T-26): the reception phone's offline buffer, the same for every hotel.
+  offlineMaxAgeHours: defineSetting({
+    key: 'time.offline.maxAgeHours',
+    schema: z.number().int().min(1).max(48),
+    default: 12,
+    overridePolicy: 'CENTRAL_ONLY',
+    source:
+      'decision of 17 Nov 2026 (part 4 plan): an offline list older than this takes no more PINs, and a press older than this when it arrives is a conflict',
+  }),
+  offlineMaxSkewMinutes: defineSetting({
+    key: 'time.offline.maxSkewMinutes',
+    schema: z.number().int().min(1).max(60),
+    default: 5,
+    overridePolicy: 'CENTRAL_ONLY',
+    source: 'part 4 plan T-26: a batch whose phone clock is off by more than this is a conflict',
   }),
 } as const;
 

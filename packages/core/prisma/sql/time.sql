@@ -7,6 +7,8 @@
 -- the deferrable key to the resulting version); 20261219140000_time_corrections_approvals (approval_requests.subject_employee_id
 -- for My Approvals, T-39; the search kind 'time-correction').
 -- Review 11: 20261222100000_review_11_fixes (one open request per missing day; what was asked stays as asked).
+-- Part 4: 20261222110000_time_offline_holidays (a hotel's own holidays; the offline buffer's verifiers and batches; the
+-- phone's offline switch; the origin SYSTEM_OFFLINE_CONFLICT; the settings a hotel may only make stricter, in the migration).
 -- The record-type checks are in the migration (rule RT-2).
 
 -- ── Enums ──
@@ -19,7 +21,8 @@ CREATE TYPE clock_system_reason AS ENUM ('FORGOTTEN_PAUSE_AUTO_CLOSE', 'STALE_SE
 CREATE TYPE time_source AS ENUM ('KIOSK', 'OWN_PHONE', 'HOME_OFFICE_PHONE', 'SYSTEM', 'CORRECTION', 'ADMIN');
 CREATE TYPE time_auto_closed AS ENUM ('NONE', 'FORGOTTEN_PAUSE', 'STALE_SESSION', 'LATE_CLOCK_OUT'); -- LATE_CLOCK_OUT: review 10 F-10
 CREATE TYPE time_version_reason AS ENUM ('CLOCK_EVENT', 'CORRECTION_APPROVED', 'ADMIN_EDIT', 'OFFLINE_SYNC', 'STALE_SESSION_AUTO_CLOSE', 'VOIDED');
-CREATE TYPE correction_origin AS ENUM ('EMPLOYEE', 'SYSTEM_FORGOTTEN_PAUSE', 'SYSTEM_STALE_SESSION', 'SYSTEM_LATE_CLOCK_OUT', 'ADMIN');
+CREATE TYPE correction_origin AS ENUM ('EMPLOYEE', 'SYSTEM_FORGOTTEN_PAUSE', 'SYSTEM_STALE_SESSION', 'SYSTEM_LATE_CLOCK_OUT', 'ADMIN',
+  'SYSTEM_OFFLINE_CONFLICT'); -- part 4 (T-26)
 CREATE TYPE correction_target AS ENUM (
   'WORK_START', 'WORK_END', 'PAUSE_START', 'PAUSE_END', 'ADD_PAUSE', 'REMOVE_PAUSE', 'MISSING_RECORD', 'REMOVE_RECORD', 'RECORD');
 CREATE TYPE correction_state AS ENUM ('PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN');
@@ -50,6 +53,8 @@ CREATE TABLE kiosk_devices (
   updated_at          timestamptz(6)      NOT NULL DEFAULT now(),
   updated_by_id       uuid                REFERENCES users (id),
   version             integer             NOT NULL DEFAULT 1,
+  offline_enabled     boolean             NOT NULL DEFAULT true,  -- part 4 (D-7)
+  last_synced_at      timestamptz(6),                             -- part 4 (ADM-18)
   CONSTRAINT kiosk_devices_revoked CHECK ((status = 'ACTIVE') = (revoked_at IS NULL))
 );
 CREATE INDEX kiosk_devices_unit_idx ON kiosk_devices (unit_id, status);
@@ -464,3 +469,84 @@ ALTER TABLE time_max_signals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE time_max_signals FORCE ROW LEVEL SECURITY;
 CREATE POLICY time_max_signals_scope ON time_max_signals
   USING (app.unit_in_scope(unit_id)) WITH CHECK (app.unit_in_scope(unit_id));
+
+-- ════ Part 4: 20261222110000_time_offline_holidays ════
+
+-- ── public_holidays (a hotel's own days, OQ-48; never deleted) ──
+CREATE TABLE public_holidays (
+  id                  uuid           PRIMARY KEY,
+  unit_id             uuid           NOT NULL REFERENCES units (id),
+  holiday_date        date           NOT NULL,
+  name                text           NOT NULL CONSTRAINT public_holidays_name CHECK (length(btrim(name)) BETWEEN 1 AND 100),
+  half_day            boolean        NOT NULL DEFAULT false,
+  switched_off_at     timestamptz(6),
+  switched_off_by_id  uuid           REFERENCES users (id),
+  created_at          timestamptz(6) NOT NULL DEFAULT now(),
+  created_by_id       uuid           NOT NULL REFERENCES users (id),
+  updated_at          timestamptz(6) NOT NULL DEFAULT now(),
+  updated_by_id       uuid           REFERENCES users (id),
+  version             integer        NOT NULL DEFAULT 1,
+  CONSTRAINT public_holidays_unit_date_key UNIQUE (unit_id, holiday_date),
+  CONSTRAINT public_holidays_switched_off CHECK ((switched_off_at IS NULL) = (switched_off_by_id IS NULL))
+);
+REVOKE DELETE ON public_holidays FROM elisapart_app;
+
+-- ── kiosk_offline_verifiers (T-25, T-42: a PIN's check value for one phone; derived secrets, deleted when they stop) ──
+CREATE TABLE kiosk_offline_verifiers (
+  kiosk_device_id  uuid           NOT NULL REFERENCES kiosk_devices (id),
+  kiosk_pin_id     uuid           NOT NULL REFERENCES kiosk_pins (id),
+  unit_id          uuid           NOT NULL REFERENCES units (id),
+  verifier         bytea          NOT NULL,
+  created_at       timestamptz(6) NOT NULL DEFAULT now(),
+  PRIMARY KEY (kiosk_device_id, kiosk_pin_id)
+);
+CREATE INDEX kiosk_offline_verifiers_pin_idx ON kiosk_offline_verifiers (kiosk_pin_id);
+REVOKE UPDATE ON kiosk_offline_verifiers FROM elisapart_app;
+
+-- ── kiosk_sync_batches (T-26, T-43: one sending of a phone's buffer; only the review is written after the insert) ──
+CREATE TABLE kiosk_sync_batches (
+  id               uuid           PRIMARY KEY,
+  unit_id          uuid           NOT NULL REFERENCES units (id),
+  kiosk_device_id  uuid           NOT NULL REFERENCES kiosk_devices (id),
+  received_at      timestamptz(6) NOT NULL DEFAULT now(),
+  sent_at          timestamptz(6) NOT NULL,
+  skew_seconds     integer        NOT NULL,
+  applied_count    integer        NOT NULL DEFAULT 0 CONSTRAINT kiosk_sync_batches_applied CHECK (applied_count >= 0),
+  conflict_count   integer        NOT NULL DEFAULT 0 CONSTRAINT kiosk_sync_batches_conflicts CHECK (conflict_count >= 0),
+  reviewed_at      timestamptz(6),
+  reviewed_by_id   uuid           REFERENCES users (id),
+  version          integer        NOT NULL DEFAULT 1,
+  CONSTRAINT kiosk_sync_batches_reviewed CHECK ((reviewed_at IS NULL) = (reviewed_by_id IS NULL))
+);
+CREATE INDEX kiosk_sync_batches_review_idx ON kiosk_sync_batches (unit_id, received_at) WHERE reviewed_at IS NULL;
+REVOKE DELETE ON kiosk_sync_batches FROM elisapart_app;
+
+-- The counts are written while the batch is applied, in its transactions; the review once, afterwards.
+CREATE OR REPLACE FUNCTION app.kiosk_sync_batch_update() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.id, NEW.unit_id, NEW.kiosk_device_id, NEW.received_at, NEW.sent_at, NEW.skew_seconds)
+     IS DISTINCT FROM (OLD.id, OLD.unit_id, OLD.kiosk_device_id, OLD.received_at, OLD.sent_at, OLD.skew_seconds)
+     OR (OLD.reviewed_at IS NOT NULL AND (NEW.reviewed_at, NEW.reviewed_by_id, NEW.applied_count, NEW.conflict_count)
+         IS DISTINCT FROM (OLD.reviewed_at, OLD.reviewed_by_id, OLD.applied_count, OLD.conflict_count)) THEN
+    RAISE EXCEPTION 'KIOSK_SYNC_BATCH_LOCKED: only the counts, then the review once, are written' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER kiosk_sync_batches_update BEFORE UPDATE ON kiosk_sync_batches FOR EACH ROW EXECUTE FUNCTION app.kiosk_sync_batch_update();
+
+ALTER TABLE clock_events
+  ADD CONSTRAINT clock_events_sync_batch_id_fkey FOREIGN KEY (sync_batch_id) REFERENCES kiosk_sync_batches (id);
+
+DO $$
+DECLARE
+  t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['public_holidays', 'kiosk_offline_verifiers', 'kiosk_sync_batches'] LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('CREATE POLICY %I ON %I USING (app.unit_in_scope(unit_id)) WITH CHECK (app.unit_in_scope(unit_id))', t || '_scope', t);
+  END LOOP;
+END
+$$;

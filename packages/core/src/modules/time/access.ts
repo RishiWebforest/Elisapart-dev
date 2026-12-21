@@ -103,3 +103,19 @@ export async function shiftAccess(ctx: AuthContext, shiftKey: string): Promise<T
     };
   });
 }
+
+/** Part 4: a hotel's own holiday, for who keeps the hotel's time settings (ADM-18's holidays card). */
+export async function holidayAccess(ctx: AuthContext, id: string): Promise<TimeAccess> {
+  if (!isUuid(id)) throw notFound();
+  return withScope(scopeOf(ctx), async (tx) => {
+    const holiday = await tx.publicHoliday.findUnique({ where: { id } });
+    if (!holiday) throw notFound();
+    await authorize(tx, ctx, 'time.settings_unit', { unitId: holiday.unitId, access: 'read' });
+    return {
+      unitId: holiday.unitId,
+      label: `${holiday.name} · ${day(holiday.holidayDate)}`,
+      href: '/admin/time/settings',
+      manage: !ctx.viewAs && (await can(tx, ctx, 'time.settings_unit', { unitId: holiday.unitId, access: 'write' })),
+    };
+  });
+}

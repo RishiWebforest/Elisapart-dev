@@ -100,3 +100,8 @@ export type {
   QueueTiles,
   QueueView,
 } from './queues.service';
+// Part 4 (time-clock-part4.md): holidays.
+export { easterSunday, hasHolidayRules, statutoryHolidays, statutoryHolidaysBetween } from './holidays';
+export type { StatutoryHoliday, StatutoryHolidayKey } from './holidays';
+export { addHotelHoliday, holidaysIn, hotelHolidays, switchHotelHoliday, updateHotelHoliday } from './holidays.service';
+export type { HolidayInCalendar, HolidayInput, HolidayYear, HotelHoliday } from './holidays.service';

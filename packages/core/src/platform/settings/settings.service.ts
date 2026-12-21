@@ -29,7 +29,14 @@ export async function getSetting<T>(tx: Tx, definition: SettingDefinition<T>, op
   if (options.unitId && definition.overridePolicy !== 'CENTRAL_ONLY') {
     const unitRow = await latestRow(tx, definition.key, options.unitId, at);
     // value null on a unit row means "back to the central value from this date".
-    if (unitRow && unitRow.value !== null) return definition.schema.parse(unitRow.value);
+    if (unitRow && unitRow.value !== null) {
+      const value = definition.schema.parse(unitRow.value);
+      if (definition.overridePolicy !== 'UNIT_STRICTER_ONLY') return value;
+      // A hotel's value that may only be stricter counts while it is (step 6 part 4, decisions D-8 and 9): one the
+      // central value has overtaken since gives way to it.
+      const central = await centralValue(tx, definition, at);
+      return definition.isStricter?.(value, central) ? value : central;
+    }
   }
   return centralValue(tx, definition, at);
 }
