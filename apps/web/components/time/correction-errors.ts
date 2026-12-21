@@ -7,6 +7,8 @@ export type CorrectionErrorKey =
   | 'error-time-order'
   | 'error-pause-outside'
   | 'error-time-overlap'
+  | 'error-too-long'
+  | 'error-nothing-changed'
   | 'error-day'
   | 'error-already'
   | 'error-reason'
@@ -27,6 +29,9 @@ const FIELD_CODES: Record<string, CorrectionErrorKey> = {
   'time.order': 'error-time-order',
   'pause.outside': 'error-pause-outside',
   'time.overlap': 'error-time-overlap',
+  // Review 11 F-04, F-08.
+  'time.too_long': 'error-too-long',
+  'changes.none': 'error-nothing-changed',
   'workDate.not_matching': 'error-day',
   'already.requested': 'error-already',
   'reason.length': 'error-reason',

@@ -12,7 +12,7 @@ import { useMemo, useRef, useState } from 'react';
 import { selectClass, textareaClass } from '@/components/admin/form';
 import { PageHeader } from '@/components/admin/page-header';
 import { TARGET_KEY } from '@/components/time/correction-keys';
-import { clock, momentOn } from '@/components/time/correction-values';
+import { clock, dayOfMoment, momentOn } from '@/components/time/correction-values';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { DateField, TimeField } from '@/components/ui/date-field';
@@ -34,6 +34,8 @@ interface Choice {
   original: string;
   /** The record's start: a later time before it is the next day's (a night shift). */
   notBefore: string | null;
+  /** Review 11 F-05 (D-4): the day a typed time is built on: the record's start, else the shift's, else the date. */
+  baseDay: string;
 }
 
 const REASON_MAX = 500;
@@ -63,7 +65,12 @@ export function CorrectionForm({
     for (const day of days) {
       if (!day.recordKey || !day.startAt) continue;
       const where = named ? ` · ${hotelName.get(day.unitId) ?? ''}` : '';
-      const base = { unitId: day.unitId, recordKey: day.recordKey, notBefore: String(day.startAt) };
+      const base = {
+        unitId: day.unitId,
+        recordKey: day.recordKey,
+        notBefore: String(day.startAt),
+        baseDay: dayOfMoment(day.startAt, date),
+      };
       const add = (key: string, target: Target, label: string, original: string, pauseKey: string | null = null) =>
         list.push({ ...base, key: `${day.recordKey}:${key}`, target, label: `${label}${where}`, original, pauseKey });
       add('start', 'WORK_START', `${t(TARGET_KEY.WORK_START)} ${clock(day.startAt)}`, clock(day.startAt));
@@ -93,6 +100,7 @@ export function CorrectionForm({
         pauseKey: null,
         original: '—',
         notBefore: null,
+        baseDay: dayOfMoment(days.find((d) => d.unitId === h.unitId && !d.recordKey && d.shift)?.shift?.startAt, date),
       });
     return list;
     // The rows and hotels are the page's; they change only with a new page.
@@ -134,22 +142,22 @@ export function CorrectionForm({
     if (!choice) return { problem: t('error-generic') };
     const after = choice.target === 'WORK_START' ? null : choice.notBefore;
     if (kind === 'time') {
-      const moment = momentOn(date, at, after);
+      const moment = momentOn(choice.baseDay, at, after);
       return moment ? { value: { at: moment.toISOString() } } : { problem: t('error-time-missing') };
     }
     if (kind === 'pause') {
-      const from = momentOn(date, pauseFrom, after);
-      const to = from ? momentOn(date, pauseTo, from) : null;
+      const from = momentOn(choice.baseDay, pauseFrom, after);
+      const to = from ? momentOn(choice.baseDay, pauseTo, from) : null;
       return from && to ? { value: { startAt: from.toISOString(), endAt: to.toISOString() } } : { problem: t('error-time-missing') };
     }
     if (kind === 'day') {
-      const start = momentOn(date, startAt);
-      const end = start ? momentOn(date, endAt, start) : null;
+      const start = momentOn(choice.baseDay, startAt);
+      const end = start ? momentOn(choice.baseDay, endAt, start) : null;
       if (!start || !end) return { problem: t('error-time-missing') };
       const pauses = [];
       if (pauseFrom || pauseTo) {
-        const from = momentOn(date, pauseFrom, start);
-        const to = from ? momentOn(date, pauseTo, from) : null;
+        const from = momentOn(choice.baseDay, pauseFrom, start);
+        const to = from ? momentOn(choice.baseDay, pauseTo, from) : null;
         if (!from || !to) return { problem: t('error-time-missing') };
         pauses.push({ startAt: from.toISOString(), endAt: to.toISOString() });
       }

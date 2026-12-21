@@ -184,7 +184,7 @@ afterAll(async () => {
 });
 
 describe('P11-03 (C-03): the portal’s close with a pause still open', () => {
-  it.fails('P11-03 the person can complete the work end at 12:30 (or a request for the pause end exists)', async () => {
+  it('P11-03 the person can complete the work end at 12:30 (or a request for the pause end exists)', async () => {
     const p = await person('Sina');
     await shift(p.employeeId, '08:00', '16:00');
     await press(p, 'WORK_START', '08:00');
@@ -226,7 +226,7 @@ describe('P11-03 (C-03): the portal’s close with a pause still open', () => {
 });
 
 describe('P11-05 (E-1, B-14): a work end the next morning', () => {
-  it.fails('P11-05a a request for the end at 07:00 the next morning (a slip for 17:00) is refused', async () => {
+  it('P11-05a a request for the end at 07:00 the next morning (a slip for 17:00) is refused', async () => {
     const p = await person('Ella');
     await shift(p.employeeId, '08:00', '16:00', DAY_BEFORE);
     await worked(p, '08:00', '16:00', DAY_BEFORE);
@@ -238,7 +238,7 @@ describe('P11-05 (E-1, B-14): a work end the next morning', () => {
     expect(result).toMatch(/^VALIDATION_ERROR/);
   });
 
-  it.fails('P11-05b the admin’s change of the end to 07:00 the next morning is refused', async () => {
+  it('P11-05b the admin’s change of the end to 07:00 the next morning is refused', async () => {
     const p = await person('Emil');
     await shift(p.employeeId, '08:00', '16:00', DAY_BEFORE);
     await worked(p, '08:00', '16:00', DAY_BEFORE);

@@ -184,7 +184,7 @@ const versionsOf = (recordKey: string) => system((tx) => tx.timeRecord.count({ w
 const at0 = (hhmm: string, seconds: number) => new Date(t(hhmm).getTime() + seconds * 1000);
 
 describe('P11-07 (B-03): an admin change with nothing in it', () => {
-  it.fails('P11-07 changes {} with cause EMPLOYEE is refused (no version, no correction, no MAX fact)', async () => {
+  it('P11-07 changes {} with cause EMPLOYEE is refused (no version, no correction, no MAX fact)', async () => {
     const p = await person('Kai');
     await shift(p.employeeId, '08:00', '16:00');
     await worked(p, '08:00', '16:00');
@@ -248,19 +248,16 @@ describe('P11-08 (B-04): presses with seconds, the day sheet in whole minutes', 
     return { before, edited, after };
   };
 
-  it.fails(
-    'P11-08 clocked 08:57:50-17:03:10, a pause added on the day sheet: ADD_PAUSE, the sources stay, worked = before - 30',
-    async () => {
-      const { before, edited, after } = await addPause('Lou', at0('08:57', 50), at0('17:03', 10));
-      out(
-        `P11-08 before: ${before.startAt.toISOString()}-${before.endAt?.toISOString()} src=${before.startSource}/${before.endSource} worked=${before.workedMinutes}; target=${edited.correction.target}; after: ${after.startAt.toISOString()}-${after.endAt?.toISOString()} src=${after.startSource}/${after.endSource} worked=${after.workedMinutes}`,
-      );
-      expect(edited.correction.target).toBe('ADD_PAUSE');
-      expect(after.startSource).toBe(before.startSource);
-      expect(after.endSource).toBe(before.endSource);
-      expect(after.workedMinutes).toBe((before.workedMinutes as number) - 30);
-    },
-  );
+  it('P11-08 clocked 08:57:50-17:03:10, a pause added on the day sheet: ADD_PAUSE, the sources stay, worked = before - 30', async () => {
+    const { before, edited, after } = await addPause('Lou', at0('08:57', 50), at0('17:03', 10));
+    out(
+      `P11-08 before: ${before.startAt.toISOString()}-${before.endAt?.toISOString()} src=${before.startSource}/${before.endSource} worked=${before.workedMinutes}; target=${edited.correction.target}; after: ${after.startAt.toISOString()}-${after.endAt?.toISOString()} src=${after.startSource}/${after.endSource} worked=${after.workedMinutes}`,
+    );
+    expect(edited.correction.target).toBe('ADD_PAUSE');
+    expect(after.startSource).toBe(before.startSource);
+    expect(after.endSource).toBe(before.endSource);
+    expect(after.workedMinutes).toBe((before.workedMinutes as number) - 30);
+  });
 
   it('P11-08 control: clocked at whole minutes, the same change is ADD_PAUSE', async () => {
     const { before, edited, after } = await addPause('Lea', t('08:57'), t('17:03'));
@@ -273,7 +270,7 @@ describe('P11-08 (B-04): presses with seconds, the day sheet in whole minutes', 
 });
 
 describe('P11-09 (E-3, B-07): the same missing day sent twice', () => {
-  it.fails('P11-09 editRecord twice with the same new key, one after the other: the second answers the same correction', async () => {
+  it('P11-09 editRecord twice with the same new key, one after the other: the second answers the same correction', async () => {
     const p = await person('Ivo');
     const key = newId();
     const input = {
@@ -323,7 +320,7 @@ describe('P11-10 (B-05): an end before the open pause', () => {
     return { p, result };
   };
 
-  it.fails('P11-10 WORK_START 08:00, PAUSE_START 14:30, the admin ends it at 14:00: VALIDATION_ERROR pause.outside', async () => {
+  it('P11-10 WORK_START 08:00, PAUSE_START 14:30, the admin ends it at 14:00: VALIDATION_ERROR pause.outside', async () => {
     const { result } = await endOpen('Olaf', '14:00');
     out(`P11-10 end 14:00 before the open pause at 14:30: ${result}`);
     expect(result).toBe('VALIDATION_ERROR:pause.outside');
@@ -339,7 +336,7 @@ describe('P11-10 (B-05): an end before the open pause', () => {
 });
 
 describe('P11-11 (B-06): removing an open session', () => {
-  it.fails('P11-11 the admin removes an open session: the person’s open status ends', async () => {
+  it('P11-11 the admin removes an open session: the person’s open status ends', async () => {
     const p = await person('Uwe');
     await shift(p.employeeId, '08:00', '16:00');
     await press(p, 'WORK_START', '08:00');

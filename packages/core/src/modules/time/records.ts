@@ -224,13 +224,15 @@ export async function writeRecordVersion(
         autoClosed: p.autoClosed,
       })),
     });
-  // T-13: work end ends the person's status in this hotel at the same moment.
-  if (endsSession && content.endAt)
+  // T-13: work end ends the person's status in this hotel at the same moment; review 11 F-13: so does removing an open
+  // session, at the moment of the removal.
+  const removesOpen = previous !== null && previous.endAt === null && meta.reason === 'VOIDED';
+  if ((endsSession && content.endAt) || removesOpen)
     await endOpenStatus(
       tx,
       content.unitId,
       content.employeeId,
-      content.endAt,
+      removesOpen ? meta.now : (content.endAt as Date),
       'WORK_END',
       meta.statusEndedById !== undefined ? meta.statusEndedById : meta.createdById,
     );

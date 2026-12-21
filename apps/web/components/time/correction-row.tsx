@@ -40,15 +40,15 @@ export function useCorrectionText() {
       new Date(`${row.workDate}T00:00:00Z`),
     );
     const target = tMine(TARGET_KEY[row.target as keyof typeof TARGET_KEY] ?? 'target-record');
-    const original = valueText(row.originalValue, tMine('pause'));
+    const original = valueText(row.originalValue, tMine('pause'), row.workDate);
     const asked = row.requestedValue !== null && row.requestedValue !== undefined;
     const maxPoint =
       row.state === 'APPROVED' && row.cause === 'EMPLOYEE' && row.countsForMax && (row.employeeCausedOrdinal ?? 0) >= threshold;
     return {
       who: `${row.name} · ${day}`,
       original: original === '—' ? target : `${target} ${original}`,
-      requested: asked ? valueText(row.requestedValue, tMine('pause')) : t('not-completed'),
-      approved: valueText(row.approvedValue ?? row.requestedValue, tMine('pause')),
+      requested: asked ? valueText(row.requestedValue, tMine('pause'), row.workDate) : t('not-completed'),
+      approved: valueText(row.approvedValue ?? row.requestedValue, tMine('pause'), row.workDate),
       reason: row.reason ? `„${row.reason}“` : row.automatic ? t('auto-reason', { entry: target }) : '—',
       state:
         row.own && row.state === 'PENDING'

@@ -22,7 +22,7 @@ import type { AuthContext } from '../../platform/rights/engine/types';
 import { sameIdAgain } from '../../platform/same-id';
 import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
-import { lockEmployee } from '../hr/shared';
+import { acrossHotels, lockEmployee } from '../hr/shared';
 import { cancelApproval, closeApproval } from '../../platform/approvals/approvals.service';
 import { correctionFact, timeLiveOn } from './automatic';
 import { openCorrectionApproval, tellPerson } from './correction-messages';
@@ -174,6 +174,20 @@ function originalOf(current: Session | null, target: CorrectionTarget, pauseKey:
   }
 }
 
+/**
+ * Review 11 F-03 (D-3): a pause the portal closed at the session's end (its end set by the portal at that moment: the
+ * stale close, a work end with the pause open, a deactivation, a switch-off) follows a corrected end: cut to it, or
+ * removed where the new end is at or before its start.
+ */
+function followEnd(pauses: PauseDraft[], oldEnd: Date | null, newEnd: Date): PauseDraft[] {
+  if (!oldEnd) return pauses;
+  return pauses.flatMap((p) => {
+    const closedByPortal = p.endSource === 'SYSTEM' && p.endAt !== null && p.endAt.getTime() === oldEnd.getTime();
+    if (!closedByPortal) return [p];
+    return newEnd > p.startAt ? [{ ...p, endAt: newEnd }] : [];
+  });
+}
+
 /** The session after the change a request asks for (T-18): one entry changed, or the missing day. */
 function proposedOf(current: Session | null, target: RequestTarget, pauseKey: string | null, ask: Ask, source: TimeSource): Session {
   if (ask.kind === 'day')
@@ -187,7 +201,10 @@ function proposedOf(current: Session | null, target: RequestTarget, pauseKey: st
   const pause = pauseKey ? next.pauses.find((p) => p.pauseKey === pauseKey) : undefined;
   if ((target === 'PAUSE_START' || target === 'PAUSE_END' || target === 'REMOVE_PAUSE') && !pause) throw notFound();
   if (target === 'WORK_START' && ask.kind === 'time') next.startAt = ask.at;
-  if (target === 'WORK_END' && ask.kind === 'time') next.endAt = ask.at;
+  if (target === 'WORK_END' && ask.kind === 'time') {
+    next.pauses = followEnd(next.pauses, current.endAt, ask.at);
+    next.endAt = ask.at;
+  }
   if (target === 'PAUSE_START' && ask.kind === 'time' && pause) Object.assign(pause, { startAt: ask.at, startSource: source });
   if (target === 'PAUSE_END' && ask.kind === 'time' && pause) Object.assign(pause, { endAt: ask.at, endSource: source });
   if (target === 'ADD_PAUSE' && ask.kind === 'pause')
@@ -199,28 +216,59 @@ function proposedOf(current: Session | null, target: RequestTarget, pauseKey: st
 
 /**
  * T-18: a proposed session is in the past, ends after it starts, keeps every pause inside it and apart, and overlaps
- * no other record of the person in that hotel.
+ * no other record of the person. Review 11: an open pause starts before the end (F-12); a session is not longer than
+ * `time.session.maxOpenHours` (F-04, R-3); a changed start stays on the record's work day by T-9 (F-05, D-4); the
+ * overlap is looked for in every hotel of the person (R-5: ids and times only, `acrossHotels`).
  */
-async function checkSession(tx: Tx, s: Session, where: { unitId: string; employeeId: string; recordKey: string | null }, now: Date) {
+async function checkSession(
+  tx: Tx,
+  s: Session,
+  where: { unitId: string; employeeId: string; recordKey: string | null; record?: RecordRow | null },
+  now: Date,
+) {
   const times = [s.startAt, s.endAt, ...s.pauses.flatMap((p) => [p.startAt, p.endAt])].filter((t): t is Date => t !== null);
   if (times.some((t) => t > now)) throw invalid('time', 'future', 'A time in the future cannot be recorded.');
   if (s.endAt && s.endAt <= s.startAt) throw invalid('time', 'order', 'The end comes after the start.');
   const end = s.endAt ?? now;
   for (const [i, p] of s.pauses.entries()) {
     if (p.endAt && p.endAt <= p.startAt) throw invalid('time', 'order', "A pause's end comes after its start.");
-    if (p.startAt < s.startAt || (p.endAt ?? end) > end) throw invalid('pause', 'outside', 'A pause lies inside the working time.');
+    if (p.startAt < s.startAt || (p.endAt ?? end) > end || (p.endAt === null && s.endAt !== null && p.startAt >= s.endAt))
+      throw invalid('pause', 'outside', 'A pause lies inside the working time.');
     const before = s.pauses[i - 1];
     if (before && (before.endAt ?? end) > p.startAt) throw invalid('pause', 'outside', 'Two pauses cannot overlap.');
   }
-  const others = await tx.$queryRaw<{ one: number }[]>`
-    SELECT 1 AS one FROM time_records t
-    WHERE t.unit_id = ${where.unitId}::uuid AND t.employee_id = ${where.employeeId}::uuid
-      AND (${where.recordKey}::uuid IS NULL OR t.record_key <> ${where.recordKey}::uuid)
-      AND t.version_reason <> 'VOIDED'
-      AND NOT EXISTS (SELECT 1 FROM time_records n WHERE n.record_key = t.record_key AND n.version_no > t.version_no)
-      AND t.start_at < ${end} AND coalesce(t.end_at, ${now}) > ${s.startAt}
-    LIMIT 1`;
-  if (others.length > 0) throw invalid('time', 'overlap', 'This time overlaps another record of the same person.');
+  if (s.endAt) {
+    const maxHours = await getSetting(tx, TIME_CLOCK_SETTINGS.maxOpenHours, { unitId: where.unitId, at: now });
+    if (s.endAt.getTime() - s.startAt.getTime() > maxHours * 3_600_000)
+      throw invalid('time', 'too_long', `A session lasts at most ${maxHours} hours.`);
+  }
+  const record = where.record;
+  if (record && record.startAt.getTime() !== s.startAt.getTime() && !(await onWorkDay(tx, record, s.startAt, now)))
+    throw invalid('workDate', 'not_matching', 'This time belongs to another day.');
+  const overlaps = await acrossHotels(tx, async () => {
+    const rows = await tx.$queryRaw<{ one: number }[]>`
+      SELECT 1 AS one FROM time_records t
+      WHERE t.employee_id = ${where.employeeId}::uuid
+        AND (${where.recordKey}::uuid IS NULL OR t.record_key <> ${where.recordKey}::uuid)
+        AND t.version_reason <> 'VOIDED'
+        AND NOT EXISTS (SELECT 1 FROM time_records n WHERE n.record_key = t.record_key AND n.version_no > t.version_no)
+        AND t.start_at < ${end} AND coalesce(t.end_at, ${now}) > ${s.startAt}
+      LIMIT 1`;
+    return rows.length > 0;
+  });
+  if (overlaps) throw invalid('time', 'overlap', 'This time overlaps another record of the same person.');
+}
+
+/**
+ * Review 11 F-05 (D-4): a start belongs to the record's work day by T-9: with a shift, from
+ * `time.clock.matchWindowMinutes` before its planned start until its planned end; without one, on the work day.
+ */
+async function onWorkDay(tx: Tx, record: RecordRow, startAt: Date, now: Date): Promise<boolean> {
+  if (record.plannedStartAt && record.plannedEndAt) {
+    const window = await getSetting(tx, TIME_CLOCK_SETTINGS.matchWindowMinutes, { unitId: record.unitId, at: now });
+    return startAt.getTime() >= record.plannedStartAt.getTime() - window * 60_000 && startAt <= record.plannedEndAt;
+  }
+  return berlinDate(startAt) === dayOf(record.workDate);
 }
 
 function checkReason(raw: unknown, field = 'reason'): string {
@@ -378,7 +426,12 @@ export async function requestCorrection(ctx: AuthContext, id: string, input: Cor
     const pauseKey = needsPause ? (input.pauseKey as string) : null;
     const proposed = proposedOf(current ? sessionOf(current) : null, target, pauseKey, ask, 'CORRECTION');
     if (target !== 'REMOVE_RECORD')
-      await checkSession(tx, proposed, { unitId: input.unitId, employeeId, recordKey: current?.recordKey ?? null }, ctx.now);
+      await checkSession(
+        tx,
+        proposed,
+        { unitId: input.unitId, employeeId, recordKey: current?.recordKey ?? null, record: current },
+        ctx.now,
+      );
     const facts = current
       ? { workDate: dayOf(current.workDate), unitDepartmentId: current.unitDepartmentId }
       : await dayFacts(tx, input.unitId, employeeId, proposed.startAt, ctx.now);
@@ -472,7 +525,12 @@ export async function completeCorrection(ctx: AuthContext, id: string, input: Co
     const ask = askOf(target, input.requestedValue);
     const current = row.recordKey ? await currentVersion(tx, row.recordKey) : null;
     const proposed = proposedOf(current ? sessionOf(current) : null, target, row.pauseKey, ask, 'CORRECTION');
-    await checkSession(tx, proposed, { unitId: row.unitId, employeeId: row.employeeId, recordKey: row.recordKey }, ctx.now);
+    await checkSession(
+      tx,
+      proposed,
+      { unitId: row.unitId, employeeId: row.employeeId, recordKey: row.recordKey, record: current },
+      ctx.now,
+    );
     const updated = await tx.correctionRequest.update({
       where: { id },
       data: { requestedValue: askJson(ask) as object, reason, completedAt: ctx.now, version: { increment: 1 }, updatedAt: ctx.now },
@@ -711,7 +769,12 @@ export async function decideCorrection(ctx: AuthContext, id: string, input: Deci
       throw state('entry.changed', 'The record changed meanwhile. Please look again.');
     const proposed = proposedOf(current ? sessionOf(current) : null, target, row.pauseKey, ask, 'CORRECTION');
     if (target !== 'REMOVE_RECORD')
-      await checkSession(tx, proposed, { unitId: row.unitId, employeeId: row.employeeId, recordKey: row.recordKey }, ctx.now);
+      await checkSession(
+        tx,
+        proposed,
+        { unitId: row.unitId, employeeId: row.employeeId, recordKey: row.recordKey, record: current },
+        ctx.now,
+      );
     const version = await writeApproved(tx, ctx, { ...row, correctionId: id }, current, proposed, 'CORRECTION');
     const cause = input.cause as CorrectionCause;
     const ordinal = cause === 'EMPLOYEE' ? await ordinalIn(tx, row.unitId, row.employeeId, row.workDate) : null;
@@ -789,8 +852,18 @@ export interface EditResult {
   recordVersionId: string;
 }
 
-/** The target an admin's change is filed under: one entry, or `RECORD` for several at once. */
-function adminTarget(before: Session | null, after: Session, remove: boolean): CorrectionTarget {
+/**
+ * Review 11 F-06: a time typed to the minute that is the stored one's minute is the stored one (presses keep their
+ * seconds; the day sheet shows and sends whole minutes): it keeps its seconds and its source.
+ */
+function asStored(typed: Date, stored: Date | null | undefined): Date {
+  return stored && Math.floor(stored.getTime() / 60_000) === Math.floor(typed.getTime() / 60_000) && typed.getTime() % 60_000 === 0
+    ? stored
+    : typed;
+}
+
+/** The target an admin's change is filed under: one entry, or `RECORD` for several at once; null: nothing changed (F-08). */
+function adminTarget(before: Session | null, after: Session, remove: boolean): CorrectionTarget | null {
   if (!before) return 'MISSING_RECORD';
   if (remove) return 'REMOVE_RECORD';
   const changed: CorrectionTarget[] = [];
@@ -807,6 +880,7 @@ function adminTarget(before: Session | null, after: Session, remove: boolean): C
       if (iso(was.endAt) !== iso(now[0]?.endAt ?? null)) changed.push('PAUSE_END');
     }
   }
+  if (changed.length === 0) return null;
   return changed.length === 1 ? (changed[0] as CorrectionTarget) : 'RECORD';
 }
 
@@ -842,6 +916,22 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
         return { correction: correctionViewOf(made), recordVersionId: made.resultingVersionId as string };
       }
     }
+    // Review 11 F-14: "Zeit erfassen" sent again under the same key after a lost answer (no version: it was a missing
+    // day) answers the change it made, if the same person made it with the same times.
+    if (existing && input.version === undefined) {
+      const made = await tx.correctionRequest.findFirst({
+        where: { origin: 'ADMIN', target: 'MISSING_RECORD', resultingVersion: { recordKey, versionNo: 1 } },
+      });
+      const asked = made?.requestedValue as { startAt?: string; endAt?: string } | null | undefined;
+      if (
+        made &&
+        made.decidedById === ctx.principal.userId &&
+        made.employeeId === employeeId &&
+        asked?.startAt === input.changes.startAt &&
+        asked?.endAt === input.changes.endAt
+      )
+        return { correction: correctionViewOf(made), recordVersionId: made.resultingVersionId as string };
+    }
     const current = existing ? await currentVersion(tx, recordKey) : null;
     if (existing && !current) throw state('removed', 'This record was removed.');
     if (current && input.version !== current.versionNo) throw versionConflict();
@@ -852,8 +942,8 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
     const pauses: PauseDraft[] | undefined = ch.pauses?.map((p, i) => {
       const was = p.pauseKey ? before?.pauses.find((b) => b.pauseKey === p.pauseKey) : undefined;
       if (p.pauseKey && !was) throw notFound();
-      const startAt = timeOf(p.startAt, `changes.pauses.${i}.startAt`);
-      const endAt = p.endAt === null ? null : timeOf(p.endAt, `changes.pauses.${i}.endAt`);
+      const startAt = asStored(timeOf(p.startAt, `changes.pauses.${i}.startAt`), was?.startAt);
+      const endAt = p.endAt === null ? null : asStored(timeOf(p.endAt, `changes.pauses.${i}.endAt`), was?.endAt);
       return {
         ...(p.pauseKey ? { pauseKey: p.pauseKey } : {}),
         startAt,
@@ -863,14 +953,25 @@ export async function editRecord(ctx: AuthContext, recordKey: string, input: Edi
         autoClosed: was?.autoClosed ?? 'NONE',
       };
     });
+    const endAt =
+      ch.endAt === undefined
+        ? (before?.endAt ?? null)
+        : ch.endAt === null
+          ? null
+          : asStored(timeOf(ch.endAt, 'changes.endAt'), before?.endAt);
     const after: Session = {
-      startAt: ch.startAt ? timeOf(ch.startAt, 'changes.startAt') : (before as Session).startAt,
-      endAt: ch.endAt === undefined ? (before?.endAt ?? null) : ch.endAt === null ? null : timeOf(ch.endAt, 'changes.endAt'),
-      pauses: (pauses ?? before?.pauses ?? []).sort((a, b) => a.startAt.getTime() - b.startAt.getTime()),
+      startAt: ch.startAt ? asStored(timeOf(ch.startAt, 'changes.startAt'), before?.startAt) : (before as Session).startAt,
+      endAt,
+      // F-03 (D-3): without pauses given, a pause the portal closed at the old end follows a new end.
+      pauses: (pauses ?? (before && endAt ? followEnd(before.pauses, before.endAt, endAt) : (before?.pauses ?? []))).sort(
+        (a, b) => a.startAt.getTime() - b.startAt.getTime(),
+      ),
     };
     if (current && current.endAt && after.endAt === null) throw invalid('changes.endAt', 'required', 'A closed record keeps an end.');
-    if (!remove) await checkSession(tx, after, { unitId: input.unitId, employeeId, recordKey: current?.recordKey ?? null }, ctx.now);
+    if (!remove)
+      await checkSession(tx, after, { unitId: input.unitId, employeeId, recordKey: current?.recordKey ?? null, record: current }, ctx.now);
     const target = adminTarget(before, after, remove);
+    if (target === null) throw invalid('changes', 'none', 'Nothing was changed.');
     const facts = current
       ? { workDate: dayOf(current.workDate), unitDepartmentId: current.unitDepartmentId }
       : await dayFacts(tx, input.unitId, employeeId, after.startAt, ctx.now);

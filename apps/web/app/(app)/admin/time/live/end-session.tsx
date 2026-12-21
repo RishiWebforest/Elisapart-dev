@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { selectClass, textareaClass } from '@/components/admin/form';
 import { Sheet } from '@/components/admin/sheet';
 import { correctionErrorKey } from '@/components/time/correction-errors';
-import { momentOn } from '@/components/time/correction-values';
+import { dayOfMoment, momentOn } from '@/components/time/correction-values';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { TimeField } from '@/components/ui/date-field';
@@ -55,7 +55,7 @@ export function EndSessionSheet({
   const submit = async () => {
     const current = sheet?.versions[0];
     if (busy || !sheet || !current) return;
-    const endAt = momentOn(sheet.workDate, end, current.startAt);
+    const endAt = momentOn(dayOfMoment(current.startAt, sheet.workDate), end, current.startAt);
     if (!endAt) return setError(tMine('error-time-missing'));
     if (!cause) return setError(tMine('error-cause'));
     if (!reason.trim()) return setError(tMine('error-reason'));

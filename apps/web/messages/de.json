@@ -7478,6 +7478,8 @@
     "error-time-missing": "Bitte eine gültige Uhrzeit angeben.",
     "error-time-order": "Das Ende muss nach dem Beginn liegen, die Pause innerhalb der Dienstzeit.",
     "error-time-overlap": "Die Zeit überschneidet sich mit einem anderen Eintrag.",
+    "error-too-long": "Diese Arbeitszeit ist länger, als eine Schicht dauern darf. Bitte die Uhrzeiten prüfen – liegt das Ende am nächsten Tag?",
+    "error-nothing-changed": "Es wurde nichts geändert.",
     "error-version": "Der Antrag wurde inzwischen geändert. Bitte die Seite neu laden.",
     "figures": "Monatswerte",
     "files-after": "Ein Foto oder einen Beleg fügst du nach dem Absenden auf der Seite des Antrags hinzu.",

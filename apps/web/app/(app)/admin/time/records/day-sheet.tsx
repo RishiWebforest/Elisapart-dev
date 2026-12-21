@@ -15,7 +15,7 @@ import { FieldRow } from '@/components/admin/panel';
 import { HistoryButton } from '@/components/history/history-panel';
 import { correctionErrorKey } from '@/components/time/correction-errors';
 import { CAUSE_KEY, STATE_KEY, TARGET_KEY } from '@/components/time/correction-keys';
-import { clock, momentOn } from '@/components/time/correction-values';
+import { clock, dayOfMoment, momentOn } from '@/components/time/correction-values';
 import { Alert } from '@/components/ui/alert';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { Button } from '@/components/ui/button';
@@ -183,21 +183,33 @@ function EditForm({
   // A missing day gets its record key here, kept until the server answers (the same key again is one change).
   const newKey = useRef(newId());
 
+  // Review 11 F-05 (D-4): a typed time is built on the day of the session (its start, else the shift's start).
+  const baseDay = dayOfMoment(current?.startAt ?? day.shift?.startAt, day.workDate);
+  const pauseText = (lines: PauseLine[]) => JSON.stringify(lines.map((p) => [p.pauseKey ?? null, p.from, p.to]));
+  const pausesBefore = pauseText((current?.pauses ?? []).map((p) => ({ pauseKey: p.pauseKey, from: hhmm(p.startAt), to: hhmm(p.endAt) })));
+
   const build = () => {
     if (remove) return { remove: true };
-    const startAt = momentOn(day.workDate, start);
+    const startAt = momentOn(baseDay, start);
     if (!startAt) return null;
-    const endAt = end ? momentOn(day.workDate, end, startAt) : null;
+    const endAt = end ? momentOn(baseDay, end, startAt) : null;
     if (end && !endAt) return null;
     const lines = [];
     for (const p of pauses) {
-      const from = momentOn(day.workDate, p.from, startAt);
-      const to = p.to ? momentOn(day.workDate, p.to, from) : null;
+      const from = momentOn(baseDay, p.from, startAt);
+      const to = p.to ? momentOn(baseDay, p.to, from) : null;
       if (!from || (p.to && !to)) return null;
       lines.push({ pauseKey: p.pauseKey, startAt: from.toISOString(), endAt: to ? to.toISOString() : null });
     }
-    // An empty end leaves an open session open; it does not reopen a closed one (checked in `submit`).
-    return { startAt: startAt.toISOString(), ...(endAt ? { endAt: endAt.toISOString() } : {}), pauses: lines };
+    // Review 11 F-06: of a record that exists, only what was changed is sent (the stored times keep their seconds, and
+    // a pause the portal closed follows a new end, F-03). An empty end leaves an open session open; it does not
+    // reopen a closed one (checked in `submit`).
+    if (!current) return { startAt: startAt.toISOString(), ...(endAt ? { endAt: endAt.toISOString() } : {}), pauses: lines };
+    return {
+      ...(start !== hhmm(current.startAt) ? { startAt: startAt.toISOString() } : {}),
+      ...(endAt && end !== hhmm(current.endAt) ? { endAt: endAt.toISOString() } : {}),
+      ...(pauseText(pauses) !== pausesBefore ? { pauses: lines } : {}),
+    };
   };
 
   const submit = async () => {

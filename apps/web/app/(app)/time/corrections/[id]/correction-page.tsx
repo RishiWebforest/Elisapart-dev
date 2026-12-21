@@ -17,7 +17,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { FilesBlock } from '@/components/files/files-block';
 import { HistoryButton } from '@/components/history/history-panel';
 import { AUTOMATIC_KEY, CAUSE_KEY, DECIDED_KEY, STATE_KEY, TARGET_KEY } from '@/components/time/correction-keys';
-import { clock, momentOn, valueText } from '@/components/time/correction-values';
+import { clock, dayOfMoment, momentOn, valueText } from '@/components/time/correction-values';
 import { DecisionSheet } from '@/components/time/decision-sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -102,13 +102,13 @@ export function CorrectionPage({ detail, files, sent }: { detail: CorrectionDeta
         aria-label={t('original-vs-requested')}
         className="flex flex-wrap items-center gap-4 rounded-md border border-border bg-surface p-4"
       >
-        <Value label={t('original')} value={valueText(c.originalValue, pause)} muted />
+        <Value label={t('original')} value={valueText(c.originalValue, pause, c.workDate)} muted />
         <ArrowRight className="size-4 text-fg-muted" aria-hidden />
-        <Value label={t('requested')} value={valueText(c.requestedValue, pause)} strong={!adjusted} />
+        <Value label={t('requested')} value={valueText(c.requestedValue, pause, c.workDate)} strong={!adjusted} />
         {adjusted ? (
           <>
             <ArrowRight className="size-4 text-fg-muted" aria-hidden />
-            <Value label={t('approved')} value={valueText(c.approvedValue, pause)} strong />
+            <Value label={t('approved')} value={valueText(c.approvedValue, pause, c.workDate)} strong />
           </>
         ) : null}
       </section>
@@ -185,13 +185,13 @@ function Complete({ detail, day }: { detail: CorrectionDetail; day: string }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const portalTime = valueText(c.originalValue, t('pause'));
+  const portalTime = valueText(c.originalValue, t('pause'), c.workDate);
   const notBefore = detail.record?.startAt ?? null;
   const automatic = AUTOMATIC_KEY[c.origin as keyof typeof AUTOMATIC_KEY] ?? AUTOMATIC_KEY.SYSTEM_STALE_SESSION;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    const moment = momentOn(c.workDate, at, notBefore);
+    const moment = momentOn(dayOfMoment(notBefore, c.workDate), at, notBefore);
     if (!moment) return setError(t('error-time-missing'));
     if (!reason.trim()) return setError(t('error-reason'));
     setBusy(true);

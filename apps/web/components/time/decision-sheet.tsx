@@ -15,7 +15,7 @@ import { FieldRow } from '@/components/admin/panel';
 import { FilesBlock } from '@/components/files/files-block';
 import { correctionErrorKey } from '@/components/time/correction-errors';
 import { TARGET_KEY } from '@/components/time/correction-keys';
-import { momentOn, valueText } from '@/components/time/correction-values';
+import { dayOfMoment, momentOn, valueText } from '@/components/time/correction-values';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { TimeField } from '@/components/ui/date-field';
@@ -87,12 +87,14 @@ export function DecisionSheet({
 
   const approvedValue = () => {
     const start = detail.record?.startAt ?? null;
+    // Review 11 F-05 (D-4): a typed time is built on the day of the session it changes.
+    const base = dayOfMoment(start, c.workDate);
     if (ONE_TIME.has(c.target)) {
-      const moment = momentOn(c.workDate, at, c.target === 'WORK_START' ? null : start);
+      const moment = momentOn(base, at, c.target === 'WORK_START' ? null : start);
       return moment ? { at: moment.toISOString() } : null;
     }
-    const a = momentOn(c.workDate, from, c.target === 'ADD_PAUSE' ? start : null);
-    const b = a ? momentOn(c.workDate, to, a) : null;
+    const a = momentOn(base, from, c.target === 'ADD_PAUSE' ? start : null);
+    const b = a ? momentOn(base, to, a) : null;
     if (!a || !b) return null;
     if (c.target === 'ADD_PAUSE') return { startAt: a.toISOString(), endAt: b.toISOString() };
     const pauses = ((c.requestedValue ?? {}) as { pauses?: unknown[] }).pauses ?? [];
@@ -165,8 +167,10 @@ export function DecisionSheet({
         <section className="rounded-md border border-border p-4">
           <h3 className="mb-2 text-sm font-semibold">{tMine('original-vs-requested')}</h3>
           <dl>
-            <FieldRow label={tMine('original')}>{valueText(c.originalValue, tMine('pause'))}</FieldRow>
-            <FieldRow label={tMine('requested')}>{asked ? valueText(c.requestedValue, tMine('pause')) : t('not-completed')}</FieldRow>
+            <FieldRow label={tMine('original')}>{valueText(c.originalValue, tMine('pause'), c.workDate)}</FieldRow>
+            <FieldRow label={tMine('requested')}>
+              {asked ? valueText(c.requestedValue, tMine('pause'), c.workDate) : t('not-completed')}
+            </FieldRow>
             <FieldRow label={tMine('reason')}>{c.reason ? `„${c.reason}“` : automatic ? t('automatic') : '—'}</FieldRow>
           </dl>
         </section>

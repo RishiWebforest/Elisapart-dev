@@ -358,34 +358,31 @@ describe('P11-04 (B-01, C-05): the lateness of a shift’s other session', () =>
 });
 
 describe('P11-06 (E-2): a night shift’s record that starts after midnight, as the day sheet sends it', () => {
-  it.fails(
-    'P11-06 the day sheet’s times (start 00:30 and end 06:00 on the work day) are refused, or the start stays on the next day',
-    async () => {
-      const p = await person('Nico');
-      await shift(p.employeeId, '22:00', '06:00', DAY, true);
-      await press(p, 'WORK_START', '00:30', NEXT);
-      await press(p, 'WORK_END', '06:00', NEXT);
-      const before = await current(p.employeeId);
-      const factsBefore = await factsOf(p.employeeId);
-      // What day-sheet.tsx:188-190 builds: momentOn(day.workDate, '00:30'), then the end not before it on the same day.
-      const sent = { startAt: t('00:30', DAY).toISOString(), endAt: t('06:00', DAY).toISOString(), pauses: [] };
-      const result = await answer(
-        editRecord(await at(director, t('20:00', NEXT)), before.recordKey, {
-          unitId,
-          changes: sent,
-          cause: 'ADMIN',
-          reason: 'Nur Grund ergänzt',
-          version: before.versionNo,
-        }),
-      );
-      const after = await current(p.employeeId);
-      const facts = await factsOf(p.employeeId);
-      out(
-        `P11-06 before: workDate=${before.workDate.toISOString().slice(0, 10)} start=${before.startAt.toISOString()} end=${before.endAt?.toISOString()} late=${before.lateMinutes} worked=${before.workedMinutes} facts=${factLine(factsBefore)}; edit=${result}; after v${after.versionNo}: start=${after.startAt.toISOString()} end=${after.endAt?.toISOString()} late=${after.lateMinutes} beyond=${after.lateBeyondTolerance} worked=${after.workedMinutes}; facts: ${factLine(facts)}`,
-      );
-      expect(result !== 'ok' || after.startAt.getTime() === t('00:30', NEXT).getTime()).toBe(true);
-    },
-  );
+  it('P11-06 the day sheet’s times (start 00:30 and end 06:00 on the work day) are refused, or the start stays on the next day', async () => {
+    const p = await person('Nico');
+    await shift(p.employeeId, '22:00', '06:00', DAY, true);
+    await press(p, 'WORK_START', '00:30', NEXT);
+    await press(p, 'WORK_END', '06:00', NEXT);
+    const before = await current(p.employeeId);
+    const factsBefore = await factsOf(p.employeeId);
+    // What day-sheet.tsx:188-190 builds: momentOn(day.workDate, '00:30'), then the end not before it on the same day.
+    const sent = { startAt: t('00:30', DAY).toISOString(), endAt: t('06:00', DAY).toISOString(), pauses: [] };
+    const result = await answer(
+      editRecord(await at(director, t('20:00', NEXT)), before.recordKey, {
+        unitId,
+        changes: sent,
+        cause: 'ADMIN',
+        reason: 'Nur Grund ergänzt',
+        version: before.versionNo,
+      }),
+    );
+    const after = await current(p.employeeId);
+    const facts = await factsOf(p.employeeId);
+    out(
+      `P11-06 before: workDate=${before.workDate.toISOString().slice(0, 10)} start=${before.startAt.toISOString()} end=${before.endAt?.toISOString()} late=${before.lateMinutes} worked=${before.workedMinutes} facts=${factLine(factsBefore)}; edit=${result}; after v${after.versionNo}: start=${after.startAt.toISOString()} end=${after.endAt?.toISOString()} late=${after.lateMinutes} beyond=${after.lateBeyondTolerance} worked=${after.workedMinutes}; facts: ${factLine(facts)}`,
+    );
+    expect(result !== 'ok' || after.startAt.getTime() === t('00:30', NEXT).getTime()).toBe(true);
+  });
 
   it('P11-06 control: a night shift record that starts before midnight keeps its times through the day sheet', async () => {
     const p = await person('Nele');
@@ -407,7 +404,8 @@ describe('P11-06 (E-2): a night shift’s record that starts after midnight, as 
     out(
       `P11-06 control: edit=${result}; start=${after.startAt.toISOString()} end=${after.endAt?.toISOString()} worked=${after.workedMinutes}`,
     );
-    expect(result).toBe('ok');
+    // Review 11 F-08: the times as they were are no change; the sheet is refused, the record keeps its times.
+    expect(result).toBe('VALIDATION_ERROR:changes.none');
     expect(after.startAt).toEqual(before.startAt);
     expect(after.endAt).toEqual(before.endAt);
   });

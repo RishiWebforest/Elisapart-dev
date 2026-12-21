@@ -7478,6 +7478,8 @@
     "error-time-missing": "Please enter a valid time.",
     "error-time-order": "The end must come after the start, the pause within the working time.",
     "error-time-overlap": "The time overlaps another entry.",
+    "error-too-long": "This working time is longer than a shift may last. Please check the times: is the end on the next day?",
+    "error-nothing-changed": "Nothing was changed.",
     "error-version": "The request has changed meanwhile. Please reload the page.",
     "figures": "Month figures",
     "files-after": "You add a photo or receipt on the request’s page after sending it.",

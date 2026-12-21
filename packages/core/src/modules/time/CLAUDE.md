@@ -250,6 +250,16 @@ Both demos (`scripts/demo-time.ts`, called by `demo-data.ts` and `demo-client-da
 
 Browser flow `apps/web/e2e/time-corrections.spec.ts`: Laura asks to correct yesterday's work end with a photo (EMP-06, EMP-07); the director decides it on ADM-09 with ADM-10 (no cause preset, "Mitarbeiter", the MAX line); EMP-07 "Genehmigt", EMP-05 the corrected day. At the reception phone Laura ends work with the pause open; EMP-05 "Bitte nachtragen", EMP-07 "Pausenende nachtragen"; the head of her department decides it on DH-04 (capacity `DEPARTMENT_HEAD`), where his own request is listed and opens without "Entscheiden". The director ends a session from ADM-07 ("Dienst beenden (Zeitkorrektur)", end source `ADMIN`) and downloads ADM-08's CSV. The hotel's guide: `docs/reception-phone-guide.md`, section 8.
 
+## Review 11 fix round (`docs/plans/review-11-fixes.md`)
+
+Part 2, a correction's times (`corrections.service.ts`, `checkSession`, `proposedOf`, `editRecord`):
+- F-03 (D-3): a pause the portal closed at the session's end (end source `SYSTEM` at that moment) follows a corrected end (`followEnd`): cut to it, or removed where the new end is at or before its start; in a request, a completion, an approval and the director's change without pauses given.
+- F-04 (R-3): a session longer than `time.session.maxOpenHours` is refused (`VALIDATION_ERROR` `time.too_long`); the screens show the date of a time off the work day (`clockOn`, "07:00 (11.12.)").
+- F-05 (D-4): the screens build a typed time on the day of the session it changes (`dayOfMoment`: the record's start, else the shift's, else the date); a changed start must belong to the record's work day (with a shift: from `matchWindowMinutes` before its planned start until its planned end; without: on the work day), else `workDate.not_matching`.
+- F-06: a time typed to the stored one's minute is the stored one (`asStored`: it keeps its seconds and source); the day sheet sends only what changed.
+- F-08: a director's change of nothing is refused (`VALIDATION_ERROR` `changes.none`). F-12: an end at or before an open pause's start is `pause.outside`. F-13: removing an open session ends the person's open status (`WORK_END`, at the removal). F-14: "Zeit erfassen" sent again under the same key without a version answers the change it made, when the same person made it with the same start and end.
+- R-5: the overlap check looks at the person's records in every hotel (`acrossHotels`, ids and times only; `AGENT.md` §9 yes, D-7).
+
 ## Not built yet
 
 Part 4: offline and holidays. The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.

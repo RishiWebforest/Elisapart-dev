@@ -7,7 +7,7 @@
 import type { AuthContext } from '@elisapart/core';
 import { describe, expect, it } from 'vitest';
 import { correctionErrorKey } from '../components/time/correction-errors';
-import { momentOn } from '../components/time/correction-values';
+import { clockOn, dayOfMoment, momentOn } from '../components/time/correction-values';
 import { ApiError } from '../lib/api';
 import { formatTime } from '../lib/format';
 import { headedUnitOf } from '../server/department-tabs';
@@ -29,10 +29,11 @@ describe('P11-36 shows: momentOn and a time before the start', () => {
 });
 
 describe('P11-37 a start after midnight on the work day, typed back', () => {
-  it.fails("P11-37 momentOn('2026-12-10', formatTime(startAt)) is startAt for startAt 2026-12-10T23:30Z (11 Dec 00:30 Berlin)", () => {
+  // Restated by review 11 D-4: the screens build a typed time on the day of the value it changes (`dayOfMoment`).
+  it("P11-37 momentOn(dayOfMoment(startAt, '2026-12-10'), formatTime(startAt)) is startAt for startAt 2026-12-10T23:30Z (11 Dec 00:30 Berlin)", () => {
     const startAt = '2026-12-10T23:30:00.000Z';
     const typed = formatTime(new Date(startAt));
-    const got = momentOn('2026-12-10', typed);
+    const got = momentOn(dayOfMoment(startAt, '2026-12-10'), typed);
     out(`P11-37 formatTime(startAt)=${typed} momentOn('2026-12-10','${typed}')=${iso(got)} startAt=${startAt}`);
     expect(iso(got)).toBe(startAt);
   });
@@ -101,5 +102,12 @@ describe("P11-39 the hotel a head's pages show without an active hotel", () => {
     const got = headedUnitOf(ctx, HOTEL_2);
     out(`P11-39 control headedUnitOf(ctx, second)=${got === HOTEL_2 ? 'second' : String(got)}`);
     expect(got).toBe(HOTEL_2);
+  });
+});
+
+describe('review 11 F-04 (R-3): a time off the work day shows its date', () => {
+  it('07:00 of the next day reads "07:00 (11.12.)", a time on the work day without a date', () => {
+    expect(clockOn('2026-12-11T06:00:00.000Z', '2026-12-10')).toBe('07:00 (11.12.)');
+    expect(clockOn('2026-12-10T15:00:00.000Z', '2026-12-10')).toBe('16:00');
   });
 });
