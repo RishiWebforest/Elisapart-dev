@@ -15,6 +15,7 @@ import {
   holidaysIn,
   hotelHolidays,
   newId,
+  rosterHolidays,
   statutoryHolidays,
   switchHotelHoliday,
   updateHotelHoliday,
@@ -185,6 +186,17 @@ describe('T-45: the calendar the roster reads', () => {
       { date: '2026-12-26', kind: 'STATUTORY', key: 'boxing-day', region: 'DE-BB' },
       { date: '2027-01-01', kind: 'STATUTORY', key: 'new-year', region: 'DE-BB' },
     ]);
+  });
+
+  it("the roster's grids get each hotel's days where the reader holds a roster right there, nothing elsewhere (slice 4c-3)", async () => {
+    // The employee of hotel A sees A's roster: Whit Monday 2026. Hotel B is not theirs.
+    const own = await rosterHolidays(await as(employee), [unitA, unitB], '2026-05-25', '2026-05-31');
+    expect(own).toEqual({ [unitA]: [{ date: '2026-05-25', kind: 'STATUTORY', key: 'whit-monday', region: 'DE-BB' }] });
+    // B's director gets B's Christmas week with the hotel's own day; a bad range or an unknown id gives nothing.
+    const b = await rosterHolidays(await as(directorB), [unitB, newId()], '2026-12-24', '2026-12-26');
+    expect((b[unitB] ?? []).map((day) => day.date)).toEqual(['2026-12-24', '2026-12-25', '2026-12-26']);
+    expect(Object.keys(b)).toEqual([unitB]);
+    expect(await rosterHolidays(await as(directorB), [unitB], '2026-12-26', '2026-12-24')).toEqual({});
   });
 });
 

@@ -7768,7 +7768,14 @@
     "reformation": "Reformation Day",
     "christmas-day": "Christmas Day",
     "boxing-day": "Boxing Day",
-    "region-de-bb": "Brandenburg"
+    "region-de-bb": "Brandenburg",
+    "tag-statutory": "Holiday",
+    "tag-hotel": "Hotel",
+    "half-day-name": "{name} (half day)",
+    "note-statutory": "{name}, {date} – public holiday ({region})",
+    "note-statutory-text": "Shifts on the holiday are possible.",
+    "note-hotel": "{name}, {date} – the hotel's own day",
+    "note-hotel-text": "For information; required hours do not change."
   },
   "standards": {
     "title": "Time & absence",

@@ -7768,7 +7768,14 @@
     "reformation": "Reformationstag",
     "christmas-day": "1. Weihnachtstag",
     "boxing-day": "2. Weihnachtstag",
-    "region-de-bb": "Brandenburg"
+    "region-de-bb": "Brandenburg",
+    "tag-statutory": "Feiertag",
+    "tag-hotel": "Hotel",
+    "half-day-name": "{name} (halber Tag)",
+    "note-statutory": "{name}, {date} – gesetzlicher Feiertag ({region})",
+    "note-statutory-text": "Schichten am Feiertag sind möglich.",
+    "note-hotel": "{name}, {date} – Tag des Hotels",
+    "note-hotel-text": "Zur Information; Soll-Zeiten ändern sich nicht."
   },
   "standards": {
     "title": "Zeit & Abwesenheit",

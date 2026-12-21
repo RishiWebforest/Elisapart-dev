@@ -2,7 +2,7 @@
 // DH-02 (build step 5, part 3; R-17, TIME-04): the draft of a week for the departments the person heads, read only,
 // and their comments for the roster admins. After the next publication a comment is no longer shown here (the
 // admins keep it). A week without a draft says so.
-import type { DraftComment, RosterWeekView } from '@elisapart/core';
+import type { DraftComment, HolidayInCalendar, RosterWeekView } from '@elisapart/core';
 import { CalendarDays, ChevronLeft, ChevronRight, MessageSquare } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -12,6 +12,7 @@ import { selectClass, textareaClass } from '@/components/admin/form';
 import { ListEmpty } from '@/components/admin/list-empty';
 import { PageHeader } from '@/components/admin/page-header';
 import { Panel } from '@/components/admin/panel';
+import { HOLIDAY_TINT, HolidayNote, HolidayTag, holidaysByDay, isStatutoryDay } from '@/components/roster/holidays';
 import { SHIFT_COLOUR_HEX } from '@/components/roster/shift-colour';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -27,13 +28,17 @@ export function HeadDraft({
   comments,
   thisWeek,
   tabs,
+  holidays = [],
 }: {
   view: RosterWeekView | null;
   comments: DraftComment[];
   thisWeek: string;
   tabs: ReactNode;
+  /** The hotel's holidays of the week (slice 4c-3, T-45). */
+  holidays?: HolidayInCalendar[];
 }) {
   const t = useTranslations('departmenthead');
+  const holidayDays = holidaysByDay(holidays);
   const tNav = useTranslations('nav');
   const locale = useLocale();
   const router = useRouter();
@@ -113,8 +118,13 @@ export function HeadDraft({
                     {t('person')}
                   </th>
                   {view.days.map((day) => (
-                    <th key={day} scope="col" className="p-2 text-start font-medium">
+                    <th
+                      key={day}
+                      scope="col"
+                      className={`p-2 text-start font-medium ${isStatutoryDay(holidayDays, day) ? HOLIDAY_TINT : ''}`}
+                    >
                       {dayHead.format(asDate(day))}
+                      <HolidayTag days={holidayDays} day={day} />
                     </th>
                   ))}
                 </tr>
@@ -127,7 +137,7 @@ export function HeadDraft({
                       <span className="block text-xs text-fg-muted">{person.departmentName}</span>
                     </th>
                     {view.days.map((day) => (
-                      <td key={day} className="p-1">
+                      <td key={day} className={`p-1 ${isStatutoryDay(holidayDays, day) ? HOLIDAY_TINT : ''}`}>
                         {view.shifts
                           .filter((shift) => shift.employeeId === person.employeeId && shift.shiftDate === day)
                           .map((shift) => (
@@ -151,6 +161,7 @@ export function HeadDraft({
           </div>
         </Panel>
       ) : null}
+      {hasDraft ? <HolidayNote list={holidays} /> : null}
       <section className="flex flex-col gap-3" aria-labelledby="draft-comments">
         <h2 id="draft-comments" className="text-base font-semibold">
           {t('comments')}

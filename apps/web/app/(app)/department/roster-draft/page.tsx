@@ -1,6 +1,6 @@
 // DH-02 Draft (read and comment) (/department/roster-draft, build step 5, part 3; R-17): the draft of the departments
 // the person heads, read only, with their comments for the roster admins. `?week=` names a day of the week.
-import { berlinDate, draftComments, isUuid, mondayOf, rosterWeek } from '@elisapart/core';
+import { berlinDate, draftComments, isUuid, mondayOf, rosterHolidays, rosterWeek } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { DepartmentTabs } from '@/components/department/department-tabs';
@@ -31,11 +31,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
     ? await orNotFound(() => rosterWeek(ctx, unitId, weekStart, { departmentId: isUuid(department) ? department : null }))
     : null;
   const comments = unitId ? await orNotFound(() => draftComments(ctx, unitId, weekStart)) : [];
+  const holidays =
+    unitId && view ? ((await rosterHolidays(ctx, [unitId], view.days[0] ?? weekStart, view.days.at(-1) ?? weekStart))[unitId] ?? []) : [];
   return (
     <HeadDraft
       view={view ? JSON.parse(JSON.stringify(view)) : null}
       comments={JSON.parse(JSON.stringify(comments))}
       thisWeek={mondayOf(today)}
+      holidays={holidays}
       tabs={<DepartmentTabs shown={await departmentTabsFor(ctx, unitId)} current="/department/roster-draft" />}
     />
   );

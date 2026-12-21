@@ -8,7 +8,7 @@ import { writeAudit } from '../../platform/audit/audit.service';
 import { dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
 import { isUuid } from '../../platform/lists';
-import { authorize } from '../../platform/rights/engine/authorize';
+import { authorize, unitsWhere } from '../../platform/rights/engine/authorize';
 import { actorOf, scopeOf } from '../../platform/rights/engine/context';
 import type { AuthContext } from '../../platform/rights/engine/types';
 import { sameIdAgain } from '../../platform/same-id';
@@ -280,4 +280,28 @@ export async function holidaysIn(tx: Tx, unitId: string, from: string, to: strin
     ...own.map((row) => ({ date: dayOf(row.holidayDate), kind: 'HOTEL' as const, id: row.id, name: row.name, halfDay: row.halfDay })),
   ];
   return days.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** The roster's rights: who sees a hotel's roster grid (published, the draft, the planner's, the print) sees its holidays. */
+const ROSTER_READS = ['roster.view_published', 'roster.view_draft', 'roster.edit', 'roster.export_pdf'] as const;
+
+/**
+ * T-45 (slice 4c-3): the holidays of the roster's grids (ADM-02, the print view, the head's draft, "Mein Dienstplan"),
+ * per hotel, between two days. Cut by the hotels where the reader holds a roster right (X-18); a hotel outside them,
+ * or an unknown id, gives nothing. The roster module does not read the time module: the pages ask for both.
+ */
+export async function rosterHolidays(
+  ctx: AuthContext,
+  unitIds: readonly string[],
+  from: string,
+  to: string,
+): Promise<Record<string, HolidayInCalendar[]>> {
+  const allowed = new Set(ROSTER_READS.flatMap((right) => unitsWhere(ctx, right).unitIds));
+  const asked = [...new Set(unitIds)].filter((id) => isUuid(id) && allowed.has(id));
+  if (asked.length === 0 || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return {};
+  return withScope(scopeOf(ctx), async (tx) => {
+    const out: Record<string, HolidayInCalendar[]> = {};
+    for (const unitId of asked) out[unitId] = await holidaysIn(tx, unitId, from, to);
+    return out;
+  });
 }

@@ -1,7 +1,7 @@
 // ADM-02 Roster editor (/admin/roster, build step 5, part 1; rules R-2 to R-7): one week of the active hotel,
 // people by department and the seven days, with the draft shifts. `?week=` names a day of the week to show
 // (this week without one), `?department=` narrows it to one department.
-import { berlinDate, isUuid, mondayOf, rosterWeek } from '@elisapart/core';
+import { berlinDate, isUuid, mondayOf, rosterHolidays, rosterWeek } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { orNotFound } from '@/server/admin-page';
@@ -25,6 +25,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
   const weekStart = mondayOf(asked);
   const departmentId = isUuid(department) ? department : null;
   const view = unit ? await orNotFound(() => rosterWeek(ctx, unit.id, weekStart, { departmentId })) : null;
+  const holidays =
+    unit && view ? ((await rosterHolidays(ctx, [unit.id], view.days[0] ?? weekStart, view.days.at(-1) ?? weekStart))[unit.id] ?? []) : [];
   return (
     <RosterPage
       hotel={unit ? { id: unit.id, shortName: unit.shortName } : null}
@@ -32,6 +34,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
       today={today}
       departmentId={departmentId}
       view={view ? JSON.parse(JSON.stringify(view)) : null}
+      holidays={holidays}
     />
   );
 }

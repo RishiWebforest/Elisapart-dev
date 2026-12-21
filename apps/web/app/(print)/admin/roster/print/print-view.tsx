@@ -1,15 +1,17 @@
 'use client';
 // The printed week (R-18): one table per department, people by name, the seven days; no notes. "Print" opens the
 // browser's dialog (A4 landscape); on paper the buttons disappear.
-import type { RosterPrint } from '@elisapart/core';
+import type { HolidayInCalendar, RosterPrint } from '@elisapart/core';
 import { Printer } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
+import { HOLIDAY_TINT, HolidayNote, HolidayTag, holidaysByDay, isStatutoryDay } from '@/components/roster/holidays';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/format';
 
-export function PrintView({ view }: { view: RosterPrint | null }) {
+export function PrintView({ view, holidays = [] }: { view: RosterPrint | null; holidays?: HolidayInCalendar[] }) {
   const t = useTranslations('rosterprint');
+  const holidayDays = holidaysByDay(holidays);
   const locale = useLocale();
   const asDate = (day: string) => new Date(`${day}T00:00:00Z`);
   const head = new Intl.DateTimeFormat(locale, { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
@@ -42,8 +44,13 @@ export function PrintView({ view }: { view: RosterPrint | null }) {
                 {t('person')}
               </th>
               {view.days.map((day) => (
-                <th key={day} scope="col" className="border border-border p-1 text-start">
+                <th
+                  key={day}
+                  scope="col"
+                  className={`border border-border p-1 text-start ${isStatutoryDay(holidayDays, day) ? HOLIDAY_TINT : ''}`}
+                >
                   {head.format(asDate(day))}
+                  <HolidayTag days={holidayDays} day={day} />
                 </th>
               ))}
             </tr>
@@ -55,7 +62,10 @@ export function PrintView({ view }: { view: RosterPrint | null }) {
                   {person.name}
                 </th>
                 {person.days.map((shifts, index) => (
-                  <td key={index} className="border border-border p-1 align-top tabular-nums">
+                  <td
+                    key={index}
+                    className={`border border-border p-1 align-top tabular-nums ${isStatutoryDay(holidayDays, view.days[index] ?? '') ? HOLIDAY_TINT : ''}`}
+                  >
                     {shifts.map((shift, i) => (
                       <span key={i} className="block">
                         {shift.startTime}–{shift.endTime}
@@ -70,6 +80,7 @@ export function PrintView({ view }: { view: RosterPrint | null }) {
           </tbody>
         </table>
       ))}
+      <HolidayNote list={holidays} />
     </div>
   );
 }

@@ -5,7 +5,15 @@
 // (R-3). Several shifts a day and overlaps are allowed (TIME-08). A past week is read only (R-6).
 // Part 2: "Publish" (ADM-04); a published shift is drawn solid, a new or changed one dashed, one the draft deleted
 // struck through, and an open confirmation with a warning sign. The tools (copy, apply a model, undo) come with part 3.
-import type { DraftComment, PublishedWeek, RosterPerson, RosterShift, RosterWeekView, ShiftModelOption } from '@elisapart/core';
+import type {
+  DraftComment,
+  HolidayInCalendar,
+  PublishedWeek,
+  RosterPerson,
+  RosterShift,
+  RosterWeekView,
+  ShiftModelOption,
+} from '@elisapart/core';
 import {
   AlertTriangle,
   CalendarDays,
@@ -36,6 +44,7 @@ import { Panel } from '@/components/admin/panel';
 import { Sheet } from '@/components/admin/sheet';
 import { ComparisonDialog } from '@/components/roster/comparison-dialog';
 import { CopyDialog } from '@/components/roster/copy-dialog';
+import { HOLIDAY_TINT, HolidayNote, HolidayTag, holidaysByDay, isStatutoryDay } from '@/components/roster/holidays';
 import { PublishDialog } from '@/components/roster/publish-dialog';
 import { RosterTabs } from '@/components/roster/roster-tabs';
 import { SHIFT_COLOUR_HEX } from '@/components/roster/shift-colour';
@@ -77,14 +86,18 @@ export function RosterPage({
   today,
   departmentId,
   view,
+  holidays = [],
 }: {
   hotel: { id: string; shortName: string } | null;
   thisWeek: string;
   today: string;
   departmentId: string | null;
   view: RosterWeekView | null;
+  /** The hotel's holidays of the week (slice 4c-3, T-45). */
+  holidays?: HolidayInCalendar[];
 }) {
   const t = useTranslations('roster');
+  const holidayDays = holidaysByDay(holidays);
   const tModels = useTranslations('shiftmodels');
   const tNav = useTranslations('nav');
   const tCommon = useTranslations('common');
@@ -484,6 +497,7 @@ export function RosterPage({
                     className={`shrink-0 rounded-sm border px-3 py-2 text-sm ${phoneDay === index ? 'border-secondary bg-muted font-medium' : 'border-border'}`}
                   >
                     {dayHead.format(asDate(day))}
+                    <HolidayTag days={holidayDays} day={day} />
                   </button>
                 ))}
               </div>
@@ -540,8 +554,13 @@ export function RosterPage({
                       {t('person')}
                     </th>
                     {view.days.map((day) => (
-                      <th key={day} scope="col" className="p-2 text-start font-medium">
+                      <th
+                        key={day}
+                        scope="col"
+                        className={`p-2 text-start font-medium ${isStatutoryDay(holidayDays, day) ? HOLIDAY_TINT : ''}`}
+                      >
                         {dayHead.format(asDate(day))}
+                        <HolidayTag days={holidayDays} day={day} />
                       </th>
                     ))}
                   </tr>
@@ -570,7 +589,7 @@ export function RosterPage({
                           return (
                             <td
                               key={day}
-                              className={`min-w-28 p-1 ${here ? '' : 'bg-[repeating-linear-gradient(135deg,var(--bg-muted)_0_6px,transparent_6px_12px)]'}`}
+                              className={`min-w-28 p-1 ${here ? (isStatutoryDay(holidayDays, day) ? HOLIDAY_TINT : '') : 'bg-[repeating-linear-gradient(135deg,var(--bg-muted)_0_6px,transparent_6px_12px)]'}`}
                               data-roster-day={day}
                               title={here ? undefined : t('not-in-hotel')}
                             >
@@ -657,6 +676,7 @@ export function RosterPage({
         )}
       </Panel>
       <p className="text-xs text-fg-muted">{t('draft-legend')}</p>
+      <HolidayNote list={holidays} />
       {copying ? (
         <CopyDialog
           view={view}

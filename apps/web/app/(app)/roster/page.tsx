@@ -1,7 +1,7 @@
 // EMP-02 My roster (/roster, build step 5, part 2; R-2, R-19, R-20): the latest published version of a week of a
 // hotel where the person reads the roster. `?week=` names a day of the week (this week without one), `?hotel=` the
 // hotel when the person reads more than one.
-import { berlinDate, isUuid, mondayOf, myRoster } from '@elisapart/core';
+import { berlinDate, isUuid, mondayOf, myRoster, rosterHolidays } from '@elisapart/core';
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { TimeTabs } from '@/components/time/time-tabs';
@@ -34,11 +34,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ w
     }
   });
   const tabs = await timeTabsFor(ctx, active);
+  const holidays = view.unitId
+    ? ((await rosterHolidays(ctx, [view.unitId], view.days[0] ?? view.weekStart, view.days.at(-1) ?? view.weekStart))[view.unitId] ?? [])
+    : [];
   return (
     <MyRoster
       view={JSON.parse(JSON.stringify(view))}
       thisWeek={mondayOf(today)}
       today={today}
+      holidays={holidays}
       tabs={<TimeTabs shown={tabs} current="/roster" />}
     />
   );

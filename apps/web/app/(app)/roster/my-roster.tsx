@@ -3,13 +3,14 @@
 // version of a week: the person's own days on top, a banner for each change waiting for confirmation, the weekly
 // development budget beside the week (never as a shift), and below the colleagues' shifts by day (without notes).
 // A week not published yet says so and offers the latest published one.
-import type { MyRosterView, PublishedShiftView } from '@elisapart/core';
+import type { HolidayInCalendar, MyRosterView, PublishedShiftView } from '@elisapart/core';
 import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, House, MapPin } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { PageHeader } from '@/components/admin/page-header';
+import { HOLIDAY_TINT, HolidayNote, HolidayTag, holidaysByDay, isStatutoryDay } from '@/components/roster/holidays';
 import { SHIFT_COLOUR_HEX } from '@/components/roster/shift-colour';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -24,14 +25,18 @@ export function MyRoster({
   thisWeek,
   today,
   tabs,
+  holidays = [],
 }: {
   view: MyRosterView;
   thisWeek: string;
   today: string;
   /** The tab row of "Dienstplan & Zeit" (step 6, part 2), drawn by the page. */
   tabs?: ReactNode;
+  /** The holidays of the hotel shown, for the week (slice 4c-3, T-45). */
+  holidays?: HolidayInCalendar[];
 }) {
   const t = useTranslations('myroster');
+  const holidayDays = holidaysByDay(holidays);
   const tNav = useTranslations('nav');
   const locale = useLocale();
   const router = useRouter();
@@ -164,12 +169,13 @@ export function MyRoster({
                 return (
                   <li
                     key={day}
-                    className={`flex items-stretch gap-3 rounded-lg border bg-surface p-3 ${isToday ? 'border-fg-brand' : 'border-border'}`}
+                    className={`flex items-stretch gap-3 rounded-lg border p-3 ${isStatutoryDay(holidayDays, day) ? HOLIDAY_TINT : 'bg-surface'} ${isToday ? 'border-fg-brand' : 'border-border'}`}
                     aria-current={isToday ? 'date' : undefined}
                   >
                     <div className="w-12 shrink-0">
                       <p className={`font-semibold ${isToday ? 'text-fg-brand' : ''}`}>{weekday.format(asDate(day))}</p>
                       <p className="text-xs text-fg-muted">{dayMonth.format(asDate(day))}</p>
+                      <HolidayTag days={holidayDays} day={day} />
                     </div>
                     <div className="flex min-w-0 flex-1 flex-col gap-2">
                       {shifts.length === 0 ? <p className="self-center text-sm text-fg-subtle">{t('free')}</p> : null}
@@ -190,6 +196,7 @@ export function MyRoster({
               })}
             </ul>
           </section>
+          <HolidayNote list={holidays} />
           {view.developmentBudgetMinutes ? (
             <p className="rounded-lg border border-border bg-surface px-4 py-3 text-sm" data-development-budget>
               <span className="font-medium">{t('development-budget')}</span>{' '}
