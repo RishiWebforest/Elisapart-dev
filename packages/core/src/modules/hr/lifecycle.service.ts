@@ -400,7 +400,9 @@ async function deactivate(
     return false;
   // Review 10 F-04 (fix plan, part 3): the job waits while a published shift of the person runs, in any hotel, so a
   // shift past the exit day is worked to its end and clocked out at reception.
-  if (due && (await acrossHotels(tx, () => shiftRunningFor(tx, employeeId, now)))) return false;
+  // Review 11 F-34 (R-8): and until the end of the last shift planned on the exit day.
+  const exitDay = employee.exitDate ? dayOf(employee.exitDate) : undefined;
+  if (due && (await acrossHotels(tx, () => shiftRunningFor(tx, employeeId, now, exitDay)))) return false;
   const unitId = employee.assignments[0]?.unitId ?? null;
   const user = employee.user;
   let sessionsClosed = 0;

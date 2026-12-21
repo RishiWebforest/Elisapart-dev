@@ -11,7 +11,7 @@ import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { lockEmployee } from '../hr/shared';
 import { closeStaleSession, openSession } from './clock.service';
-import { openAutomaticCorrections } from './automatic';
+import { dealtWithSql, openAutomaticCorrections } from './automatic';
 import { openSessionsIn } from './live.service';
 import { planClockReminders, timeHotels } from './reminders';
 import { versionRow } from './records';
@@ -171,8 +171,10 @@ export async function openMissedCorrections(now: Date, only?: readonly string[])
   const candidates = await withScope(systemScope('time: missed corrections'), async (tx) => {
     const hotels = await timeHotels(tx, ['PRODUCTION', 'PILOT', 'TEST'], only);
     if (hotels.length === 0) return [];
-    // The rule of `openAutomaticCorrections`, as a query: a mark without a request about its entry.
-    // Only marked rows are looked at; each must be its record's current version and not removed.
+    // Review 11 F-18 (D-6): the writer's own rule (`dealtWithSql`): a mark nobody dealt with. Only marked rows are
+    // looked at; each must be its record's current version and not removed. The writer asks it again under the lock.
+    const key = Prisma.sql`r.record_key`;
+    const none = Prisma.sql`NULL::uuid`;
     return tx.$queryRaw<{ unitId: string; employeeId: string; recordKey: string }[]>`
       SELECT r.unit_id AS "unitId", r.employee_id AS "employeeId", r.record_key AS "recordKey"
         FROM time_records r
@@ -180,14 +182,13 @@ export async function openMissedCorrections(now: Date, only?: readonly string[])
          AND r.version_reason <> 'VOIDED'
          AND NOT EXISTS (SELECT 1 FROM time_records n WHERE n.record_key = r.record_key AND n.version_no > r.version_no)
          AND (
-           (r.end_at IS NOT NULL AND r.auto_closed IN ('STALE_SESSION', 'LATE_CLOCK_OUT')
-             AND NOT EXISTS (SELECT 1 FROM correction_requests c WHERE c.record_key = r.record_key AND c.pause_key IS NULL
-               AND (c.target IN ('WORK_END', 'RECORD', 'REMOVE_RECORD')
-                 OR c.origin IN ('SYSTEM_STALE_SESSION', 'SYSTEM_LATE_CLOCK_OUT'))))
+           (r.end_at IS NOT NULL AND r.auto_closed = 'STALE_SESSION'
+             AND NOT ${dealtWithSql(key, 'SYSTEM_STALE_SESSION', 'WORK_END', none)})
+           OR (r.end_at IS NOT NULL AND r.auto_closed = 'LATE_CLOCK_OUT'
+             AND NOT ${dealtWithSql(key, 'SYSTEM_LATE_CLOCK_OUT', 'WORK_END', none)})
            OR EXISTS (SELECT 1 FROM time_record_pauses p WHERE p.time_record_id = r.id AND p.auto_closed = 'FORGOTTEN_PAUSE'
              AND p.end_at IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM correction_requests c WHERE c.record_key = r.record_key
-               AND (c.target IN ('RECORD', 'REMOVE_RECORD') OR c.pause_key = p.pause_key)))
+             AND NOT ${dealtWithSql(key, 'SYSTEM_FORGOTTEN_PAUSE', 'PAUSE_END', Prisma.sql`p.pause_key`)})
          )
        ORDER BY r.unit_id, r.start_at`;
   });

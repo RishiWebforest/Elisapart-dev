@@ -260,6 +260,16 @@ Part 2, a correction's times (`corrections.service.ts`, `checkSession`, `propose
 - F-08: a director's change of nothing is refused (`VALIDATION_ERROR` `changes.none`). F-12: an end at or before an open pause's start is `pause.outside`. F-13: removing an open session ends the person's open status (`WORK_END`, at the removal). F-14: "Zeit erfassen" sent again under the same key without a version answers the change it made, when the same person made it with the same start and end.
 - R-5: the overlap check looks at the person's records in every hotel (`acrossHotels`, ids and times only; `AGENT.md` §9 yes, D-7).
 
+Part 3, the portal's own requests, the minute job, the database update:
+- F-10, F-18 (D-6): one rule decides whether the portal opens its request for a marked entry, `dealtWithSql` (`automatic.ts`), used by the writer and the minute job's catch-up alike: none where a request of the same origin exists for that entry in any state, a request about that entry (target and pause) is pending, or an approved request or a director's change about that entry or the whole record (`RECORD`, `REMOVE_RECORD`) was decided at or after the mark's first version. Withdrawn or rejected requests, and changes before the mark, no longer stop it.
+- F-11 (D-5): a request about an entry still open when it was asked stays approvable after a press, the portal or ADM-07 filled it; the approval sets the asked time over the filled one (`entry.changed` only where the original had a value). ADM-10 shows "Inzwischen: 16:00 (Portal)" (`CorrectionDetail.record.endSource`).
+- F-15: one pending missing-day request per person, hotel and work day (index `correction_requests_one_open_day`; the second answers `INVALID_STATE` `already.requested`).
+- F-17: the guard keeps `requested_value` and `reason` of a pending request; completing an automatic one sets them once, with `completed_at` (`CORRECTION_FIXED_FIELD` otherwise).
+- F-19 (R-10): the director's change writes `ADMIN_EDIT` ("Von der Hotelleitung geändert"); a removal stays `VOIDED`, an approved request `CORRECTION_APPROVED`.
+- F-33: the minute job's listing takes the planned end from the shift as last published (`openSessionsIn`), as the close and the board do.
+- F-34 (R-8), F-30: the HR job waits until the last shift planned on the exit day has ended (`shiftRunningFor` with the exit day); the leaver's hotels are closed by id (`hotelsOf`). See `hr/CLAUDE.md`.
+- F-35 (R-11): migration `20261222100000_review_11_fixes` puts back, from now, a hotel's in-bound value of `auth.kiosk.maxPinFailures` or `auth.kiosk.pinPauseSeconds` that review 10's bound row overrode, where that row is still the newest (an added row: settings are append-only; review 10's statement stays as it ran).
+
 ## Not built yet
 
 Part 4: offline and holidays. The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.

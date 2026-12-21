@@ -4,7 +4,7 @@
 // marked before part 3, or while the hotel's time module was off). T-23: lateness beyond tolerance writes a MAX fact, a
 // change that ends it a withdrawal naming it. T-36: MAX facts only where the hotel's time module is Live on the work day.
 // All run under the person's lock, after the version is written (the order: the person, the record, the correction).
-import type { CorrectionOrigin, CorrectionTarget } from '../../generated/prisma/client';
+import { Prisma, type CorrectionOrigin, type CorrectionTarget } from '../../generated/prisma/client';
 import type { Tx } from '../../db/scope';
 import { SYSTEM_ACTOR } from '../../platform/actor';
 import { writeAudit } from '../../platform/audit/audit.service';
@@ -48,9 +48,31 @@ function marksOf(v: RecordRow): Mark[] {
 }
 
 /**
+ * Review 11 F-10, F-18 (D-6): the one rule for "someone already dealt with this mark", as SQL, so the writer and the
+ * minute job's catch-up ask the same: a request of the same origin about the entry (in any state: once per entry); a
+ * pending request about the entry (the portal's joins it, D-5); or an approved request or director's change about the
+ * entry or the whole record decided since the mark first appeared on the record. A withdrawn or rejected request of the
+ * person, or a change made before the mark, does not count. The aliases are its own (`cd`, `vd`, `pd`).
+ */
+export function dealtWithSql(recordKey: Prisma.Sql, origin: CorrectionOrigin, target: CorrectionTarget, pauseKey: Prisma.Sql): Prisma.Sql {
+  const since =
+    origin === 'SYSTEM_FORGOTTEN_PAUSE'
+      ? Prisma.sql`(SELECT min(vd.created_at) FROM time_records vd JOIN time_record_pauses pd ON pd.time_record_id = vd.id
+                     WHERE vd.record_key = ${recordKey} AND pd.pause_key = ${pauseKey} AND pd.auto_closed = 'FORGOTTEN_PAUSE')`
+      : Prisma.sql`(SELECT min(vd.created_at) FROM time_records vd WHERE vd.record_key = ${recordKey}
+                     AND vd.auto_closed = ${origin === 'SYSTEM_STALE_SESSION' ? 'STALE_SESSION' : 'LATE_CLOCK_OUT'}::time_auto_closed)`;
+  return Prisma.sql`EXISTS (SELECT 1 FROM correction_requests cd WHERE cd.record_key = ${recordKey} AND (
+      (cd.origin = ${origin}::correction_origin AND cd.pause_key IS NOT DISTINCT FROM ${pauseKey})
+   OR (cd.state = 'PENDING' AND cd.target = ${target}::correction_target AND cd.pause_key IS NOT DISTINCT FROM ${pauseKey})
+   OR (cd.state = 'APPROVED' AND cd.decided_at >= ${since}
+       AND ((cd.target = ${target}::correction_target AND cd.pause_key IS NOT DISTINCT FROM ${pauseKey})
+            OR cd.target IN ('RECORD', 'REMOVE_RECORD')))))`;
+}
+
+/**
  * T-34: opens the automatic requests a version calls for, each once per record and mark. None where someone already
- * dealt with that entry (any request about it, or the admin's change of the whole record), and none while the hotel's
- * time module is off (the minute job opens them once it is on again). Returns how many were opened.
+ * dealt with that entry (`dealtWithSql`, D-6), and none while the hotel's time module is off (the minute job opens
+ * them once it is on again). Returns how many were opened.
  */
 export async function openAutomaticCorrections(tx: Tx, version: RecordRow, now: Date): Promise<number> {
   if (version.versionReason === 'VOIDED') return 0;
@@ -58,18 +80,9 @@ export async function openAutomaticCorrections(tx: Tx, version: RecordRow, now: 
   if (marks.length === 0 || !(await timeClockOn(tx, version.unitId))) return 0;
   let opened = 0;
   for (const mark of marks) {
-    const dealt = await tx.correctionRequest.findFirst({
-      where: {
-        recordKey: version.recordKey,
-        OR: [
-          { origin: mark.origin, pauseKey: mark.pauseKey },
-          { target: mark.target, pauseKey: mark.pauseKey },
-          { target: { in: ['RECORD', 'REMOVE_RECORD'] } },
-        ],
-      },
-      select: { id: true },
-    });
-    if (dealt) continue;
+    const [dealt] = await tx.$queryRaw<{ dealt: boolean }[]>`
+      SELECT ${dealtWithSql(Prisma.sql`${version.recordKey}::uuid`, mark.origin, mark.target, Prisma.sql`${mark.pauseKey}::uuid`)} AS dealt`;
+    if (dealt?.dealt) continue;
     const id = newId();
     const number = await allocateProcessNumber(tx, {
       unitId: version.unitId,

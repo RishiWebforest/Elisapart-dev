@@ -7,6 +7,8 @@
 // Hotels YHF (P11-30, P11-32), YHG (P11-31), YHH, YHJ, YHK (P11-33), YHI (P11-29).
 // P11-32 changes the central setting hr.offboarding.deactivationDelayDays (it has no hotel value) and restores it in
 // `finally`, as review-07-fixes.test.ts:103-165 does.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   AppError,
@@ -190,7 +192,7 @@ describe('P11-30 a pause end asked on an open pause, then the clock-out', () => 
   const forgotten = (employeeId: string) =>
     system((tx) => tx.correctionRequest.count({ where: { employeeId, origin: 'SYSTEM_FORGOTTEN_PAUSE' } }));
 
-  it.fails('P11-30 the request can still be approved, or an automatic forgotten-pause correction opens', async () => {
+  it('P11-30 the request can still be approved, or an automatic forgotten-pause correction opens', async () => {
     const F = hotels.F;
     const p = await person('Paula', F);
     await publishShifts(F, p.employeeId, [{ day: TUE, start: '08:00', end: '16:00' }]);
@@ -241,42 +243,39 @@ describe('P11-30 a pause end asked on an open pause, then the clock-out', () => 
 // ── P11-31 ───────────────────────────────────────────────────────────────
 
 describe('P11-31 the stale-close listing and a shift republished shorter after the clock-in', () => {
-  it.fails(
-    'P11-31 shift 07:00-15:00, in at 07:00, republished 07:00-11:00: closed at 11:00 by 13:31; the 17:00 shift starts at 16:55',
-    async () => {
-      const G = hotels.G;
-      const p = await person('Svea', G);
-      await publishShifts(G, p.employeeId, [
-        { day: TUE, start: '07:00', end: '15:00' },
-        { day: TUE, start: '17:00', end: '21:00' },
-      ]);
-      await press(p, G, 'WORK_START', time(TUE, '07:00'));
-      // 09:00: the director shortens the morning shift to 07:00-11:00 and publishes again (P10-DP pattern).
-      const row = await system((tx) =>
-        tx.shift.findFirstOrThrow({ where: { employeeId: p.employeeId, startTime: '07:00' }, orderBy: { version: 'desc' } }),
-      );
-      await saveShift(await at(G.director, time(TUE, '09:00')), row.id, {
-        unitId: G.id,
-        employeeId: p.employeeId,
-        shiftDate: TUE,
-        startTime: '07:00',
-        endTime: '11:00',
-        endsNextDay: false,
-        version: row.version,
-      } as never);
-      await publish(G, time(TUE, '09:00'));
-      const run = await closeStaleSessions(time(TUE, '13:31'), [G.id]);
-      const closed = await lastRecord(p.employeeId);
-      const second = await answer(press(p, G, 'WORK_START', time(TUE, '16:55')));
-      out(
-        `P11-31 closeStaleSessions(Tue 13:31)=${JSON.stringify(run)} -> end=${closed?.endAt?.toISOString() ?? 'open'} ` +
-          `(11:00 = ${time(TUE, '11:00').toISOString()}) | WORK_START at 16:55=${second}`,
-      );
-      expect(run.sessionsClosed).toBe(1);
-      expect(closed?.endAt?.toISOString()).toBe(time(TUE, '11:00').toISOString());
-      expect(second).toBe('ok');
-    },
-  );
+  it('P11-31 shift 07:00-15:00, in at 07:00, republished 07:00-11:00: closed at 11:00 by 13:31; the 17:00 shift starts at 16:55', async () => {
+    const G = hotels.G;
+    const p = await person('Svea', G);
+    await publishShifts(G, p.employeeId, [
+      { day: TUE, start: '07:00', end: '15:00' },
+      { day: TUE, start: '17:00', end: '21:00' },
+    ]);
+    await press(p, G, 'WORK_START', time(TUE, '07:00'));
+    // 09:00: the director shortens the morning shift to 07:00-11:00 and publishes again (P10-DP pattern).
+    const row = await system((tx) =>
+      tx.shift.findFirstOrThrow({ where: { employeeId: p.employeeId, startTime: '07:00' }, orderBy: { version: 'desc' } }),
+    );
+    await saveShift(await at(G.director, time(TUE, '09:00')), row.id, {
+      unitId: G.id,
+      employeeId: p.employeeId,
+      shiftDate: TUE,
+      startTime: '07:00',
+      endTime: '11:00',
+      endsNextDay: false,
+      version: row.version,
+    } as never);
+    await publish(G, time(TUE, '09:00'));
+    const run = await closeStaleSessions(time(TUE, '13:31'), [G.id]);
+    const closed = await lastRecord(p.employeeId);
+    const second = await answer(press(p, G, 'WORK_START', time(TUE, '16:55')));
+    out(
+      `P11-31 closeStaleSessions(Tue 13:31)=${JSON.stringify(run)} -> end=${closed?.endAt?.toISOString() ?? 'open'} ` +
+        `(11:00 = ${time(TUE, '11:00').toISOString()}) | WORK_START at 16:55=${second}`,
+    );
+    expect(run.sessionsClosed).toBe(1);
+    expect(closed?.endAt?.toISOString()).toBe(time(TUE, '11:00').toISOString());
+    expect(second).toBe('ok');
+  });
 
   it('control: a shift 07:00-11:00 from the start is closed at 11:00 by 13:31', async () => {
     const G = hotels.G;
@@ -299,7 +298,7 @@ describe('P11-32 a deactivation delay of 0 days and the shift of the exit day', 
   const setDelay = (days: number) =>
     withScope(systemScope('test: deactivation delay'), (tx) => setSetting(tx, SYSTEM_ACTOR, HR_SETTINGS.deactivationDelayDays, days));
 
-  it.fails('P11-32 delay 0, exit Wednesday, a Wednesday 08:00-16:00 shift: the job at 00:30 does not deactivate yet', async () => {
+  it('P11-32 delay 0, exit Wednesday, a Wednesday 08:00-16:00 shift: the job at 00:30 does not deactivate yet', async () => {
     const F = hotels.F;
     const p = await person('Edda', F);
     await publishShifts(F, p.employeeId, [{ day: WED, start: '08:00', end: '16:00' }]);
@@ -353,6 +352,15 @@ describe("P11-33 review 10's settings migration on two rows of one hotel", () =>
        AND ((s.key = 'auth.kiosk.maxPinFailures' AND (s.value)::text::int > 10)
          OR (s.key = 'auth.kiosk.pinPauseSeconds' AND (s.value)::text::int < 60))
        AND s.unit_id = $1`;
+  // Review 11 F-35 (decision 11): the repair of 20261222100000_review_11_fixes, narrowed to the test's hotel.
+  const REPAIR = (() => {
+    const file = readFileSync(join(import.meta.dirname, '../prisma/migrations/20261222100000_review_11_fixes/migration.sql'), 'utf8');
+    const start = file.indexOf('INSERT INTO settings');
+    const statement = file.slice(start, file.indexOf('\n;', start));
+    const narrowed = statement.replace('AND true -- (tests narrow the statement to their hotel here)', 'AND r.unit_id = $1');
+    if (narrowed === statement) throw new Error('The repair statement has no place to narrow it.');
+    return narrowed;
+  })();
   /** One statement as the owner in the system scope (as the migration sets it), in a transaction of its own. */
   async function asSystem(sql: string, params: unknown[]) {
     const c = await owner.connect();
@@ -377,9 +385,9 @@ describe("P11-33 review 10's settings migration on two rows of one hotel", () =>
         [KEY, unitId, value, daysAgo, superAdmin],
       );
   }
-  async function migrate(unitId: string): Promise<string> {
+  async function migrate(unitId: string, sql = MIGRATION): Promise<string> {
     try {
-      const r = await asSystem(MIGRATION, [unitId]);
+      const r = await asSystem(sql, [unitId]);
       return `ok rows=${r.rowCount}`;
     } catch (error) {
       const e = error as { code?: string; message?: string };
@@ -389,7 +397,9 @@ describe("P11-33 review 10's settings migration on two rows of one hotel", () =>
   const valueIn = (unitId: string) =>
     system((tx) => getSetting(tx, TIME_CLOCK_SETTINGS.maxPinFailures, { unitId, at: new Date(Date.now() + 60_000) }));
 
-  it.fails('P11-33 (a) 20 ten days ago, then 6 five days ago: the hotel keeps 6', async () => {
+  // Restated (review 11 decision 11): review 10's statement has run and stays as it is; review 11's repair puts the
+  // overridden in-bound value back, so the hotel keeps 6 after both.
+  it('P11-33 (a) 20 ten days ago, then 6 five days ago: after the repair the hotel keeps 6', async () => {
     const unitId = await createUnit('YHH');
     await rows(unitId, [
       [20, 10],
@@ -397,13 +407,19 @@ describe("P11-33 review 10's settings migration on two rows of one hotel", () =>
     ]);
     const before = await valueIn(unitId);
     const run = await migrate(unitId);
+    const between = await valueIn(unitId);
+    const repair = await migrate(unitId, REPAIR);
     const after = await valueIn(unitId);
-    out(`P11-33 (a) rows 20 (now-10d), 6 (now-5d): value before=${before} | migration=${run} | value after=${after}`);
+    out(`P11-33 (a) rows 20 (now-10d), 6 (now-5d): value before=${before} | migration=${run} -> ${between} | repair=${repair} -> ${after}`);
     expect(before).toBe(6);
+    expect(repair).toBe('ok rows=1');
     expect(after).toBe(6);
   });
 
-  it.fails('P11-33 (b) 15 and 20 in the past: the migration raises no unique violation', async () => {
+  // Restated as "shows" (review 11 decision 11): two out-of-bound rows of one hotel collide in review 10's statement. It
+  // has run: on every database it ran on, before any hotel could set these values (a new database has no setting rows
+  // then), so it is not repaired.
+  it("P11-33 (b) shows: 15 and 20 in the past collide in review 10's statement (unique violation)", async () => {
     const unitId = await createUnit('YHK');
     await rows(unitId, [
       [15, 10],
@@ -411,7 +427,7 @@ describe("P11-33 review 10's settings migration on two rows of one hotel", () =>
     ]);
     const run = await migrate(unitId);
     out(`P11-33 (b) rows 15 (now-10d), 20 (now-5d): migration=${run}`);
-    expect(run).toMatch(/^ok/);
+    expect(run).toMatch(/^db-error 23505/);
   });
 
   it('control: a single 20 becomes 10', async () => {

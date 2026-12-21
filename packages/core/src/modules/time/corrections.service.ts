@@ -623,7 +623,9 @@ async function writeApproved(
   versionId?: string,
 ): Promise<RecordRow> {
   const meta = {
-    reason: c.target === 'REMOVE_RECORD' ? ('VOIDED' as const) : ('CORRECTION_APPROVED' as const),
+    // Review 11 F-19 (R-10): the director's change is written as `ADMIN_EDIT` ("Von der Hotelleitung geändert").
+    reason:
+      c.target === 'REMOVE_RECORD' ? ('VOIDED' as const) : source === 'ADMIN' ? ('ADMIN_EDIT' as const) : ('CORRECTION_APPROVED' as const),
     causedByCorrectionId: c.correctionId,
     createdById: ctx.principal.userId,
     now: ctx.now,
@@ -764,8 +766,11 @@ export async function decideCorrection(ctx: AuthContext, id: string, input: Deci
     // T-21: the entry is still what the request saw (a record removed, or an entry changed by a press or another
     // correction, refuses the decision).
     if (row.recordKey && !current) throw state('entry.changed', 'The record changed meanwhile. Please look again.');
+    // Review 11 F-11 (D-5): a request about an entry that was still open (no value yet: `{ at: null }`) stays approvable
+    // after a press, the portal or ADM-07 filled it; the asked time then wins. Only an entry that had a value is compared.
+    const wasOpen = (row.originalValue as { at?: unknown } | null)?.at === null;
     const now = current ? originalOf(sessionOf(current), row.target, row.pauseKey) : null;
-    if (canonical(now) !== canonical(row.originalValue ?? null))
+    if (!wasOpen && canonical(now) !== canonical(row.originalValue ?? null))
       throw state('entry.changed', 'The record changed meanwhile. Please look again.');
     const proposed = proposedOf(current ? sessionOf(current) : null, target, row.pauseKey, ask, 'CORRECTION');
     if (target !== 'REMOVE_RECORD')

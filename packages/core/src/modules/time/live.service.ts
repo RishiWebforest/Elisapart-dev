@@ -106,12 +106,10 @@ export async function openSessionsIn(
   const statusOf = new Map(statuses.filter((s) => stillOpen(s, now)).map((s) => [`${s.unitId}:${s.employeeId}`, s]));
   // Review 10 F-12 (decision 7): an open record belongs to its shift's department as last published.
   const keys = [...new Set(rows.flatMap((r) => (r.shift_key ? [r.shift_key] : [])))];
-  const shiftDepartment = new Map(
+  // Review 11 F-33: and its planned end is the shift's as last published (the minute job's close, the board).
+  const shiftOf = new Map(
     keys.length > 0
-      ? (await publishedShifts(tx, { unitIds: [...new Set(rows.map((r) => r.unit_id))], shiftKeys: keys })).map((f) => [
-          f.shiftKey,
-          f.unitDepartmentId,
-        ])
+      ? (await publishedShifts(tx, { unitIds: [...new Set(rows.map((r) => r.unit_id))], shiftKeys: keys })).map((f) => [f.shiftKey, f])
       : [],
   );
   return rows.map((r) => ({
@@ -123,10 +121,10 @@ export async function openSessionsIn(
     isHomeOffice: r.is_home_office,
     startSource: r.start_source,
     deviceName: r.device_name,
-    unitDepartmentId: (r.shift_key ? shiftDepartment.get(r.shift_key) : undefined) ?? r.unit_department_id,
+    unitDepartmentId: (r.shift_key ? shiftOf.get(r.shift_key)?.unitDepartmentId : undefined) ?? r.unit_department_id,
     shiftKey: r.shift_key,
     plannedStartAt: r.planned_start_at,
-    plannedEndAt: r.planned_end_at,
+    plannedEndAt: (r.shift_key ? shiftOf.get(r.shift_key)?.endAt : undefined) ?? r.planned_end_at,
     noShiftPlanned: r.no_shift_planned,
     lateMinutes: r.late_minutes,
     lateBeyondTolerance: r.late_beyond_tolerance,

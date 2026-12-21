@@ -29,6 +29,16 @@ const OUTCOME_KEY = { APPROVE: 'approve', APPROVE_ADJUSTED: 'approve-adjusted', 
 /** The targets a decider can approve with a time of their own. */
 const ONE_TIME = new Set(['WORK_START', 'WORK_END', 'PAUSE_START', 'PAUSE_END']);
 
+/** Review 11 F-11 (D-5): who filled an entry that was open when it was asked. */
+const SOURCE_KEY = {
+  KIOSK: 'source-kiosk',
+  OWN_PHONE: 'source-own-phone',
+  HOME_OFFICE_PHONE: 'source-home-office',
+  SYSTEM: 'source-system',
+  CORRECTION: 'source-correction',
+  ADMIN: 'source-admin',
+} as const;
+
 const hhmmOf = (raw: unknown, key: 'at' | 'startAt' | 'endAt') => {
   const v = (raw ?? {}) as Record<string, unknown>;
   return typeof v[key] === 'string' ? formatTime(new Date(v[key] as string)) : '';
@@ -84,6 +94,21 @@ export function DecisionSheet({
   const target = tMine(TARGET_KEY[c.target as keyof typeof TARGET_KEY] ?? 'target-record');
   const approving = outcome !== 'REJECT';
   const ordinal = c.employeeCausedInMonth + 1;
+
+  // Review 11 F-11 (D-5): a request about an entry still open when it was asked stays approvable after the entry was
+  // filled; the sheet says with what ("Inzwischen: 16:00 (Portal)").
+  const meanwhile = (() => {
+    if ((c.originalValue as { at?: unknown } | null)?.at !== null || !detail.record) return null;
+    const filled =
+      c.target === 'WORK_END'
+        ? detail.record
+        : c.target === 'PAUSE_END'
+          ? detail.record.pauses.find((p) => p.pauseKey === c.pauseKey)
+          : undefined;
+    if (!filled?.endAt) return null;
+    const time = valueText({ at: filled.endAt }, tMine('pause'), c.workDate);
+    return filled.endSource ? `${time} (${t(SOURCE_KEY[filled.endSource])})` : time;
+  })();
 
   const approvedValue = () => {
     const start = detail.record?.startAt ?? null;
@@ -171,6 +196,7 @@ export function DecisionSheet({
             <FieldRow label={tMine('requested')}>
               {asked ? valueText(c.requestedValue, tMine('pause'), c.workDate) : t('not-completed')}
             </FieldRow>
+            {meanwhile && c.state === 'PENDING' ? <FieldRow label={t('meanwhile')}>{meanwhile}</FieldRow> : null}
             <FieldRow label={tMine('reason')}>{c.reason ? `„${c.reason}“` : automatic ? t('automatic') : '—'}</FieldRow>
           </dl>
         </section>

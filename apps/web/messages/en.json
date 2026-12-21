@@ -7666,6 +7666,13 @@
     "previous-month": "Previous month",
     "next-month": "Next month",
     "department-footnote": "Only approved, employee-caused corrections count for MAX: from no. {threshold} in a calendar month, −1 point each. A rejection needs a reason.",
-    "waiting-completion": "Waiting for completion"
+    "waiting-completion": "Waiting for completion",
+    "meanwhile": "Meanwhile",
+    "source-kiosk": "reception",
+    "source-own-phone": "own phone",
+    "source-home-office": "home office",
+    "source-system": "portal",
+    "source-correction": "correction",
+    "source-admin": "management"
   }
 }

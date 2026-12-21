@@ -7,18 +7,30 @@ import { closeStaleSession, openSession } from './clock.service';
 import { publishedShifts } from './shifts';
 
 async function hotelsOf(tx: Tx, employeeId: string): Promise<string[]> {
-  const rows = await tx.employeeUnit.findMany({ where: { employeeId }, select: { unitId: true }, distinct: ['unitId'] });
+  // Review 11 F-30: in a fixed order (by id), so two leavers in the same hotels take the hotels' counters in one order.
+  const rows = await tx.employeeUnit.findMany({
+    where: { employeeId },
+    select: { unitId: true },
+    distinct: ['unitId'],
+    orderBy: { unitId: 'asc' },
+  });
   return rows.map((r) => r.unitId);
 }
 
-/** Whether a published shift of the person runs now in any hotel (its start passed, its planned end not yet). */
-export async function shiftRunningFor(tx: Tx, employeeId: string, now: Date): Promise<boolean> {
+/**
+ * Whether the person still has a shift to work, in any hotel: a published shift runs now (its start passed, its
+ * planned end not yet), or review 11 F-34 (R-8): one planned on the exit day has not ended yet, so at a deactivation
+ * delay of 0 the job waits for the end of the exit day's last shift.
+ */
+export async function shiftRunningFor(tx: Tx, employeeId: string, now: Date, exitDay?: string): Promise<boolean> {
+  const today = berlinDate(now);
+  const from = berlinDate(new Date(now.getTime() - 86_400_000));
   const shifts = await publishedShifts(tx, {
     unitIds: await hotelsOf(tx, employeeId),
     employeeIds: [employeeId],
-    days: { from: berlinDate(new Date(now.getTime() - 86_400_000)), to: berlinDate(now) },
+    days: { from: exitDay && exitDay < from ? exitDay : from, to: exitDay && exitDay > today ? exitDay : today },
   });
-  return shifts.some((s) => s.startAt <= now && now < s.endAt);
+  return shifts.some((s) => now < s.endAt && (s.startAt <= now || s.day === exitDay));
 }
 
 /**

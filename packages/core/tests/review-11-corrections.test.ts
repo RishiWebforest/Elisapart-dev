@@ -285,7 +285,7 @@ describe('P11-05 (E-1, B-14): a work end the next morning', () => {
 });
 
 describe('P11-12 (B-09): two requests for one missing day', () => {
-  it.fails('P11-12 the second request for the same missing day is refused as already requested', async () => {
+  it('P11-12 the second request for the same missing day is refused as already requested', async () => {
     const p = await person('Mats');
     const day = { startAt: t('09:00', DAY_BEFORE).toISOString(), endAt: t('17:00', DAY_BEFORE).toISOString(), pauses: [] };
     const first = await answer(ask(p, { target: 'MISSING_RECORD', workDate: DAY_BEFORE, requestedValue: day }));
@@ -330,21 +330,18 @@ describe('P11-13 (C-04): an earlier admin change while the session is open', () 
     return { edit, closed, rows };
   };
 
-  it.fails(
-    'P11-13 a change of the start and the pause (RECORD) at 11:00: the portal’s close at night still opens its request',
-    async () => {
-      const { edit, closed, rows } = await run('Rosa', (pauseKey) => ({
-        startAt: t('07:55').toISOString(),
-        pauses: [{ pauseKey, startAt: t('10:00').toISOString(), endAt: t('10:20').toISOString() }],
-      }));
-      out(
-        `P11-13 admin change target=${edit.correction.target}; closed autoClosed=${closed.autoClosed} end=${closed.endAt?.toISOString()}; requests: ${corrLine(rows)}`,
-      );
-      expect(edit.correction.target).toBe('RECORD');
-      expect(closed.autoClosed).toBe('STALE_SESSION');
-      expect(rows.some((c) => c.origin === 'SYSTEM_STALE_SESSION')).toBe(true);
-    },
-  );
+  it('P11-13 a change of the start and the pause (RECORD) at 11:00: the portal’s close at night still opens its request', async () => {
+    const { edit, closed, rows } = await run('Rosa', (pauseKey) => ({
+      startAt: t('07:55').toISOString(),
+      pauses: [{ pauseKey, startAt: t('10:00').toISOString(), endAt: t('10:20').toISOString() }],
+    }));
+    out(
+      `P11-13 admin change target=${edit.correction.target}; closed autoClosed=${closed.autoClosed} end=${closed.endAt?.toISOString()}; requests: ${corrLine(rows)}`,
+    );
+    expect(edit.correction.target).toBe('RECORD');
+    expect(closed.autoClosed).toBe('STALE_SESSION');
+    expect(rows.some((c) => c.origin === 'SYSTEM_STALE_SESSION')).toBe(true);
+  });
 
   it('P11-13 control: a change of the start only, the request opens', async () => {
     const { edit, closed, rows } = await run('Ruth', () => ({ startAt: t('07:55').toISOString() }));
@@ -376,7 +373,7 @@ describe('P11-14 (B-13): the guard and the requested value of a pending request'
     }
   };
 
-  it.fails('P11-14 an UPDATE of requested_value on a pending EMPLOYEE request is refused', async () => {
+  it('P11-14 an UPDATE of requested_value on a pending EMPLOYEE request is refused', async () => {
     const result = await withRequest(
       'Gil',
       `UPDATE correction_requests SET requested_value = '{"at":"2020-01-01T00:00:00.000Z"}' WHERE id = $1`,

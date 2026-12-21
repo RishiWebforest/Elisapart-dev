@@ -4,7 +4,7 @@
 // `departmentScopeOf` (review 10 section 12, condition 5). A correction's own page (EMP-07, ADM-10): the person, or who
 // may decide it; anyone else gets "not found" (R-19). Each row carries what the decision drawer shows: the person's
 // employee-caused corrections of that month so far, the threshold, and whether facts reach MAX (T-36, D-6).
-import type { CorrectionRequest, Prisma } from '../../generated/prisma/client';
+import type { CorrectionRequest, Prisma, TimeSource } from '../../generated/prisma/client';
 import { withScope, type Tx } from '../../db/scope';
 import { berlinDate, berlinDayTime, dateOnly, dayOf } from '../../platform/dates';
 import { AppError } from '../../platform/errors';
@@ -257,7 +257,9 @@ export interface CorrectionDetail {
     versionNo: number;
     startAt: Date;
     endAt: Date | null;
-    pauses: { pauseKey: string; startAt: Date; endAt: Date | null }[];
+    /** Review 11 F-11: who filled the end (ADM-10's "inzwischen"). */
+    endSource: TimeSource | null;
+    pauses: { pauseKey: string; startAt: Date; endAt: Date | null; endSource: TimeSource | null }[];
   } | null;
   threshold: number;
   mine: boolean;
@@ -316,7 +318,13 @@ async function detailIn(tx: Tx, ctx: AuthContext, id: string): Promise<Correctio
           versionNo: version.versionNo,
           startAt: version.startAt,
           endAt: version.endAt,
-          pauses: version.pauses.map((p) => ({ pauseKey: p.pauseKey, startAt: p.startAt, endAt: p.endAt })),
+          endSource: version.endSource,
+          pauses: version.pauses.map((p) => ({
+            pauseKey: p.pauseKey,
+            startAt: p.startAt,
+            endAt: p.endAt,
+            endSource: p.endSource,
+          })),
         }
       : null,
     threshold: await getSetting(tx, TIME_CLOCK_SETTINGS.maxThreshold, { unitId: c.unitId, at: ctx.now }),

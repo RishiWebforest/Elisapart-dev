@@ -261,7 +261,7 @@ describe('T-38: the hotel’s month and the day sheet', () => {
     expect(csv.split('\r\n')[0]).toContain('Datum');
     expect(csv).toContain(`"'=Ben Lesen`);
     expect(csv).toContain('"450"');
-    // The day sheet: the admin's change is a second version naming its correction.
+    // The day sheet: the admin's change is a second version naming its correction (reason ADMIN_EDIT, review 11 F-19).
     const record = benRow?.recordKey as string;
     const first = await recordDay(dir, record);
     await editRecord(dir, record, {
@@ -272,13 +272,7 @@ describe('T-38: the hotel’s month and the day sheet', () => {
       version: first.versions[0]?.versionNo as number,
     });
     const sheet = await recordDay(dir, record);
-    expect(sheet.versions.map((v) => v.reason)).toEqual([
-      'CORRECTION_APPROVED',
-      'CLOCK_EVENT',
-      'CLOCK_EVENT',
-      'CLOCK_EVENT',
-      'CLOCK_EVENT',
-    ]);
+    expect(sheet.versions.map((v) => v.reason)).toEqual(['ADMIN_EDIT', 'CLOCK_EVENT', 'CLOCK_EVENT', 'CLOCK_EVENT', 'CLOCK_EVENT']);
     expect(sheet.versions[0]).toMatchObject({ endAt: t('16:15'), correctionNumber: sheet.corrections[0]?.number });
     expect(sheet.corrections.map((c) => c.origin)).toEqual(['ADMIN']);
     expect(sheet.mayEdit).toBe(true);

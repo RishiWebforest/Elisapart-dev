@@ -6,6 +6,7 @@
 -- approval_requests.unit_department_id is in the migration); 20261219130000_time_corrections_admin (the target RECORD,
 -- the deferrable key to the resulting version); 20261219140000_time_corrections_approvals (approval_requests.subject_employee_id
 -- for My Approvals, T-39; the search kind 'time-correction').
+-- Review 11: 20261222100000_review_11_fixes (one open request per missing day; what was asked stays as asked).
 -- The record-type checks are in the migration (rule RT-2).
 
 -- ── Enums ──
@@ -387,6 +388,9 @@ CREATE TABLE correction_requests (
 -- One open request per entry of a record: two would contradict each other.
 CREATE UNIQUE INDEX correction_requests_one_open ON correction_requests (record_key, target, coalesce(pause_key, '00000000-0000-0000-0000-000000000000'::uuid))
   WHERE state = 'PENDING' AND record_key IS NOT NULL;
+-- And one open request per missing day: per person, hotel and work day (review 11 F-15, 20261222100000_review_11_fixes).
+CREATE UNIQUE INDEX correction_requests_one_open_day ON correction_requests (unit_id, employee_id, work_date)
+  WHERE state = 'PENDING' AND target = 'MISSING_RECORD';
 CREATE INDEX correction_requests_unit_idx ON correction_requests (unit_id, state, work_date);
 CREATE INDEX correction_requests_employee_idx ON correction_requests (employee_id, work_date);
 CREATE INDEX correction_requests_record_idx ON correction_requests (record_key);
@@ -406,6 +410,12 @@ BEGIN
       OLD.original_value, OLD.requested_by_id, OLD.created_at)
      OR (OLD.record_key IS NOT NULL AND NEW.record_key IS DISTINCT FROM OLD.record_key)
      OR (OLD.record_key IS NULL AND NEW.record_key IS NOT NULL AND NEW.state <> 'APPROVED') THEN
+    RAISE EXCEPTION 'CORRECTION_FIXED_FIELD' USING ERRCODE = 'P0001';
+  END IF;
+  -- While it is open, what was asked and why stays as asked; completing an automatic request sets both once, with
+  -- completed_at (review 11 F-17, 20261222100000_review_11_fixes).
+  IF (NEW.requested_value, NEW.reason, NEW.completed_at) IS DISTINCT FROM (OLD.requested_value, OLD.reason, OLD.completed_at)
+     AND NOT (OLD.completed_at IS NULL AND NEW.completed_at IS NOT NULL AND NEW.state = 'PENDING') THEN
     RAISE EXCEPTION 'CORRECTION_FIXED_FIELD' USING ERRCODE = 'P0001';
   END IF;
   -- The decision's columns stay empty while it is open.

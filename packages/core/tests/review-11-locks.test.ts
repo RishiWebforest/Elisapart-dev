@@ -174,10 +174,15 @@ describe('P11-27 two deactivations of people in service in the same two hotels',
     await alsoIn(p, hotels.E);
     await press(p, hotels.D, 'WORK_START', time(WED, '08:00'));
     await press(p, hotels.E, 'WORK_START', time(WED, '08:05'));
-    // The same read as leavers.ts:9-12 (no order).
+    // The same read as leavers.ts (`hotelsOf`; by id since review 11 F-30).
     const order = (
       await system((tx) =>
-        tx.employeeUnit.findMany({ where: { employeeId: p.employeeId }, select: { unitId: true }, distinct: ['unitId'] }),
+        tx.employeeUnit.findMany({
+          where: { employeeId: p.employeeId },
+          select: { unitId: true },
+          distinct: ['unitId'],
+          orderBy: { unitId: 'asc' },
+        }),
       )
     ).map((r) => r.unitId);
     return { p, order };
@@ -186,16 +191,18 @@ describe('P11-27 two deactivations of people in service in the same two hotels',
   const now = time(WED, '10:00');
   const year = yearOf(now);
 
-  it.fails('P11-27 the other deactivation holding COR(second) and then taking COR(first): no database error', async () => {
+  // Restated (review 11 F-30): every deactivation closes the hotels in the same order (by id), so the other one holds
+  // COR(first) and then takes COR(second); the probe's reverse order no longer occurs.
+  it('P11-27 the other deactivation holding COR(first) and then taking COR(second): no database error', async () => {
     const { p, order } = await inServiceInBoth('Lars');
     expect(order).toHaveLength(2);
     const [first, second] = order as [string, string];
     const ctx = await at(superAdmin, now);
     const version = (await getEmployee(ctx, p.employeeId)).version;
     const held = await holdThen(
-      [COUNTER, [second, year]],
-      () => deactivateNow(ctx, p.employeeId, { version, reason: 'Review 11 probe' }),
       [COUNTER, [first, year]],
+      () => deactivateNow(ctx, p.employeeId, { version, reason: 'Review 11 probe' }),
+      [COUNTER, [second, year]],
       1,
     );
     out(`P11-27 hotels in closing order ${order.map(name).join(', ')} | ${holdLine(held)}`);

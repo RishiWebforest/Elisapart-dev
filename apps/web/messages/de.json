@@ -7666,6 +7666,13 @@
     "previous-month": "Vormonat",
     "next-month": "Nächster Monat",
     "department-footnote": "Nur genehmigte, mitarbeiterverursachte Korrekturen zählen für MAX: ab der {threshold}. im Kalendermonat je −1 Punkt. Ablehnen braucht einen Grund.",
-    "waiting-completion": "Wartet auf Ergänzung"
+    "waiting-completion": "Wartet auf Ergänzung",
+    "meanwhile": "Inzwischen",
+    "source-kiosk": "Rezeption",
+    "source-own-phone": "eigenes Handy",
+    "source-home-office": "Home-Office",
+    "source-system": "Portal",
+    "source-correction": "Korrektur",
+    "source-admin": "Hotelleitung"
   }
 }

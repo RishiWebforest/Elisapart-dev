@@ -4556,7 +4556,8 @@ enum TimeMaxSignalType {
 
 /// A request to correct one entry of a time record (T-18), or a missing day; opened by the person, by the portal for a
 /// marked record (T-34) or by an admin (T-24). Decided once (trigger `app.correction_request_guard`); never deleted.
-/// One open request per entry (partial unique index `correction_requests_one_open` in the migration).
+/// One open request per entry (partial unique index `correction_requests_one_open` in the migration), and per missing day
+/// (`correction_requests_one_open_day`: person, hotel, work day; review 11 F-15).
 model CorrectionRequest {
   id                     String                     @id @db.Uuid
   unitId                 String                     @map("unit_id") @db.Uuid
