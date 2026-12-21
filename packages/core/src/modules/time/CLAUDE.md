@@ -391,7 +391,7 @@ Part 4, slice 4e-2 (browser flow `apps/web/e2e/time-offline.spec.ts`): the recep
 
 ## Not built yet
 
-Part 4 slice 4e-3: the documents. The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
+Step 6 is built (parts 1 to 4). The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
 
 ## Tests
 

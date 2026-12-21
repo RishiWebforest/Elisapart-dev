@@ -48,7 +48,7 @@ Every draft change of a shift's person, day, times or model in the drawer, and e
 - `has_unpublished_changes` is set only once a version exists; before the first publication the whole week is the draft (the screen shows "Entwurf" from the shift count).
 - The shift's version, not the week's, guards a change (the plan named the week's); the week's version still counts every change for part 2.
 - The home-office check reads the person's rights before the transaction (`grantsOfAccount`), as rights are read everywhere.
-- Not built in this step: holidays, requested days off and absences on the grid (steps 6 and 7); a confirmation queued while offline.
+- Not built in this step: requested days off and absences on the grid (step 7); a confirmation queued while offline. Holidays came with step 6 part 4 (below).
 
 ## Part 2: publication and confirmation (2 Dec 2026)
 
@@ -160,3 +160,9 @@ No rule changed; the tests now reach what review 08's round fixed and the docume
 - **Fixes no test reached** (`review-09-fixes.test.ts`, part 5): the leaver's shift removal and "deactivate now" across hotels by the home hotel's director (not the Super Admin), the head's "draft against published" (only their departments), a model application's id sent again in another hotel (`NOT_FOUND`), and "apply" asking "works in this hotel" for a shift written before the fix (not offered; chosen, the whole change is refused). The X-21 rows in `rule-second-way.test.ts` name them, and `removeShift` names its test.
 - **Fixed dates with a fixed clock:** the clock-change tests (`review-08-fixes.test.ts`, part 3) and P-RT make their calls on a day before the night they test, for people who start on a fixed day.
 - **The head's browser flow** (`roster.spec.ts`) makes its own department, person and shift, and checks that the head does not see them; it fails when the head filter is taken out.
+
+## Holidays on the grid (step 6 part 4, slice 4c-3)
+
+The roster's grids show the hotel's holidays: ADM-02 (`/admin/roster`), its print (`/admin/roster/print`), the head's draft (`/department/roster-draft`) and "Mein Dienstplan" (`/roster`, the phone's day tabs too). A statutory holiday of the hotel's federal state is tinted and named "Feiertag" in its day's head; a hotel's own day (ADM-18, for example Heiligabend as a half day) is named "Hotel" without a tint; a note below the grid names each with its date (`apps/web/components/roster/holidays.tsx`). Information only (D-3): a holiday changes no shift, no planned minutes and no confirmation.
+
+The days come from the time module (`rosterHolidays(ctx, unitIds, from, to)` in `modules/time/holidays.service.ts`, T-45, cut by the roster rights, X-18), which the pages read beside the roster read. This module does not read the time module; the time module reads the roster. Rules, tables and tests: `../time/CLAUDE.md` (part 4) and `docs/flows/02-time-clock-and-corrections.md`. Browser flow: `apps/web/e2e/time-offline.spec.ts` (the "Hotel" tag in Heiligabend's week, Karfreitag's "Feiertag").
