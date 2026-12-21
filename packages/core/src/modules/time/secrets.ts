@@ -3,9 +3,13 @@
 //   SHA-256 hash is stored (`kiosk_devices.token_hash`, a protected field).
 // - A PIN's digest: HMAC-SHA-256 with the server secret `KIOSK_PIN_PEPPER` (never in the database); the key id is kept
 //   with each PIN so the secret can be changed later.
+// - Part 4 (T-25, T-42, decision 4): a PIN's offline check value for one phone, PBKDF2-SHA-256 of the PIN with a salt of
+//   that phone. The salt is derived from the same secret and the phone's id (stable, different per phone, sent to the
+//   phone with its list); the phone works out the same value for a typed PIN and compares it with its list.
 // - The ticket a right PIN gives: the device, the person and an end time, signed with a key derived from the same
 //   secret; valid until the phone returns to its PIN pad (T-28).
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHmac, pbkdf2, randomInt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { AppError, NotSetUpError } from '../../platform/errors';
 import { hashSecret, newSecret } from '../auth/crypto';
 
@@ -68,4 +72,20 @@ export function personOfTicket(ticket: string, deviceId: string, now: Date): { e
   )
     throw ticketExpired();
   return { employeeId: parsed.e, pinId: parsed.p };
+}
+
+/**
+ * The offline check's work factor: about a quarter of a second on a reception phone's browser (WebCrypto PBKDF2,
+ * SHA-256). A security parameter, not a business value; changing it makes every phone's list wait for new values.
+ */
+export const OFFLINE_ITERATIONS = 100_000;
+const derive = promisify(pbkdf2);
+
+/** The salt of one phone's offline check values (32 bytes). */
+export const offlineSalt = (deviceId: string): Buffer =>
+  createHmac('sha256', pepper()).update(`kiosk-offline-salt:${deviceId}`, 'utf8').digest();
+
+/** A PIN's offline check value for one phone, as the phone works it out for a typed PIN. */
+export async function offlineVerifier(deviceId: string, pin: string): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await derive(pin, offlineSalt(deviceId), OFFLINE_ITERATIONS, 32, 'sha256'));
 }

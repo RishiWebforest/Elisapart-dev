@@ -14,6 +14,7 @@ import { TIME_CLOCK_SETTINGS } from '../../platform/settings/catalogue';
 import { getSetting } from '../../platform/settings/settings.service';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
 import type { KioskContext } from './clock.service';
+import { dropVerifiersOfDevice } from './offline-verifiers';
 import { deviceKeyHash, newDeviceKey } from './secrets';
 import { assertTimeClockOn } from './shared';
 
@@ -32,6 +33,10 @@ export interface KioskDeviceView {
   lastSeenAt: Date | null;
   replacesDeviceId: string | null;
   revokedAt: Date | null;
+  /** D-7: whether the phone keeps presses while the network is down (part 4). */
+  offlineEnabled: boolean;
+  /** ADM-18's "zuletzt synchronisiert": when the phone last sent its buffer. */
+  lastSyncedAt: Date | null;
   version: number;
 }
 
@@ -60,6 +65,8 @@ const select = {
   lastSeenAt: true,
   replacesDeviceId: true,
   revokedAt: true,
+  offlineEnabled: true,
+  lastSyncedAt: true,
   version: true,
 } as const;
 
@@ -129,6 +136,7 @@ export async function registerKioskDevice(
         SELECT unit_id, status FROM kiosk_devices WHERE id = ${input.replacesDeviceId}::uuid FOR UPDATE`;
       if (!old || old.unit_id !== input.unitId) throw notFound();
       if (old.status !== 'ACTIVE') throw new AppError('INVALID_STATE', 409, 'This phone was already replaced or revoked.');
+      await dropVerifiersOfDevice(tx, input.replacesDeviceId);
       await tx.kioskDevice.update({
         where: { id: input.replacesDeviceId },
         data: {
@@ -206,13 +214,19 @@ async function lockedDevice(tx: Tx, ctx: AuthContext, id: string) {
   return tx.kioskDevice.findUniqueOrThrow({ where: { id } });
 }
 
-/** ADM-18: a phone's name, idle return and language. A replaced or revoked phone is kept as it was. */
+/**
+ * ADM-18: a phone's name, idle return, language and (part 4, D-7) its offline buffer. Switching the buffer off deletes
+ * the phone's PIN check values (T-42); switched on again, they come back with each right PIN typed online. A replaced
+ * or revoked phone is kept as it was.
+ */
 export async function updateKioskDevice(
   ctx: AuthContext,
   id: string,
-  input: Omit<DeviceInput, 'unitId' | 'replacesDeviceId'> & { version: number },
+  input: Omit<DeviceInput, 'unitId' | 'replacesDeviceId'> & { offlineEnabled?: boolean; version: number },
 ): Promise<KioskDeviceView> {
   checkInput(input);
+  if (input.offlineEnabled !== undefined && typeof input.offlineEnabled !== 'boolean')
+    throw invalid('offlineEnabled', 'unknown', 'On or off');
   const name = input.name.trim();
   return withScope(scopeOf(ctx), async (tx) => {
     const row = await lockedDevice(tx, ctx, id);
@@ -223,6 +237,7 @@ export async function updateKioskDevice(
         ['name', row.name, name],
         ['idleReturnSeconds', row.idleReturnSeconds, input.idleReturnSeconds],
         ['displayLocale', row.displayLocale, input.displayLocale],
+        ['offlineEnabled', row.offlineEnabled, input.offlineEnabled ?? row.offlineEnabled],
       ] as const
     )
       .filter(([, before, after]) => before !== after)
@@ -234,10 +249,12 @@ export async function updateKioskDevice(
           name,
           idleReturnSeconds: input.idleReturnSeconds,
           displayLocale: input.displayLocale,
+          offlineEnabled: input.offlineEnabled ?? row.offlineEnabled,
           updatedById: ctx.principal.userId,
           version: { increment: 1 },
         },
       });
+      if (row.offlineEnabled && input.offlineEnabled === false) await dropVerifiersOfDevice(tx, id);
       await writeAudit(tx, actorOf(ctx, row.unitId), {
         unitId: row.unitId,
         module: 'time',
@@ -259,6 +276,7 @@ export async function revokeKioskDevice(ctx: AuthContext, id: string, input: { v
     const row = await lockedDevice(tx, ctx, id);
     if (row.status === 'ACTIVE') {
       if (row.version !== input.version) throw conflict();
+      await dropVerifiersOfDevice(tx, id);
       await tx.kioskDevice.update({
         where: { id },
         data: {

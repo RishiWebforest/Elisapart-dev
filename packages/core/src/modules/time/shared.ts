@@ -2,6 +2,7 @@
 // call. Kept free of the services so `hr` can call it without importing them.
 import type { Tx } from '../../db/scope';
 import { AppError } from '../../platform/errors';
+import { dropVerifiersOfPerson } from './offline-verifiers';
 
 /**
  * The reception phone works only where the hotel has the time module switched on (any stage but OFF: in Test and
@@ -31,6 +32,8 @@ export async function revokePinOf(tx: Tx, employeeId: string, byUserId: string |
     where: { employeeId, revokedAt: null },
     data: { revokedAt: now, revokedById: byUserId, revokeReason: 'OFFBOARDED' },
   });
+  // T-42: its offline check values go too (in the hotels the caller sees; each phone's next list drops the rest).
+  if (done.count > 0) await dropVerifiersOfPerson(tx, employeeId);
   return done.count > 0;
 }
 

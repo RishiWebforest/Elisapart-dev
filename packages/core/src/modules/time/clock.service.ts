@@ -21,6 +21,7 @@ import { writeSecurityEvent, type ClientInfo } from '../auth/events';
 import { lockEmployee } from '../hr/shared';
 import { whoWorks } from '../roster/presence';
 import { contentOf, versionRow, writeRecordVersion, type PauseDraft, type RecordRow } from './records';
+import { saveVerifier } from './offline-verifiers';
 import { issueTicket, personOfTicket, pinDigest } from './secrets';
 import { assertStillEmployed, assertTimeClockOn } from './shared';
 import { publishedShiftByKey, publishedShifts } from './shifts';
@@ -73,7 +74,7 @@ export interface ClockResult {
 /** A request may arrive a few seconds after the phone went back to its pad (the network): the ticket allows them. */
 const TICKET_GRACE_SECONDS = 10;
 
-const kioskScope = (k: KioskContext) => ({ kind: 'units' as const, unitIds: [k.unitId] });
+export const kioskScope = (k: KioskContext) => ({ kind: 'units' as const, unitIds: [k.unitId] });
 
 const pinNotRecognised = () => new AppError('PIN_NOT_RECOGNISED', 401, 'This PIN is not recognised.');
 const pinLocked = (until: Date) =>
@@ -137,7 +138,7 @@ export async function matchShift(
   return { match: open[0] ?? null, next };
 }
 
-async function departmentName(tx: Tx, unitDepartmentId: string | null): Promise<string | null> {
+export async function departmentName(tx: Tx, unitDepartmentId: string | null): Promise<string | null> {
   if (!unitDepartmentId) return null;
   const row = await tx.unitDepartment.findUnique({ where: { id: unitDepartmentId }, select: { department: { select: { name: true } } } });
   return row?.department.name ?? null;
@@ -223,8 +224,10 @@ export async function identify(k: KioskContext, pin: string): Promise<KioskPerso
         pin_fail_window_from: Date | null;
         pin_paused_until: Date | null;
         idle_return_seconds: number;
+        offline_enabled: boolean;
       }[]
-    >`SELECT status, pin_fail_count, pin_fail_window_from, pin_paused_until, idle_return_seconds FROM kiosk_devices WHERE id = ${k.deviceId}::uuid FOR UPDATE`;
+    >`SELECT status, pin_fail_count, pin_fail_window_from, pin_paused_until, idle_return_seconds, offline_enabled
+        FROM kiosk_devices WHERE id = ${k.deviceId}::uuid FOR UPDATE`;
     if (!device || device.status !== 'ACTIVE') return { gone: true };
     await assertTimeClockOn(tx, k.unitId);
     if (device.pin_paused_until && device.pin_paused_until > k.now) return { failed: 'paused', until: device.pin_paused_until };
@@ -255,6 +258,12 @@ export async function identify(k: KioskContext, pin: string): Promise<KioskPerso
     const departmentId = open
       ? ((open.shiftKey ? (await publishedShiftByKey(tx, k.unitId, open.shiftKey))?.unitDepartmentId : null) ?? open.unitDepartmentId)
       : (shown?.unitDepartmentId ?? (await assignmentDepartment(tx, k.unitId, person.id, today)));
+    // T-42: the first right PIN on a phone with the buffer on gives the phone its check value for it.
+    if (
+      device.offline_enabled &&
+      (await tx.kioskOfflineVerifier.count({ where: { kioskDeviceId: k.deviceId, kioskPinId: found.id } })) === 0
+    )
+      await saveVerifier(tx, { id: k.deviceId, unitId: k.unitId }, found.id, pin);
     const until = new Date(k.now.getTime() + (device.idle_return_seconds + TICKET_GRACE_SECONDS) * 1000);
     return {
       ok: {

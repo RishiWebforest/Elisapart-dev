@@ -115,3 +115,5 @@ export type {
   StandardSetting,
   TimeStandards,
 } from './time-settings.service';
+export { offlineListFor } from './offline.service';
+export type { OfflineList, OfflinePerson } from './offline.service';

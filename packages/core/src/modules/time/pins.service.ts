@@ -17,6 +17,7 @@ import { getSetting } from '../../platform/settings/settings.service';
 import { writeSecurityEvent, type ClientInfo } from '../auth/events';
 import { loadVisible, visibleAssignments } from '../hr/employees.service';
 import { lockEmployee } from '../hr/shared';
+import { dropVerifiersOfPerson, saveVerifiersForPin } from './offline-verifiers';
 import { PEPPER_KEY_ID, pinDigest, randomPin } from './secrets';
 import { timeClockOn } from './shared';
 
@@ -158,6 +159,7 @@ export async function assignPin(ctx: AuthContext, employeeId: string, client?: C
   if (!isUuid(employeeId)) throw new AppError('NOT_FOUND', 404, 'This record does not exist.');
   return withScope(scopeOf(ctx), async (tx) => {
     await lockEmployee(tx, employeeId);
+    const units = await hotelsOfPerson(tx, ctx, employeeId);
     const unitId = await hotelForPin(tx, ctx, employeeId, 'write');
     const person = await tx.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { lifecycleStatus: true } });
     if (person.lifecycleStatus === 'DEACTIVATED') throw new AppError('INVALID_STATE', 409, 'A deactivated person gets no PIN.');
@@ -169,14 +171,17 @@ export async function assignPin(ctx: AuthContext, employeeId: string, client?: C
         where: { employeeId, revokedAt: null },
         data: { revokedAt: ctx.now, revokedById: ctx.principal.userId, revokeReason: 'REASSIGNED' },
       });
+    // T-42: the old PIN's offline check values go; the new one gets them on the phones of the person's hotels.
+    await dropVerifiersOfPerson(tx, employeeId);
     const length = await getSetting(tx, TIME_CLOCK_SETTINGS.pinLength, { at: ctx.now });
     for (let draw = 0; draw < DRAWS; draw += 1) {
       const pin = randomPin(length);
       const digest = pinDigest(pin);
       if (old && Buffer.from(old.pinDigest).equals(Buffer.from(digest))) continue;
+      const pinId = newId();
       const made = await tx.kioskPin.createMany({
         data: {
-          id: newId(),
+          id: pinId,
           employeeId,
           pinDigest: digest,
           pepperKeyId: PEPPER_KEY_ID,
@@ -186,6 +191,7 @@ export async function assignPin(ctx: AuthContext, employeeId: string, client?: C
         skipDuplicates: true,
       });
       if (made.count !== 1) continue;
+      await saveVerifiersForPin(tx, units, pinId, pin);
       await writeSecurityEvent(tx, {
         type: 'KIOSK_PIN_ASSIGNED',
         userId: ctx.principal.userId,
