@@ -2927,7 +2927,8 @@
     "end-session-save": "Dienst beenden",
     "end-session-since": "Im Dienst seit {time}. Eine offene Pause endet mit dem Dienst; die Person bekommt eine Nachricht.",
     "end-session-at": "Dienstende",
-    "session-ended": "Dienst von {name} beendet."
+    "session-ended": "Dienst von {name} beendet.",
+    "captured-offline": "offline erfasst"
   },
   "locations": {
     "add-apartment": "Apartment anlegen",
@@ -7637,7 +7638,11 @@
     "error-completed": "Dieser Antrag ist bereits nachgetragen.",
     "error-automatic": "Ein automatischer Antrag kann nicht zurückgezogen werden. Bitte die Zeit nachtragen.",
     "error-not-automatic": "Nur ein automatischer Antrag wird nachgetragen.",
-    "error-module": "Die Zeiterfassung ist in diesem Hotel gerade nicht in Betrieb."
+    "error-module": "Die Zeiterfassung ist in diesem Hotel gerade nicht in Betrieb.",
+    "offline-conflict-title": "Offline am Rezeptionsgerät erfasst",
+    "offline-conflict-text": "Das Rezeptionsgerät hat diese Buchung ohne Verbindung gespeichert. Bei der Synchronisierung passte sie nicht mehr zur Zeiterfassung. Beantragt ist die Zeit des Geräts; die Hotelleitung entscheidet.",
+    "offline-joined-title": "Dazu offline am Rezeptionsgerät erfasst",
+    "offline-capture-line": "{value} (Gerätezeit, empfangen {received})"
   },
   "timesheets": {
     "subtitle": "{month} · {hotel} · {count, plural, one {# Mitarbeitende:r} other {# Mitarbeitende}}",
@@ -7775,7 +7780,8 @@
     "source-home-office": "Home-Office",
     "source-system": "Portal",
     "source-correction": "Korrektur",
-    "source-admin": "Hotelleitung"
+    "source-admin": "Hotelleitung",
+    "offline-reason": "offline erfasst, bei der Synchronisierung nicht übernommen"
   },
   "holidays": {
     "new-year": "Neujahr",

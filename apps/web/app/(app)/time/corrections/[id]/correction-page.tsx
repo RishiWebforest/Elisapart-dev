@@ -19,6 +19,7 @@ import { HistoryButton } from '@/components/history/history-panel';
 import { AUTOMATIC_KEY, CAUSE_KEY, DECIDED_KEY, STATE_KEY, TARGET_KEY } from '@/components/time/correction-keys';
 import { clock, dayOfMoment, momentOn, valueText } from '@/components/time/correction-values';
 import { DecisionSheet } from '@/components/time/decision-sheet';
+import { OfflineCaptureNote } from '@/components/time/offline-capture';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { TimeField } from '@/components/ui/date-field';
@@ -97,6 +98,7 @@ export function CorrectionPage({ detail, files, sent }: { detail: CorrectionDeta
         </Alert>
       ) : null}
       {c.provesOnTime && c.state === 'APPROVED' ? <Alert tone="success" title={t('proves-on-time')} /> : null}
+      <OfflineCaptureNote detail={detail} />
 
       <section
         aria-label={t('original-vs-requested')}

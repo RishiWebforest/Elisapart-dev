@@ -49,6 +49,8 @@ export interface OpenSession {
   pauseMinutes: number;
   pauseSince: Date | null;
   status: StatusRow | null;
+  /** Part 4 (P4-1): an entry of the session the reception phone kept offline. */
+  capturedOffline: boolean;
 }
 
 /** The open sessions (current version, no end, not voided) in these hotels, with their open pause and status. */
@@ -78,11 +80,12 @@ export async function openSessionsIn(
       pause_minutes: number;
       pause_since: Date | null;
       device_name: string | null;
+      captured_offline: boolean;
     }[]
   >`
     SELECT t.id, t.record_key, t.unit_id, t.employee_id, t.start_at, t.is_home_office, t.start_source::text AS start_source,
            t.unit_department_id, t.shift_key, t.planned_start_at, t.planned_end_at, t.no_shift_planned, t.late_minutes,
-           t.late_beyond_tolerance, t.pause_minutes,
+           t.late_beyond_tolerance, t.pause_minutes, t.captured_offline,
            (SELECT p.start_at FROM time_record_pauses p WHERE p.time_record_id = t.id AND p.end_at IS NULL
              ORDER BY p.start_at DESC LIMIT 1) AS pause_since,
            (SELECT d.name FROM time_records f JOIN clock_events ce ON ce.id = f.caused_by_clock_event_id
@@ -130,6 +133,7 @@ export async function openSessionsIn(
     lateBeyondTolerance: r.late_beyond_tolerance,
     pauseMinutes: r.pause_minutes,
     pauseSince: r.pause_since,
+    capturedOffline: r.captured_offline,
     status: statusOf.get(`${r.unit_id}:${r.employee_id}`) ?? null,
   }));
 }
@@ -329,6 +333,8 @@ export interface BoardRow extends Omit<LiveRow, 'status' | 'group' | 'sinceAt' |
   phone: string | null;
   /** Part 3 (slice 3d-2): the open session's record key ("Dienst beenden (Zeitkorrektur)"); null for a planned shift. */
   recordKey: string | null;
+  /** Part 4 (slice 4d-2): "seit 06:32 · offline erfasst", an entry of the open session the phone kept offline. */
+  capturedOffline: boolean;
 }
 
 export interface LiveBoardView {
@@ -436,6 +442,7 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         remindedAt: missingEnd ? remindedAt(session.shiftKey, MISSING_END, plannedEnd) : null,
         phone: phoneOf(session.employeeId),
         recordKey: session.recordKey,
+        capturedOffline: session.capturedOffline,
       };
     });
     for (const shift of waiting) {
@@ -466,6 +473,7 @@ export async function liveBoardOf(ctx: AuthContext, unitId: string): Promise<Liv
         remindedAt: missing ? remindedAt(shift.shiftKey, MISSING_START, shift.startAt) : null,
         phone: phoneOf(shift.employeeId),
         recordKey: null,
+        capturedOffline: false,
       });
     }
     rows.sort(byName);

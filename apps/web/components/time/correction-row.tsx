@@ -49,7 +49,13 @@ export function useCorrectionText() {
       original: original === '—' ? target : `${target} ${original}`,
       requested: asked ? valueText(row.requestedValue, tMine('pause'), row.workDate) : t('not-completed'),
       approved: valueText(row.approvedValue ?? row.requestedValue, tMine('pause'), row.workDate),
-      reason: row.reason ? `„${row.reason}“` : row.automatic ? t('auto-reason', { entry: target }) : '—',
+      reason: row.reason
+        ? `„${row.reason}“`
+        : row.origin === 'SYSTEM_OFFLINE_CONFLICT'
+          ? t('offline-reason')
+          : row.automatic
+            ? t('auto-reason', { entry: target })
+            : '—',
       state:
         row.own && row.state === 'PENDING'
           ? t('own-request')

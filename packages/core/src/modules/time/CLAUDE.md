@@ -377,9 +377,17 @@ Part 4, slice 4d-1 (the reception phone offline; frames 151:26808, 82:3722):
 
 Differences from the frames: offline there is no "Geplant: …" line (the list holds no shifts, T-28) and "Status setzen" is greyed (the sync takes the four buttons only). Tests: `apps/web/tests/kiosk-offline.test.ts` (the check value equals PBKDF2 as the portal makes it, the state after kept presses, the wrong-PIN count, the list's age, the order, the worker script and the files it keeps).
 
+Part 4, slice 4d-2:
+
+| Rule | Where | Error |
+|---|---|---|
+| P4-4: an offline conflict carries the phone's time, so the person is never asked to complete it: `mayComplete` (EMP-07's "Nachtragen") and EMP-05's `toComplete` ("Bitte nachtragen") need the request without a requested value too | `correctionDetail`, `myRecords` | – |
+| P4-5: the phone's times joined to a request (the history entries `offlineCapture`) come with its page (`CorrectionDetail.offlineCaptures`, oldest first); EMP-07 and ADM-10 show them ("Dazu offline am Rezeptionsgerät erfasst: 06:32 (Gerätezeit, empfangen 09:41)"), and a request the sync opened says where its time comes from (`components/time/offline-capture.tsx`); ADM-09's and ADM-10's reason "offline erfasst, bei der Synchronisierung nicht übernommen" | `correctionDetail` | – |
+| ADM-07: a row's open session with an entry the phone kept offline says "seit 06:32 · offline erfasst" (`BoardRow.capturedOffline`, from the record's `captured_offline`) | `liveBoardOf` | – |
+
 ## Not built yet
 
-Part 4 from slice 4d-2: ADM-10 showing the phone's times of a joined offline conflict, ADM-07's row "seit 06:32 · offline erfasst" (4d-2); the demo and the browser flow (4e). The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
+Part 4 slice 4e: the demo and the browser flow (the reload without network and the sync in a real browser among them). The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
 
 ## Tests
 

@@ -163,6 +163,7 @@ async function daysOf(
       target: true,
       origin: true,
       completedAt: true,
+      requestedValue: true,
       recordKey: true,
       employeeId: true,
       unitId: true,
@@ -176,7 +177,13 @@ async function daysOf(
     const automatic = c.origin.startsWith('SYSTEM_');
     openOn.set(key, [
       ...(openOn.get(key) ?? []),
-      { id: c.id, number: c.number, target: c.target, automatic, toComplete: automatic && c.completedAt === null },
+      {
+        id: c.id,
+        number: c.number,
+        target: c.target,
+        automatic,
+        toComplete: automatic && c.completedAt === null && c.requestedValue === null,
+      },
     ]);
   }
   // T-43: the sendings not reviewed yet that applied a press to one of these records (its version names the event).

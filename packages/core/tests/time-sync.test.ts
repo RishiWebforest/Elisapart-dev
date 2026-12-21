@@ -8,6 +8,7 @@ import {
   clearGrantCache,
   clock,
   completeCorrection,
+  correctionDetail,
   createDepartment,
   createEmployee,
   deactivateNow,
@@ -17,6 +18,8 @@ import {
   getEmployee,
   identify,
   listKioskDevices,
+  liveBoardOf,
+  myRecords,
   newId,
   recordsCsv,
   recordsOf,
@@ -348,6 +351,14 @@ describe('T-26: conflicts', () => {
         completeCorrection(await as(idaUser), c?.id as string, { requestedValue: { at: ago(25).toISOString() }, reason: 'x', version: 1 }),
       ),
     ).toBe('INVALID_STATE');
+    // 4d-2: nor asked to (EMP-07 offers no "Nachtragen", EMP-05 no "Bitte nachtragen"); the decider sees the phone's
+    // joined time beside what was asked (ADM-10).
+    const seen = await correctionDetail(await as(idaUser), c?.id as string);
+    expect(seen.mayComplete).toBe(false);
+    expect(seen.offlineCaptures).toEqual([{ value: { at: ago(15).toISOString() }, receivedAt: expect.any(Date) as Date }]);
+    const day = (await myRecords(await as(idaUser), berlinDate(ago(30)).slice(0, 7))).days.find((d) => d.recordKey === record?.recordKey);
+    expect(day?.corrections.map((x) => x.toComplete)).toEqual([false]);
+    expect((await correctionDetail(await as(superAdmin), c?.id as string)).offlineCaptures).toHaveLength(1);
     const decided = await decideCorrection(await as(superAdmin), c?.id as string, {
       outcome: 'APPROVE',
       cause: 'TECHNICAL',
@@ -391,6 +402,18 @@ describe('T-26: a press in the past against the record (P4-2), captured offline 
     });
     const overlap = await syncOffline(kiosk(), newId(), { sentAt: NOW, events: [ev(kai, 'WORK_START', ago(150))] });
     expect(outcomes(overlap)).toEqual(['CONFLICT:time.overlap']);
+  });
+
+  it('ADM-07 marks an open session with an entry kept offline (4d-2)', async () => {
+    const lea = await person('Lea');
+    await syncOffline(kiosk(), newId(), { sentAt: NOW, events: [ev(lea, 'WORK_START', ago(25))] });
+    const otto = await person('Otto');
+    await press(otto.pin, 'WORK_START', ago(20));
+    const rows = (await liveBoardOf(await as(superAdmin), unitA)).rows;
+    expect(rows.find((r) => r.employeeId === lea.employeeId)?.capturedOffline).toBe(true);
+    expect(rows.find((r) => r.employeeId === otto.employeeId)?.capturedOffline).toBe(false);
+    await press(lea.pin, 'WORK_END', ago(1));
+    await press(otto.pin, 'WORK_END', ago(1));
   });
 
   it('a correction that replaces the offline entry clears the mark', async () => {

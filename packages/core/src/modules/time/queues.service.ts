@@ -275,8 +275,13 @@ export interface CorrectionDetail {
   mine: boolean;
   /** T-19: the person's own request, while open. */
   mayWithdraw: boolean;
-  /** T-35: the person's automatic request, while open and not completed. */
+  /** T-35: the person's automatic request, while open and not completed (an offline conflict has its time already). */
   mayComplete: boolean;
+  /**
+   * Part 4 (P4-5, slice 4d-2): the phone's times of offline conflicts joined to this request, oldest first (the history
+   * entries `offlineCapture` the sync wrote); the value has the shape of `requestedValue`.
+   */
+  offlineCaptures: { value: unknown; receivedAt: Date }[];
 }
 
 /** EMP-07 and ADM-10: one correction, to the person it is about, or to who may decide it; else "not found" (R-19). */
@@ -340,8 +345,23 @@ async function detailIn(tx: Tx, ctx: AuthContext, id: string): Promise<Correctio
     threshold: await getSetting(tx, TIME_CLOCK_SETTINGS.maxThreshold, { unitId: c.unitId, at: ctx.now }),
     mine,
     mayWithdraw: mine && open && c.origin === 'EMPLOYEE',
-    mayComplete: mine && open && isAutomatic(c) && c.completedAt === null,
+    mayComplete: mine && open && isAutomatic(c) && c.completedAt === null && c.requestedValue === null,
+    offlineCaptures: await offlineCapturesOf(tx, c.id),
   };
+}
+
+/** P4-5: the phone's times the sync joined to a request (its history, in the request's hotel). */
+async function offlineCapturesOf(tx: Tx, id: string): Promise<CorrectionDetail['offlineCaptures']> {
+  const entries = await tx.auditEntry.findMany({
+    where: { entityType: 'CorrectionRequest', entityId: id, changes: { array_contains: [{ field: 'offlineCapture' }] } },
+    orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
+    select: { occurredAt: true, changes: true },
+  });
+  return entries.flatMap((e) =>
+    (e.changes as { field?: string; new?: unknown }[])
+      .filter((change) => change.field === 'offlineCapture')
+      .map((change) => ({ value: change.new ?? null, receivedAt: e.occurredAt })),
+  );
 }
 
 /** The fan-out's question for a correction's messages: may this person open its page? */

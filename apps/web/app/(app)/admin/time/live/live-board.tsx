@@ -100,6 +100,8 @@ export function LiveBoard({
     if (row.state === 'PLANNED') parts.push(t('service-from', { time: start }));
     else if (row.state === 'MISSING_START') parts.push(t('planned-no-start', { time: start }));
     else if (row.sinceAt) parts.push(tTime('since-time', { time: clock(row.sinceAt) }));
+    // Part 4 (frame 187:19362): "seit 06:32 · offline erfasst".
+    if (row.capturedOffline) parts.push(t('captured-offline'));
     if (row.state === 'TEMPORARY' && row.endsAt) parts.push(tTime('until-time', { time: clock(row.endsAt) }));
     if (row.state === 'OUT_OF_HOUSE') {
       if (row.note) parts.push(row.note);

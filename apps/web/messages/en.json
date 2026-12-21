@@ -2927,7 +2927,8 @@
     "end-session-save": "End shift",
     "end-session-since": "On duty since {time}. An open break ends with the shift; the person gets a message.",
     "end-session-at": "End of shift",
-    "session-ended": "Shift of {name} ended."
+    "session-ended": "Shift of {name} ended.",
+    "captured-offline": "captured offline"
   },
   "locations": {
     "add-apartment": "Add apartment",
@@ -7637,7 +7638,11 @@
     "error-completed": "This request has already been completed.",
     "error-automatic": "An automatic request cannot be withdrawn. Please add the time instead.",
     "error-not-automatic": "Only an automatic request is completed.",
-    "error-module": "Time tracking is not in operation in this hotel at the moment."
+    "error-module": "Time tracking is not in operation in this hotel at the moment.",
+    "offline-conflict-title": "Captured offline at the reception phone",
+    "offline-conflict-text": "The reception phone stored this entry without a connection. When it was synchronised it no longer fitted the time records. The phone’s time is what is asked; the hotel management decides.",
+    "offline-joined-title": "Also captured offline at the reception phone",
+    "offline-capture-line": "{value} (phone’s time, received {received})"
   },
   "timesheets": {
     "subtitle": "{month} · {hotel} · {count, plural, one {# employee} other {# employees}}",
@@ -7775,7 +7780,8 @@
     "source-home-office": "home office",
     "source-system": "portal",
     "source-correction": "correction",
-    "source-admin": "management"
+    "source-admin": "management",
+    "offline-reason": "captured offline, not taken at synchronisation"
   },
   "holidays": {
     "new-year": "New Year's Day",

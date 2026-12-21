@@ -16,6 +16,7 @@ import { FilesBlock } from '@/components/files/files-block';
 import { correctionErrorKey } from '@/components/time/correction-errors';
 import { TARGET_KEY } from '@/components/time/correction-keys';
 import { dayOfMoment, momentOn, valueText } from '@/components/time/correction-values';
+import { OfflineCaptureNote } from '@/components/time/offline-capture';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { TimeField } from '@/components/ui/date-field';
@@ -189,6 +190,7 @@ export function DecisionSheet({
       <div className="flex flex-col gap-4" data-decision-sheet={c.number}>
         {gone ? <Alert tone="warning" title={t('gone')} /> : null}
         {error && !gone ? <Alert tone="danger" title={error} /> : null}
+        <OfflineCaptureNote detail={detail} />
         <section className="rounded-md border border-border p-4">
           <h3 className="mb-2 text-sm font-semibold">{tMine('original-vs-requested')}</h3>
           <dl>
@@ -197,7 +199,9 @@ export function DecisionSheet({
               {asked ? valueText(c.requestedValue, tMine('pause'), c.workDate) : t('not-completed')}
             </FieldRow>
             {meanwhile && c.state === 'PENDING' ? <FieldRow label={t('meanwhile')}>{meanwhile}</FieldRow> : null}
-            <FieldRow label={tMine('reason')}>{c.reason ? `„${c.reason}“` : automatic ? t('automatic') : '—'}</FieldRow>
+            <FieldRow label={tMine('reason')}>
+              {c.reason ? `„${c.reason}“` : c.origin === 'SYSTEM_OFFLINE_CONFLICT' ? t('offline-reason') : automatic ? t('automatic') : '—'}
+            </FieldRow>
           </dl>
         </section>
         {files && files.files.length > 0 ? (
