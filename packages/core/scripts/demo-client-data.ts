@@ -312,6 +312,8 @@ export interface ClientHotelResult {
   locations: number;
   people: { email: string; what: string }[];
   pins: { name: string; pin: string }[];
+  /** Whose clock-in today came as an offline sending (part 4), if a shift of today had begun in time. */
+  offline: string | null;
 }
 
 /**
@@ -676,7 +678,7 @@ export async function seedClientHotel(
     reason: 'Abteilungsleitung entscheidet die Zeitkorrekturen ihrer Abteilung',
   });
   clearGrantCache();
-  const { pins } = await seedDemoTime({
+  const { pins, offline } = await seedDemoTime({
     unitId: hotelId,
     director: id('Miriam').userId,
     staff: CLIENT_PEOPLE.filter((p) => (p.department === 'FO' || p.department === 'HK') && p.model && p.first !== 'Jan').map((p) => ({
@@ -686,6 +688,7 @@ export async function seedClientHotel(
     late: id('Ole').employeeId,
     forgetsPause: id('Tamara').employeeId,
     asks: { id: id('Svenja').employeeId, userId: id('Svenja').userId },
+    homeOffice: id('Svenja').employeeId,
   });
 
   return {
@@ -694,6 +697,7 @@ export async function seedClientHotel(
     locations,
     people: [{ email: admin.email, what: 'Owner: Super Admin' }, ...people],
     pins,
+    offline,
   };
 }
 

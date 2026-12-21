@@ -3,9 +3,21 @@
 // so the records look as staff would make them. One person started late one day, one forgot to end a pause (the
 // portal opened its automatic correction, waiting for the person to fill it in), one asked to correct a work end (open,
 // for the hotel management); today's shifts that have begun are clocked in, so the live board has people in service.
+// Part 4 (slice 4e): Heiligabend as the hotel's own half day, one person allowed to clock from home, and one person's
+// clock-in today arriving from the reception phone as an offline sending (`syncOffline` itself), not reviewed yet, so
+// ADM-07 and ADM-08 show "bitte prüfen".
 // Used by the demo (Potsdam) and the client demo. The phone, the PINs and the request go through their services.
 import { systemScope, withScope } from '../src/db/scope';
-import { assignPin, buildAuthContext, newId, registerKioskDevice, requestCorrection } from '../src';
+import {
+  addHotelHoliday,
+  assignPin,
+  buildAuthContext,
+  newId,
+  registerKioskDevice,
+  requestCorrection,
+  setHomeOffice,
+  syncOffline,
+} from '../src';
 import { berlinDate } from '../src/platform/dates';
 import { lockEmployee } from '../src/modules/hr/shared';
 import { demoPress } from '../src/modules/time/clock.service';
@@ -30,7 +42,9 @@ export async function seedDemoTime(input: {
   forgetsPause: string;
   /** Asks to correct the work end of their last finished day. */
   asks: { id: string; userId: string };
-}): Promise<{ pins: { name: string; pin: string }[]; records: number }> {
+  /** May clock from home (T-46; someone with an account who works in the hotel today). */
+  homeOffice: string;
+}): Promise<{ pins: { name: string; pin: string }[]; records: number; offline: string | null }> {
   const { unitId } = input;
   const director = await buildAuthContext(input.director);
   const { device } = await registerKioskDevice(director, newId(), {
@@ -47,9 +61,17 @@ export async function seedDemoTime(input: {
   const shifts = await system((tx) =>
     publishedShifts(tx, { unitIds: [unitId], employeeIds: input.staff.map((p) => p.id), days: { from: addDays(today, -7), to: today } }),
   );
+  // T-26: the first shift of today begun within the last 11 hours (the phone's limit is 12) is clocked in offline.
+  const offline = shifts.find(
+    (s) =>
+      berlinDate(s.startAt) === today &&
+      s.startAt.getTime() < now.getTime() - 5 * MINUTE &&
+      s.startAt.getTime() > now.getTime() - 11 * 60 * MINUTE,
+  );
   const seen = new Map<string, number>();
   let records = 0;
   for (const [i, shift] of shifts.entries()) {
+    if (shift === offline) continue;
     const nth = (seen.get(shift.employeeId) ?? 0) + 1;
     seen.set(shift.employeeId, nth);
     const late = shift.employeeId === input.late && nth === 1;
@@ -74,6 +96,32 @@ export async function seedDemoTime(input: {
     records += 1;
   }
 
+  // The offline clock-in: kept on the phone two minutes before the shift, sent when the network came back.
+  let offlineName: string | null = null;
+  if (offline) {
+    const pin = await system((tx) => tx.kioskPin.findFirstOrThrow({ where: { employeeId: offline.employeeId, revokedAt: null } }));
+    const result = await syncOffline({ deviceId: device.id, unitId, now }, newId(), {
+      sentAt: now,
+      events: [
+        {
+          clientEventId: newId(),
+          employeeId: offline.employeeId,
+          pinId: pin.id,
+          action: 'WORK_START',
+          deviceRecordedAt: new Date(offline.startAt.getTime() - 2 * MINUTE),
+        },
+      ],
+    });
+    if (result.events[0]?.outcome === 'APPLIED') {
+      offlineName = input.staff.find((p) => p.id === offline.employeeId)?.name ?? null;
+      records += 1;
+    }
+  }
+
+  // The hotel's own day (T-44, D-3) and a home-office permission (T-46), as the director sets them on ADM-18.
+  await addHotelHoliday(director, newId(), { unitId, date: `${today.slice(0, 4)}-12-24`, name: 'Heiligabend', halfDay: true });
+  await setHomeOffice(director, input.homeOffice, { unitId, allowed: true });
+
   // The request: the person stayed for the cash count after the end and forgot to clock out at once.
   const [last] = await system(
     (tx) => tx.$queryRaw<{ record_key: string; work_date: Date; end_at: Date }[]>`
@@ -90,5 +138,5 @@ export async function seedDemoTime(input: {
       requestedValue: { at: new Date(last.end_at.getTime() + 40 * MINUTE).toISOString() },
       reason: 'Nach Schichtende noch die Kasse gezählt und das Ausstempeln vergessen.',
     });
-  return { pins, records };
+  return { pins, records, offline: offlineName };
 }

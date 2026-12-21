@@ -359,6 +359,8 @@ describe('Slice 3b-2: the panels, the person export and search', () => {
     const records = sheet('Zeiterfassung');
     expect(records).toContain(DAY);
     expect(records).toContain('FORGOTTEN_PAUSE');
+    // Part 4: the column for an entry the reception phone kept offline.
+    expect(records.split('\n')[0]).toMatch(/Offline erfasst|Captured offline/);
     expect(sheet('Zeitkorrekturen')).toContain(automatic.number);
     expect(sheet('Zeitkorrekturen')).toContain('SYSTEM_FORGOTTEN_PAUSE');
     // Search finds it by its number for who may decide it; the colleague finds nothing.

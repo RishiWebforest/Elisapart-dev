@@ -345,6 +345,7 @@ const HEADERS: Record<Lang, Record<string, string[]>> = {
       'Verspätung (Min.)',
       'Markierung',
       'Geschrieben',
+      'Offline erfasst',
     ],
     Zeitkorrekturen: [
       'Hotel',
@@ -397,6 +398,7 @@ const HEADERS: Record<Lang, Record<string, string[]>> = {
       'Late (min)',
       'Mark',
       'Written',
+      'Captured offline',
     ],
     Zeitkorrekturen: [
       'Hotel',
@@ -821,6 +823,8 @@ async function collect(tx: Tx, part: PersonExportPart, subject: string, lang: La
               String(row.lateMinutes),
               row.autoClosed === 'NONE' ? '' : row.autoClosed,
               at(row.createdAt),
+              // Step 6 part 4: an entry of this version the reception phone kept offline (P4-1).
+              row.capturedOffline ? 'yes' : '',
             ]),
           },
           {

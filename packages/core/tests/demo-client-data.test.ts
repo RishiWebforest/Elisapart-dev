@@ -2,7 +2,8 @@
 // GastroMatic export (counts only), and the hotel's part runs through the real services. The test reads no
 // export either; the counts below are the ones written in docs/gastromatic-data-takeover.md.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { clearGrantCache, disconnectDb, normalIban } from '../src';
+import { buildAuthContext, clearGrantCache, disconnectDb, normalIban } from '../src';
+import { unitsWhere } from '../src/platform/rights/engine/authorize';
 import { stopSenderBoss } from '../src/platform/jobs';
 import { CLIENT_MODELS, CLIENT_PEOPLE, clientIban, seedClientHotel } from '../scripts/demo-client-data';
 import { assignRole, createUnit, createUser, dayFromToday, system } from './helpers';
@@ -125,6 +126,23 @@ describe('the client demo: invented people shaped like the export', () => {
       expect(
         await system((tx) => tx.approvalRequest.count({ where: { unitId: hotel, status: 'FOR_APPROVAL', source: 'time.correction' } })),
       ).toBe(2);
+      // Part 4 (slice 4e): Heiligabend as the hotel's half day, Svenja allowed to clock from home, and a clock-in of today
+      // that came as an offline sending stays "bitte prüfen" (when a shift of today began within the phone's limit).
+      const holidays = await system((tx) => tx.publicHoliday.findMany({ where: { unitId: hotel }, select: { name: true, halfDay: true } }));
+      expect(holidays).toEqual([{ name: 'Heiligabend', halfDay: true }]);
+      const svenja = await system((tx) =>
+        tx.user.findFirstOrThrow({
+          where: { employee: { firstName: 'Svenja', assignments: { some: { unitId: hotel } } } },
+          select: { id: true },
+        }),
+      );
+      clearGrantCache();
+      expect(unitsWhere(await buildAuthContext(svenja.id), 'time.clock_home_office').unitIds).toContain(hotel);
+      const sendings = await system((tx) =>
+        tx.kioskSyncBatch.findMany({ where: { unitId: hotel }, select: { appliedCount: true, reviewedAt: true } }),
+      );
+      expect(sendings.every((b) => b.appliedCount === 1 && b.reviewedAt === null)).toBe(true);
+      expect(sendings.length).toBe(result.offline ? 1 : 0);
       // Review 09 fixes, part 5 (F-13): Roster & Time went live through the go-live service (review 08, F-10): both
       // modules in production, approved for today with the demo's note, and the approval's history line.
       const live = await system((tx) =>

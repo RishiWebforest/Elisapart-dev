@@ -416,6 +416,26 @@ describe('T-26: a press in the past against the record (P4-2), captured offline 
     await press(otto.pin, 'WORK_END', ago(1));
   });
 
+  it("X-18: who directs hotel A and works in hotel B sees A's sendings only; no read gives a PIN's check value (4e)", async () => {
+    const phoneB = await newPhone('Rezeption B', unitB);
+    const kai = await person('Kai', true);
+    const batchB = newId();
+    await syncOffline(kiosk(phoneB), batchB, { sentAt: NOW, events: [ev(kai, 'WORK_START', ago(50)), ev(kai, 'WORK_END', ago(45))] });
+    const batchA = newId();
+    await syncOffline(kiosk(), batchA, { sentAt: NOW, events: [ev(kai, 'WORK_START', ago(40)), ev(kai, 'WORK_END', ago(35))] });
+    const reader = await createUser();
+    await assignRole(reader, 'LA', unitA);
+    await assignRole(reader, 'EMP', unitB);
+    clearGrantCache();
+    const ctx = await as(reader);
+    const inA = await syncBatchesToReview(ctx, unitA);
+    expect(inA.batches.map((x) => x.id)).toContain(batchA);
+    expect(await answer(syncBatchesToReview(ctx, unitB))).toMatch(/PERMISSION_DENIED|UNIT_OUT_OF_SCOPE/);
+    expect(await answer(reviewSyncBatch(ctx, batchB, { version: 1 }))).toMatch(/PERMISSION_DENIED|NOT_FOUND/);
+    // The check values are derived secrets: only the phone's own list carries them.
+    expect(JSON.stringify([inA, await listKioskDevices(ctx, unitA)])).not.toMatch(/verifier/i);
+  });
+
   it('a correction that replaces the offline entry clears the mark', async () => {
     const lena = await person('Lena');
     await syncOffline(kiosk(), newId(), { sentAt: NOW, events: [ev(lena, 'WORK_START', ago(40))] });

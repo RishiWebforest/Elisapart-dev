@@ -502,6 +502,7 @@ export async function seedDemo(): Promise<DemoSummary> {
     late: lea.id,
     forgetsPause: fatima.id,
     asks: { id: jonas.id, userId: jonas.userId as string },
+    homeOffice: nina.id,
   });
   const accounts = await system((tx) => tx.user.count({ where: { kind: { not: 'SYSTEM' } } }));
   return { hotels: 3, accounts, employees: employeeCount, tasks, people, pins };
