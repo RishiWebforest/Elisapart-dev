@@ -10,12 +10,15 @@ export function KioskFrame({
   hotel,
   terminal,
   footer,
+  banner,
   children,
   className,
 }: {
   hotel: string;
   terminal: string;
   footer: string;
+  /** Part 4 (frame 151:26808): a line under the bar, "Offline – Buchungen werden zwischengespeichert". */
+  banner?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
@@ -29,6 +32,7 @@ export function KioskFrame({
         </div>
         <KioskClock />
       </header>
+      {banner}
       <main className={cn('mx-auto flex w-full max-w-md flex-1 flex-col p-4', className)}>{children}</main>
       <footer className="px-4 py-2 text-center text-xs text-fg-muted">{footer}</footer>
     </div>

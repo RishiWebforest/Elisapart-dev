@@ -61,6 +61,34 @@ export function startApp(): void {
     .catch(() => undefined);
 }
 
+/**
+ * The reception phone (part 4, slice 4d): the same worker, which keeps `/kiosk` for a reload without network. Nobody
+ * is there to press "Reload", so a new release takes over at once (the page keeps working; its next load is the new
+ * release). The worker is asked to keep the page now: the first load came before the worker.
+ */
+export function startKiosk(): void {
+  if (started || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  started = true;
+  const keep = () => navigator.serviceWorker.controller?.postMessage('keep-kiosk');
+  navigator.serviceWorker.addEventListener('controllerchange', keep);
+  void navigator.serviceWorker
+    .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+    .then((registration) => {
+      const takeOver = (worker: ServiceWorker | null) => {
+        if (!worker) return;
+        const check = () => {
+          if (worker.state === 'installed') worker.postMessage('skip-waiting');
+        };
+        check();
+        worker.addEventListener('statechange', check);
+      };
+      takeOver(registration.waiting);
+      registration.addEventListener('updatefound', () => takeOver(registration.installing));
+      keep();
+    })
+    .catch(() => undefined);
+}
+
 /** "Reload": the waiting worker takes over, then the page loads the new release. */
 export function applyNewVersion(worker: ServiceWorker): void {
   let reloaded = false;

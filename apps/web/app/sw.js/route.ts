@@ -1,7 +1,9 @@
 // GET /sw.js: the service worker (slice 2b, decision D-7: our own small file, no package). It shows
 // pushes and reports them received (PS-2), opens a push's page when tapped, and shows the offline page
 // (COM-23) when a page cannot load. It caches nothing else: no person's pages are kept on the device
-// (shared reception computers).
+// (shared reception computers). Build step 6, part 4, slice 4d (decision 13 of the time clock plan): it also keeps the
+// reception phone's page `/kiosk` and its files, so a reload without network opens the PIN pad. That page holds the
+// hotel, the phone's name and the status labels, no person; it is kept only on a device that opened it.
 //
 // Served by a route, not from public/, so each release is a new worker: the browser notices the
 // change and the portal offers "New version available".
@@ -12,6 +14,19 @@ export const dynamic = 'force-dynamic';
 const script = (version: string) => `// Elisapart service worker, release ${version}
 const OFFLINE_CACHE = ${JSON.stringify(`elisapart-offline-${version}`)};
 const OFFLINE_URL = '/offline';
+const KIOSK_CACHE = ${JSON.stringify(`elisapart-kiosk-${version}`)};
+const KIOSK_URL = '/kiosk';
+
+// The reception phone's page and the files it loads (scripts, styles, fonts), named in the page.
+async function keepKiosk(response) {
+  const page = response || (await fetch(KIOSK_URL, { cache: 'reload', credentials: 'same-origin' }));
+  if (!page.ok || page.redirected) return;
+  const html = await page.clone().text();
+  const cache = await caches.open(KIOSK_CACHE);
+  await cache.put(KIOSK_URL, page);
+  const files = new Set([...html.matchAll(/(?:\\/_next\\/)?(static\\/(?:chunks|css|media)\\/[^"'\\\\\\s)]+\\.(?:js|css|woff2))/g)].map((match) => '/_next/' + match[1]));
+  await Promise.all([...files].map((url) => cache.match(url).then((hit) => hit || cache.add(url)).catch(() => undefined)));
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -24,6 +39,8 @@ self.addEventListener('install', (event) => {
       // The offline page's stylesheets and fonts, so it looks like the portal without a connection.
       const assets = new Set([...html.matchAll(/(?:href|src)="(\\/_next\\/static\\/[^"]+\\.(?:css|woff2))"/g)].map((match) => match[1]));
       await Promise.all([...assets].map((url) => cache.add(url).catch(() => undefined)));
+      // A phone that kept the reception page keeps it across a new release.
+      if ((await caches.keys()).some((key) => key.startsWith('elisapart-kiosk-'))) await keepKiosk().catch(() => undefined);
     })(),
   );
 });
@@ -33,6 +50,7 @@ self.addEventListener('activate', (event) => {
     (async () => {
       for (const key of await caches.keys()) {
         if (key.startsWith('elisapart-offline-') && key !== OFFLINE_CACHE) await caches.delete(key);
+        if (key.startsWith('elisapart-kiosk-') && key !== KIOSK_CACHE) await caches.delete(key);
       }
       await self.clients.claim();
     })(),
@@ -42,17 +60,42 @@ self.addEventListener('activate', (event) => {
 // "Reload" on "New version available": the waiting worker takes over.
 self.addEventListener('message', (event) => {
   if (event.data === 'skip-waiting') self.skipWaiting();
+  // The reception phone asks once it is controlled: its first load came before the worker.
+  if (event.data === 'keep-kiosk') event.waitUntil(keepKiosk().catch(() => undefined));
 });
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  if (request.mode === 'navigate' && new URL(request.url).pathname === KIOSK_URL) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) event.waitUntil(keepKiosk(response.clone()).catch(() => undefined));
+          return response;
+        })
+        .catch(
+          async () =>
+            (await caches.match(KIOSK_URL, { cacheName: KIOSK_CACHE, ignoreVary: true })) ||
+            (await caches.match(OFFLINE_URL, { cacheName: OFFLINE_CACHE })) ||
+            Response.error(),
+        ),
+    );
+    return;
+  }
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).catch(async () => (await caches.match(OFFLINE_URL, { cacheName: OFFLINE_CACHE })) || Response.error()));
     return;
   }
   if (new URL(request.url).pathname.startsWith('/_next/static/')) {
-    event.respondWith(fetch(request).catch(async () => (await caches.match(request, { cacheName: OFFLINE_CACHE })) || Response.error()));
+    event.respondWith(
+      fetch(request).catch(
+        async () =>
+          (await caches.match(request, { cacheName: OFFLINE_CACHE })) ||
+          (await caches.match(request, { cacheName: KIOSK_CACHE })) ||
+          Response.error(),
+      ),
+    );
   }
 });
 

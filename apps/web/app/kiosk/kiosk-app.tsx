@@ -4,8 +4,25 @@
 // One screen on purpose: the ticket a right PIN gives is kept only here, in memory, never in the address or the
 // phone's storage, and is dropped when the phone returns to its pad (T-28). "Status setzen" (part 2, T-33, decision
 // 4; no frame): quick choices without typing, "Außer Haus" with the return and who sees it, or a temporary status
-// from the hotel's list with its end; one press, then back as after a button. The offline states come with part 4.
-import { Check, CircleCheck, Clock, DoorOpen, Hourglass, Info, LogOut, TriangleAlert, User, X, type LucideIcon } from 'lucide-react';
+// from the hotel's list with its end; one press, then back as after a button.
+// Part 4, slice 4d (frames 151:26808 KIO-01 offline, 82:3722 KIO-02 captured offline; T-25, T-26): without a network
+// the PIN is checked against the phone's offline list and a press is kept on the phone, shown as captured, not as final,
+// and sent when the network is back (`use-offline.ts`). Offline there is no planned shift (the list holds names and
+// states only, T-28) and no "Status setzen" (the sync takes the four buttons).
+import {
+  Check,
+  CircleCheck,
+  Clock,
+  DoorOpen,
+  Hourglass,
+  Info,
+  LogOut,
+  TriangleAlert,
+  User,
+  WifiOff,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { initials } from '@/components/history/entry-text';
@@ -13,8 +30,11 @@ import { KioskFrame } from '@/components/kiosk/kiosk-frame';
 import { LiveStatusDot } from '@/components/time/live-status-dot';
 import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { formatTime } from '@/lib/format';
+import { formatDateTime, formatTime } from '@/lib/format';
 import { newId } from '@/lib/ids';
+import { type OfflinePerson, stateAfter } from '@/lib/kiosk-offline';
+import { startKiosk } from '@/lib/pwa';
+import { unreachable, useKioskOffline } from './use-offline';
 
 type Action = 'WORK_START' | 'WORK_END' | 'PAUSE_START' | 'PAUSE_END';
 type State = 'OFF' | 'IN_SERVICE' | 'PAUSE';
@@ -23,6 +43,8 @@ type Visibility = 'LEADERSHIP_ONLY' | 'ALL_EMPLOYEES';
 type StatusStep = { step: 'choose' } | { step: 'out-of-house' } | { step: 'temporary'; labelValueId: string; label: string };
 
 interface Device {
+  /** The phone: what it keeps offline belongs to it alone. */
+  id: string;
   hotel: string;
   name: string;
   idleReturnSeconds: number;
@@ -36,6 +58,8 @@ interface Person {
   plannedShift: { startAt: string; endAt: string; department: string | null } | null;
   state: State;
   sinceAt: string | null;
+  /** Found by the offline list (no ticket): a press is kept on the phone. */
+  offline?: OfflinePerson;
 }
 interface Result {
   at: string;
@@ -74,6 +98,15 @@ const RECORDED: Record<Action, 'recorded-work-start' | 'recorded-work-end' | 're
   PAUSE_START: 'recorded-pause-start',
   PAUSE_END: 'recorded-pause-end',
 };
+const KEPT: Record<
+  Action,
+  'offline-recorded-work-start' | 'offline-recorded-work-end' | 'offline-recorded-pause-start' | 'offline-recorded-pause-end'
+> = {
+  WORK_START: 'offline-recorded-work-start',
+  WORK_END: 'offline-recorded-work-end',
+  PAUSE_START: 'offline-recorded-pause-start',
+  PAUSE_END: 'offline-recorded-pause-end',
+};
 /** The quick choices of a return or an end, in minutes; null: open (no return named, no end). */
 const IN_MINUTES = [30, 60, 120, null] as const;
 
@@ -105,7 +138,7 @@ export function KioskApp({ device }: { device: Device }) {
   const [problem, setProblem] = useState<{ text: string; wrong?: boolean } | null>(null);
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
   const [person, setPerson] = useState<Person | null>(null);
-  const [done, setDone] = useState<{ action: Action; result: Result } | null>(null);
+  const [done, setDone] = useState<{ action: Action; result: Result; kept?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [returnAt, setReturnAt] = useState<number | null>(null);
   const [status, setStatus] = useState<StatusStep | null>(null);
@@ -115,6 +148,12 @@ export function KioskApp({ device }: { device: Device }) {
   const pending = useRef<{ action: Action; id: string } | null>(null);
   /** The same for a status: the same choice again goes with the same id. */
   const pendingStatus = useRef<{ choice: string; id: string } | null>(null);
+  /** A press whose answer the network lost: pressed again offline, it is kept under the same id (X-19). */
+  const lostPress = useRef<{ action: Action; id: string } | null>(null);
+  const side = useKioskOffline(device.id);
+
+  // Part 4: the service worker keeps this page, so a reload without network opens the pad.
+  useEffect(() => startKiosk(), []);
 
   const pausedFor = useSecondsUntil(pausedUntil);
   const returnIn = useSecondsUntil(returnAt);
@@ -175,27 +214,113 @@ export function KioskApp({ device }: { device: Device }) {
     [t, toPad],
   );
 
+  /** T-25 offline: the PIN against the phone's list. */
+  const identifyOffline = useCallback(
+    async (typed: string) => {
+      const check = await side.checkPin(typed);
+      switch (check.kind) {
+        case 'person':
+          setPerson({
+            ticket: '',
+            name: check.person.name,
+            department: check.person.department,
+            plannedShift: null,
+            state: check.state,
+            sinceAt: check.sinceAt,
+            offline: check.person,
+          });
+          return setReturnAt(Date.now() + device.idleReturnSeconds * 1000);
+        case 'wrong':
+          return setProblem({ text: t('pin-not-recognised'), wrong: true });
+        case 'paused':
+          setPausedUntil(check.until);
+          return setProblem(null);
+        case 'too-old':
+          return setProblem({ text: t('offline-list-too-old', { time: formatDateTime(new Date(check.since)) }) });
+        default:
+          return setProblem({ text: t('no-connection') });
+      }
+    },
+    [side, device.idleReturnSeconds, t],
+  );
+
   const identify = useCallback(async () => {
     if (busy || paused || pin.length !== device.pinLength) return;
     setBusy(true);
     setProblem(null);
+    const typed = pin;
     try {
-      const found = await api<Person>('/kiosk/identify', { body: { pin } });
-      setPerson(found);
-      setReturnAt(Date.now() + device.idleReturnSeconds * 1000);
-    } catch (error) {
-      failed(error);
+      // Presses kept on the phone go first, so the server answers the person's state with them.
+      let local = side.offline || (side.count > 0 && (await side.cycle()) === 'unreachable');
+      if (!local) {
+        try {
+          const found = await api<Person>('/kiosk/identify', { body: { pin: typed } });
+          setPerson(found);
+          setReturnAt(Date.now() + device.idleReturnSeconds * 1000);
+          // Online again: the server's answer shows whether a lost press arrived.
+          lostPress.current = null;
+          // T-25: a PIN typed right online may have made its check value on this phone; the list picks it up.
+          void side.cycle();
+          return;
+        } catch (error) {
+          if (!unreachable(error)) return failed(error);
+          side.setOffline(true);
+          local = true;
+        }
+      }
+      if (local) await identifyOffline(typed);
+    } catch {
+      setProblem({ text: t('something-went-wrong') });
     } finally {
       setPin('');
       setBusy(false);
     }
-  }, [busy, paused, pin, device.pinLength, device.idleReturnSeconds, failed]);
+  }, [busy, paused, pin, device.pinLength, device.idleReturnSeconds, failed, side, identifyOffline, t]);
+
+  /** T-25: a press without network is kept on the phone, under its own id, at the phone's time. */
+  const keepPress = useCallback(
+    async (action: Action, offline: OfflinePerson) => {
+      const id = lostPress.current?.action === action ? lostPress.current.id : newId();
+      lostPress.current = null;
+      const at = await side.keep(offline, action, id);
+      const after = stateAfter({ ...offline, state: person?.state ?? offline.state, sinceAt: person?.sinceAt ?? null }, [
+        { clientEventId: id, employeeId: offline.employeeId, pinId: offline.pinId, action, deviceRecordedAt: at },
+      ]);
+      setDone({
+        action,
+        kept: true,
+        result: {
+          at,
+          ...after,
+          startAt: at,
+          endAt: null,
+          noShiftPlanned: false,
+          lateMinutes: 0,
+          lateBeyondTolerance: false,
+          pauseClosed: false,
+        },
+      });
+      setPerson((current) => (current ? { ...current, ...after } : current));
+      setReturnAt(Date.now() + device.idleReturnSeconds * 1000);
+    },
+    [side, person, device.idleReturnSeconds],
+  );
 
   const press = useCallback(
     async (action: Action) => {
       if (!person || busy) return;
       setBusy(true);
       setProblem(null);
+      if (person.offline) {
+        try {
+          await keepPress(action, person.offline);
+        } catch {
+          setProblem({ text: t('something-went-wrong') });
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
       if (pending.current?.action !== action) pending.current = { action, id: newId() };
       const { id } = pending.current;
       try {
@@ -207,6 +332,13 @@ export function KioskApp({ device }: { device: Device }) {
         setPerson({ ...person, state: result.state, sinceAt: result.sinceAt });
         setReturnAt(Date.now() + device.idleReturnSeconds * 1000);
       } catch (error) {
+        if (unreachable(error) && side.list) {
+          // The network went: the person types the PIN again and the press is kept on the phone, under the same id
+          // (it may have arrived; the server then answers it as the press it has).
+          lostPress.current = pending.current;
+          side.setOffline(true);
+          return toPad(t('connection-lost'));
+        }
         // Without an answer the press may have arrived: the same id goes again. A refusal used no id.
         if (error instanceof ApiError) pending.current = null;
         failed(error);
@@ -214,7 +346,7 @@ export function KioskApp({ device }: { device: Device }) {
         setBusy(false);
       }
     },
-    [person, busy, device.idleReturnSeconds, failed],
+    [person, busy, device.idleReturnSeconds, failed, keepPress, side, toPad, t],
   );
 
   /** T-33: one status with its quick choice; then the phone shows what was set and returns to the pad. */
@@ -276,7 +408,20 @@ export function KioskApp({ device }: { device: Device }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [person, key]);
 
-  const frame = { hotel: device.hotel, terminal: t('terminal-name', { name: device.name }), footer: t('staff-only') };
+  const bannerText = side.syncing
+    ? t('offline-syncing', { count: side.count })
+    : side.offline
+      ? t(side.list ? 'offline-banner' : 'offline-banner-off')
+      : side.count > 0
+        ? t('offline-waiting', { count: side.count })
+        : null;
+  const banner = bannerText ? (
+    <div role="status" className="flex items-center gap-2 border-b border-status-warning-fg bg-status-warning-bg px-4 py-2">
+      <WifiOff aria-hidden className="size-4 shrink-0 text-status-warning-fg" />
+      <p className="flex-1 text-sm font-medium text-status-warning-fg">{bannerText}</p>
+    </div>
+  ) : null;
+  const frame = { hotel: device.hotel, terminal: t('terminal-name', { name: device.name }), footer: t('staff-only'), banner };
 
   if (!person)
     return (
@@ -297,8 +442,24 @@ export function KioskApp({ device }: { device: Device }) {
             </span>
           ))}
         </div>
-        <p className={cn('min-h-5 text-center text-sm', problem && !paused ? 'text-status-danger-fg' : 'text-fg-muted')} aria-live="polite">
-          {paused ? t('pin-paused', { seconds: pausedFor }) : problem ? problem.text : t('enter-pin', { count: device.pinLength })}
+        <p
+          className={cn(
+            'min-h-5 text-center text-sm',
+            problem && !paused
+              ? 'text-status-danger-fg'
+              : side.offline && side.list && !paused
+                ? 'text-status-warning-fg'
+                : 'text-fg-muted',
+          )}
+          aria-live="polite"
+        >
+          {paused
+            ? t('pin-paused', { seconds: pausedFor })
+            : problem
+              ? problem.text
+              : side.offline && side.list
+                ? t('offline-pad')
+                : t('enter-pin', { count: device.pinLength })}
         </p>
         <div className="grid grid-cols-3 gap-2">
           {KEYS.map((value) => (
@@ -347,23 +508,25 @@ export function KioskApp({ device }: { device: Device }) {
         </div>
         <LiveStatusDot status={dot} label={t(stateLabel)} />
       </div>
-      <p className="text-sm text-fg-muted">
-        {shift
-          ? shift.department
-            ? t('planned-shift-in', {
-                start: formatTime(new Date(shift.startAt)),
-                end: formatTime(new Date(shift.endAt)),
-                department: shift.department,
-              })
-            : t('planned-shift', { start: formatTime(new Date(shift.startAt)), end: formatTime(new Date(shift.endAt)) })
-          : t('no-shift-planned-today')}
-      </p>
+      {person.offline ? null : (
+        <p className="text-sm text-fg-muted">
+          {shift
+            ? shift.department
+              ? t('planned-shift-in', {
+                  start: formatTime(new Date(shift.startAt)),
+                  end: formatTime(new Date(shift.endAt)),
+                  department: shift.department,
+                })
+              : t('planned-shift', { start: formatTime(new Date(shift.startAt)), end: formatTime(new Date(shift.endAt)) })
+            : t('no-shift-planned-today')}
+        </p>
+      )}
 
       {status ? null : done ? (
         <>
           <Done
-            title={t(RECORDED[done.action], { time: formatTime(new Date(done.result.at)) })}
-            text={t('reception-device-server-time')}
+            title={t((done.kept ? KEPT : RECORDED)[done.action], { time: formatTime(new Date(done.result.at)) })}
+            text={t(done.kept ? 'device-time-will-be-synchronised' : 'reception-device-server-time')}
             closeLabel={t('back-to-pin')}
             onClose={() => toPad()}
           />
@@ -379,7 +542,7 @@ export function KioskApp({ device }: { device: Device }) {
           title={t(person.state === 'PAUSE' ? 'in-pause-since' : 'in-service-since', { time: formatTime(new Date(person.sinceAt)) })}
           text={t(person.state === 'PAUSE' ? 'end-pause-or-work' : 'choose-pause-or-end-work')}
         />
-      ) : !shift ? (
+      ) : !shift && !person.offline ? (
         <Note title={t('no-shift-in-the-roster')} text={t('starting-work-is-possible')} />
       ) : null}
 
@@ -479,12 +642,12 @@ export function KioskApp({ device }: { device: Device }) {
           {/* T-33: a status only while in service (a pause counts), and before anything else was done. */}
           <button
             type="button"
-            disabled={finished || person.state === 'OFF' || busy}
+            disabled={finished || person.state === 'OFF' || busy || Boolean(person.offline)}
             onClick={() => {
               setProblem(null);
               setStatus({ step: 'choose' });
             }}
-            className={cn(big, !finished && person.state !== 'OFF' ? outline : 'bg-muted text-fg-subtle')}
+            className={cn(big, !finished && person.state !== 'OFF' && !person.offline ? outline : 'bg-muted text-fg-subtle')}
           >
             <User aria-hidden className="size-6" />
             {t('set-status')}

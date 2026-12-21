@@ -22,6 +22,8 @@ import { OFFLINE_ITERATIONS, offlineSalt } from './secrets';
 import { assertTimeClockOn } from './shared';
 
 export interface OfflinePerson {
+  /** The person: the phone sends it with each press it kept (`syncOffline`). */
+  employeeId: string;
   /** The PIN the check value belongs to: the phone sends it with each press it kept (review 11, P4-3). */
   pinId: string;
   name: string;
@@ -40,6 +42,10 @@ export interface OfflineList {
   /** `time.offline.maxAgeHours`: a list older than this takes no more PINs. */
   maxAgeHours: number;
   pinLength: number;
+  /** T-5 offline: the phone counts wrong PINs as online (`auth.kiosk.*`, the hotel's values). */
+  maxPinFailures: number;
+  pinPauseSeconds: number;
+  pinFailWindowMinutes: number;
   people: OfflinePerson[];
 }
 
@@ -58,6 +64,9 @@ export async function offlineListFor(k: KioskContext): Promise<OfflineList> {
     const at = { unitId: k.unitId, at: k.now };
     const maxAgeHours = await getSetting(tx, TIME_CLOCK_SETTINGS.offlineMaxAgeHours, at);
     const pinLength = await getSetting(tx, TIME_CLOCK_SETTINGS.pinLength, at);
+    const maxPinFailures = await getSetting(tx, TIME_CLOCK_SETTINGS.maxPinFailures, at);
+    const pinPauseSeconds = await getSetting(tx, TIME_CLOCK_SETTINGS.pinPauseSeconds, at);
+    const pinFailWindowMinutes = await getSetting(tx, TIME_CLOCK_SETTINGS.pinFailWindowMinutes, at);
     const rows = await tx.kioskOfflineVerifier.findMany({
       where: { kioskDeviceId: k.deviceId, kioskPin: { revokedAt: null } },
       select: {
@@ -81,6 +90,7 @@ export async function offlineListFor(k: KioskContext): Promise<OfflineList> {
       if (!open && !works(person.id, today) && !works(person.id, tomorrow)) continue;
       const departmentId = open?.unitDepartmentId ?? (await assignmentDepartment(tx, k.unitId, person.id, today));
       people.push({
+        employeeId: person.id,
         pinId: row.kioskPin.id,
         name: `${person.firstName} ${person.lastName}`,
         department: await departmentName(tx, departmentId),
@@ -95,6 +105,9 @@ export async function offlineListFor(k: KioskContext): Promise<OfflineList> {
       iterations: OFFLINE_ITERATIONS,
       maxAgeHours,
       pinLength,
+      maxPinFailures,
+      pinPauseSeconds,
+      pinFailWindowMinutes,
       people,
     };
   });

@@ -14,6 +14,7 @@ export default async function KioskPage() {
   return (
     <KioskApp
       device={{
+        id: device.deviceId,
         hotel: device.unitName,
         name: device.name,
         idleReturnSeconds: device.idleReturnSeconds,

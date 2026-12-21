@@ -206,14 +206,22 @@ describe('T-25: the offline list', () => {
     const elsewhere = await person('Hanna', -30, unitB);
     const now = new Date();
     const list = await offlineListFor(kiosk(phone, now));
-    expect(list).toMatchObject({ generatedAt: now, iterations: OFFLINE_ITERATIONS, maxAgeHours: 12, pinLength: today.pin.length });
+    expect(list).toMatchObject({
+      generatedAt: now,
+      iterations: OFFLINE_ITERATIONS,
+      maxAgeHours: 12,
+      pinLength: today.pin.length,
+      maxPinFailures: 5,
+      pinPauseSeconds: 60,
+      pinFailWindowMinutes: 10,
+    });
     expect(list.salt).toBe(offlineSalt(phone.id).toString('base64url'));
     const names = list.people.map((p) => p.name);
     expect(names).toEqual(expect.arrayContaining([today.name, tomorrow.name]));
     expect(names).not.toContain(later.name);
     expect(names).not.toContain(elsewhere.name);
     const emil = the(list.people.find((p) => p.name === today.name));
-    expect(emil).toMatchObject({ pinId: await activePinId(today.employeeId), state: 'OFF', sinceAt: null });
+    expect(emil).toMatchObject({ employeeId: today.employeeId, pinId: await activePinId(today.employeeId), state: 'OFF', sinceAt: null });
     expect(Buffer.from(emil.verifier, 'base64url')).toEqual(Buffer.from(await offlineVerifier(phone.id, today.pin)));
 
     // In service: the state and since when.
