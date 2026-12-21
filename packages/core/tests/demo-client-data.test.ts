@@ -87,7 +87,9 @@ describe('the client demo: invented people shaped like the export', () => {
       expect(await system((tx) => tx.task.count({ where: { unitId: hotel, templateId: { not: null } } }))).toBe(1);
       expect(
         await system((tx) =>
-          tx.approvalRequest.count({ where: { unitId: hotel, status: 'FOR_APPROVAL', requestedById: { not: admin.userId } } }),
+          tx.approvalRequest.count({
+            where: { unitId: hotel, status: 'FOR_APPROVAL', requestedById: { not: admin.userId }, source: { not: 'time.correction' } },
+          }),
         ),
       ).toBe(2);
       expect(result.locations).toBe(27);
@@ -95,11 +97,34 @@ describe('the client demo: invented people shaped like the export', () => {
       expect(await system((tx) => tx.locationNote.count({ where: { unitId: hotel, pinned: true } }))).toBe(1);
       expect(await system((tx) => tx.template.count({ where: { name: { endsWith: suffix } } }))).toBe(2);
       // Build step 5: the roster, two published weeks, one change waiting, a draft with a head's comment.
-      expect(await system((tx) => tx.rosterVersion.count({ where: { unitId: hotel } }))).toBe(3);
+      // Step 6, part 3: last week too, published before it began, for the time clock's demo week.
+      expect(await system((tx) => tx.rosterVersion.count({ where: { unitId: hotel } }))).toBe(4);
       expect(
         await system((tx) => tx.shiftChange.count({ where: { unitId: hotel, requiresAcknowledgment: true, acknowledgedAt: null } })),
       ).toBe(1);
       expect(await system((tx) => tx.rosterDraftComment.count({ where: { unitId: hotel } }))).toBe(1);
+      // Step 6, part 3 (decision 7): a reception phone, a PIN for each of the seven on the roster, the past week clocked
+      // through the clock's writer (one late start), a forgotten pause's automatic correction and Svenja's request, both
+      // open in My Approvals; Agnieszka decides her department's (DH-04).
+      expect(result.pins).toHaveLength(7);
+      expect(await system((tx) => tx.kioskDevice.count({ where: { unitId: hotel, status: 'ACTIVE' } }))).toBe(1);
+      const sessions = await system(
+        (tx) =>
+          tx.$queryRaw<{ late: number; open: number; closed: number }[]>`
+          SELECT count(*) FILTER (WHERE late_beyond_tolerance)::int AS late, count(*) FILTER (WHERE end_at IS NULL)::int AS open,
+                 count(*) FILTER (WHERE end_at IS NOT NULL)::int AS closed
+          FROM time_record_current WHERE unit_id = ${hotel}::uuid AND work_date < current_date`,
+      );
+      expect(sessions[0]?.late).toBeGreaterThanOrEqual(1);
+      expect(sessions[0]?.open).toBe(0);
+      expect(sessions[0]?.closed).toBeGreaterThanOrEqual(20);
+      const corrections = await system((tx) =>
+        tx.correctionRequest.findMany({ where: { unitId: hotel }, select: { origin: true, state: true } }),
+      );
+      expect(corrections.map((c) => `${c.origin} ${c.state}`).sort()).toEqual(['EMPLOYEE PENDING', 'SYSTEM_FORGOTTEN_PAUSE PENDING']);
+      expect(
+        await system((tx) => tx.approvalRequest.count({ where: { unitId: hotel, status: 'FOR_APPROVAL', source: 'time.correction' } })),
+      ).toBe(2);
       // Review 09 fixes, part 5 (F-13): Roster & Time went live through the go-live service (review 08, F-10): both
       // modules in production, approved for today with the demo's note, and the approval's history line.
       const live = await system((tx) =>

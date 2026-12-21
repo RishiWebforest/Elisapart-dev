@@ -504,6 +504,9 @@ describe('X-21: a second way runs what the first way runs', () => {
   // be named here with the rows that cover it. A new function that does any of these fails this test until it
   // has its row. What the scan cannot see is in `tests/support/second-way-scan.ts` and AGENT.md §6.
   const WRITERS: Record<string, string> = {
+    // Step 6, part 3, slice 3e: the demos only. Before the roster seed publishes last week as on the Friday before it, the
+    // hotel's role assignments are dated back 28 days, so that moment finds the planner's right; no rule of a role changes.
+    'scripts/demo-roster.ts#seedDemoRoster': "the demos' roles in the hotel dated back (step 6, part 3; `demo-client-data.test.ts`)",
     'src/modules/access/accounts.service.ts#deactivateAccount': 'the Users page: rows "deactivation", "the end of a representation"',
     'src/modules/access/granting.service.ts#assignRoleTx':
       'the first way for roles (the rights page); setting a head goes through it: row "the profiles of a department head"',

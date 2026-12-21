@@ -37,6 +37,7 @@ import {
 } from '../src';
 import { hashPassword } from '../src/modules/auth/crypto';
 import { seedDemoRoster } from './demo-roster';
+import { seedDemoTime } from './demo-time';
 import { berlinDate } from '../src/platform/dates';
 import { STARTER_WORKING_TIME_MODELS } from '../src/platform/files/catalogue';
 
@@ -55,6 +56,8 @@ export interface DemoSummary {
   employees: number;
   tasks: number;
   people: { email: string; what: string }[];
+  /** The reception phone's PINs (step 6, part 3), to try the phone. */
+  pins: { name: string; pin: string }[];
 }
 
 export async function seedDemo(): Promise<DemoSummary> {
@@ -471,6 +474,35 @@ export async function seedDemo(): Promise<DemoSummary> {
       commenter: { id: ayse.id, userId: ayse.userId },
     },
   });
+  // Build step 6, part 3: the reception phone, PINs and the past week clocked (a late start, a forgotten pause, an open
+  // correction). Ayşe decides her department's corrections (DH-04): the right with DEPARTMENT, given by hand.
+  await grantRight(await sa(), stepUp, ayse.userId as string, newId(), {
+    permissionKey: 'time.correction_decide',
+    effect: 'GRANT',
+    recordScope: 'DEPARTMENT',
+    scopeType: 'UNIT',
+    scopeUnitId: potsdam,
+    reason: 'Abteilungsleitung entscheidet die Zeitkorrekturen ihrer Abteilung',
+  });
+  clearGrantCache();
+  const { pins } = await seedDemoTime({
+    unitId: potsdam,
+    director: tobias.userId as string,
+    staff: (
+      [
+        [jonas, 'Jonas Richter'],
+        [lea, 'Lea Brandt'],
+        [nina, 'Nina Hartmann'],
+        [paul, 'Paul Winter'],
+        [ayse, 'Ayşe Demir'],
+        [fatima, 'Fatima Haidari'],
+        [elif, 'Elif Kaya'],
+      ] as const
+    ).map(([p, name]) => ({ id: p.id, name })),
+    late: lea.id,
+    forgetsPause: fatima.id,
+    asks: { id: jonas.id, userId: jonas.userId as string },
+  });
   const accounts = await system((tx) => tx.user.count({ where: { kind: { not: 'SYSTEM' } } }));
-  return { hotels: 3, accounts, employees: employeeCount, tasks, people };
+  return { hotels: 3, accounts, employees: employeeCount, tasks, people, pins };
 }

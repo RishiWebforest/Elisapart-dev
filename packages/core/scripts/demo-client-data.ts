@@ -27,6 +27,7 @@ import {
   createMasterValue,
   createTask,
   createTemplate,
+  grantRight,
   reviewTask,
   startTask,
   linkAccount,
@@ -38,6 +39,7 @@ import {
   type AuthContext,
 } from '../src';
 import { seedDemoRoster } from './demo-roster';
+import { seedDemoTime } from './demo-time';
 import { hashPassword } from '../src/modules/auth/crypto';
 import { berlinDate } from '../src/platform/dates';
 
@@ -309,6 +311,7 @@ export interface ClientHotelResult {
   tasks: number;
   locations: number;
   people: { email: string; what: string }[];
+  pins: { name: string; pin: string }[];
 }
 
 /**
@@ -662,7 +665,36 @@ export async function seedClientHotel(
     },
   });
 
-  return { employees: CLIENT_PEOPLE.length, tasks, locations, people: [{ email: admin.email, what: 'Owner: Super Admin' }, ...people] };
+  // Build step 6, part 3: the reception phone, PINs and the past week clocked, as in the demo. Agnieszka decides her
+  // department's corrections (DH-04): the right with DEPARTMENT, given by hand.
+  await grantRight(await sa(), stepUp, id('Agnieszka').userId, newId(), {
+    permissionKey: 'time.correction_decide',
+    effect: 'GRANT',
+    recordScope: 'DEPARTMENT',
+    scopeType: 'UNIT',
+    scopeUnitId: hotelId,
+    reason: 'Abteilungsleitung entscheidet die Zeitkorrekturen ihrer Abteilung',
+  });
+  clearGrantCache();
+  const { pins } = await seedDemoTime({
+    unitId: hotelId,
+    director: id('Miriam').userId,
+    staff: CLIENT_PEOPLE.filter((p) => (p.department === 'FO' || p.department === 'HK') && p.model && p.first !== 'Jan').map((p) => ({
+      id: id(p.first).employeeId,
+      name: `${p.first} ${p.last}`,
+    })),
+    late: id('Ole').employeeId,
+    forgetsPause: id('Tamara').employeeId,
+    asks: { id: id('Svenja').employeeId, userId: id('Svenja').userId },
+  });
+
+  return {
+    employees: CLIENT_PEOPLE.length,
+    tasks,
+    locations,
+    people: [{ email: admin.email, what: 'Owner: Super Admin' }, ...people],
+    pins,
+  };
 }
 
 /** The whole client demo on an empty database: Central, the hotel, its owner as Super Admin, then the hotel's part. */

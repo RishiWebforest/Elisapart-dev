@@ -4,6 +4,7 @@
 // Destroys what the demo database held; refuses any database whose name does not contain "demo".
 // Needs the local PostgreSQL superuser like db:setup-local (PG_SUPERUSER_URL to override).
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'dotenv';
@@ -26,7 +27,11 @@ const withDatabase = (url: string | undefined) => {
 };
 const appUrl = withDatabase(dev.DATABASE_URL);
 const ownerUrl = withDatabase(dev.DATABASE_OWNER_URL);
-// Written anew each time: everything in it is derived from .env.development.
+// Written anew each time: everything in it is derived from .env.development, except the reception phone's PIN secret,
+// which is new for each demo database (step 6, part 3: the demo gives PINs; a secret is never shared with another
+// environment, and the PINs of the database before go with it).
+const pinPepper = randomBytes(32).toString('base64url');
+process.env.KIOSK_PIN_PEPPER = pinPepper;
 {
   writeFileSync(
     envFile,
@@ -40,6 +45,8 @@ const ownerUrl = withDatabase(dev.DATABASE_OWNER_URL);
       `LOG_LEVEL=${dev.LOG_LEVEL ?? 'info'}`,
       // E-mails (invitations, reset links) are written to the folder .mail/ instead of being sent.
       'MAIL_TRANSPORT=file',
+      // The reception phone's PIN secret, made for this database by the setup.
+      `KIOSK_PIN_PEPPER=${pinPepper}`,
       // Push keys, when the development file has them (pnpm push:keys); without them pushes are only logged.
       ...(['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT'] as const).flatMap((key) => (dev[key] ? [`${key}=${dev[key]}`] : [])),
       '',
@@ -102,6 +109,7 @@ const summary = CLIENT
         employees: made.employees,
         tasks: made.tasks,
         people: made.people,
+        pins: made.pins,
         password: CLIENT_DEMO_PASSWORD,
       };
     })()
@@ -125,6 +133,8 @@ process.stdout.write(
       : `Start the portal on it with: pnpm demo   (${ORIGIN}; pnpm demo:worker for the background jobs)`,
     `Every account signs in with the password: ${summary.password}`,
     ...summary.people.map((p) => `  ${p.email.padEnd(38)} ${p.what}`),
+    'Reception phone PINs (register the phone at /kiosk/setup, signed in as the hotel director):',
+    ...summary.pins.map((p) => `  ${p.name.padEnd(38)} ${p.pin}`),
     '',
   ].join('\n'),
 );

@@ -614,3 +614,22 @@ export async function closeStaleSession(tx: Tx, unitId: string, employeeId: stri
     now,
   });
 }
+
+/**
+ * Part 3, decision 7: the demos' past week, pressed at the reception phone at the moment `at`, through the one writer
+ * (X-21), so the records look as staff would make them. Only the demo scripts call it (`scripts/demo-time.ts`); it is
+ * not exported from the package and no route reaches it (`time-clock-admin.test.ts`). The caller holds the person's lock.
+ */
+export async function demoPress(
+  tx: Tx,
+  press: { unitId: string; employeeId: string; deviceId: string; action: ClockAction; at: Date },
+): Promise<ClockResult> {
+  return applyPress(tx, {
+    unitId: press.unitId,
+    employeeId: press.employeeId,
+    clientEventId: newId(),
+    action: press.action,
+    by: { kind: 'KIOSK', deviceId: press.deviceId },
+    now: press.at,
+  });
+}

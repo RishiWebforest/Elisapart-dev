@@ -1,6 +1,6 @@
 # Module: time (the time clock, build step 6)
 
-Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is built (17 Dec 2026), in slices: 1a data and services, 1b routes, 1c screens (1c-1 the phone's, 1c-2 the admin's), 1d the browser flow and the hotel's guide (`docs/reception-phone-guide.md` in the workspace). Part 2 (the own phone, live status and reminders; plan `../../../../../../docs/plans/time-clock-part2.md`, approved 17 Dec 2026) is built (17 Dec 2026), in slices 2a (data and services), 2b (routes), 2c-1 (the staff screens), 2c-2 (the admin screens) and 2d (the browser flow and the hotel's guide, section "Status setzen").
+Plan: `../../../../../../docs/plans/time-clock.md` (approved 16 Dec 2026, all 13 decisions as recommended; the explicit yes under `AGENT.md` §9 is its decision 13). Flow: `../../../../../../docs/flows/02-time-clock-and-corrections.md`. Built in four parts; part 1 (the reception phone, PINs and clocking) is built (17 Dec 2026), in slices: 1a data and services, 1b routes, 1c screens (1c-1 the phone's, 1c-2 the admin's), 1d the browser flow and the hotel's guide (`docs/reception-phone-guide.md` in the workspace). Part 2 (the own phone, live status and reminders; plan `../../../../../../docs/plans/time-clock-part2.md`, approved 17 Dec 2026) is built (17 Dec 2026), in slices 2a (data and services), 2b (routes), 2c-1 (the staff screens), 2c-2 (the admin screens) and 2d (the browser flow and the hotel's guide, section "Status setzen"). Part 3 (records and corrections; plan `../../../../../../docs/plans/time-clock-part3.md`, approved 18 Dec 2026) is built (21 Dec 2026), in slices 3a (data, the one writer, corrections, automatic ones, MAX facts), 3b (reads, My Approvals, messages), 3c (routes), 3d (the screens) and 3e (the demo, the browser flow and the hotel's guide, section 8).
 
 ## What it owns
 
@@ -244,9 +244,15 @@ The phone's routes run in the phone's hotel only (scope: that one hotel, no pers
 
 The live reads (`openSessionsIn`, `colleaguesOf`, `liveBoardOf`, `myTime`) are a query in TypeScript, not a database view: whether a temporary status has run out depends on the caller's moment.
 
+## Part 3, slice 3e (the demo, the browser flow, the guide)
+
+Both demos (`scripts/demo-time.ts`, called by `demo-data.ts` and `demo-client-data.ts`) register a reception phone "Rezeption" through `registerKioskDevice`, give a PIN to each person on the roster through `assignPin` (printed by `demo:setup`, which writes a `KIOSK_PIN_PEPPER` of its own into the demo's env file, new for each rebuild) and clock the past seven days' published shifts at that phone through `demoPress` (`clock.service.ts`: `applyPress` as the reception phone at a past moment; decision 7). Not exported from the package; only the demo scripts call it (`time-clock-admin.test.ts`). One person starts 25 minutes late, one ends work with the pause open (its automatic correction waits for completion), one asks through `requestCorrection` to move a work end (open); today's shifts that have begun are clocked in. The roster seed publishes last week as on the Friday before it (R-6), and dates the hotel's role assignments back 28 days so that moment finds the planner's right. The head of Housekeeping holds `time.correction_decide` with DEPARTMENT (given by hand, `grantRight`), for DH-04.
+
+Browser flow `apps/web/e2e/time-corrections.spec.ts`: Laura asks to correct yesterday's work end with a photo (EMP-06, EMP-07); the director decides it on ADM-09 with ADM-10 (no cause preset, "Mitarbeiter", the MAX line); EMP-07 "Genehmigt", EMP-05 the corrected day. At the reception phone Laura ends work with the pause open; EMP-05 "Bitte nachtragen", EMP-07 "Pausenende nachtragen"; the head of her department decides it on DH-04 (capacity `DEPARTMENT_HEAD`), where his own request is listed and opens without "Entscheiden". The director ends a session from ADM-07 ("Dienst beenden (Zeitkorrektur)", end source `ADMIN`) and downloads ADM-08's CSV. The hotel's guide: `docs/reception-phone-guide.md`, section 8.
+
 ## Not built yet
 
-Part 3's browser flow, demo data and guide (slice 3e); part 4: offline and holidays. The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
+Part 4: offline and holidays. The tile and rows "Krank" on ADM-07 and DH-01's sick and vacation line come with step 7.
 
 ## Tests
 

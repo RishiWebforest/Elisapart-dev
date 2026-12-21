@@ -2,6 +2,8 @@
 // (`listPinStates`), ADM-20's PIN card (`pinCardOf`), the onboarding item "clock-in PIN" and the menu entry of ADM-18.
 // Part 2, slice 2c-1: EMP-04 and EMP-08 in the page list, EMP-04's "may set a status", KIO-02's status labels. Slice
 // 2c-2: ADM-07 and the menu entry "Zeit & Abwesenheiten" with its tabs.
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   accessToPath,
@@ -309,5 +311,27 @@ describe('KIO-02 "Status setzen": the statuses the reception phone offers (T-33)
     await deactivateMasterValue(admin, own.id, { version: own.version });
     expect((await kioskStatusLabels(unitA)).map((value) => value.id)).not.toContain(own.id);
     expect(await kioskStatusLabels('not-an-id')).toEqual([]);
+  });
+});
+
+describe("The demos' presses (part 3, decision 7)", () => {
+  it('only the demo scripts call `demoPress`; the package does not export it', () => {
+    const portal = resolve(import.meta.dirname, '../../..');
+    const files = execFileSync(
+      'git',
+      ['grep', '-l', '--untracked', 'demoPress', '--', 'apps/**/*.ts', 'apps/**/*.tsx', 'packages/**/*.ts'],
+      {
+        cwd: portal,
+        encoding: 'utf8',
+      },
+    )
+      .trim()
+      .split('\n')
+      .sort();
+    expect(files).toEqual([
+      'packages/core/scripts/demo-time.ts',
+      'packages/core/src/modules/time/clock.service.ts',
+      'packages/core/tests/time-clock-admin.test.ts',
+    ]);
   });
 });

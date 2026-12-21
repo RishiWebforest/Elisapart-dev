@@ -506,7 +506,8 @@ describe("the demo's roster (scripts/demo-roster.ts)", () => {
       planner,
       people: { frontOffice: [jonas, lea], housekeeping: [ayse], changed: jonas, commenter: ayse },
     });
-    expect(result.weeks).toBe(3);
+    // Step 6, part 3: last week too, published as before it began, for the time clock's demo week.
+    expect(result.weeks).toBe(4);
     const open = await system((tx) =>
       tx.shiftChange.count({ where: { unitId: demo, employeeId: jonas.id, acknowledgedAt: null, requiresAcknowledgment: true } }),
     );
